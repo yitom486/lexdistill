@@ -5,8 +5,6 @@ import { useSelectedRuntimeCaps } from '../hooks/useSelectedRuntimeCaps.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { usePreferencesStore, coachScopeOf } from '../stores/usePreferencesStore.js';
-import { sound } from '../utils/audio.js';
-import { buildTutorFreeGreeting } from '../copy/tutor-track-copy.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 import {
   useArchiveAgentSessionMutation,
@@ -28,6 +26,8 @@ import { useChatTurn } from './agent-chat/use-chat-turn.js';
 import { useCoachBootMessages } from './agent-chat/use-coach-boot.js';
 import { useChatDismiss } from './agent-chat/use-chat-dismiss.js';
 import { useEnqueueQueued } from './agent-chat/use-enqueue-queued.js';
+import { useChatScopeReset } from './agent-chat/useChatScopeReset.js';
+import { useChatThreadActions } from './agent-chat/useChatThreadActions.js';
 import { buildCoachClientSnapshot } from './agent-chat/coachSnapshot.js';
 import { useReadingFocusStore } from '../stores/useReadingFocusStore.js';
 import {
@@ -140,41 +140,6 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     });
   }, [track, profile.overallLevel, activeTab, readingDocumentId, readingSurface]);
 
-  /** 显式新建会话（清空会话，下次发送开启新会话） */
-  const startNewChat = () => {
-    if (busy) interrupt();
-    sound.playClick();
-    setCoachThreadId('');
-    setMessages([
-      {
-        id: `open_${Date.now()}`,
-        role: 'assistant',
-        text: buildTutorFreeGreeting(track),
-      },
-    ]);
-  };
-
-  /** 仅清屏，保留 coachThreadId，便于继续恢复 */
-  const clearDisplay = () => {
-    sound.playClick();
-    setMessages([
-      {
-        id: `wipe_${Date.now()}`,
-        role: 'system',
-        text: coachThreadId
-          ? '已清屏（会话仍保留，发送消息将续写当前会话）'
-          : '已清屏',
-      },
-    ]);
-  };
-
-  const openThread = (threadId: string) => {
-    if (busy) interrupt();
-    sound.playClick();
-    setCoachThreadId(threadId);
-    setHistoryOpen(false);
-  };
-
   const enqueueQueued = useEnqueueQueued({
     input,
     coachThreadId,
@@ -210,26 +175,31 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     queryClient,
     refetchAgentStatus,
   });
+  const { startNewChat, clearDisplay, openThread } = useChatThreadActions({
+    busy,
+    interrupt,
+    track,
+    coachThreadId,
+    setCoachThreadId,
+    setMessages,
+    setHistoryOpen,
+  });
   const connected = gateway.isConnected;
   const agentAvailable = Boolean(agentStatus?.available);
 
   // 语言或该语言的运行时一变 = 换一个会话域：上一域的流与消息不能带过来
   const scopeKey = `${track}:${effectiveRuntimeId}`;
-  const scopeKeyRef = useRef(scopeKey);
-  useEffect(() => {
-    if (scopeKeyRef.current === scopeKey) return;
-    scopeKeyRef.current = scopeKey;
-    if (busy) interrupt();
-    setBusy(false);
-    setInput('');
-    setAgentTurnHealth({ state: 'idle' });
-    setMessages(
-      coachThreadId
-        ? [{ id: 'resume', role: 'system', text: '正在恢复上次会话…' }]
-        : [{ id: `open_${Date.now()}`, role: 'assistant', text: buildTutorFreeGreeting(track) }]
-    );
-    // 依赖只用于读取切换瞬间的值；守卫保证只在 scopeKey 真正变化时执行
-  }, [scopeKey, busy, coachThreadId, interrupt, setInput, track]);
+  useChatScopeReset({
+    scopeKey,
+    busy,
+    interrupt,
+    coachThreadId,
+    setBusy,
+    setInput,
+    setAgentTurnHealth,
+    setMessages,
+    track,
+  });
 
   const composerSettingsNonDefault = Boolean(
     Boolean(coachCollaborationMode) ||
