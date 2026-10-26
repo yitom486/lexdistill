@@ -219,28 +219,6 @@ export function useSubmitSubjectiveMutation(userId = DEFAULT_USER_ID) {
   });
 }
 
-/** 批量提交（用 learning.assess.grade_batch 的结果） */
-export function useSubmitBatchMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (params: {
-      runId: string;
-      items: Array<{ itemId: string; userAnswer: string; gradingResult: Record<string, unknown>; timeSpentMs?: number }>;
-    }) => {
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/practice/runs/submit-batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, ...params }),
-      });
-      if (!res.ok) throw new Error('批量提交失败');
-      return (await res.json()) as { attempts: PracticeItemAttempt[]; batchSummary: { total: number; graded: number; correct: number } };
-    },
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.PRACTICE_RUN, userId, variables.runId] });
-    },
-  });
-}
-
 /** 完成运行（原子写学习统计） */
 export function useFinalizePracticeRunMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
@@ -391,25 +369,6 @@ export function useProposeTemplateMutation(userId = DEFAULT_USER_ID) {
       });
       if (!res.ok) throw new Error('生成计划建议失败');
       return (await res.json()) as PracticeProposalDTO;
-    },
-  });
-}
-
-/** P5-PhaseD：用户确认式 apply（校验一次性令牌后保存模板） */
-export function useApplyProposalMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { proposalId: string; name?: string; blocks?: PracticeBlockSpec[] }) => {
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/practice/templates/apply-proposal`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, ...input }),
-      });
-      if (!res.ok) throw new Error('应用建议草案失败');
-      return (await res.json()) as PracticePlanTemplate;
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.PRACTICE_TEMPLATES, userId] });
     },
   });
 }

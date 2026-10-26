@@ -37,33 +37,6 @@ export function useLearnerProfileQuery(userId = DEFAULT_USER_ID, langOverride?: 
   });
 }
 
-/**
- * 学习者每日打卡与足迹进度查询 (实时 SQLite 同步，带语种作用域)
- */
-export function useDailyTaskQuery(userId = DEFAULT_USER_ID, date?: string, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
-
-  return useQuery<DailyTaskProgress | null>({
-    queryKey: [...QUERY_KEYS.DAILY_TASK, userId, date ?? 'today', targetLanguage],
-    queryFn: async () => {
-      try {
-        const url = new URL(`${GATEWAY_BASE_URL}/api/task/progress/${userId}`);
-        if (date) url.searchParams.set('date', date);
-        url.searchParams.set('lang', targetLanguage);
-        const res = await fetch(url.toString());
-        if (res.ok) {
-          return (await res.json()) as DailyTaskProgress;
-        }
-      } catch (e) {
-        logger.debug('[useDailyTaskQuery] Failed to load daily task progress', e);
-      }
-      return null;
-    },
-    staleTime: 1000 * 30,
-  });
-}
-
 export function useDailyPlanQuery(userIdOverride?: string, date?: string, langOverride?: string) {
   const profileUserId = useUserProfileStore(s => s.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
@@ -250,34 +223,6 @@ export interface BeginnerTrail {
   track: string;
   complete: boolean;
   stages: TrailStageStatus[];
-}
-
-/**
- * 新手带路进度查询：零基础分阶段清单，全部走完后前端隐藏带路卡。
- * 失败/空时返回 null（不挡今日计划主路径）。
- */
-export function useBeginnerTrailQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
-
-  return useQuery<BeginnerTrail | null>({
-    queryKey: [...QUERY_KEYS.TRAIL, userId, targetLanguage],
-    queryFn: async () => {
-      try {
-        const url = new URL(`${GATEWAY_BASE_URL}/api/trail/${userId}`);
-        url.searchParams.set('track', targetLanguage);
-        const res = await fetch(url.toString());
-        if (res.ok) {
-          const data = (await res.json()) as BeginnerTrail;
-          if (data && Array.isArray(data.stages)) return data;
-        }
-      } catch (e) {
-        logger.debug('[useBeginnerTrailQuery] Failed to load beginner trail', e);
-      }
-      return null;
-    },
-    staleTime: 1000 * 30,
-  });
 }
 
 export type LevelInfo = {

@@ -300,80 +300,6 @@ export interface ImportPdfResult {
   };
 }
 
-/**
- * PDF 上传导入：multipart 发网关 /api/documents/:userId/import-pdf，
- * 网关做分类/提取/结构化后返回 TextbookAST（协议层已验），前端复用既有
- * 确认导入链路（parseTextbookAST → onImportBook → useImportTextbookMutation）入库。
- * 注意：扫描版无文字层时请改用章节流水线模型读取 PDF。
- */
-export function useImportPdfMutation(userId = DEFAULT_USER_ID) {
-  return useMutation({
-    mutationFn: async (
-      vars:
-        | { file: File; startPage?: number; endPage?: number; classes?: StructureClassItem[] }
-        | { filePath: string; startPage?: number; endPage?: number; classes?: StructureClassItem[] }
-    ): Promise<ImportPdfResult> => {
-      const hasPath = 'filePath' in vars;
-      const classes = vars.classes && vars.classes.length > 0 ? vars.classes : undefined;
-      const res = hasPath
-        ? await fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/import-pdf`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              filePath: vars.filePath,
-              ...(vars.startPage !== undefined ? { startPage: vars.startPage } : {}),
-              ...(vars.endPage !== undefined ? { endPage: vars.endPage } : {}),
-              ...(classes ? { classes } : {}),
-            }),
-          })
-        : await (async () => {
-            const form = new FormData();
-            form.append('file', vars.file, vars.file.name);
-            if (vars.startPage !== undefined) form.append('startPage', String(vars.startPage));
-            if (vars.endPage !== undefined) form.append('endPage', String(vars.endPage));
-            if (classes) form.append('classes', JSON.stringify(classes));
-            return fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/import-pdf`, {
-              method: 'POST',
-              body: form,
-            });
-          })();
-      const payload: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new GatewayRequestError(readGatewayUserMessage(payload, `PDF 导入失败（HTTP ${res.status}）`), {
-          code: readGatewayErrorCode(payload),
-          details: readGatewayErrorDetails(payload),
-        });
-      }
-      const bookRaw =
-        typeof payload === 'object' && payload !== null && 'book' in payload
-          ? (payload as { book: unknown }).book
-          : null;
-      const parsed = parseTextbookAST(bookRaw);
-      if (!parsed.ok) throw new Error(parsed.error.userMessage);
-      const rest =
-        typeof payload === 'object' && payload !== null
-          ? (payload as {
-              classification?: ImportPdfResult['classification'];
-              stats?: ImportPdfResult['stats'];
-            })
-          : {};
-      return {
-        book: parsed.value,
-        classification: rest.classification ?? {
-          pdfType: 'Unknown',
-          pageCount: 0,
-
-          selectedPages: [],
-        },
-        stats: rest.stats ?? { lessons: 0, dialogues: 0 },
-      };
-    },
-    onError: (e) => {
-      logger.debug('[useImportPdfMutation] pdf import failed', e);
-    },
-  });
-}
-
 export interface ImportDocumentResult {
   documentId: string;
   title: string;
@@ -535,71 +461,6 @@ export function useTextbookLessonQuizMutation(userId = DEFAULT_USER_ID) {
   });
 }
 
-/**
- * 接力追加：新页段的课接在已有教材后面（大书分段导入）。
- * lessonNumber 由网关按现有最大值续排；课 id 取自新 AST（时间戳前缀不撞号）。
- */
-export function useAppendPdfMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (
-      vars: { documentId: string } & (
-        | { file: File; startPage?: number; endPage?: number }
-        | { filePath: string; startPage?: number; endPage?: number }
-      )
-    ): Promise<AppendPdfResult> => {
-      const hasPath = 'filePath' in vars;
-      const { documentId, ...src } = vars;
-      const startPage = (src as { startPage?: number }).startPage;
-      const endPage = (src as { endPage?: number }).endPage;
-      const res = hasPath
-        ? await fetchPdfGateway(
-            `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/${encodeURIComponent(documentId)}/append-pdf`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                filePath: (src as { filePath: string }).filePath,
-                ...(startPage !== undefined ? { startPage } : {}),
-                ...(endPage !== undefined ? { endPage } : {}),
-              }),
-            }
-          )
-        : await (async () => {
-            const f = (src as { file: File }).file;
-            const form = new FormData();
-            form.append('file', f, f.name);
-            if (startPage !== undefined) form.append('startPage', String(startPage));
-            if (endPage !== undefined) form.append('endPage', String(endPage));
-            return fetchPdfGateway(
-              `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/${encodeURIComponent(documentId)}/append-pdf`,
-              { method: 'POST', body: form }
-            );
-          })();
-      const payload: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new GatewayRequestError(readGatewayUserMessage(payload, `接力追加失败（HTTP ${res.status}）`), {
-          code: readGatewayErrorCode(payload),
-          details: readGatewayErrorDetails(payload),
-        });
-      }
-      const p = (payload ?? {}) as Partial<AppendPdfResult>;
-      return {
-        documentId: String(p.documentId ?? documentId),
-        addedLessons: Number(p.addedLessons ?? 0),
-        addedDialogues: Number(p.addedDialogues ?? 0),
-        totalLessons: Number(p.totalLessons ?? 0),
-      };
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-    },
-    onError: (e) => {
-      logger.debug('[useAppendPdfMutation] append failed', e);
-    },
-  });
-}
-
 export interface PdfPageHeading {
   page: number;
   level: number;
@@ -643,118 +504,6 @@ export interface MapPdfResult {
   } | null;
 }
 
-
-export function useMapPdfMutation(userId = DEFAULT_USER_ID) {
-  return useMutation({
-    mutationFn: async (
-      vars:
-        | { file: File; startPage?: number; endPage?: number; traceId?: string }
-        | { filePath: string; startPage?: number; endPage?: number; traceId?: string }
-    ): Promise<MapPdfResult> => {
-      const hasPath = 'filePath' in vars;
-      const res = hasPath
-        ? await fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/map-pdf`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(vars.traceId ? { 'X-Textbook-Trace': vars.traceId } : {}) },
-            body: JSON.stringify({
-              filePath: vars.filePath,
-              ...(vars.startPage !== undefined ? { startPage: vars.startPage } : {}),
-              ...(vars.endPage !== undefined ? { endPage: vars.endPage } : {}),
-            }),
-          })
-        : await (async () => {
-            const form = new FormData();
-            form.append('file', vars.file, vars.file.name);
-            if (vars.startPage !== undefined) form.append('startPage', String(vars.startPage));
-            if (vars.endPage !== undefined) form.append('endPage', String(vars.endPage));
-            return fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/map-pdf`, {
-              method: 'POST',
-              ...(vars.traceId ? { headers: { 'X-Textbook-Trace': vars.traceId } } : {}),
-              body: form,
-            });
-          })();
-      const payload: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new GatewayRequestError(readGatewayUserMessage(payload, `结构预览失败（HTTP ${res.status}）`), {
-          code: readGatewayErrorCode(payload),
-          details: readGatewayErrorDetails(payload),
-        });
-      }
-      const p = (payload ?? {}) as Partial<MapPdfResult>;
-      const rawOutline = (payload ?? {}) as { embeddedOutline?: unknown };
-      return {
-        classification: p.classification ?? {
-          pdfType: 'Unknown',
-          pageCount: 0,
-
-          selectedPages: [],
-        },
-        window: Array.isArray(p.window) ? p.window : [],
-        headings: Array.isArray(p.headings) ? p.headings : [],
-        tocEntries: Array.isArray(p.tocEntries) ? p.tocEntries : [],
-        // CMD-LINGUA-P1A：原生目录透传（本轮 UI 不消费，只收窄不断言，缺席即 undefined）。
-        ...(p.outlineSource === 'embedded' || p.outlineSource === 'none'
-          ? { outlineSource: p.outlineSource }
-          : {}),
-        ...(Array.isArray(rawOutline.embeddedOutline)
-          ? {
-              embeddedOutline: rawOutline.embeddedOutline.filter(
-                (e): e is { title: string; level: number; physicalPage: number } =>
-                  !!e &&
-                  typeof e === 'object' &&
-                  typeof (e as { title?: unknown }).title === 'string' &&
-                  typeof (e as { level?: unknown }).level === 'number' &&
-                  typeof (e as { physicalPage?: unknown }).physicalPage === 'number'
-              ),
-            }
-          : {}),
-        ...(p.detectedTocRange ? { detectedTocRange: p.detectedTocRange } : {}),
-      };
-    },
-    onError: (e) => {
-      logger.debug('[useMapPdfMutation] map failed', e);
-    },
-  });
-}
-
-/** 批注一键转化为 FSRS 闪卡 */
-export function useAnnotationToCardMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (payload: {
-      annotationId: string;
-      documentId: string;
-      front: string;
-      back: string;
-      tag?: string;
-      pos?: string;
-      phonetic?: string;
-    }) => {
-      const res = await apiClient.api.annotations[':userId'][':annotationId']['to-card'].$post({
-        param: { userId, annotationId: payload.annotationId },
-        json: {
-          front: payload.front,
-          back: payload.back,
-          tag: payload.tag || '课文批注',
-          pos: payload.pos || '重点词句',
-          phonetic: payload.phonetic,
-        },
-      });
-      if (res.ok) {
-        return await res.json();
-      }
-      throw new Error('转为生词卡失败');
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS });
-      queryClient.invalidateQueries({
-        queryKey: [...QUERY_KEYS.ANNOTATIONS, userId, variables.documentId],
-      });
-    },
-  });
-}
-
 export type StructureHeading = {
   page: number;
   text: string;
@@ -781,41 +530,6 @@ export interface SavedStructure {
   effort: string;
   dropped: number;
   createdAt: string;
-}
-
-/** 保存已验分类（一文档一行；导入确认后调用）。 */
-export function useSaveDocumentStructureMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (vars: {
-      documentId: string;
-      headings: StructureHeading[];
-      classes: StructureClassItem[];
-      model: string;
-      effort: string;
-      dropped: number;
-    }): Promise<SavedStructure | null> => {
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/${encodeURIComponent(vars.documentId)}/structure`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            headings: vars.headings,
-            classes: vars.classes,
-            model: vars.model,
-            effort: vars.effort,
-            dropped: vars.dropped,
-          }),
-        }
-      );
-      if (!res.ok) return null;
-      return (await res.json().catch(() => null)) as SavedStructure | null;
-    },
-    onSuccess: (_data, vars) => {
-      queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, vars.documentId, 'structure'] });
-    },
-  });
 }
 
 /** 读回已存分类（无记录返回 null，不报错）。 */
@@ -895,30 +609,10 @@ export async function requestExecuteTextbookPipeline(
   return payload;
 }
 
-export function useExecuteTextbookPipelineMutation(userId = DEFAULT_USER_ID) {
-  return useMutation({
-    mutationFn: (vars: ExecuteTextbookPipelineVars) => requestExecuteTextbookPipeline(userId, vars),
-    onError: (e) => {
-      logger.debug('[useExecuteTextbookPipelineMutation] failed', e);
-    },
-  });
-}
-
 export interface InspectTextbookImportVars {
   userId?: string;
   filename: string;
   filePath: string;
-}
-
-/**
- * 权威教材导入预检与就绪诊断（服务端第一事实源）。
- *
- * 绝不由前端猜测分词打分，由网关 SQLite 权威核查资产，判定 ready / partial / not_imported。
- */
-export function useInspectTextbookImportMutation() {
-  return useMutation<TextbookInspectionResult, GatewayRequestError, InspectTextbookImportVars>({
-    mutationFn: (vars) => requestInspectTextbookImport(vars),
-  });
 }
 
 export async function requestInspectTextbookImport({ userId = DEFAULT_USER_ID, filename, filePath }: InspectTextbookImportVars, signal?: AbortSignal): Promise<TextbookInspectionResult> {
@@ -1074,28 +768,6 @@ export interface TextbookLessonSlotItem {
   hasPreview: boolean;
   hasSummary: boolean;
   tocEntries?: import('@lexdistill/document-model').TocEntry[];
-}
-
-/** 查询全部原始文档（包含未完成 AST 结构化仅有骨架大纲的文档） */
-export function useAllDocumentsQuery(userId = DEFAULT_USER_ID) {
-  return useQuery<RawDocumentSummary[]>({
-    queryKey: [...QUERY_KEYS.DOCUMENTS, userId],
-    queryFn: async () => {
-      try {
-        const res = await apiClient.api.documents[':userId'].$get({ param: { userId } });
-        if (res.ok) {
-          const docs = await res.json();
-          if (Array.isArray(docs)) {
-            return docs as RawDocumentSummary[];
-          }
-        }
-      } catch (e) {
-        logger.debug('[useAllDocumentsQuery] failed to load documents from gateway', e);
-      }
-      return [];
-    },
-    staleTime: 1000 * 60 * 2,
-  });
 }
 
 /** 查询指定文档已建立的教材章节列表（documents.chapters_json） */

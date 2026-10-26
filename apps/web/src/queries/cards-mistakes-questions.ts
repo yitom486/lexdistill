@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { generateId, logger } from '@lexdistill/shared';
+import { logger } from '@lexdistill/shared';
 import type { FsrsState } from '@lexdistill/learner-core';
 import type { CardReviewRating } from '@lexdistill/protocol';
 import { GeneratedQuestionSchema, toUiQuizType } from '@lexdistill/protocol';
@@ -337,68 +337,6 @@ export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
-    },
-  });
-}
-
-/** 听力听写/做题错题入库 (Hono RPC 持久化至 Gateway SQLite) */
-export function useAddMistakeMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (
-      item: Omit<MistakeNotebookItem, 'id' | 'consecutiveCorrect' | 'isResolved'>
-    ) => {
-      const mistakeId = generateId('mst_audio');
-      try {
-        await apiClient.api.mistakes[':userId'].$post({
-          param: { userId },
-          json: {
-            id: mistakeId,
-            userId,
-            questionId: mistakeId,
-            question: {
-              id: mistakeId,
-              type: 'FILL_IN_BLANK',
-              prompt: item.prompt,
-              content: item.sentence,
-              correctAnswer: item.correctAnswer,
-              explanation: item.reviewNote,
-              testedSkillId: item.testedSkillId,
-              category: item.categoryTag,
-            },
-            lastUserSubmission: item.userWrongAnswer,
-            lastGrading: {
-              isCorrect: false,
-              score: 0,
-              correctAnswer: item.correctAnswer,
-              userSubmission: item.userWrongAnswer,
-              explanation: item.reviewNote,
-            },
-            recordedAt: new Date().toISOString(),
-            retryCount: 1,
-            consecutiveCorrect: 0,
-            isResolved: false,
-          },
-        });
-      } catch (e) {
-        logger.debug('[useAddMistakeMutation] Hono RPC failed to save mistake to gateway', e);
-      }
-      return { item, id: mistakeId };
-    },
-    onSuccess: ({ item, id }) => {
-      const entry: MistakeNotebookItem = {
-        ...item,
-        id,
-        consecutiveCorrect: 0,
-        isResolved: false,
-      };
-      queryClient.setQueryData<MistakeNotebookItem[]>([...QUERY_KEYS.MISTAKES, userId], (prev = []) => [
-        entry,
-        ...prev,
-      ]);
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
     },
   });
 }
