@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/shallow';
-import { toast } from 'sonner';
 import { useAgentGateway } from '../hooks/useAgentGateway.js';
 import { useSelectedRuntimeCaps } from '../hooks/useSelectedRuntimeCaps.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
@@ -28,6 +27,7 @@ import { ChatComposer } from './agent-chat/ChatComposer.js';
 import { useChatTurn } from './agent-chat/use-chat-turn.js';
 import { useCoachBootMessages } from './agent-chat/use-coach-boot.js';
 import { useChatDismiss } from './agent-chat/use-chat-dismiss.js';
+import { useEnqueueQueued } from './agent-chat/use-enqueue-queued.js';
 import { buildCoachClientSnapshot } from './agent-chat/coachSnapshot.js';
 import { useReadingFocusStore } from '../stores/useReadingFocusStore.js';
 import {
@@ -175,26 +175,13 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     setHistoryOpen(false);
   };
 
-  const enqueueQueued = () => {    const text = input.trim();
-    if (!text) return;
-    if (!coachThreadId) {
-      toast.error('请先有一个活跃会话再加入队列');
-      return;
-    }
-    sound.playClick();
-    setInput('');
-    setMessages((prev) => [
-      ...prev,
-      { id: `queue_${Date.now()}`, role: 'user', text: `排队：${text}` },
-    ]);
-    queueMessage.mutate(
-      { sessionId: coachThreadId, message: text },
-      {
-        onError: () => toast.error('加入队列失败'),
-        onSuccess: () => toast.success('已加入下一轮队列'),
-      }
-    );
-  };
+  const enqueueQueued = useEnqueueQueued({
+    input,
+    coachThreadId,
+    queueMessage,
+    setInput,
+    setMessages,
+  });
 
   const {
     startQueuedTurn,
