@@ -8,7 +8,7 @@ import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 
-/** P1-2 拆分：画像 / 计划 / 分析组（自 useLearnerQueries.ts 逐行平移，仅改 import）。 */
+/** P1-2 拆分：画像 / 计划 / 分析组（自 原聚合层 逐行平移，仅改 import）。 */
 
 /**
  * 学习者技能画像雷达指标查询 (依托 Hono RPC / Gateway，带语种作用域隔离)

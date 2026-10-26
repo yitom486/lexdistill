@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { toast } from 'sonner';
 import { sound, speechStudio, type SupportedLanguage } from '../utils/audio.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import { useTermExamplesQuery } from '../queries/useLearnerQueries.js';
+import { useTermExamplesQuery } from '../queries/dictionary-curriculum-reading.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import { DictionaryEntryDialog } from './DictionaryEntryDialog.js';

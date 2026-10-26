@@ -6,15 +6,8 @@ import { sound } from '../utils/audio.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import type { PlacementFinishInfo } from '../queries/practice-plan.js';
-import {
-  useLevelInfoQuery,
-  type LevelInfo,
-} from '../queries/useLearnerQueries.js';
-import {
-  useStartPlacementMutation,
-  useFinishPlacementMutation,
-  type PlacementLevel,
-} from '../queries/useLearnerQueries.js';
+import { useLevelInfoQuery, type LevelInfo } from '../queries/profile-plan-analysis.js';
+import { useStartPlacementMutation, useFinishPlacementMutation, type PlacementLevel } from '../queries/practice-plan.js';
 import { PracticeRunWorkbench } from './practice/PracticeRunWorkbench.js';
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';

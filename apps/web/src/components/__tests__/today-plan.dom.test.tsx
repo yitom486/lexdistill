@@ -21,22 +21,28 @@ it('daily tasks and route links focus words, kana, cards and grammar and clear s
   mock.module('../../utils/audio.js', () => ({ sound: { playClick() {} }, speechStudio: { speak: async () => {} } }));
   mock.module('../magicui/index.js', () => ({ NumberTicker: ({ value }: { value: number }) => <span>{value}</span>,
     ShimmerButton: ({ children, ...props }: React.ComponentProps<'button'>) => <button {...props}>{children}</button>, fireSuccessConfetti() {} }));
-  mock.module('../../queries/useLearnerQueries.js', () => ({
+  mock.module('../../queries/profile-plan-analysis.js', () => ({
     useDailyPlanQuery: () => ({ data: { planDate: '2026-10-07', totalCount: 1, completedCount: 0,
       steps: [{ ...courseUnitPlanStep(greet), done: false, currentCount: 0, progressText: '1/3' }] }, isLoading: false }),
     useCompletePlanStepMutation: inert,
     useCourseRouteQuery: () => ({ data: { units: [{ unit: dakuten, status: 'available', progress: '2/20' }], nextUpId: dakuten.id } }),
     courseStageName: () => '零基础',
+  }));
+  mock.module('../../queries/cards-mistakes-questions.js', () => ({
     useCardsQuery: () => ({ data: [] }), useUpdateCardMutation: inert,
-    useCardFormatsQuery: () => ({ data: { formats: [] } }), useExportApkgMutation: inert,
-    usePracticeCollectionsQuery: () => ({ data: [] }),
-    useCurriculumKanaQuery: () => ({ data: KANA_SEEDS, isLoading: false, refetch() {} }),
-    useAdaptiveKanaQueueQuery: () => ({ data: [], isLoading: false }), useKanaPracticeMutation: inert,
-    useGenerateKanaWordsMutation: inert, useCollectDictionaryEntryMutation: inert,
     useQuestionsQuery: () => ({ data: [
       { id: 'target', testedSkill: grammar.activity.skillId },
       { id: 'unrelated', testedSkill: 'jp.grammar.other' },
     ] }),
+  }));
+  mock.module('../../queries/dictionary-curriculum-reading.js', () => ({
+    useCardFormatsQuery: () => ({ data: { formats: [] } }), useExportApkgMutation: inert,
+    useCurriculumKanaQuery: () => ({ data: KANA_SEEDS, isLoading: false, refetch() {} }),
+    useAdaptiveKanaQueueQuery: () => ({ data: [], isLoading: false }), useKanaPracticeMutation: inert,
+    useGenerateKanaWordsMutation: inert, useCollectDictionaryEntryMutation: inert,
+  }));
+  mock.module('../../queries/practice-collect.js', () => ({
+    usePracticeCollectionsQuery: () => ({ data: [] }),
   }));
   mock.module('../../queries/wordlists.js', () => ({ useWordlistsQuery: () => ({ data: [] }) }));
   mock.module('../../queries/vocabulary.js', () => ({ useVocabularyQuery: () => ({ data: [] }), selectVocabularyForCard: () => undefined }));

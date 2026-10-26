@@ -6,7 +6,8 @@ import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useQueryClient } from '@tanstack/react-query';
-import { invalidateAllLearningQueries, useLearnerProfileQuery } from '../queries/useLearnerQueries.js';
+import { invalidateAllLearningQueries } from '../queries/query-keys.js';
+import { useLearnerProfileQuery } from '../queries/profile-plan-analysis.js';
 import { getLearningShellConfig } from '../learning/learning-shell.js';
 import {
   Dialog,

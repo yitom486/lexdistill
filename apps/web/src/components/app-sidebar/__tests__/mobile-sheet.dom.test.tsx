@@ -14,10 +14,12 @@ it('mobile sidebar sheet: real trigger, real close, focus returns to trigger', a
   const dom = await setupDom(true);
   mock.module('../../../utils/audio.js', () => ({ sound: { playClick() {} }, speechStudio: { speak: async () => {} } }));
   mock.module('../../magicui/index.js', () => ({ NumberTicker: ({ value }: { value: number }) => <span>{value}</span> }));
-  mock.module('../../../queries/useLearnerQueries.js', () => ({
+  mock.module('../../../queries/cards-mistakes-questions.js', () => ({
     useQuestionsQuery: () => ({ data: [] }),
     useCardsQuery: () => ({ data: [] }),
     useMistakesQuery: () => ({ data: [] }),
+  }));
+  mock.module('../../../queries/profile-plan-analysis.js', () => ({
     useDailyPlanQuery: () => ({ data: undefined }),
   }));
   const { AppSidebar } = await import('../../AppSidebar.js');
@@ -99,10 +101,12 @@ it('mobile sidebar closes without a trigger present (fallback path)', async () =
   const dom = await setupDom(true);
   mock.module('../../../utils/audio.js', () => ({ sound: { playClick() {} }, speechStudio: { speak: async () => {} } }));
   mock.module('../../magicui/index.js', () => ({ NumberTicker: ({ value }: { value: number }) => <span>{value}</span> }));
-  mock.module('../../../queries/useLearnerQueries.js', () => ({
+  mock.module('../../../queries/cards-mistakes-questions.js', () => ({
     useQuestionsQuery: () => ({ data: [] }),
     useCardsQuery: () => ({ data: [] }),
     useMistakesQuery: () => ({ data: [] }),
+  }));
+  mock.module('../../../queries/profile-plan-analysis.js', () => ({
     useDailyPlanQuery: () => ({ data: undefined }),
   }));
   const { AppSidebar } = await import('../../AppSidebar.js');

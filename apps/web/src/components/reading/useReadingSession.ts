@@ -6,13 +6,9 @@ import { openLookupPopup } from '../../lib/lookup-popup-bus.js';
 import { normalizeSelectionText, type LookupLanguage } from '../../lib/selection-text.js';
 import { toPlainReadingText } from '../../utils/plain-text.js';
 import { fireSuccessConfetti } from '../magicui/index.js';
-import {
-  useReadingSetsQuery,
-  useGenerateReadingSetMutation,
-  useSubmitReadingPracticeMutation,
-  useAddAnnotationMutation,
-  useAddCardsMutation,
-} from '../../queries/useLearnerQueries.js';
+import { useReadingSetsQuery, useGenerateReadingSetMutation, useSubmitReadingPracticeMutation } from '../../queries/dictionary-curriculum-reading.js';
+import { useAddAnnotationMutation } from '../../queries/textbooks-annotations.js';
+import { useAddCardsMutation } from '../../queries/cards-mistakes-questions.js';
 
 export interface SelectionAnchor {
   text: string;

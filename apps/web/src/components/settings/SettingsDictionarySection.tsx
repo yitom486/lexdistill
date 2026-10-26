@@ -3,12 +3,7 @@ import { BookOpen, ChevronRight, Download, LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/button.js';
 import { sound } from '../../utils/audio.js';
-import {
-  useDictionaryPackagesQuery,
-  useInstallDictionaryPackageMutation,
-  useInstallCustomDictionaryMutation,
-  useUpdateDictionaryPackageMutation,
-} from '../../queries/useLearnerQueries.js';
+import { useDictionaryPackagesQuery, useInstallDictionaryPackageMutation, useInstallCustomDictionaryMutation, useUpdateDictionaryPackageMutation } from '../../queries/dictionary-curriculum-reading.js';
 import {
   Select,
   SelectTrigger,

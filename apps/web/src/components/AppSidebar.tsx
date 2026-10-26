@@ -16,12 +16,8 @@ import {
   type SidebarNavItemDef,
   type SidebarRuntimeCounts,
 } from '../config/sidebar-nav.js';
-import {
-  useCardsQuery,
-  useMistakesQuery,
-  useQuestionsQuery,
-  useDailyPlanQuery,
-} from '../queries/useLearnerQueries.js';
+import { useCardsQuery, useMistakesQuery, useQuestionsQuery } from '../queries/cards-mistakes-questions.js';
+import { useDailyPlanQuery } from '../queries/profile-plan-analysis.js';
 import { SIDEBAR_ICONS } from './app-sidebar/sidebar-icons.js';
 import { LearnerMonogram } from './app-sidebar/LearnerMonogram.js';
 import { SidebarGroups, type SidebarGroup } from './app-sidebar/SidebarGroups.js';

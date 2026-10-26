@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { sound } from '../../utils/audio.js';
-import {
-  useTextbookLessonQuizMutation,
-  usePrependQuestionMutation,
-  useEnrichLessonMutation,
-} from '../../queries/useLearnerQueries.js';
+import { useTextbookLessonQuizMutation, useEnrichLessonMutation } from '../../queries/textbooks-annotations.js';
+import { usePrependQuestionMutation } from '../../queries/cards-mistakes-questions.js';
 import { useCollectVocabularyMutation } from '../../queries/vocabulary.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { toUiQuizType } from '@lexdistill/protocol';

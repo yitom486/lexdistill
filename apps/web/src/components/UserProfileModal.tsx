@@ -31,7 +31,7 @@ import {
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { invalidateAllLearningQueries } from '../queries/useLearnerQueries.js';
+import { invalidateAllLearningQueries } from '../queries/query-keys.js';
 import { getLearningShellConfig } from '../learning/learning-shell.js';
 import { sound } from '../utils/audio.js';
 import type { StudyGoal, LearnerLevel, JlptLevel } from '@lexdistill/protocol';

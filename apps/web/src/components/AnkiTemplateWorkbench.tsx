@@ -9,14 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog.js';
-import {
-  useCardFormatsQuery,
-  usePreviewCardMutation,
-  useResetCardFormatMutation,
-  useSaveCardFormatMutation,
-  type AnkiCardFormatInfo,
-  type CardPreviewEntry,
-} from '../queries/useLearnerQueries.js';
+import { useCardFormatsQuery, usePreviewCardMutation, useResetCardFormatMutation, useSaveCardFormatMutation, type AnkiCardFormatInfo, type CardPreviewEntry } from '../queries/dictionary-curriculum-reading.js';
 import { useGatewayStore } from '../stores/useGatewayStore.js';
 import { sound } from '../utils/audio.js';
 import { AnkiTemplateEditor, type TemplateEditorField } from './anki-template/AnkiTemplateEditor.js';

@@ -5,13 +5,7 @@ import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
 import { sound } from '../utils/audio.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
-import {
-  useCardDraftsQuery,
-  useUpdateCardDraftMutation,
-  useAcceptCardDraftMutation,
-  useDismissCardDraftMutation,
-  type CardDraftItem,
-} from '../queries/useLearnerQueries.js';
+import { useCardDraftsQuery, useUpdateCardDraftMutation, useAcceptCardDraftMutation, useDismissCardDraftMutation, type CardDraftItem } from '../queries/flashcards-drafts.js';
 
 const SOURCE_LABEL: Record<string, string> = {
   'ai-enrich': 'AI 抽词',

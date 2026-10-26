@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { MistakeNotebookItem } from '../../models/learning.js';
 import { sound } from '../../utils/audio.js';
-import { useUpdateMistakeMutation } from '../../queries/useLearnerQueries.js';
+import { useUpdateMistakeMutation } from '../../queries/cards-mistakes-questions.js';
 
 export interface SprintFeedback {
   submitted: boolean;

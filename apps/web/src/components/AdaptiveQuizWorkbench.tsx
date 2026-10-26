@@ -10,7 +10,7 @@ import { QuizRound } from './practice/QuizRound.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { PlanIntentBanner } from './PlanIntentBanner.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
-import { useQuestionsQuery } from '../queries/useLearnerQueries.js';
+import { useQuestionsQuery } from '../queries/cards-mistakes-questions.js';
 import { useGenerateAdaptiveQuizMutation } from '../queries/useAgentMutations.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';

@@ -5,7 +5,7 @@ import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 
-/** P1-2 拆分：练习计划组（自 useLearnerQueries.ts 逐行平移，仅改 import）。 */
+/** P1-2 拆分：练习计划组（自 原聚合层 逐行平移，仅改 import）。 */
 
 // ===================== P5：可配置练习计划 =====================
 

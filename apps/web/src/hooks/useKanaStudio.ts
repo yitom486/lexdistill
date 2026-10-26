@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
 import { sound, speechStudio } from "../utils/audio.js";
 import { fireSuccessConfetti } from "../components/magicui/index.js";
-import { useCurriculumKanaQuery, useAdaptiveKanaQueueQuery, useKanaPracticeMutation, useGenerateKanaWordsMutation, useCollectDictionaryEntryMutation, type KanaWordItem } from "../queries/useLearnerQueries.js";
+import { useCurriculumKanaQuery, useAdaptiveKanaQueueQuery, useKanaPracticeMutation, useGenerateKanaWordsMutation, useCollectDictionaryEntryMutation, type KanaWordItem } from '../queries/dictionary-curriculum-reading.js';
 import { romajiToKana, toHiragana } from "../lib/kana-input.js";
 import { playKanaAudio } from "../lib/kana-audio.js";
 import { confusionDistractorItems } from "../lib/kana-confusion.js";

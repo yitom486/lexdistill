@@ -38,7 +38,7 @@ import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 
 
 
-/** P1-2 拆分：教材 / 批注组（自 useLearnerQueries.ts 逐行平移，仅改 import）。 */
+/** P1-2 拆分：教材 / 批注组（自 原聚合层 逐行平移，仅改 import）。 */
 
 /**
  * 教材知识树查询（Gateway documents 为 SSOT；成功空库返回空数组，

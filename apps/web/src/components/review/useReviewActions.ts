@@ -6,10 +6,8 @@ import { sound } from '../../utils/audio.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import type { TrackLanguage } from '../../learning/learning-shell.js';
 import type { StudyCardItem } from '../../models/learning.js';
-import type {
-  useUpdateCardMutation,
-  useExportApkgMutation,
-} from '../../queries/useLearnerQueries.js';
+import type { useUpdateCardMutation } from '../../queries/cards-mistakes-questions.js';
+import type { useExportApkgMutation } from '../../queries/dictionary-curriculum-reading.js';
 
 interface ReviewActionsInput {
   track: TrackLanguage;

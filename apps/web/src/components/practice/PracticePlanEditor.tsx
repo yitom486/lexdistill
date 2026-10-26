@@ -19,7 +19,7 @@ import { BlockRow } from './PracticeBlockEditor.js';
 import { BLOCK_KINDS, BLOCK_KIND_LABELS, VOCAB_KINDS } from './practice-plan-editor-options.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
-import { useSavePracticeTemplateMutation } from '../../queries/useLearnerQueries.js';
+import { useSavePracticeTemplateMutation } from '../../queries/practice-plan.js';
 import type { PracticePlanTemplate, PracticeBlockSpec, PracticeBlockKind, GradingMode, PracticePlanSchedule } from '@lexdistill/protocol';
 import { generateId } from '@lexdistill/shared';
 

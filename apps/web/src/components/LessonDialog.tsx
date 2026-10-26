@@ -15,7 +15,7 @@ import { sound } from '../utils/audio.js';
 import { useLessonStore } from '../stores/useLessonStore.js';
 import { useLessonsQuery, useCompleteLessonMutation, type LessonItem } from '../queries/lessons.js';
 import { useGenerateAdaptiveQuizMutation } from '../queries/useAgentMutations.js';
-import { usePrependQuestionMutation } from '../queries/useLearnerQueries.js';
+import { usePrependQuestionMutation } from '../queries/cards-mistakes-questions.js';
 import { useGatewayStore } from '../stores/useGatewayStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { toUiQuizType } from '@lexdistill/protocol';

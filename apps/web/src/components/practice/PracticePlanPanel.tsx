@@ -6,7 +6,7 @@ import { Badge } from '../ui/badge.js';
 import { BLOCK_KIND_LABELS } from './practice-plan-editor-options.js';
 import { Switch } from '../ui/switch.js';
 import { isTemplateDueOn, buildBalancedPracticeBlocks } from '@lexdistill/learning';
-import { usePracticeTemplatesQuery, useDeletePracticeTemplateMutation, useStartPracticeRunMutation, useProposeTemplateMutation, useTogglePracticeTemplateMutation, useCopyPracticeTemplateMutation } from '../../queries/useLearnerQueries.js';
+import { usePracticeTemplatesQuery, useDeletePracticeTemplateMutation, useStartPracticeRunMutation, useProposeTemplateMutation, useTogglePracticeTemplateMutation, useCopyPracticeTemplateMutation } from '../../queries/practice-plan.js';
 import { PracticePlanEditor } from './PracticePlanEditor.js';
 import { PracticeRunWorkbench } from './PracticeRunWorkbench.js';
 import type { PracticePlanTemplate, PracticeBlockSpec } from '@lexdistill/protocol';

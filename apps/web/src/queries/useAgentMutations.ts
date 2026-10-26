@@ -4,7 +4,7 @@ import {
   type SubjectiveGradePayload,
 } from '../lib/gateway-client.js';
 import { useGatewayStore } from '../stores/useGatewayStore.js';
-import { QUERY_KEYS } from './useLearnerQueries.js';
+import { QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { ObjectiveAnswerResultSchema, type ObjectiveAnswerInput } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';

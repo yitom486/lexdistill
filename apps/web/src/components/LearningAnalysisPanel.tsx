@@ -5,10 +5,7 @@ import { readCssDurationSeconds } from '../lib/css-tokens.js';
 import { toast } from 'sonner';
 import { Brain, RefreshCw, Lightbulb, Target, BookOpen, Sparkles } from 'lucide-react';
 import type { LearningAnalysisReport, LearningSuggestion } from '@lexdistill/protocol';
-import {
-  useLearningAnalysisQuery,
-  useRefreshLearningAnalysisMutation,
-} from '../queries/useLearnerQueries.js';
+import { useLearningAnalysisQuery, useRefreshLearningAnalysisMutation } from '../queries/profile-plan-analysis.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 

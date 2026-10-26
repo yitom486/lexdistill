@@ -1,8 +1,5 @@
 import React, { useRef, useState } from 'react';
-import {
-  useReadingPositionQuery,
-  useSaveReadingPositionMutation,
-} from '../../queries/useLearnerQueries.js';
+import { useReadingPositionQuery, useSaveReadingPositionMutation } from '../../queries/textbooks-annotations.js';
 import type { TextbookBook, TextbookLesson } from '../../models/textbook.js';
 
 export type ReaderViewMode = 'STRUCTURED' | 'PDF_PAGE';

@@ -5,11 +5,8 @@ import { unitsForTrack, selectCourseWords } from '@lexdistill/learner-core';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useWordlistsQuery, type WordlistWord } from '../../queries/wordlists.js';
 import { useVocabularyQuery, useDailyPickMutation, BankLockedError } from '../../queries/vocabulary.js';
-import {
-  useCollectDictionaryEntryMutation,
-  useMarkCardStudiedMutation,
-  useCardsQuery,
-} from '../../queries/useLearnerQueries.js';
+import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-curriculum-reading.js';
+import { useMarkCardStudiedMutation, useCardsQuery } from '../../queries/cards-mistakes-questions.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { sound } from '../../utils/audio.js';
 import { DailyStudySetup, type StudySourceOption } from './DailyStudySetup.js';

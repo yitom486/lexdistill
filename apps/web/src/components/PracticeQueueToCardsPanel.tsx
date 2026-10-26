@@ -3,11 +3,7 @@ import { toast } from 'sonner';
 import { Inbox, Layers } from 'lucide-react';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
-import {
-  usePracticeCollectionsQuery,
-  usePracticeItemsQuery,
-  usePracticeItemsToCardsMutation,
-} from '../queries/useLearnerQueries.js';
+import { usePracticeCollectionsQuery, usePracticeItemsQuery, usePracticeItemsToCardsMutation } from '../queries/practice-collect.js';
 import { sound } from '../utils/audio.js';
 import { humanizeCollectionTitle } from '../utils/collection-titles.js';
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
-import { useExtractTocWithLlmMutation } from '../../queries/useLearnerQueries.js';
+import { useExtractTocWithLlmMutation } from '../../queries/textbooks-annotations.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { nextManualKey } from '../../lib/toc-confirm-flow.js';
 import {

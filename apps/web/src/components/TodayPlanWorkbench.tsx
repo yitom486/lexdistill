@@ -25,7 +25,7 @@ import { cn } from '../lib/utils.js';
 import { sound } from '../utils/audio.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import { useCompletePlanStepMutation, useDailyPlanQuery, useCourseRouteQuery } from '../queries/useLearnerQueries.js';
+import { useCompletePlanStepMutation, useDailyPlanQuery, useCourseRouteQuery } from '../queries/profile-plan-analysis.js';
 
 const STEP_ICONS: Record<DailyPlanStepKind, typeof Layers> = {
   NEW_WORDS: BookPlus,

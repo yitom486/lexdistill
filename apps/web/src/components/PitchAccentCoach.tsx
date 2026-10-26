@@ -5,7 +5,7 @@ import { ShimmerButton } from './magicui/index.js';
 import { Progress } from './ui/progress.js';
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
-import { usePitchLexiconQuery } from '../queries/useLearnerQueries.js';
+import { usePitchLexiconQuery } from '../queries/dictionary-curriculum-reading.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { buildPitchTutorContext } from '../lib/pitch-tutor.js';
 import { playKanaText } from '../lib/kana-audio.js';

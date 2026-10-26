@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play } from 'lucide-reac
 import { Button } from '../ui/button.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { Slider } from '../ui/slider.js';
-import { useTextbooksQuery } from '../../queries/useLearnerQueries.js';
+import { useTextbooksQuery } from '../../queries/textbooks-annotations.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { useListeningPlayback } from '../../hooks/useListeningPlayback.js';
 import { trackToSpeechLang } from '../../config/speech-language.js';

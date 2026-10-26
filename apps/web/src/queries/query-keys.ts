@@ -1,6 +1,6 @@
 import type { useQueryClient } from '@tanstack/react-query';
 
-/** P1-2 拆分：查询键与默认用户集中于此，useLearnerQueries.ts 改为 barrel 转出。 */
+/** P1-2 拆分：查询键与默认用户集中于此，本文件是唯一直接来源。 */
 
 export const DEFAULT_USER_ID = 'student_web_01';
 

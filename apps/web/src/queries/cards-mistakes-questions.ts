@@ -14,7 +14,7 @@ import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 import { readVocabularyResponse } from './vocabulary.js';
 
-/** P1-2 拆分：卡片 / 错题 / 题库组（自 useLearnerQueries.ts 逐行平移，仅改 import）。 */
+/** P1-2 拆分：卡片 / 错题 / 题库组（自 原聚合层 逐行平移，仅改 import）。 */
 
 /** Gateway 行 JSON 的防御性读取（缺字段/类型漂移时回退展示默认值，永不抛）。 */
 function rowStr(row: Record<string, unknown>, key: string, fallback = ''): string {

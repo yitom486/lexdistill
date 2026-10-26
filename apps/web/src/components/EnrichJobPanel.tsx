@@ -12,13 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select.js';
-import {
-  DEFAULT_USER_ID,
-  useStartEnrichJobMutation,
-  useEnrichJobQuery,
-  useCancelEnrichJobMutation,
-  useEnrichJobSubscription,
-} from '../queries/useLearnerQueries.js';
+import { DEFAULT_USER_ID } from '../queries/query-keys.js';
+import { useStartEnrichJobMutation, useEnrichJobQuery, useCancelEnrichJobMutation, useEnrichJobSubscription } from '../queries/enrich-jobs.js';
 import { useEnrichJobLedgerStore } from '../stores/useEnrichJobLedgerStore.js';
 
 interface EnrichJobPanelProps {

@@ -32,7 +32,7 @@ it('today plan distinguishes unknown, empty, real zero, stale and refreshing', a
   mock.module('../../utils/audio.js', () => ({ sound: { playClick() {} }, speechStudio: { speak: async () => {} } }));
   mock.module('../magicui/index.js', () => ({ NumberTicker: ({ value }: { value: number }) => <span>{value}</span>,
     ShimmerButton: ({ children, ...props }: React.ComponentProps<'button'>) => <button {...props}>{children}</button>, fireSuccessConfetti() {} }));
-  mock.module('../../queries/useLearnerQueries.js', () => ({
+  mock.module('../../queries/profile-plan-analysis.js', () => ({
     useDailyPlanQuery: () => ({ ...planState, refetch: () => { refetchCalls.push(1); } }),
     useCompletePlanStepMutation: () => ({
       ...inert(),
@@ -40,6 +40,8 @@ it('today plan distinguishes unknown, empty, real zero, stale and refreshing', a
     }),
     useCourseRouteQuery: () => ({ data: null }),
     courseStageName: () => '零基础',
+  }));
+  mock.module('../../queries/cards-mistakes-questions.js', () => ({
     useCardsQuery: () => ({ data: [] }), useUpdateCardMutation: inert,
     useMistakesQuery: () => ({ data: [] }),
     useQuestionsQuery: () => ({ data: [] }),

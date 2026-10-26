@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Flame } from 'lucide-react';
 import { sound } from '../utils/audio.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
-import { useMistakesQuery } from '../queries/useLearnerQueries.js';
+import { useMistakesQuery } from '../queries/cards-mistakes-questions.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import { ShimmerButton } from './magicui/index.js';

@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  useSubmitObjectiveMutation,
-  useSubmitSubjectiveMutation,
-  useSavePracticeDraftMutation,
-  useGradeBatchMutation,
-  useGradeSingleMutation,
-  useFinalizePracticeRunMutation,
-} from '../queries/useLearnerQueries.js';
+import { useSubmitObjectiveMutation, useSubmitSubjectiveMutation, useSavePracticeDraftMutation, useGradeBatchMutation, useGradeSingleMutation, useFinalizePracticeRunMutation } from '../queries/practice-plan.js';
 import type { PracticeItemAttempt, GeneratedQuestion } from '@lexdistill/protocol';
 
 export interface PracticeRunnerItem {

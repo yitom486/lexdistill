@@ -1,4 +1,4 @@
-import type { MapPdfResult } from '../queries/useLearnerQueries.js';
+import type { MapPdfResult } from '../queries/textbooks-annotations.js';
 import { buildPreviewEntries } from './toc-anchor-flow.js';
 import type { EditableTocEntry } from './toc-confirm-flow.js';
 import { planTextbookTasks, type TocEntry, type TocLevel } from '@lexdistill/document-model';

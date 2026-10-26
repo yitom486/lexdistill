@@ -2,13 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { sound, type SupportedLanguage } from '../utils/audio.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
-import {
-  useCardsQuery,
-  useUpdateCardMutation,
-  useCardFormatsQuery,
-  useExportApkgMutation,
-  usePracticeCollectionsQuery,
-} from '../queries/useLearnerQueries.js';
+import { useCardsQuery, useUpdateCardMutation } from '../queries/cards-mistakes-questions.js';
+import { useCardFormatsQuery, useExportApkgMutation } from '../queries/dictionary-curriculum-reading.js';
+import { usePracticeCollectionsQuery } from '../queries/practice-collect.js';
 import { selectVocabularyForCard, useVocabularyQuery } from '../queries/vocabulary.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { trackToSpeechLang } from '../config/speech-language.js';

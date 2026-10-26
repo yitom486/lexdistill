@@ -63,13 +63,8 @@ import { useCommandActions, useStartLessonQuiz } from './hooks/useCommandActions
 import { usePreferencesStore } from './stores/usePreferencesStore.js';
 import { useStudySessionStore } from './stores/useStudySessionStore.js';
 import { useUserProfileStore } from './stores/useUserProfileStore.js';
-import {
-  useCardsQuery,
-  useMistakesQuery,
-  useLearnerProfileQuery,
-  useAddCardsMutation,
-  vocabToStudyCard,
-} from './queries/useLearnerQueries.js';
+import { useCardsQuery, useMistakesQuery, useAddCardsMutation, vocabToStudyCard } from './queries/cards-mistakes-questions.js';
+import { useLearnerProfileQuery } from './queries/profile-plan-analysis.js';
 import { sound } from './utils/audio.js';
 import { cn } from './lib/utils.js';
 import { checkForAppUpdate, logUpdaterFailure } from './platform/app-updater.js';

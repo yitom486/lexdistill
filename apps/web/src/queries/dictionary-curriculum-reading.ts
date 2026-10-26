@@ -7,7 +7,7 @@ import { apiClient, GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 
-/** P1-2 拆分：词典/假名/课程阅读/新闻组（自 useLearnerQueries.ts 逐行平移，仅改 import）。 */
+/** P1-2 拆分：词典/假名/课程阅读/新闻组（自 原聚合层 逐行平移，仅改 import）。 */
 
 /** 五十音全表查询 (依托 Hono RPC 端到端强类型系统) */
 export function useCurriculumKanaQuery(type?: string) {

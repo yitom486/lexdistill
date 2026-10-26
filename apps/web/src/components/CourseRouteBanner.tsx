@@ -3,11 +3,7 @@ import { courseUnitPlanStep } from '@lexdistill/learner-core';
 import { Check, ChevronDown, Footprints, Lock, RotateCcw } from 'lucide-react';
 import { sound } from '../utils/audio.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import {
-  courseStageName,
-  useCourseRouteQuery,
-  type CourseRouteUnit,
-} from '../queries/useLearnerQueries.js';
+import { courseStageName, useCourseRouteQuery, type CourseRouteUnit } from '../queries/profile-plan-analysis.js';
 import { groupUnitsByStage } from '../utils/course-route-view.js';
 import { cn } from '../lib/utils.js';
 import { Progress } from './ui/progress.js';

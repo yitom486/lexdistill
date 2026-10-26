@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { MapPdfResult } from '../../queries/useLearnerQueries.js';
+import type { MapPdfResult } from '../../queries/textbooks-annotations.js';
 import { parseTocScanRange, tocCandidatesFromMap, validateTocCandidates, tocCandidatesFromEntries, changeTocCandidateLevel, changeTocCandidateType } from '../toc-recognition.js';
 
 const BASE: MapPdfResult = {

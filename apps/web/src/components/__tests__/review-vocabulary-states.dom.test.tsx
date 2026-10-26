@@ -488,8 +488,8 @@ it('rapid rating submits once and old completion does not advance a different ca
     const card = { id } as import('../../models/learning.js').StudyCardItem;
     actions = useReviewActions({ track: 'en', activeCard: card, filteredCards: [card], currentCardIndex: 0,
       setCurrentCardIndex: () => moved++, setCardFlipped: () => moved++, setDeepStudyOpen: () => moved++, planIsCards: false,
-      updateCard: mutation as unknown as ReturnType<typeof import('../../queries/useLearnerQueries.js').useUpdateCardMutation>,
-      exportApkg: {} as ReturnType<typeof import('../../queries/useLearnerQueries.js').useExportApkgMutation> });
+      updateCard: mutation as unknown as ReturnType<typeof import('../../queries/cards-mistakes-questions.js').useUpdateCardMutation>,
+      exportApkg: {} as ReturnType<typeof import('../../queries/dictionary-curriculum-reading.js').useExportApkgMutation> });
     return null;
   }
   await act(async () => { dom!.root.render(<Probe id="one" />); });

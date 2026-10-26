@@ -5,7 +5,7 @@ import { Button } from './ui/button.js';
 import { Progress } from './ui/progress.js';
 import { DEFAULT_USER_ID } from '../queries/query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { useActivityHistoryQuery } from '../queries/useLearnerQueries.js';
+import { useActivityHistoryQuery } from '../queries/profile-plan-analysis.js';
 import { StreakDayDetail, type HeatmapDay } from './learner-dashboard/StreakDayDetail.js';
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'];

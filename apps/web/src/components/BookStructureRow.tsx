@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScanLine } from 'lucide-react';
 import { Badge } from './ui/badge.js';
-import { useDocumentStructureQuery } from '../queries/useLearnerQueries.js';
+import { useDocumentStructureQuery } from '../queries/textbooks-annotations.js';
 
 /**
  * 教材结构存档行（回来查看）：导入时 AI 分类判了什么、用的哪个模型。

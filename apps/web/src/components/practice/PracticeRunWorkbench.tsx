@@ -6,12 +6,8 @@ import { Badge } from '../ui/badge.js';
 import { PracticeRunner, type PracticeRunnerItem } from './PracticeRunner.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useLessonStore } from '../../stores/useLessonStore.js';
-import { usePracticeRunSummaryQuery } from '../../queries/useLearnerQueries.js';
-import {
-  useAssemblePracticeRunMutation,
-  usePracticeRunItemsQuery,
-  usePracticeRunQuery,
-} from '../../queries/useLearnerQueries.js';
+import { usePracticeRunSummaryQuery } from '../../queries/practice-plan.js';
+import { useAssemblePracticeRunMutation, usePracticeRunItemsQuery, usePracticeRunQuery } from '../../queries/practice-plan.js';
 
 /** P5：练习运行工作台。装配题目 -> 加载 -> 渲染 PracticeRunner；断点恢复。 */
 

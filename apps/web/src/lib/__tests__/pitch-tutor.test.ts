@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { buildPitchTutorContext } from '../pitch-tutor.js';
-import type { PitchLexiconItem } from '../../queries/useLearnerQueries.js';
+import type { PitchLexiconItem } from '../../queries/dictionary-curriculum-reading.js';
 
 const WORD: PitchLexiconItem = {
   id: 'ame',

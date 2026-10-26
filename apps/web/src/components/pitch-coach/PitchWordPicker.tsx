@@ -4,10 +4,7 @@ import { sound, speechStudio } from '../../utils/audio.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from '../ui/tabs.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
-import {
-  useDictionaryLookupQuery,
-  type PitchLexiconItem,
-} from '../../queries/useLearnerQueries.js';
+import { useDictionaryLookupQuery, type PitchLexiconItem } from '../../queries/dictionary-curriculum-reading.js';
 
 interface PitchWordPickerProps {
   words: PitchLexiconItem[];
