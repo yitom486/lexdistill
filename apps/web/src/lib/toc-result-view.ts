@@ -1,4 +1,5 @@
-import type { EditableTocEntry, TocReviewDiffRow } from './toc-confirm-flow.js';
+import type { EditableTocEntry } from './toc-confirm-state.js';
+import type { TocReviewDiffRow } from './toc-confirm-types.js';
 
 /**
  * CMD-LINGUA-P3.5 结果 Dialog 纯展示逻辑（无 React、无网络、无存储）。

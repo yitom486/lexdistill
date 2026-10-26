@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { buildAiAdoptedEntries } from '../toc-confirm-flow.js';
-import type {
-  EditableTocEntry,
-  TocBaselineEntry,
-  TocReviewDiffRow,
-} from '../toc-confirm-flow.js';
+import { buildAiAdoptedEntries } from '../toc-confirm-state.js';
+import type { EditableTocEntry } from '../toc-confirm-state.js';
+import type { TocBaselineEntry, TocReviewDiffRow } from '../toc-confirm-types.js';
 
 /**
  * P3.5-FIX 父级采用链（失败测试先行）。

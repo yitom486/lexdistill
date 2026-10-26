@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import * as React from 'react';
 import { TocResultDialogContent } from '../TocResultDialog.js';
-import type { TocReviewDraft } from '../../../lib/toc-confirm-flow.js';
+import type { TocReviewDraft } from '../../../lib/toc-confirm-types.js';
 import { act, setupDom, type DomHandle } from './dom-setup.js';
 
 /**

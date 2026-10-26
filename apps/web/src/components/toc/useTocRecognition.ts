@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useExtractTocWithLlmMutation } from '../../queries/textbook-pipeline.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
-import { nextManualKey } from '../../lib/toc-confirm-flow.js';
+import { nextManualKey } from '../../lib/toc-confirm-state.js';
 import {
   validateTocCandidates,
   tocCandidatesFromEntries,

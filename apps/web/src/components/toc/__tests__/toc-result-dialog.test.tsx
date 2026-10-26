@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TocResultDialogContent } from '../TocResultDialog.js';
-import type { TocReviewDraft } from '../../../lib/toc-confirm-flow.js';
+import type { TocReviewDraft } from '../../../lib/toc-confirm-types.js';
 
 /**
  * CMD-LINGUA-P3.5 结果 Dialog SSR 断言（无 DOM、无网络）。

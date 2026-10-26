@@ -1,21 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  TOC_CONFIRM_MAX_PAGES,
-  TOC_REVIEW_MAX_PAGES_UI,
-  blankEditableEntry,
-  canRequestTocReview,
-  decideExtractRequest,
-  decideReviewRequest,
-  initialTocConfirmState,
-  narrowTocBaseline,
-  narrowTocDiscovery,
-  narrowTocReview,
-  nextManualKey,
-  summarizeConfirmedEntries,
-  toEditableEntries,
-  tocConfirmReducer,
-  validateTocConfirmRange,
-} from '../toc-confirm-flow.js';
+import { TOC_CONFIRM_MAX_PAGES, TOC_REVIEW_MAX_PAGES_UI } from '../toc-confirm-types.js';
+import { blankEditableEntry, initialTocConfirmState, nextManualKey, summarizeConfirmedEntries, toEditableEntries, tocConfirmReducer } from '../toc-confirm-state.js';
+import { canRequestTocReview, decideExtractRequest, decideReviewRequest, narrowTocBaseline, narrowTocDiscovery, narrowTocReview, validateTocConfirmRange } from '../toc-confirm-narrowing.js';
 
 /** CMD-LINGUA-P4C：确认流程纯逻辑（无 React、无网络、无存储）。 */
 

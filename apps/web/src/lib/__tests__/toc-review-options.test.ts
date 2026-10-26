@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { resolveRememberWrite, resolveTocReviewModelRequest } from '../toc-confirm-flow.js';
+import { resolveRememberWrite, resolveTocReviewModelRequest } from '../toc-confirm-state.js';
 
 /**
  * P3.5-FIX2 配置三态（失败测试先行）。

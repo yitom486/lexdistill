@@ -7,7 +7,8 @@ import {
   filterDiffRows,
   type TocChangeFilter,
 } from '../toc-result-view.js';
-import type { EditableTocEntry, TocReviewDiffRow } from '../toc-confirm-flow.js';
+import type { EditableTocEntry } from '../toc-confirm-state.js';
+import type { TocReviewDiffRow } from '../toc-confirm-types.js';
 
 function row(entryId: string, change: TocReviewDiffRow['change']): TocReviewDiffRow {
   return { entryId, change, before: null, after: null, reason: change === 'keep' ? null : 'r', needsReview: false };

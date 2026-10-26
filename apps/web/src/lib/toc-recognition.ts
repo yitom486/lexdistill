@@ -1,6 +1,6 @@
 import type { MapPdfResult } from '../queries/textbook-pipeline.js';
 import { buildPreviewEntries } from './toc-anchor-flow.js';
-import type { EditableTocEntry } from './toc-confirm-flow.js';
+import type { EditableTocEntry } from './toc-confirm-state.js';
 import { planTextbookTasks, type TocEntry, type TocLevel } from '@lexdistill/document-model';
 
 export interface TocRecognitionCandidate extends EditableTocEntry {

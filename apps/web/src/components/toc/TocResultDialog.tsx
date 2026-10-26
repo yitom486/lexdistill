@@ -3,13 +3,9 @@ import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { Dialog, DialogContent } from '../ui/dialog.js';
-import type {
-  EditableTocEntry,
-  TocDraftConfidence,
-  TocReviewDiffRow,
-  TocReviewDraft,
-} from '../../lib/toc-confirm-flow.js';
-import { diffSideToEditable } from '../../lib/toc-confirm-flow.js';
+import type { EditableTocEntry } from '../../lib/toc-confirm-state.js';
+import type { TocDraftConfidence, TocReviewDiffRow, TocReviewDraft } from '../../lib/toc-confirm-types.js';
+import { diffSideToEditable } from '../../lib/toc-confirm-state.js';
 import {
   adoptedSummaryText,
   buildAdoptReport,
