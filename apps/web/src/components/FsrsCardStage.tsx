@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Sparkles, BookOpen, Lightbulb } from 'lucide-react';
 import type { CardReviewRating } from '@lexdistill/protocol';
 import { buildCardContext, renderCard } from '@lexdistill/learner-core';
-import type { AnkiCardFormatInfo } from '../queries/dictionary-curriculum-reading.js';
+import type { AnkiCardFormatInfo } from '../queries/anki-queries.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import { UnifiedTtsPlayer } from './UnifiedTtsPlayer.js';

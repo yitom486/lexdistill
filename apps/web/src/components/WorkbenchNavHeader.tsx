@@ -10,7 +10,7 @@ import {
 } from './ui/select.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
-import type { AnkiCardFormatInfo } from '../queries/dictionary-curriculum-reading.js';
+import type { AnkiCardFormatInfo } from '../queries/anki-queries.js';
 
 export type WorkbenchTab = 'study' | 'review' | 'library' | 'dictionary' | 'queue';
 

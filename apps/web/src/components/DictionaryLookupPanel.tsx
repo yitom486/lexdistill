@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { useDictionaryHistoryQuery, useDictionaryLookupQuery, useAnkiStatusQuery } from '../queries/dictionary-curriculum-reading.js';
+import { useDictionaryHistoryQuery } from '../queries/encountered-terms.js';
+import { useDictionaryLookupQuery } from '../queries/dictionary-queries.js';
+import { useAnkiStatusQuery } from '../queries/anki-queries.js';
 import { useCardsQuery } from '../queries/cards-mistakes-questions.js';
 import { useLevelInfoQuery } from '../queries/profile-plan-analysis.js';
 import { useWordlistsQuery } from '../queries/wordlists.js';

@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select.js';
-import { useGenerateWritingPromptsMutation } from '../queries/dictionary-curriculum-reading.js';
+import { useGenerateWritingPromptsMutation } from '../queries/reading-news-queries.js';
 import type { SubjectiveExercise } from '../models/practice.js';
 
 /** 体裁值（传网关的参数）→ 用户可读名称。值与参数不变，只换显示。 */

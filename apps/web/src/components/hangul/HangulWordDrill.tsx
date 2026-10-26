@@ -3,7 +3,7 @@ import { Volume2, CheckCircle2, XCircle, Bot, BookOpen, RefreshCw } from 'lucide
 import { toast } from 'sonner';
 import { Button } from '../ui/button.js';
 import { speechStudio } from '../../utils/audio.js';
-import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-curriculum-reading.js';
+import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-queries.js';
 import type { AiTutorContext } from '../AiTutorDrawer.js';
 import type { HangulDrill } from './useHangulDrill.js';
 

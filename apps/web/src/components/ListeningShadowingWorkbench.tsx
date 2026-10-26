@@ -3,7 +3,7 @@ import { Headphones, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from './ui/button.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from './ui/tabs.js';
-import { useGenerateDictationMutation } from '../queries/dictionary-curriculum-reading.js';
+import { useGenerateDictationMutation } from '../queries/reading-news-queries.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 import { TextbookListening } from './listening/TextbookListening.js';

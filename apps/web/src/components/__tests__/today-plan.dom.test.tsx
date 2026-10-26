@@ -35,11 +35,16 @@ it('daily tasks and route links focus words, kana, cards and grammar and clear s
       { id: 'unrelated', testedSkill: 'jp.grammar.other' },
     ] }),
   }));
-  mock.module('../../queries/dictionary-curriculum-reading.js', () => ({
+  mock.module('../../queries/anki-queries.js', () => ({
     useCardFormatsQuery: () => ({ data: { formats: [] } }), useExportApkgMutation: inert,
+  }));
+  mock.module('../../queries/kana-hangul-queries.js', () => ({
     useCurriculumKanaQuery: () => ({ data: KANA_SEEDS, isLoading: false, refetch() {} }),
     useAdaptiveKanaQueueQuery: () => ({ data: [], isLoading: false }), useKanaPracticeMutation: inert,
-    useGenerateKanaWordsMutation: inert, useCollectDictionaryEntryMutation: inert,
+    useGenerateKanaWordsMutation: inert,
+  }));
+  mock.module('../../queries/dictionary-queries.js', () => ({
+    useCollectDictionaryEntryMutation: inert,
   }));
   mock.module('../../queries/practice-collect.js', () => ({
     usePracticeCollectionsQuery: () => ({ data: [] }),

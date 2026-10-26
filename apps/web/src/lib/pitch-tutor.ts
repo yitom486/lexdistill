@@ -4,7 +4,7 @@
  * 与 kana-tutor 同源做法：UI 只负责调用。
  */
 import type { AiTutorContext } from '../stores/tutor-context.js';
-import type { PitchLexiconItem } from '../queries/dictionary-curriculum-reading.js';
+import type { PitchLexiconItem } from '../queries/dictionary-queries.js';
 
 export function buildPitchTutorContext(word: PitchLexiconItem): AiTutorContext {
   const contrast = word.contrastPair

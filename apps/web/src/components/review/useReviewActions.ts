@@ -7,7 +7,7 @@ import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import type { TrackLanguage } from '../../learning/learning-shell.js';
 import type { StudyCardItem } from '../../models/learning.js';
 import type { useUpdateCardMutation } from '../../queries/cards-mistakes-questions.js';
-import type { useExportApkgMutation } from '../../queries/dictionary-curriculum-reading.js';
+import type { useExportApkgMutation } from '../../queries/anki-queries.js';
 
 interface ReviewActionsInput {
   track: TrackLanguage;

@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select.js';
-import { useAnalyzeApkgMutation, useImportApkgNotesMutation, useSaveCardFormatMutation, type ApkgAnalysis } from '../queries/dictionary-curriculum-reading.js';
+import { useAnalyzeApkgMutation, useImportApkgNotesMutation, useSaveCardFormatMutation, type ApkgAnalysis } from '../queries/anki-queries.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { sound } from '../utils/audio.js';
 

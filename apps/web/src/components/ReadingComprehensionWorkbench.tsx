@@ -6,7 +6,7 @@ import { sound } from '../utils/audio.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { NEWS_TOPICS } from '@lexdistill/protocol';
-import { useNewsTopicsQuery } from '../queries/dictionary-curriculum-reading.js';
+import { useNewsTopicsQuery } from '../queries/reading-news-queries.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { PlanIntentBanner } from './PlanIntentBanner.js';
 import { useReadingSession } from './reading/useReadingSession.js';

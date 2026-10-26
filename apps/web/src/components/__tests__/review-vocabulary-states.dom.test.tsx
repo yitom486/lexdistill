@@ -489,7 +489,7 @@ it('rapid rating submits once and old completion does not advance a different ca
     actions = useReviewActions({ track: 'en', activeCard: card, filteredCards: [card], currentCardIndex: 0,
       setCurrentCardIndex: () => moved++, setCardFlipped: () => moved++, setDeepStudyOpen: () => moved++, planIsCards: false,
       updateCard: mutation as unknown as ReturnType<typeof import('../../queries/cards-mistakes-questions.js').useUpdateCardMutation>,
-      exportApkg: {} as ReturnType<typeof import('../../queries/dictionary-curriculum-reading.js').useExportApkgMutation> });
+      exportApkg: {} as ReturnType<typeof import('../../queries/anki-queries.js').useExportApkgMutation> });
     return null;
   }
   await act(async () => { dom!.root.render(<Probe id="one" />); });

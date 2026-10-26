@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { BookPlus, LoaderCircle, X } from 'lucide-react';
-import { useCollectDictionaryEntryMutation, useDictionaryLookupQuery } from '../queries/dictionary-curriculum-reading.js';
+import { useCollectDictionaryEntryMutation, useDictionaryLookupQuery } from '../queries/dictionary-queries.js';
 import {
   LOOKUP_SCOPE_ATTR,
   MANUAL_LOOKUP_ATTR,

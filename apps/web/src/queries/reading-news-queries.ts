@@ -1,0 +1,232 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
+import type { ReadingPassageSet, NewsTopic } from '@lexdistill/protocol';
+import { logger } from '@lexdistill/shared';
+import { apiClient } from '../lib/api-client.js';
+import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
+import { normalizeTrackLanguage } from '../learning/learning-shell.js';
+
+export function useReadingSetsQuery(
+  origin?: 'ai' | 'news' | 'user_import',
+  lang?: 'JA' | 'EN' | 'KO',
+  userId = DEFAULT_USER_ID
+) {
+  return useQuery<ReadingPassageSet[]>({
+    queryKey: [...QUERY_KEYS.READING, userId, origin ?? 'ALL', lang ?? 'ALL'],
+    queryFn: async () => {
+      // R09b：失败直接抛出（调用方区分加载中/读取失败/成功空）；key/重试/staleTime 不变
+      let res: { ok: boolean; status: number; json: () => Promise<unknown> };
+      try {
+        const query: Record<string, string> = {};
+        if (origin) query.origin = origin;
+        if (lang) query.lang = lang;
+        res = await apiClient.api.reading.sets[':userId'].$get({
+          param: { userId },
+          query,
+        });
+      } catch (e) {
+        logger.debug('[useReadingSetsQuery] failed to load sets', e);
+        throw new Error('阅读篇目读取失败，请重试。');
+      }
+      if (!res.ok) {
+        logger.debug('[useReadingSetsQuery] sets request failed', res.status);
+        throw new Error('阅读篇目读取失败，请重试。');
+      }
+      const sets = await res.json();
+      if (!Array.isArray(sets)) {
+        logger.debug('[useReadingSetsQuery] unexpected sets payload');
+        throw new Error('阅读篇目读取失败，请重试。');
+      }
+      return sets as ReadingPassageSet[];
+    },
+    staleTime: 1000 * 60 * 5, // 5 分钟缓存
+  });
+}
+
+/** 新闻栏目 SSOT（Gateway / protocol） */
+export function useNewsTopicsQuery() {
+  return useQuery<NewsTopic[]>({
+    queryKey: QUERY_KEYS.NEWS_TOPICS,
+    queryFn: async () => {
+      try {
+        // 连字符路由在 Hono 客户端类型中缺失，此处为显式边界断言（与此前 as any 等价）。
+        const readingApi = apiClient.api.reading as unknown as {
+          'news-topics': { $get: () => Promise<Response> };
+        };
+        const res = await readingApi['news-topics'].$get();
+        if (res.ok) {
+          const topics = await res.json();
+          if (Array.isArray(topics) && topics.length > 0) return topics as NewsTopic[];
+        }
+      } catch (e) {
+        logger.debug('[useNewsTopicsQuery] fallback to protocol NEWS_TOPICS', e);
+      }
+      const { NEWS_TOPICS } = await import('@lexdistill/protocol');
+      return [...NEWS_TOPICS];
+    },
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+export function useGenerateReadingSetMutation(userId = DEFAULT_USER_ID) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: {
+      origin?: 'ai' | 'news';
+      difficulty?: number;
+      language?: 'JA' | 'EN' | 'KO';
+      topic?: string;
+    }) => {
+      const res = await apiClient.api.reading.generate[':userId'].$post({
+        param: { userId },
+        json: {
+          origin: payload.origin || 'ai',
+          difficulty: payload.difficulty || 2,
+          language: payload.language || 'EN',
+          topic: payload.topic || 'education and media literacy',
+        },
+      });
+      if (res.ok) {
+        return (await res.json()) as ReadingPassageSet;
+      }
+      throw new Error('生成阅读篇目失败');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.READING });
+    },
+  });
+}
+
+/** 提交阅读理解答题成绩 (Hono RPC) */
+export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: {
+      setId: string;
+      score: number;
+      totalQuestions: number;
+      language?: 'JA' | 'EN' | 'KO';
+    }) => {
+      const res = await apiClient.api.reading.practice[':userId'].$post({
+        param: { userId },
+        json: {
+          setId: payload.setId,
+          score: payload.score,
+          totalQuestions: payload.totalQuestions,
+          language: payload.language || 'EN',
+        },
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+      throw new Error('提交阅读成绩失败');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
+    },
+  });
+}
+
+export type WritingPromptItem = {
+  id: string;
+  category: string;
+  chinesePrompt: string;
+  contextHint: string;
+  testedSkillId: string;
+  standardAnswer: string;
+  grammarFocus: string;
+};
+
+export type DictationChallengeItem = {
+  id: string;
+  sourceLesson: string;
+  speaker: string;
+  fullJapanese: string;
+  chinese: string;
+  blankPrompt: string;
+  clozeDisplay: string;
+  targetWord: string;
+  furiganaHint: string;
+  categoryTag: string;
+  testedSkillId: string;
+  grammarExplanation: string;
+};
+
+/** 调用 Gateway learning.content 生成写作题干 */
+export function useGenerateWritingPromptsMutation(userId = DEFAULT_USER_ID) {
+  const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
+  return useMutation({
+    mutationFn: async (payload: {
+      genre?: string;
+      difficulty?: number;
+      count?: number;
+      skillIds?: string[];
+      collect?: boolean;
+    }) => {
+      const res = await apiClient.api.learning.content[':userId'].$post({
+        param: { userId },
+        json: {
+          action: 'generate_writing_prompt',
+          genre: payload.genre || 'translation',
+          difficulty: payload.difficulty || 3,
+          count: payload.count || 3,
+          skillIds: payload.skillIds,
+          collect: payload.collect ?? true,
+          language,
+        },
+      });
+      if (!res.ok) throw new Error('生成写作题干失败');
+      const data = (await res.json()) as {
+        writingPrompts?: WritingPromptItem[];
+        questions?: Array<{
+          id: string;
+          prompt: string;
+          content: string;
+          correctAnswer: string;
+          explanation: string;
+          testedSkillId: string;
+        }>;
+        collectionId?: string;
+      };
+      if (data.writingPrompts?.length) return data.writingPrompts;
+      return (data.questions ?? []).map((q) => ({
+        id: q.id,
+        category: 'AI 写作题干',
+        chinesePrompt: q.prompt || q.content,
+        contextHint: q.explanation,
+        testedSkillId: q.testedSkillId,
+        standardAnswer: q.correctAnswer,
+        grammarFocus: q.explanation,
+      }));
+    },
+  });
+}
+
+export function useGenerateDictationMutation(userId = DEFAULT_USER_ID) {
+  const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
+  return useMutation({
+    mutationFn: async (payload?: { count?: number; skillIds?: string[] }) => {
+      const res = await apiClient.api.learning.content[':userId'].$post({
+        param: { userId },
+        json: {
+          action: 'generate_quiz',
+          format: 'LISTENING_DICTATION',
+          count: payload?.count || 4,
+          skillIds: payload?.skillIds,
+          collect: true,
+          language,
+        },
+      });
+      if (!res.ok) throw new Error('生成听写题失败');
+      const data = (await res.json()) as { dictationItems?: DictationChallengeItem[] };
+      if (!data.dictationItems?.length) throw new Error('听写题为空');
+      return data.dictationItems;
+    },
+  });
+}
+
+/** 卡片模板包（统一交换格式；与 learner-core AnkiCardFormat 同形，Web 侧本地声明避免打包 Node 侧）。 */

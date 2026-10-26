@@ -3,7 +3,7 @@ import { Sparkles, RefreshCw } from 'lucide-react';
 import { sound } from '../utils/audio.js';
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
-import { useCurriculumHangulQuery } from '../queries/dictionary-curriculum-reading.js';
+import { useCurriculumHangulQuery } from '../queries/kana-hangul-queries.js';
 import type { HangulItem } from '@lexdistill/protocol';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { useHangulDrill } from './hangul/useHangulDrill.js';

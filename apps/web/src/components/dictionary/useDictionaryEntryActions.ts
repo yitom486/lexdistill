@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { useCollectDictionaryEntryMutation, usePushToAnkiMutation, type AnkiPushTts } from '../../queries/dictionary-curriculum-reading.js';
+import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-queries.js';
+import { usePushToAnkiMutation, type AnkiPushTts } from '../../queries/anki-queries.js';
 import { useMarkCardStudiedMutation } from '../../queries/cards-mistakes-questions.js';
 import { useTtsStore } from '../../stores/useTtsStore.js';
 import { sound } from '../../utils/audio.js';

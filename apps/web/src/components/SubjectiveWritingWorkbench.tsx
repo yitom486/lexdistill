@@ -7,7 +7,7 @@ import { Tabs, TabsList, TabsTrigger, TabsIndicator } from './ui/tabs.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import type { SubjectiveExercise } from '../models/practice.js';
-import { useGenerateWritingPromptsMutation, type WritingPromptItem } from '../queries/dictionary-curriculum-reading.js';
+import { useGenerateWritingPromptsMutation, type WritingPromptItem } from '../queries/reading-news-queries.js';
 import { useSubjectiveGrading } from './subjective/useSubjectiveGrading.js';
 import { SubjectivePromptCard } from './subjective/SubjectivePromptCard.js';
 import { SubjectiveFeedbackCard } from './subjective/SubjectiveFeedbackCard.js';

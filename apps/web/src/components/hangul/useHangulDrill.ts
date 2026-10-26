@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { sound, speechStudio } from '../../utils/audio.js';
 import { fireSuccessConfetti } from '../magicui/index.js';
 import type { HangulItem } from '@lexdistill/protocol';
-import { useHangulPracticeMutation, useGenerateHangulWordsMutation, type HangulWordItem } from '../../queries/dictionary-curriculum-reading.js';
+import { useHangulPracticeMutation, useGenerateHangulWordsMutation, type HangulWordItem } from '../../queries/kana-hangul-queries.js';
 import {
   shuffle,
   pickDistractors,

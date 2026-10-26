@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select.js';
-import type { AnkiCardFormatInfo } from '../../queries/dictionary-curriculum-reading.js';
+import type { AnkiCardFormatInfo } from '../../queries/anki-queries.js';
 
 export type TemplateEditorField = 'fields' | 'front' | 'back' | 'css';
 

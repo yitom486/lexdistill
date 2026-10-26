@@ -1,6 +1,6 @@
 import { Search } from 'lucide-react';
 import { Button } from '../ui/button.js';
-import type { DictionaryHistoryItem } from '../../queries/dictionary-curriculum-reading.js';
+import type { DictionaryHistoryItem } from '../../queries/encountered-terms.js';
 
 interface DictionarySearchFormProps {
   language: string;

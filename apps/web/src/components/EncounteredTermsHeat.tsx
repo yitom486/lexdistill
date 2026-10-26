@@ -5,7 +5,7 @@ import { Button } from './ui/button.js';
 import { sound } from '../utils/audio.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import { useEncounteredTermsQuery, useBackfillEncounteredTermsMutation } from '../queries/dictionary-curriculum-reading.js';
+import { useEncounteredTermsQuery, useBackfillEncounteredTermsMutation } from '../queries/encountered-terms.js';
 
 /** 相遇词热力：查词/收藏中真实见过的词，按相遇次数排序；点词跳生词本。 */
 export function EncounteredTermsHeat() {

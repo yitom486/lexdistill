@@ -2,7 +2,7 @@ import { Plug } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '../ui/badge.js';
 import { sound } from '../../utils/audio.js';
-import { useAnkiStatusQuery, useSaveAnkiSettingsMutation } from '../../queries/dictionary-curriculum-reading.js';
+import { useAnkiStatusQuery, useSaveAnkiSettingsMutation } from '../../queries/anki-queries.js';
 import { Switch } from '../ui/switch.js';
 
 interface SettingsAnkiSectionProps {
