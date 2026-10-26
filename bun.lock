@@ -13,14 +13,14 @@
     },
     "apps/desktop": {
       "name": "@lexdistill/desktop",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "devDependencies": {
         "@tauri-apps/cli": "^2.1.4",
       },
     },
     "apps/gateway": {
       "name": "@lexdistill/gateway",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@agentclientprotocol/codex-acp": "^2.1.1",
         "@lexdistill/agent-runtime": "workspace:*",
@@ -55,7 +55,7 @@
     },
     "apps/web": {
       "name": "@lexdistill/web",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@assistant-ui/react": "^0.15.27",
         "@base-ui-components/react": "^1.0.0-rc.0",
@@ -111,16 +111,15 @@
     },
     "packages/agent-runtime": {
       "name": "@lexdistill/agent-runtime",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
         "@lexdistill/tool-core": "workspace:*",
-        "zod": "^3.24.1",
       },
     },
     "packages/ai-content": {
       "name": "@lexdistill/ai-content",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/learning": "workspace:*",
         "@lexdistill/protocol": "workspace:*",
@@ -129,14 +128,14 @@
     },
     "packages/archive": {
       "name": "@lexdistill/archive",
-      "version": "0.1.0",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
       },
     },
     "packages/content": {
       "name": "@lexdistill/content",
-      "version": "0.1.0",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/archive": "workspace:*",
         "@lexdistill/document-model": "workspace:*",
@@ -146,7 +145,7 @@
     },
     "packages/document-model": {
       "name": "@lexdistill/document-model",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
         "zod": "^3.24.1",
@@ -154,14 +153,14 @@
     },
     "packages/flashcards": {
       "name": "@lexdistill/flashcards",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
       },
     },
     "packages/learner-core": {
       "name": "@lexdistill/learner-core",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/flashcards": "workspace:*",
         "@lexdistill/learning-algorithms": "workspace:*",
@@ -171,7 +170,7 @@
     },
     "packages/learning": {
       "name": "@lexdistill/learning",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/document-model": "workspace:*",
         "@lexdistill/learner-core": "workspace:*",
@@ -182,7 +181,7 @@
     },
     "packages/learning-algorithms": {
       "name": "@lexdistill/learning-algorithms",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/protocol": "workspace:*",
         "@lexdistill/shared": "workspace:*",
@@ -190,34 +189,33 @@
     },
     "packages/lexicon": {
       "name": "@lexdistill/lexicon",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
       },
     },
     "packages/protocol": {
       "name": "@lexdistill/protocol",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/document-model": "workspace:*",
-        "@lexdistill/shared": "workspace:*",
         "zod": "^3.24.1",
       },
     },
     "packages/shared": {
       "name": "@lexdistill/shared",
-      "version": "0.1.2",
+      "version": "0.2.1",
     },
     "packages/speech": {
       "name": "@lexdistill/speech",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
       },
     },
     "packages/storage-sqlite": {
       "name": "@lexdistill/storage-sqlite",
-      "version": "0.1.0",
+      "version": "0.2.1",
       "dependencies": {
         "@lexdistill/content": "workspace:*",
         "@lexdistill/document-model": "workspace:*",
@@ -232,9 +230,8 @@
     },
     "packages/tool-core": {
       "name": "@lexdistill/tool-core",
-      "version": "0.1.2",
+      "version": "0.2.1",
       "dependencies": {
-        "@lexdistill/protocol": "workspace:*",
         "@lexdistill/shared": "workspace:*",
         "zod": "^3.24.1",
       },

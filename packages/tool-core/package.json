@@ -6,7 +6,6 @@
   "types": "./src/index.ts",
   "dependencies": {
     "@lexdistill/shared": "workspace:*",
-    "@lexdistill/protocol": "workspace:*",
     "zod": "^3.24.1"
   },
   "scripts": {
