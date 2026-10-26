@@ -1,4 +1,3 @@
-import React, { useState, useEffect } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -9,7 +8,6 @@ import {
 } from './ui/dialog.js';
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
-import { Slider } from './ui/slider.js';
 import {
   Select,
   SelectTrigger,
@@ -17,103 +15,41 @@ import {
   SelectContent,
   SelectItem,
 } from './ui/select.js';
-import {
-  User,
-  Target,
-  Sparkles,
-  Flame,
-  CheckCircle2,
-  BookOpen,
-  Sliders,
-  Layers,
-  Languages,
-} from 'lucide-react';
-import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { invalidateAllLearningQueries } from '../queries/query-keys.js';
-import { getLearningShellConfig } from '../learning/learning-shell.js';
+import { User, Target, Sparkles, CheckCircle2, Languages, Layers } from 'lucide-react';
 import { sound } from '../utils/audio.js';
-import type { StudyGoal, LearnerLevel, JlptLevel } from '@lexdistill/protocol';
-import type { TargetLanguage } from '@lexdistill/learner-core';
+import type { StudyGoal } from '@lexdistill/protocol';
 import {
   LEARNER_LEVELS,
   STUDY_GOAL_TRACK_GROUPS,
   findStudyGoalOption,
-  findTrackGroup,
-  defaultGoalForTrack,
 } from '../config/learner-profile-options.js';
+import { useUserProfileForm } from './user-profile/useUserProfileForm.js';
+import { DailyGoalSettings } from './user-profile/DailyGoalSettings.js';
 
 export function UserProfileModal() {
-  const queryClient = useQueryClient();
-  const profile = useUserProfileStore((s) => s.profile);
-  const isOpen = useUserProfileStore((s) => s.isProfileModalOpen);
-  const setOpen = useUserProfileStore((s) => s.setProfileModalOpen);
-  const updateProfile = useUserProfileStore((s) => s.updateProfile);
-
-  const [displayName, setDisplayName] = useState(profile.displayName);
-  const [studyGoal, setStudyGoal] = useState<StudyGoal>(profile.studyGoal);
-  const [goalTrack, setGoalTrack] = useState<TargetLanguage>(
-    () => findStudyGoalOption(profile.studyGoal)?.lang ?? 'en'
-  );
-  const [learnerLevel, setLearnerLevel] = useState<LearnerLevel>(profile.learnerLevel);
-  const [dailyGoalQuizzes, setDailyGoalQuizzes] = useState(profile.dailyGoalQuizzes);
-  const [dailyGoalCards, setDailyGoalCards] = useState(profile.dailyGoalCards);
-  const [dailyGoalNewWords, setDailyGoalNewWords] = useState(profile.dailyGoalNewWords);
-  const [wordLevels, setWordLevels] = useState<JlptLevel[] | null>(profile.wordLevelFilter);
-  const [isSaving, setIsSaving] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setDisplayName(profile.displayName);
-      setStudyGoal(profile.studyGoal);
-      setGoalTrack(findStudyGoalOption(profile.studyGoal)?.lang ?? profile.targetLanguage ?? 'en');
-      setLearnerLevel(profile.learnerLevel);
-      setDailyGoalQuizzes(profile.dailyGoalQuizzes);
-      setDailyGoalCards(profile.dailyGoalCards);
-      setDailyGoalNewWords(profile.dailyGoalNewWords);
-      setWordLevels(profile.wordLevelFilter);
-    }
-  }, [isOpen, profile]);
-
-  const trackGoals = findTrackGroup(goalTrack).goals;
-
-  const handleTrackChange = (lang: TargetLanguage) => {
-    sound.playClick();
-    setGoalTrack(lang);
-    const stillValid = findStudyGoalOption(studyGoal)?.lang === lang;
-    if (!stillValid) {
-      setStudyGoal(defaultGoalForTrack(lang));
-    }
-  };
-
-  const handleSave = async () => {
-    sound.playClick();
-    setIsSaving(true);
-    const selectedMeta = findStudyGoalOption(studyGoal);
-    const targetLanguage = selectedMeta?.lang ?? profile.targetLanguage;
-
-    await updateProfile({
-      displayName: displayName.trim() || '学习者',
-      studyGoal,
-      learnerLevel,
-      targetLanguage,
-      dailyGoalQuizzes,
-      dailyGoalCards,
-      dailyGoalNewWords,
-      wordLevelFilter: wordLevels,
-    });
-
-    // 强隔离闭环：失效全量学习域缓存，确保新轨道干净无污染
-    await invalidateAllLearningQueries(queryClient);
-
-    setIsSaving(false);
-    sound.playSuccess();
-    setOpen(false);
-
-    const targetShell = getLearningShellConfig(targetLanguage);
-    toast.success(`学情配置已保存，已切换至【${targetShell.trackName}】学习轨道`);
-  };
+  const {
+    isOpen,
+    setOpen,
+    displayName,
+    setDisplayName,
+    studyGoal,
+    setStudyGoal,
+    goalTrack,
+    handleTrackChange,
+    learnerLevel,
+    setLearnerLevel,
+    dailyGoalQuizzes,
+    setDailyGoalQuizzes,
+    dailyGoalCards,
+    setDailyGoalCards,
+    dailyGoalNewWords,
+    setDailyGoalNewWords,
+    wordLevels,
+    setWordLevels,
+    isSaving,
+    trackGoals,
+    handleSave,
+  } = useUserProfileForm();
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -258,135 +194,16 @@ export function UserProfileModal() {
           </div>
 
           {/* 4. 每日打卡门槛配置 */}
-          <div className="p-4 rounded-2xl border border-line-amber-900o10-amber-500o20 bg-wash-amber-50o50-amber-950o15 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Flame className="w-4 h-4 text-tone-amber-500" />
-                <span className="text-xs font-bold text-ink">
-                  每日打卡要求与连胜门槛
-                </span>
-              </div>
-              <Badge variant="amber" className="text-[10px]">
-                双标达成即打卡
-              </Badge>
-            </div>
-
-            {/* 客观题目数滑块 */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-ink-faint flex items-center gap-1.5">
-                  <BookOpen className="w-3.5 h-3.5 text-tone-amber-500" />
-                  每日自适应测试做题数
-                </span>
-                <span className="font-mono font-bold text-accent-ink bg-surface px-2 py-0.5 rounded border border-tone-amber-500o20 text-xs">
-                  {dailyGoalQuizzes} 道
-                </span>
-              </div>
-              <Slider
-                value={[dailyGoalQuizzes]}
-                min={1}
-                max={20}
-                step={1}
-                onValueChange={(val) => {
-                  const num = Array.isArray(val) ? val[0] : typeof val === 'number' ? val : undefined;
-                  if (typeof num === 'number') {
-                    setDailyGoalQuizzes(num);
-                  }
-                }}
-              />
-            </div>
-
-            {/* 记忆卡片复习数滑块 */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-ink-faint flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-tone-amber-500" />
-                  每日 FSRS 闪卡复习量
-                </span>
-                <span className="font-mono font-bold text-accent-ink bg-surface px-2 py-0.5 rounded border border-tone-amber-500o20 text-xs">
-                  {dailyGoalCards} 张
-                </span>
-              </div>
-              <Slider
-                value={[dailyGoalCards]}
-                min={5}
-                max={50}
-                step={5}
-                onValueChange={(val) => {
-                  const num = Array.isArray(val) ? val[0] : typeof val === 'number' ? val : undefined;
-                  if (typeof num === 'number') {
-                    setDailyGoalCards(num);
-                  }
-                }}
-              />
-            </div>
-
-            {/* 每日新词数滑块 */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-ink-faint flex items-center gap-1.5">
-                  <BookOpen className="w-3.5 h-3.5 text-tone-amber-500" />
-                  每日新词抽取量（0 = 只复习不推新词）
-                </span>
-                <span className="font-mono font-bold text-accent-ink bg-surface px-2 py-0.5 rounded border border-tone-amber-500o20 text-xs">
-                  {dailyGoalNewWords} 词
-                </span>
-              </div>
-              <Slider
-                value={[dailyGoalNewWords]}
-                min={0}
-                max={30}
-                step={1}
-                onValueChange={(val) => {
-                  const num = Array.isArray(val) ? val[0] : typeof val === 'number' ? val : undefined;
-                  if (typeof num === 'number') {
-                    setDailyGoalNewWords(num);
-                  }
-                }}
-              />
-            </div>
-
-            {/* 词类型多选：空 = 按词汇门自动定级 */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-ink-faint flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-tone-amber-500" />
-                  生词等级范围（不选 = 按掌握率自动解锁）
-                </span>
-                {wordLevels !== null && (
-                  <button type="button" onClick={() => setWordLevels(null)} className="text-[11px] text-accent-ink hover:underline">
-                    恢复自动
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="生词等级范围">
-                {(['N5', 'N4', 'N3', 'N2', 'N1'] as const).map(level => {
-                  const selected = wordLevels?.includes(level) ?? false;
-                  return (
-                    <button
-                      key={level}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const current = wordLevels ?? [];
-                        const next = current.includes(level) ? current.filter(item => item !== level) : [...current, level];
-                        setWordLevels(next.length > 0 ? next : null);
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${selected ? 'border-tone-amber-500 bg-tone-amber-500o20 text-ink' : 'border-line text-ink-ghost hover:text-ink'}`}
-                    >
-                      {level}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <p className="text-[11px] text-ink-ghost leading-relaxed">
-              💡 达成上述两个指标即可点亮今日连胜；若状态极佳完成度超过 150%，将激活金色
-              <strong className="text-accent-ink mx-1">「超额连刷」</strong>
-              高光足迹！
-            </p>
-          </div>
+          <DailyGoalSettings
+            dailyGoalQuizzes={dailyGoalQuizzes}
+            setDailyGoalQuizzes={setDailyGoalQuizzes}
+            dailyGoalCards={dailyGoalCards}
+            setDailyGoalCards={setDailyGoalCards}
+            dailyGoalNewWords={dailyGoalNewWords}
+            setDailyGoalNewWords={setDailyGoalNewWords}
+            wordLevels={wordLevels}
+            setWordLevels={setWordLevels}
+          />
         </div>
 
         <DialogFooter className="gap-2 sm:gap-0 pt-2">
