@@ -1,13 +1,6 @@
 import { describe, expect, it, afterEach } from 'bun:test';
-import {
-  requestExecuteTextbookPipeline,
-  findMatchingDocument,
-  lessonSlotsToTocCandidates,
-  type ExecuteTextbookPipelineVars,
-  type ExecuteTextbookPipelineResult,
-  type RawDocumentSummary,
-  type TextbookLessonSlotItem,
-} from '../textbooks-annotations.js';
+import { requestExecuteTextbookPipeline, type ExecuteTextbookPipelineVars, type ExecuteTextbookPipelineResult } from '../textbook-pipeline.js';
+import { findMatchingDocument, lessonSlotsToTocCandidates, type RawDocumentSummary, type TextbookLessonSlotItem } from '../textbook-slots.js';
 
 /**
  * 教材流水线前端请求层集成测试（无私人 PDF、无真实网关）。

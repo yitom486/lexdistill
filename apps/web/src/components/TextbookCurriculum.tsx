@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { sound } from '../utils/audio.js';
 import { usePipelineJobStore } from '../stores/usePipelineJobStore.js';
 import { TextbookImporterModal } from './TextbookImporterModal.js';
-import { useTextbooksQuery, useImportTextbookMutation } from '../queries/textbooks-annotations.js';
+import { useTextbooksQuery, useImportTextbookMutation } from '../queries/textbook-library.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useVocabularyQuery } from '../queries/vocabulary.js';
 import { pickDefaultTextbook, targetLanguageToFilter } from '../lib/textbook-default.js';

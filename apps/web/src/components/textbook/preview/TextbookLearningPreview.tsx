@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '../../ui/button.js';
-import { useTextbooksQuery, useImportTextbookMutation } from '../../../queries/textbooks-annotations.js';
+import { useTextbooksQuery, useImportTextbookMutation } from '../../../queries/textbook-library.js';
 import { useTextbookNavigationStore } from '../../../stores/useTextbookNavigationStore.js';
 import { useUserProfileStore } from '../../../stores/useUserProfileStore.js';
 import { usePipelineJobStore } from '../../../stores/usePipelineJobStore.js';

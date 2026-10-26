@@ -1,6 +1,6 @@
 import React from 'react';
 import { useReadingFocusStore } from '../../stores/useReadingFocusStore.js';
-import { useReadingPositionQuery, useSaveReadingPositionMutation, useRecordReadingExposuresMutation } from '../../queries/textbooks-annotations.js';
+import { useReadingPositionQuery, useSaveReadingPositionMutation, useRecordReadingExposuresMutation } from '../../queries/textbook-annotations.js';
 import type { TextbookBook, TextbookLesson } from '../../models/textbook.js';
 
 interface ReadingEffectsInput {

@@ -3,7 +3,7 @@ import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TextbookASTSchema, type LessonContent } from '@lexdistill/document-model';
 import { convertAstToTextbookBook } from '../importer/textbook-converter.js';
-import { useImportTextbookMutation, useTextbooksQuery } from '../../queries/textbooks-annotations.js';
+import { useImportTextbookMutation, useTextbooksQuery } from '../../queries/textbook-library.js';
 import { StructuredLessonPanel } from './StructuredLessonPanel.js';
 import { StructuredExerciseList } from './StructuredExerciseList.js';
 import { VocabularyExplanation } from './VocabularyExplanation.js';

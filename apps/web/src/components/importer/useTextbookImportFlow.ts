@@ -5,10 +5,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getPlatform } from '../../platform/capabilities.js';
 import { stripPdfPathQuotes } from '../../lib/pdf-upload-guard.js';
 import type { TocRecognitionCandidate } from '../../lib/toc-recognition.js';
-import {
-  useTextbookImportInspectionQuery, useTextbookLessonSlotsQuery,
-  lessonSlotsToTocCandidates, useImportDocumentMutation, useSaveTextbookOutlineMutation,
-} from '../../queries/textbooks-annotations.js';
+import { useTextbookImportInspectionQuery, useSaveTextbookOutlineMutation } from '../../queries/textbook-pipeline.js';
+import { useTextbookLessonSlotsQuery, lessonSlotsToTocCandidates } from '../../queries/textbook-slots.js';
+import { useImportDocumentMutation } from '../../queries/textbook-library.js';
 import { useStartPipelineJobMutation } from '../../queries/pipeline-jobs.js';
 import { QUERY_KEYS } from '../../queries/query-keys.js';
 import { usePipelineJobStore } from '../../stores/usePipelineJobStore.js';

@@ -7,7 +7,7 @@ import { normalizeSelectionText, type LookupLanguage } from '../../lib/selection
 import { toPlainReadingText } from '../../utils/plain-text.js';
 import { fireSuccessConfetti } from '../magicui/index.js';
 import { useReadingSetsQuery, useGenerateReadingSetMutation, useSubmitReadingPracticeMutation } from '../../queries/dictionary-curriculum-reading.js';
-import { useAddAnnotationMutation } from '../../queries/textbooks-annotations.js';
+import { useAddAnnotationMutation } from '../../queries/textbook-annotations.js';
 import { useAddCardsMutation } from '../../queries/cards-mistakes-questions.js';
 
 export interface SelectionAnchor {

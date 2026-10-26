@@ -4,7 +4,7 @@ import { sound } from '../../utils/audio.js';
 import { openLookupPopup } from '../../lib/lookup-popup-bus.js';
 import { normalizeSelectionText, type LookupLanguage } from '../../lib/selection-text.js';
 import type { TextbookBook, TextbookLesson } from '../../models/textbook.js';
-import { useAnnotationsQuery, useAddAnnotationMutation } from '../../queries/textbooks-annotations.js';
+import { useAnnotationsQuery, useAddAnnotationMutation } from '../../queries/textbook-annotations.js';
 import { useProposeCardDraftMutation } from '../../queries/flashcards-drafts.js';
 import type { useSelectionLookup } from './useSelectionLookup.js';
 interface Inputs {
