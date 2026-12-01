@@ -202,4 +202,48 @@ describe('AcpAdapter 建会话 configId 发现＋偏好降级', () => {
     }
     await adapter.shutdown('test');
   });
+
+  it('openReport 异常与 codeMode/mcpHealth 透传：恢复回退或 MCP 未接受均写入 setupWarnings', async () => {
+    let capturedCreateOpts: Record<string, unknown> | undefined;
+    const handle: AcpSessionHandleLike = {
+      ...trackHandle([]),
+      openReport: {
+        sessionRestored: false,
+        mcpStatus: 'not_accepted',
+      },
+    };
+    const client: AcpClientLike = {
+      connect: async () => ({ ok: true as const, value: {} }),
+      createSession: async (opts) => {
+        capturedCreateOpts = opts as unknown as Record<string, unknown>;
+        return { ok: true as const, value: handle };
+      },
+      disconnect: async () => undefined,
+    };
+    const fakeHealth = { tag: 'health-1' };
+    const adapter = new AcpAdapter({
+      createClient: () => client,
+      buildMcpServers: () => [{ name: 'lexdistill-session', url: 'http://127.0.0.1/mcp/st-1' }],
+      resolveMcpHealth: () => fakeHealth,
+    });
+    const fakeTool = { name: 't.echo', description: 'echo' } as never;
+    const res = await adapter.createSession({
+      sessionId: 's-rep',
+      userId: 'u1',
+      resumeThreadId: 'old-thread',
+      restorePolicy: 'restore-or-create',
+      tools: [fakeTool],
+    });
+    expect(res.ok).toBe(true);
+    expect(capturedCreateOpts?.['restorePolicy']).toBe('restore-or-create');
+    expect(capturedCreateOpts?.['codeMode']).toBe('on');
+    expect(capturedCreateOpts?.['mcpHealth']).toBe(fakeHealth);
+    expect(capturedCreateOpts?.['suppressReplayUpdates']).toBe(true);
+    if (res.ok) {
+      const warnings = (res.value as AcpAgentSession).drainSetupWarnings();
+      expect(warnings.some(w => w.includes('原会话恢复失败'))).toBe(true);
+      expect(warnings.some(w => w.includes('未接受会话 MCP'))).toBe(true);
+    }
+    await adapter.shutdown('test');
+  });
 });

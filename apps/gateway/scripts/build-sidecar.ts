@@ -5,6 +5,7 @@
  * （与 tauri.conf.json `bundle.externalBin` 的 `binaries/lexdistill-gateway` 对应；
  * 运行时由桌面壳经 STUDY_STUDIO_DB / GATEWAY_PORT 环境变量指定库路径与端口）。
  */
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { preparePdfRuntime } from '../src/infrastructure/pdf-runtime/pdf-runtime-provision.js';
 
@@ -115,9 +116,60 @@ const inlineCssTreePatchPlugin = {
   },
 };
 
+/**
+ * `@earendil-works/pi-codemode` 运行时默认从 `node_modules` 读 `quickjs-wasi/quickjs.wasm`
+ * 并按文件 URL 启动 worker。Bun compile 单文件产物中没有外部 `node_modules`，因此构建期把
+ * wasm 字节与独立打包后的 worker 源码内联进 `codemode-wasm.ts`（开发/测试态仍走零开销原路径）。
+ */
+async function createInlineCodemodePlugin() {
+  const gatewayReq = createRequire(import.meta.url);
+  const codemodePkg = gatewayReq.resolve('@earendil-works/pi-codemode/package.json');
+  const wasmPath = createRequire(codemodePkg).resolve('quickjs-wasi/quickjs.wasm');
+  const wasmBase64 = Buffer.from(await Bun.file(wasmPath).bytes()).toString('base64');
+
+  const workerEntry = Bun.fileURLToPath(new URL('../src/runtime/mcp/codemode-worker.ts', import.meta.url));
+  const workerBuild = await Bun.build({
+    entrypoints: [workerEntry],
+    target: 'bun',
+    format: 'esm',
+    minify: true,
+  });
+  if (!workerBuild.success) {
+    for (const log of workerBuild.logs) console.error(log);
+    throw new Error('Failed to bundle pi-codemode worker for sidecar');
+  }
+  const workerCode = await workerBuild.outputs[0]!.text();
+  const workerDataUrl = `data:text/javascript;base64,${Buffer.from(workerCode, 'utf8').toString('base64')}`;
+
+  return {
+    name: 'inline-pi-codemode-assets',
+    setup(build: { onLoad: (options: { filter: RegExp }, callback: () => Promise<unknown>) => void }) {
+      build.onLoad(
+        { filter: /[\\/]runtime[\\/]mcp[\\/]codemode-wasm\.(?:ts|js)$/ },
+        async () => ({
+          contents: [
+            `const WASM_BASE64 = ${toJavaScriptLiteral(wasmBase64)};`,
+            `const WORKER_URL = new URL(${toJavaScriptLiteral(workerDataUrl)});`,
+            `let compiledModule: Promise<WebAssembly.Module> | undefined;`,
+            `export function resolveBundledCodemodeRuntime() {`,
+            `  if (!compiledModule) {`,
+            `    compiledModule = WebAssembly.compile(Buffer.from(WASM_BASE64, 'base64'));`,
+            `  }`,
+            `  return { wasm: compiledModule, workerUrl: WORKER_URL };`,
+            `}`,
+          ].join('\n'),
+          loader: 'ts',
+        }),
+      );
+    },
+  };
+}
+
+const inlineCodemodePlugin = await createInlineCodemodePlugin();
+
 const result = await Bun.build({
   entrypoints: [Bun.fileURLToPath(new URL('../src/sidecar.ts', import.meta.url))],
-  plugins: [inlineCssTreePatchPlugin],
+  plugins: [inlineCssTreePatchPlugin, inlineCodemodePlugin],
   compile: { outfile },
   minify: false,
 });

@@ -11,6 +11,7 @@ export type {
   CreateSessionOptions,
 } from './adapter.js';
 export type {
+  AgentAudioAttachment,
   AgentImageAttachment,
   AgentInput,
   ContextFocusItem,

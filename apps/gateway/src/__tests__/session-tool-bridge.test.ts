@@ -7,7 +7,7 @@ import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
 import { DictionaryLookupTool } from '../modules/dictionary/tools/dictionary-lookup-tool.js';
 
 /** 前端目录 id 契约（apps/web/src/config/agent-runtimes.ts）：后端 id 必须与之一致，改一处必改另一处。 */
-const FRONTEND_RUNTIME_IDS = ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'agy'];
+const FRONTEND_RUNTIME_IDS = ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity'];
 
 const repos: DrizzleLearnerRepository[] = [];
 
@@ -32,6 +32,7 @@ describe('SessionToolBridge', () => {
     const bridge = server.sessionToolBridge;
     const created = bridge.create('u1', 'sess-1', [new DictionaryLookupTool(repo)]);
     expect(created.token.startsWith('st-')).toBe(true);
+    expect(created.health.discoveries).toBe(0);
     expect(created.spec.type).toBe('http');
     expect(created.spec.headers).toEqual([]);
     expect(created.spec.url).toContain(`/mcp/session/${created.token}`);
@@ -45,6 +46,7 @@ describe('SessionToolBridge', () => {
     const listed = await rpc(bridge, created.token, 'tools/list', {}, init.sessionId);
     expect(listed.res.status).toBe(200);
     expect(JSON.stringify(listed.payload)).toContain('dictionary.lookup');
+    expect(created.health.discoveries).toBe(1);
 
     const badCall = await rpc(bridge, created.token, 'tools/call',
       { name: 'dictionary.lookup', arguments: {} }, init.sessionId);
@@ -52,6 +54,7 @@ describe('SessionToolBridge', () => {
     expect(JSON.stringify(badCall.payload)).toContain('isError');
 
     expect(bridge.revoke(created.token)).toBe(true);
+    expect(created.health.disconnects).toBe(1);
     expect(bridge.revoke(created.token)).toBe(false);
     const after = await bridge.handleRequest(created.token, new Request('http://127.0.0.1/mcp'));
     expect(after.status).toBe(404);

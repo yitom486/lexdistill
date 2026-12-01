@@ -4,7 +4,7 @@ import { WsEventTypes, type WsEnvelope } from '@lexdistill/protocol';
 import { generateId } from '@lexdistill/shared';
 
 /**
- * 固定工具任务运行时门禁回归：vocabulary.explain 在未验证运行时（agy）上
+ * 固定工具任务运行时门禁回归：vocabulary.explain 在未验证运行时（antigravity）上
  * 必须秒级 fail-fast（指引切 codex-acp），不得建会话、不得烧模型轮次、
  * 更不得挂起至 session/prompt 超时。
  */
@@ -20,7 +20,7 @@ describe('Fixed tool task runtime gate', () => {
     server.stop(true);
   });
 
-  it('vocabulary.explain + agy 秒级回指引，不挂起', async () => {    const ws = new WebSocket(`ws://localhost:${TEST_PORT}/ws`);
+  it('vocabulary.explain + antigravity 秒级回指引，不挂起', async () => {    const ws = new WebSocket(`ws://localhost:${TEST_PORT}/ws`);
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
       ws.onerror = (e) => reject(e);
@@ -63,8 +63,8 @@ describe('Fixed tool task runtime gate', () => {
           lane: 'learning',
           task: 'vocabulary.explain',
           tools: ['vocabulary.learning.context', 'vocabulary.learning.submit', 'dictionary.lookup'],
-          model: 'gemini-3.8-flash-high',
-          runtimeId: 'agy',
+          model: 'gemini-4-neon-medium',
+          runtimeId: 'antigravity',
         },
       },
       timestamp: Date.now(),

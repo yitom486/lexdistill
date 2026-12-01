@@ -20,10 +20,16 @@ export const AGENT_RUNTIME_OPTIONS: readonly AgentRuntimeOption[] = [
   { id: 'opencode-v2', label: 'OpenCode v2', hint: 'opencode v2 登录' },
   { id: 'cursor-cli', label: 'Cursor', hint: 'Cursor 登录或 Key' },
   { id: 'deepseek', label: 'DeepSeek', hint: 'DEEPSEEK_API_KEY' },
-  { id: 'agy', label: 'agy', hint: '官方桥接免密' },
+  { id: 'antigravity', label: 'Antigravity', hint: 'Antigravity CLI (agy acp)' },
 ] as const;
+
+export function normalizeAgentRuntimeId(id: string): string {
+  if (id === 'agy' || id === 'antigravity-cli') return 'antigravity';
+  return id;
+}
 
 export function agentRuntimeLabel(id: string | undefined): string {
   if (!id) return 'ChatGPT';
-  return AGENT_RUNTIME_OPTIONS.find(option => option.id === id)?.label ?? 'ChatGPT';
+  const normalized = normalizeAgentRuntimeId(id);
+  return AGENT_RUNTIME_OPTIONS.find(option => option.id === normalized)?.label ?? 'ChatGPT';
 }

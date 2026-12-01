@@ -27,7 +27,7 @@ describe('AcpConversationLedger', () => {
     });
     // 重复登记返回 false（调用方据此决定是否前置会话身份）。
     expect(second).toBe(false);
-    ledger.recordTurn('acp-1', { user: '6.1 是什么', agent: '新模型', source: 'codex' });
+    ledger.recordTurn('acp-1', { user: '6.1 是什么', agent: '新模型', source: 'agent' });
     const listed = ledger.listConversations();
     expect(listed.length).toBe(1);
     expect(listed[0]).toMatchObject({ id: 'acp-1', ephemeral: false });
@@ -119,7 +119,7 @@ describe('GatewayServer ACP 归属路由', () => {
     expect(isOk(items)).toBe(false);
   });
 
-  it('回放/改名/归档按归属路由；compact/fork 对 ACP 大声拒绝', async () => {
+  it('回放/改名/归档按归属路由', async () => {
     const server = ledgerServer();
     server.acpLedger.recordSessionCreated({
       acpSessionId: 'acp-8', userId: 'u', lane: 'coach', runtimeId: 'codex-acp',
@@ -133,11 +133,6 @@ describe('GatewayServer ACP 归属路由', () => {
     }
     const renamed = await server.setAgentSessionName('acp-8', '新标题');
     expect(isOk(renamed)).toBe(true);
-    const compacted = await server.compactAgentSession('acp-8');
-    expect(isOk(compacted)).toBe(false);
-    if (!isOk(compacted)) expect(compacted.error.code).toBe('E_ACP_UNSUPPORTED');
-    const forked = await server.forkAgentSession({ sessionId: 'acp-8' });
-    expect(isOk(forked)).toBe(false);
     const archived = await server.archiveAgentSession('acp-8');
     expect(isOk(archived)).toBe(true);
     expect(server.acpLedger.listConversations()).toEqual([]);
@@ -170,11 +165,11 @@ describe('AcpConversationLedger 身份迁移', () => {
   it('未知 id 需前置；新档一次后不再；老档（identityV 缺席）补一次', () => {
     const ledger = new AcpConversationLedger(memoryAcpLedgerBackend());
     expect(ledger.ensureIdentityApplied('fresh-1')).toBe(true);
-    ledger.recordSessionCreated({ acpSessionId: 'fresh-1', userId: 'u', lane: 'coach', runtimeId: 'agy' });
+    ledger.recordSessionCreated({ acpSessionId: 'fresh-1', userId: 'u', lane: 'coach', runtimeId: 'antigravity' });
     expect(ledger.ensureIdentityApplied('fresh-1')).toBe(true);
     expect(ledger.ensureIdentityApplied('fresh-1')).toBe(false);
     // 模拟身份版本之前的老档：无 identityV 字段
-    ledger.recordSessionCreated({ acpSessionId: 'old-1', userId: 'u', lane: 'coach', runtimeId: 'agy' });
+    ledger.recordSessionCreated({ acpSessionId: 'old-1', userId: 'u', lane: 'coach', runtimeId: 'antigravity' });
     expect(ledger.ensureIdentityApplied('old-1')).toBe(true);
     expect(ledger.ensureIdentityApplied('old-1')).toBe(false);
     expect(ledger.ensureIdentityApplied('')).toBe(false);

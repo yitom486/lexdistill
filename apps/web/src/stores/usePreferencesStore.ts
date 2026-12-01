@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createMigratedStorage } from './store-storage.js';
 import { DEFAULT_TEXTBOOK_PIPELINE_SETTINGS, TextbookPipelineSettingsSchema, type TextbookPipelineSettings } from '@lexdistill/document-model';
+import { normalizeAgentRuntimeId } from '../config/agent-runtimes.js';
 
 /**
  * 单一语种的聊天作用域。
@@ -17,7 +18,6 @@ export interface CoachScope {
   modelId: string;
   effort: string;
   approvalPolicy: string;
-  collaborationMode: string;
   persistThread: boolean;
 }
 
@@ -27,7 +27,6 @@ export function defaultCoachScope(fallback: {
   modelId: string;
   effort: string;
   approvalPolicy: string;
-  collaborationMode: string;
   persistThread: boolean;
 }): CoachScope {
   return { ...fallback };
@@ -43,7 +42,6 @@ export function coachScopeOf(
     | 'coachModelId'
     | 'coachEffort'
     | 'coachApprovalPolicy'
-    | 'coachCollaborationMode'
     | 'coachPersistThread'
   >,
   language: string
@@ -56,7 +54,6 @@ export function coachScopeOf(
     modelId: state.coachModelId,
     effort: state.coachEffort,
     approvalPolicy: state.coachApprovalPolicy,
-    collaborationMode: state.coachCollaborationMode,
     persistThread: state.coachPersistThread,
   });
 }
@@ -113,8 +110,6 @@ export interface PreferencesState {
   learningThreadId: string;
   /** false=ephemeral 临时；true=落盘持久化 */
   coachPersistThread: boolean;
-  /** collaborationMode：default | plan | 服务端返回的 name */
-  coachCollaborationMode: string;
   /** 复习页卡片模板 id（默认 study-basic；持久化偏好） */
   reviewCardFormatId: string;
   /** 界面音效开关（click/success 等短音；关闭时不发声，不影响学习朗读/录音） */
@@ -162,7 +157,6 @@ export interface PreferencesState {
   setCoachThreadId: (threadId: string) => void;
   setLearningThreadId: (threadId: string) => void;
   setCoachPersistThread: (persist: boolean) => void;
-  setCoachCollaborationMode: (mode: string) => void;
   setReviewCardFormatId: (formatId: string) => void;
   setSoundEffectsEnabled: (enabled: boolean) => void;
   setTocReviewRuntimeId: (runtimeId: string) => void;
@@ -295,7 +289,6 @@ export const usePreferencesStore = create<PreferencesState>()(
       coachScopes: {},
       learningThreadId: '',
       coachPersistThread: true,
-      coachCollaborationMode: '',
       reviewCardFormatId: 'study-basic',
       soundEffectsEnabled: true,
       tocReviewRuntimeId: '',
@@ -348,23 +341,28 @@ export const usePreferencesStore = create<PreferencesState>()(
         }),
 
       setCoachModelId: (coachModelId: string) => set({ coachModelId }),
-      setAgentRuntimeId: (agentRuntimeId: string) => set({ agentRuntimeId }),
+      setAgentRuntimeId: (agentRuntimeId: string) => set({ agentRuntimeId: normalizeAgentRuntimeId(agentRuntimeId) }),
       setRuntimeModel: (runtimeId: string, modelId: string) => set((state) => ({
-        runtimeModels: { ...state.runtimeModels, [runtimeId]: modelId },
+        runtimeModels: { ...state.runtimeModels, [normalizeAgentRuntimeId(runtimeId)]: modelId },
       })),
       setRuntimeEffort: (runtimeId: string, effort: string) => set((state) => ({
-        runtimeEfforts: { ...state.runtimeEfforts, [runtimeId]: effort },
+        runtimeEfforts: { ...state.runtimeEfforts, [normalizeAgentRuntimeId(runtimeId)]: effort },
       })),
       setCoachEffort: (coachEffort: string) => set({ coachEffort }),
       setCoachApprovalPolicy: (coachApprovalPolicy: string) => set({ coachApprovalPolicy }),
       setCoachThreadId: (coachThreadId: string) => set({ coachThreadId }),
       setCoachScope: (language: string, patch: Partial<CoachScope>) =>
-        set((state) => ({
-          coachScopes: {
-            ...state.coachScopes,
-            [language]: { ...coachScopeOf(state, language), ...patch },
-          },
-        })),
+        set((state) => {
+          const normalizedPatch = patch.runtimeId !== undefined
+            ? { ...patch, runtimeId: normalizeAgentRuntimeId(patch.runtimeId) }
+            : patch;
+          return {
+            coachScopes: {
+              ...state.coachScopes,
+              [language]: { ...coachScopeOf(state, language), ...normalizedPatch },
+            },
+          };
+        }),
       ensureCoachScope: (language: string) =>
         set((state) => {
           if (state.coachScopes[language]) return {};
@@ -377,43 +375,43 @@ export const usePreferencesStore = create<PreferencesState>()(
         }),
       setLearningThreadId: (learningThreadId: string) => set({ learningThreadId }),
       setCoachPersistThread: (coachPersistThread: boolean) => set({ coachPersistThread }),
-      setCoachCollaborationMode: (coachCollaborationMode: string) =>
-        set({ coachCollaborationMode }),
       setReviewCardFormatId: (reviewCardFormatId: string) => set({ reviewCardFormatId }),
       setSoundEffectsEnabled: (soundEffectsEnabled: boolean) => set({ soundEffectsEnabled }),
-      setTocReviewRuntimeId: (tocReviewRuntimeId: string) => set((state) => {
+      setTocReviewRuntimeId: (runtimeId: string) => set((state) => {
+        const tocReviewRuntimeId = runtimeId ? normalizeAgentRuntimeId(runtimeId) : '';
         const model = state.runtimeModels[tocReviewRuntimeId] ?? '';
         const effort = state.runtimeEfforts[tocReviewRuntimeId] ?? '';
         return { tocReviewRuntimeId, tocReviewModel: model, tocReviewEffort: effort };
       }),
       setTocReviewModel: (tocReviewModel: string) => set((state) => {
-        const currentRuntime = state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp';
+        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp');
         return {
           tocReviewModel,
           runtimeModels: { ...state.runtimeModels, [currentRuntime]: tocReviewModel },
         };
       }),
       setTocReviewEffort: (tocReviewEffort: string) => set((state) => {
-        const currentRuntime = state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp';
+        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp');
         return {
           tocReviewEffort,
           runtimeEfforts: { ...state.runtimeEfforts, [currentRuntime]: tocReviewEffort },
         };
       }),
-      setPipelineRuntimeId: (pipelineRuntimeId: string) => set((state) => {
+      setPipelineRuntimeId: (runtimeId: string) => set((state) => {
+        const pipelineRuntimeId = runtimeId ? normalizeAgentRuntimeId(runtimeId) : '';
         const model = state.runtimeModels[pipelineRuntimeId] ?? '';
         const effort = state.runtimeEfforts[pipelineRuntimeId] ?? '';
         return { pipelineRuntimeId, pipelineModel: model, pipelineEffort: effort };
       }),
       setPipelineModel: (pipelineModel: string) => set((state) => {
-        const currentRuntime = state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp';
+        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp');
         return {
           pipelineModel,
           runtimeModels: { ...state.runtimeModels, [currentRuntime]: pipelineModel },
         };
       }),
       setPipelineEffort: (pipelineEffort: string) => set((state) => {
-        const currentRuntime = state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp';
+        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp');
         return {
           pipelineEffort,
           runtimeEfforts: { ...state.runtimeEfforts, [currentRuntime]: pipelineEffort },
@@ -439,9 +437,29 @@ export const usePreferencesStore = create<PreferencesState>()(
         };
       },
       merge: (persisted, current) => {
-        const stored = typeof persisted === 'object' && persisted !== null ? persisted : {};
+        const stored = (typeof persisted === 'object' && persisted !== null ? persisted : {}) as Record<string, unknown>;
         const parsed = TextbookPipelineSettingsSchema.safeParse('pipelineSettings' in stored ? stored.pipelineSettings : {});
-        return { ...current, ...stored, pipelineSettings: parsed.success ? parsed.data : DEFAULT_TEXTBOOK_PIPELINE_SETTINGS };
+        const merged = { ...current, ...stored, pipelineSettings: parsed.success ? parsed.data : DEFAULT_TEXTBOOK_PIPELINE_SETTINGS };
+        const rawScopes = typeof merged.coachScopes === 'object' && merged.coachScopes !== null ? merged.coachScopes : {};
+        const normalizedScopes: Record<string, CoachScope> = {};
+        for (const [lang, scope] of Object.entries(rawScopes)) {
+          normalizedScopes[lang] = scope?.runtimeId
+            ? { ...scope, runtimeId: normalizeAgentRuntimeId(scope.runtimeId) }
+            : scope;
+        }
+        return {
+          ...merged,
+          agentRuntimeId: typeof merged.agentRuntimeId === 'string' && merged.agentRuntimeId
+            ? normalizeAgentRuntimeId(merged.agentRuntimeId)
+            : merged.agentRuntimeId,
+          tocReviewRuntimeId: typeof merged.tocReviewRuntimeId === 'string' && merged.tocReviewRuntimeId
+            ? normalizeAgentRuntimeId(merged.tocReviewRuntimeId)
+            : merged.tocReviewRuntimeId,
+          pipelineRuntimeId: typeof merged.pipelineRuntimeId === 'string' && merged.pipelineRuntimeId
+            ? normalizeAgentRuntimeId(merged.pipelineRuntimeId)
+            : merged.pipelineRuntimeId,
+          coachScopes: normalizedScopes,
+        };
       },
       onRehydrateStorage: () => (state) => {
         if (state?.theme) {

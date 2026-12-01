@@ -100,6 +100,13 @@ export interface AgentImageAttachment {
   label?: string | undefined;
 }
 
+/** 内存态音频附件（provider-neutral；由支持 audio ContentBlock 的 Adapter 转为原生块）。 */
+export interface AgentAudioAttachment {
+  bytes: Uint8Array;
+  mimeType: string;
+  label?: string | undefined;
+}
+
 export interface AgentInput {
   message: string;
   contextSnapshot?: ContextSnapshot | undefined;
@@ -109,5 +116,7 @@ export interface AgentInput {
    * 临时物化只许在支持图片的 Adapter 内进行，且限于本轮生命周期。
    */
   attachments?: AgentImageAttachment[] | undefined;
+  /** 内存态音频附件（如发音纠音录音直传；仅在运行时支持 audio 能力时使用）。 */
+  audioAttachments?: AgentAudioAttachment[] | undefined;
 }
 

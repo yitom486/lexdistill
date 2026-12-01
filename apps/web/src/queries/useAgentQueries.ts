@@ -9,6 +9,7 @@ export const AGENT_QUERY_KEYS = {
   QUEUE: ['agent', 'queue'] as const,
   RUNTIMES: ['agent', 'runtimes'] as const,
   RUNTIME_OPTIONS: ['agent', 'runtime-options'] as const,
+  RUNTIME_QUOTA: ['agent', 'runtime-quota'] as const,
   PROVIDER: ['agent', 'provider'] as const,
 };
 
@@ -159,19 +160,6 @@ export function useArchiveAgentSessionMutation() {
   });
 }
 
-export function useCompactAgentSessionMutation() {
-  return useMutation({
-    mutationFn: async (sessionId: string) => {
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(sessionId)}/compact`,
-        { method: 'POST' }
-      );
-      if (!res.ok) throw new Error('压缩会话失败');
-      return sessionId;
-    },
-  });
-}
-
 export function useRenameAgentSessionMutation() {
   const qc = useQueryClient();
   return useMutation({
@@ -186,29 +174,6 @@ export function useRenameAgentSessionMutation() {
       );
       if (!res.ok) throw new Error('重命名失败');
       return input;
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.SESSIONS });
-    },
-  });
-}
-
-export function useForkAgentSessionMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { sessionId: string; ephemeral?: boolean }) => {
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(input.sessionId)}/fork`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ephemeral: input.ephemeral ?? false,
-          }),
-        }
-      );
-      if (!res.ok) throw new Error('分叉会话失败');
-      return (await res.json()) as { sessionId: string };
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.SESSIONS });
@@ -281,12 +246,11 @@ export interface AgentRuntimeStatusDto {
   label: string;
   hint: string;
   configured: boolean | null;
+  supportTier?: 'tier1-verified' | 'tier2-contract' | 'experimental' | undefined;
+  verifiedVersions?: string[] | undefined;
   capabilities?: {
-    supportsModelPicker?: boolean;
-    supportsEffort?: boolean;
-    supportsThreads?: boolean;
-    supportsUsage?: boolean;
     supportsHistory?: boolean;
+    supportsSessionTools?: boolean;
   } | undefined;
 }
 
@@ -308,6 +272,43 @@ export interface AgentRuntimeOptionsDto {
   models: Array<{ value: string; label: string }>;
   efforts: string[];
   error?: string;
+}
+
+export interface AgentQuotaWindowDto {
+  label: string;
+  group?: string;
+  percentLeft: number;
+  usedPercent?: number;
+  used?: number | string;
+  total?: number | string;
+  windowDurationMins?: number;
+  resetsAt?: string | number;
+}
+
+export interface AgentRuntimeQuotaDto {
+  runtimeId: string;
+  status?: 'ok' | 'warning' | 'exhausted' | 'banned' | 'unauthorized' | 'unknown';
+  message?: string;
+  primaryWindow?: AgentQuotaWindowDto;
+  secondaryWindow?: AgentQuotaWindowDto;
+  credits?: { balance?: number | string; currency?: string; unlimited?: boolean };
+  updatedAt: number;
+}
+
+/** 运行时配额查询（默认关闭，需面板显式开启后按需拉取）。 */
+export function useAgentRuntimeQuotaQuery(runtimeId: string, enabled = false) {
+  return useQuery<AgentRuntimeQuotaDto | null>({
+    queryKey: [...AGENT_QUERY_KEYS.RUNTIME_QUOTA, runtimeId] as const,
+    enabled: enabled && !!runtimeId,
+    queryFn: async () => {
+      const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/runtimes/${encodeURIComponent(runtimeId)}/quota`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { quota?: AgentRuntimeQuotaDto | null };
+      return data.quota ?? null;
+    },
+    staleTime: 30_000,
+    retry: 0,
+  });
 }
 
 /** 运行时真实选项（模型/思考深度；按模型级联：档位表随模型变，model 变化即重拉）。 */

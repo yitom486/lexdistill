@@ -20,9 +20,12 @@ afterEach(() => {
 it('运行时目录与默认：9 运行时候选，缺席回落 ChatGPT', () => {
   expect(DEFAULT_AGENT_RUNTIME_ID).toBe('codex-acp');
   expect(AGENT_RUNTIME_OPTIONS.map(option => option.id)).toEqual(
-    ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'agy']);
+    ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity']);
   expect(agentRuntimeLabel('')).toBe('ChatGPT');
   expect(agentRuntimeLabel('deepseek')).toBe('DeepSeek');
+  expect(agentRuntimeLabel('antigravity')).toBe('Antigravity');
+  expect(agentRuntimeLabel('agy')).toBe('Antigravity');
+  expect(agentRuntimeLabel('antigravity-cli')).toBe('Antigravity');
   expect(agentRuntimeLabel('nope')).toBe('ChatGPT');
 });
 
@@ -47,9 +50,9 @@ it('下拉默认选中 ChatGPT；切换写偏好', async () => {
 it('非默认运行时：模型与思考深度禁用（能力开关驱动）', async () => {
   const runtimes = [
     { id: 'codex-acp', label: 'ChatGPT', hint: '', configured: true,
-      capabilities: { supportsModelPicker: true, supportsEffort: true } },
+      capabilities: { supportsHistory: true, supportsSessionTools: true } },
     { id: 'deepseek', label: 'DeepSeek', hint: '', configured: true,
-      capabilities: { supportsModelPicker: false, supportsEffort: false } },
+      capabilities: { supportsHistory: true, supportsSessionTools: false } },
   ];
   globalThis.fetch = (async () => Response.json({ runtimes })) as unknown as typeof fetch;
   usePreferencesStore.setState({ agentRuntimeId: 'deepseek' });
@@ -70,9 +73,9 @@ it('非默认运行时：模型与思考深度禁用（能力开关驱动）', a
 it('非默认运行时：模型标签显示运行时默认（不残留旧模型名）', async () => {
   globalThis.fetch = (async () => Response.json({ runtimes: [
     { id: 'codex-acp', label: 'ChatGPT', hint: '', configured: true,
-      capabilities: { supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false, supportsHistory: true } },
+      capabilities: { supportsHistory: true, supportsSessionTools: true } },
     { id: 'opencode', label: 'OpenCode', hint: '', configured: true,
-      capabilities: { supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false, supportsHistory: true } },
+      capabilities: { supportsHistory: true, supportsSessionTools: true } },
   ] })) as unknown as typeof fetch;
   usePreferencesStore.setState({ agentRuntimeId: 'opencode', coachModelId: 'GPT-6-Luna' });
   dom = await setupDom(true);
@@ -98,7 +101,7 @@ it('能力开关 fail-open：后端未返回时全开（= 现状）', async () =
   dom = await setupDom(true);
   const doc = dom.dom.window.document;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  let caps: { supportsModelPicker: boolean; supportsEffort: boolean; supportsThreads: boolean; supportsUsage: boolean; supportsHistory: boolean } | null = null;
+  let caps: { supportsHistory: boolean; supportsSessionTools: boolean } | null = null;
   const Probe = () => {
     caps = useSelectedRuntimeCaps();
     return null;
@@ -108,7 +111,7 @@ it('能力开关 fail-open：后端未返回时全开（= 现状）', async () =
   ));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(caps ?? {}).toEqual({
-    supportsModelPicker: true, supportsEffort: true, supportsThreads: true, supportsUsage: true, supportsHistory: true,
+    supportsHistory: true, supportsSessionTools: true,
   });
   client.clear();
 });
@@ -121,7 +124,7 @@ it('ACP 运行时：下拉显示已选模型名，脚注写历史/队列走台�
     }
     return Response.json({ runtimes: [
       { id: 'opencode', label: 'OpenCode', hint: '', configured: true,
-        capabilities: { supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false, supportsHistory: true } },
+        capabilities: { supportsHistory: true, supportsSessionTools: true } },
     ] });
   }) as unknown as typeof fetch;
   usePreferencesStore.setState({ agentRuntimeId: 'opencode', coachModelId: 'gpt-6.1-sol', coachEffort: '' });

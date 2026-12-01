@@ -3,14 +3,20 @@ import { dirname, join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   AcpClient,
+  DEFAULT_RUNTIME_REGISTRY,
+  findModelConfigOption,
+  parseAcpConfigOptions,
+  type AcpAgentQuota,
+  type AcpClientCallbacks,
+} from '@yitom/acp-client';
+import {
   buildCustomProviderConfigToml,
   buildCustomProviderSpawnEnv,
-  findModelConfigOption,
   getAcpProviderCodexHome,
-  parseAcpConfigOptions,
   readStoredAcpProvider,
-} from '@yitom/acp-client';
+} from '@yitom/acp-client/internal';
 import { discoverThinking, resolveThinkingModelId } from '../../runtime/router/model-thinking.js';
+import { normalizeAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
 import { BusinessError } from '@lexdistill/shared';
 import { AcpAdapter } from '@lexdistill/agent-runtime';
 import type { AcpAdapterOptions } from '@lexdistill/agent-runtime';
@@ -57,9 +63,27 @@ export function localCodexRuntime(): {
   };
 }
 
-function acpCallbacks(callbacks: ClientCallbacks) {
+const DEFAULT_HOST_CAPABILITIES = {
+  readTextFile: false,
+  writeTextFile: false,
+  terminal: false,
+} as const;
+
+const DEFAULT_TERMINAL_ENV = {
+  policy: 'minimal' as const,
+};
+
+const DEFAULT_CLIENT_TIMEOUTS = {
+  promptIdleTimeoutMs: 180_000,
+  promptMaxDurationMs: 540_000,
+} as const;
+
+function acpCallbacks(callbacks: ClientCallbacks): AcpClientCallbacks {
+  // 0.3.0 同时会触发 onSessionEvent 与 onSessionUpdate；此处仅接结构化 onSessionEvent，避免流式文本重复吐出。
   return {
-    onSessionUpdate: callbacks.onSessionUpdate,
+    ...(callbacks.onSessionEvent
+      ? { onSessionEvent: callbacks.onSessionEvent as NonNullable<AcpClientCallbacks['onSessionEvent']> }
+      : {}),
     onPermissionRequest: callbacks.onPermissionRequest,
     onLog: callbacks.onLog,
     onStderrLine: callbacks.onStderrLine,
@@ -96,10 +120,11 @@ export class AcpAdapterPool {
   constructor(private readonly deps: AcpAdapterPoolDeps) {}
 
   public get(runtimeId: string): AcpAdapter {
-    const existing = this.adapters.get(runtimeId);
+    const normalized = normalizeAgentRuntimeId(runtimeId);
+    const existing = this.adapters.get(normalized);
     if (existing) return existing;
-    const adapter = runtimeId === 'custom' ? this.createCustomAdapter() : this.createBuiltinAdapter(runtimeId);
-    this.adapters.set(runtimeId, adapter);
+    const adapter = normalized === 'custom' ? this.createCustomAdapter() : this.createBuiltinAdapter(normalized);
+    this.adapters.set(normalized, adapter);
     return adapter;
   }
 
@@ -109,15 +134,32 @@ export class AcpAdapterPool {
    * custom 没有独立模板：经 codex-acp＋自定义 env 探针（与会话同链路），未配置直接回 error 不 spawn。
    */
   public getRuntimeOptions(runtimeId: string, opts?: { model?: string }): Promise<AgentRuntimeOptions> {
-    if (runtimeId === 'custom') return this.getCustomRuntimeOptions(opts?.model);
-    return getAgentRuntimeOptions(runtimeId, {
+    const normalized = normalizeAgentRuntimeId(runtimeId);
+    if (normalized === 'custom') return this.getCustomRuntimeOptions(opts?.model);
+    return getAgentRuntimeOptions(normalized, {
       createClient: (id) => new AcpClient({
-        runtime: id,
+        runtime: toUpstreamAcpRuntimeId(id),
         workspaceRoot: this.deps.workspaceRoot ?? process.cwd(),
         clientInfo: { name: 'lexdistill-gateway-probe', version: '1.0.0' },
+        hostCapabilities: DEFAULT_HOST_CAPABILITIES,
+        terminalEnv: DEFAULT_TERMINAL_ENV,
+        ...DEFAULT_CLIENT_TIMEOUTS,
         callbacks: {},
       }),
     }, opts?.model ? { model: opts.model } : undefined);
+  }
+
+  /** 运行时配额探针（无官方探针或查询失败返回 null，不伪造额度）。 */
+  public async getRuntimeQuota(runtimeId: string): Promise<AcpAgentQuota | null> {
+    const normalized = normalizeAgentRuntimeId(runtimeId);
+    if (normalized === 'custom') return null;
+    try {
+      const plugin = DEFAULT_RUNTIME_REGISTRY.get(toUpstreamAcpRuntimeId(normalized));
+      if (!plugin?.quota?.probeQuota) return null;
+      return (await plugin.quota.probeQuota()) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async getCustomRuntimeOptions(model?: string): Promise<AgentRuntimeOptions> {
@@ -148,6 +190,9 @@ export class AcpAdapterPool {
         runtime: (local ?? 'codex-acp') as never,
         workspaceRoot,
         clientInfo: { name: 'lexdistill-gateway-probe', version: '1.0.0' },
+        hostCapabilities: DEFAULT_HOST_CAPABILITIES,
+        terminalEnv: DEFAULT_TERMINAL_ENV,
+        ...DEFAULT_CLIENT_TIMEOUTS,
         env,
         callbacks: {},
       }),
@@ -181,11 +226,20 @@ export class AcpAdapterPool {
           context?.userId ?? 'unknown',
           context?.sessionId ?? 'unknown',
           tools,
+          context?.codeMode ? { codeMode: context.codeMode } : undefined,
         );
         this.specTokens.set(created.spec, created.token);
         return [created.spec];
       },
+      isGatewayCodemodeActive: (spec) => {
+        const token = this.specTokens.get(spec);
+        return token ? this.deps.bridge.isCodemodeEnabled(token) : false;
+      },
       resolveMcpToken: (spec) => this.specTokens.get(spec),
+      resolveMcpHealth: (spec) => {
+        const token = this.specTokens.get(spec);
+        return token ? this.deps.bridge.getHealth(token) : undefined;
+      },
       revokeMcpServer: (token) => {
         this.specTokens.forEach((value, key) => { if (value === token) this.specTokens.delete(key); });
         this.deps.bridge.revoke(token);
@@ -194,11 +248,15 @@ export class AcpAdapterPool {
   }
 
   private createBuiltinAdapter(runtimeId: string): AcpAdapter {
-    const local = runtimeId === 'codex-acp' ? localCodexRuntime() : null;
+    const upstreamId = toUpstreamAcpRuntimeId(runtimeId);
+    const local = upstreamId === 'codex-acp' ? localCodexRuntime() : null;
     return new AcpAdapter(this.baseOptions((callbacks) => new AcpClient({
-      runtime: (local ?? runtimeId) as never,
+      runtime: (local ?? upstreamId) as never,
       workspaceRoot: this.deps.workspaceRoot ?? process.cwd(),
       clientInfo: { name: 'lexdistill-gateway', version: '1.0.0' },
+      hostCapabilities: DEFAULT_HOST_CAPABILITIES,
+      terminalEnv: DEFAULT_TERMINAL_ENV,
+      ...DEFAULT_CLIENT_TIMEOUTS,
       callbacks: acpCallbacks(callbacks),
     })));
   }
@@ -220,6 +278,9 @@ export class AcpAdapterPool {
         runtime: (local ?? 'codex-acp') as never,
         workspaceRoot: this.deps.workspaceRoot ?? process.cwd(),
         clientInfo: { name: 'lexdistill-gateway', version: '1.0.0' },
+        hostCapabilities: DEFAULT_HOST_CAPABILITIES,
+        terminalEnv: DEFAULT_TERMINAL_ENV,
+        ...DEFAULT_CLIENT_TIMEOUTS,
         env: buildCustomProviderSpawnEnv(stored, stored.apiKey, codexHome),
         callbacks: acpCallbacks(callbacks),
       });

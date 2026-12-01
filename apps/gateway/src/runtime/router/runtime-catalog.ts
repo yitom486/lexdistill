@@ -1,4 +1,27 @@
-import { BUILTIN_ACP_RUNTIMES, getAcpProviderStatus, probeCodexAuth } from '@yitom/acp-client';
+import { BUILTIN_ACP_RUNTIMES, DEFAULT_RUNTIME_REGISTRY, type AcpRuntimeSupportTier } from '@yitom/acp-client';
+import { getAcpProviderStatus, probeCodexAuth } from '@yitom/acp-client/internal';
+
+export const ANTIGRAVITY_RUNTIME_ID = 'antigravity';
+const UPSTREAM_ANTIGRAVITY_RUNTIME_ID = 'antigravity-cli';
+const LEGACY_AGY_RUNTIME_ID = 'agy';
+
+/**
+ * 运行时 id 标准化（唯一口径）：将历史 `agy` 与上游 `antigravity-cli`
+ * 统一映射为面向产品的 `antigravity`，其余 id 原样返回。
+ */
+export function normalizeAgentRuntimeId(runtimeId: string): string {
+  if (runtimeId === LEGACY_AGY_RUNTIME_ID || runtimeId === UPSTREAM_ANTIGRAVITY_RUNTIME_ID) {
+    return ANTIGRAVITY_RUNTIME_ID;
+  }
+  return runtimeId;
+}
+
+/** 将 LexDistill 对外运行时 id 翻译为 @yitom/acp-client 上游内置 id。 */
+export function toUpstreamAcpRuntimeId(runtimeId: string): string {
+  const normalized = normalizeAgentRuntimeId(runtimeId);
+  if (normalized === ANTIGRAVITY_RUNTIME_ID) return UPSTREAM_ANTIGRAVITY_RUNTIME_ID;
+  return normalized;
+}
 
 /**
  * Agent 运行时目录（网关侧唯一 owner：可用性事实）。
@@ -11,24 +34,19 @@ export interface AgentRuntimeStatus {
   hint: string;
   /** true=可连；false=缺凭证；null=无法判定（前端显示未验证）。 */
   configured: boolean | null;
+  supportTier?: AcpRuntimeSupportTier | undefined;
+  verifiedVersions?: readonly string[] | undefined;
   capabilities: AgentRuntimeCapabilities;
 }
 
 /**
- * 按运行时能力开关（单一事实源，前端据此选择模型/思考深度的数据源，禁止按 id 硬编码特例）。
+ * 按运行时能力开关（单一事实源，前端据此展示能力状态，禁止按 id 硬编码特例）。
  * 模型/思考深度一律走 ACP 探针（与 setConfigOption 同一口径）；历史/队列走网关台账。
  */
 export interface AgentRuntimeCapabilities {
-  /** 旧 App Server 模型下拉已退役，一律 false（走 ACP 探针，运行时真实目录）。 */
-  supportsModelPicker: boolean;
-  /** 前端常量思考深度已退役，一律 false（走 ACP 探针）。 */
-  supportsEffort: boolean;
-  /** 旧 thread 历史/压缩/队列/用量/技能/MCP 面板（ACP 会话无此体系，一律 false）。 */
-  supportsThreads: boolean;
-  supportsUsage: boolean;
   /**
    * 网关台账历史/队列可用（sessions/items/改名/归档/队列按归属路由）。
-   * ACP 运行时全开（台账以 ACP 会话 id 为键）；与 supportsThreads 正交。
+   * ACP 运行时全开（台账以 ACP 会话 id 为键）。
    */
   supportsHistory: boolean;
   /**
@@ -38,19 +56,14 @@ export interface AgentRuntimeCapabilities {
   supportsSessionTools: boolean;
 }
 
-/** codex-acp：会话走 ACP，模型/思考深度取 ACP 探针（与会话同口径）；
- * 历史/队列走网关台账；旧原生面板（Skills/MCP/用量）无 ACP 对应物，不开。
- * 配额类（额度）全协议无对应物，不开。 */
 const CODEX_ACP_CAPABILITIES: AgentRuntimeCapabilities = {
-  supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false,
   supportsHistory: true,
   // spike 带 luna＋medium 建会话＋两轮工具＋resume 全绿；词汇讲解端到端可用。
   supportsSessionTools: true,
 };
 const AGENT_DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
-  supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false,
   supportsHistory: true,
-  // 未验证：agy 实测挂载 MCP 后无视网关工具、空转内置命令至 prompt 超时，先按不支持处理。
+  // 未验证：antigravity (agy acp 1.5.21) 实测未能回调网关 HTTP SessionToolBridge，先按不支持处理。
   supportsSessionTools: false,
 };
 
@@ -58,7 +71,7 @@ const AGENT_DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
  * 会话 MCP 工具实测通过的运行时（网关唯一口径；固定工具任务门禁的事实源）：
  * - codex-acp：spike 建会话＋两轮工具＋resume 全绿，词汇讲解端到端可用；
  * - opencode：单工具＋先读后写两轮 MCP 调用实测通过；
- * - agy：实测无视 MCP、空转内置命令至 prompt 超时，未通过；
+ * - antigravity（agy acp 1.5.21）：实测连接模型与普通问答正常，但未能经 HTTP MCP 桥回调网关工具，暂不放行；
  * - 其余（含 custom）：未验证，按不支持处理（fail-fast 明示，不烧模型轮次）。
  */
 const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set(['codex-acp', 'opencode']);
@@ -69,20 +82,43 @@ function capabilitiesFor(runtimeId: string): AgentRuntimeCapabilities {
   return { ...base, supportsSessionTools: SESSION_TOOLS_VERIFIED.has(runtimeId) };
 }
 
-function envConfigured(requiredEnvKeys: readonly string[] | undefined, runtimeId: string): boolean | null {
-  if (runtimeId === 'agy') return true;
+function isCliCommandAvailable(upstreamRuntimeId: string): boolean | null {
+  try {
+    const resolved = DEFAULT_RUNTIME_REGISTRY.get(upstreamRuntimeId)?.spawn?.resolveCommand?.();
+    if (resolved === undefined) return null;
+    return resolved !== null;
+  } catch {
+    return null;
+  }
+}
+
+function envConfigured(requiredEnvKeys: readonly string[] | undefined): boolean | null {
   if (!requiredEnvKeys || requiredEnvKeys.length === 0) return null;
   return requiredEnvKeys.some(key => Boolean(process.env[key]?.trim()));
 }
 
 export function listAgentRuntimes(): AgentRuntimeStatus[] {
-  return BUILTIN_ACP_RUNTIMES.map(entry => ({
-    id: entry.id,
-    label: entry.name,
-    hint: entry.authHint || entry.description,
-    configured: entry.id === 'codex-acp' ? probeCodexAuth().looksLoggedIn : envConfigured(entry.requiredEnvKeys, entry.id),
-    capabilities: capabilitiesFor(entry.id),
-  }));
+  return BUILTIN_ACP_RUNTIMES
+    .filter(entry => entry.id !== LEGACY_AGY_RUNTIME_ID)
+    .map(entry => {
+      const id = normalizeAgentRuntimeId(entry.id);
+      const label = id === ANTIGRAVITY_RUNTIME_ID ? 'Antigravity' : entry.name;
+      const configured =
+        entry.id === 'codex-acp'
+          ? probeCodexAuth().looksLoggedIn
+          : entry.id === UPSTREAM_ANTIGRAVITY_RUNTIME_ID
+            ? isCliCommandAvailable(entry.id)
+            : envConfigured(entry.requiredEnvKeys);
+      return {
+        id,
+        label,
+        hint: entry.authHint || entry.description,
+        configured,
+        ...(entry.supportTier ? { supportTier: entry.supportTier } : {}),
+        ...(entry.verifiedVersions?.length ? { verifiedVersions: [...entry.verifiedVersions] } : {}),
+        capabilities: capabilitiesFor(id),
+      };
+    });
 }
 
 /** 自定义供应商伪条目（id 固定 'custom'，与前端 __custom__ 入口对应）。 */
@@ -103,16 +139,21 @@ export async function customRuntimeStatus(): Promise<AgentRuntimeStatus> {
  */
 export function runtimeSupportsSessionTools(runtimeId?: string | undefined): boolean {
   if (!runtimeId) return false;
-  return capabilitiesFor(runtimeId).supportsSessionTools;
+  return capabilitiesFor(normalizeAgentRuntimeId(runtimeId)).supportsSessionTools;
 }
 
 /**
- * 运行时 id 归一（网关唯一口径）：已知 ACP 运行时（内置＋custom）原样，
- * 空/未知/`codex-appserver` 一律回落默认 `codex-acp`
- * （绝不因拼写或旧客户端漂到不可用的链路）。
+ * 运行时 id 归一（网关唯一口径）：已知 ACP 运行时（内置＋custom）规范化后返回
+ * （历史 `agy` / 上游 `antigravity-cli` → `antigravity`），空/未知/`codex-appserver`
+ * 一律回落默认 `codex-acp`（绝不因拼写或旧客户端漂到不可用的链路）。
  */
 export function resolveAgentRuntimeId(runtimeId?: string | undefined): string {
   if (runtimeId === 'custom') return 'custom';
-  if (runtimeId && BUILTIN_ACP_RUNTIMES.some(entry => entry.id === runtimeId)) return runtimeId;
+  if (!runtimeId) return 'codex-acp';
+  const normalized = normalizeAgentRuntimeId(runtimeId);
+  const upstreamId = toUpstreamAcpRuntimeId(normalized);
+  if (BUILTIN_ACP_RUNTIMES.some(entry => entry.id === upstreamId)) {
+    return normalized;
+  }
   return 'codex-acp';
 }

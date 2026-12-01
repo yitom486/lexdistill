@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AcpAgentSession } from '../acp-adapter.js';
+import { AcpAdapter, AcpAgentSession, type AcpPermissionPayload, type AcpPermissionResolution } from '../acp-adapter.js';
 import type { AgentEvent } from '../../../contracts/event.js';
 
 const HANDLE = {
@@ -119,5 +119,137 @@ describe('AcpAgentSession approval', () => {
     expect(session.getLastUsage()).toEqual({ used: 23977, size: 258400 });
     session.pushUpdate({ sessionId: 'acp-sess-1', update: { sessionUpdate: 'usage_update', used: 'many', size: null } });
     expect(session.getLastUsage()).toEqual({ used: 23977, size: 258400 });
+  });
+
+  it('pushUpdate 忽略 isReplay=true 的历史回放增量', () => {
+    const session = makeSession(undefined);
+    session.pushUpdate({
+      sessionId: 'acp-sess-1',
+      isReplay: true,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'history' } },
+    });
+    expect(session.getLastUsage()).toBeNull();
+  });
+
+  it('interrupt 调用 handle.cancel 并取消挂起审批；无 cancel 时明确回 E_ACP_UNSUPPORTED', async () => {
+    let cancelCalls = 0;
+    const cancelHandle = {
+      ...HANDLE,
+      cancel: async () => {
+        cancelCalls += 1;
+        return { ok: true as const };
+      },
+    };
+    const withCancel = new AcpAgentSession('s1', 'acp-sess-1', cancelHandle, [], 'on-request');
+    const pending = withCancel.requestPermission(PERMISSION);
+    const interrupted = await withCancel.interrupt();
+    expect(interrupted.ok).toBe(true);
+    expect(cancelCalls).toBe(1);
+    expect(await pending).toEqual({ outcome: 'cancelled' });
+
+    const withoutCancel = makeSession(undefined);
+    const unsupported = await withoutCancel.interrupt();
+    expect(unsupported.ok).toBe(false);
+    if (!unsupported.ok) {
+      expect(unsupported.error.code).toBe('E_ACP_UNSUPPORTED');
+    }
+  });
+
+  it('close 按 ephemeral 分流 delete/close，容忍 ACP_UNSUPPORTED 并清理适配器会话表', async () => {
+    const calls: string[] = [];
+    let capturedOnPermission: ((payload: AcpPermissionPayload) => Promise<AcpPermissionResolution>) | undefined;
+    let currentHandle = {
+      ...HANDLE,
+      sessionId: 'acp-temp',
+      close: async () => {
+        calls.push('close');
+        return { ok: true as const };
+      },
+      delete: async () => {
+        calls.push('delete');
+        return { ok: false as const, error: { code: 'ACP_UNSUPPORTED', message: 'no delete' } };
+      },
+    };
+    const adapter = new AcpAdapter({
+      createClient: (callbacks) => {
+        capturedOnPermission = callbacks.onPermissionRequest;
+        return {
+          connect: async () => ({ ok: true as const, value: {} }),
+          createSession: async () => ({ ok: true as const, value: currentHandle }),
+          disconnect: async () => undefined,
+        };
+      },
+      buildMcpServers: () => [],
+    });
+
+    const ephemeralRes = await adapter.createSession({ sessionId: 's-eph', userId: 'u1', ephemeral: true });
+    expect(ephemeralRes.ok).toBe(true);
+    if (ephemeralRes.ok) {
+      expect(await capturedOnPermission?.({ ...PERMISSION, sessionId: 'acp-temp' })).toEqual({ outcome: 'selected', optionId: 'allow-once' });
+      const closed = await ephemeralRes.value.close();
+      expect(closed.ok).toBe(true);
+      expect(calls).toEqual(['delete', 'close']);
+      // 已从会话表移除：后续同 sessionId 权限回调保守拒绝而非命中已关闭会话
+      expect(await capturedOnPermission?.({ ...PERMISSION, sessionId: 'acp-temp' })).toEqual({ outcome: 'cancelled' });
+    }
+
+    calls.length = 0;
+    currentHandle = { ...currentHandle, sessionId: 'acp-persist' };
+    const persistRes = await adapter.createSession({ sessionId: 's-per', userId: 'u1', ephemeral: false });
+    expect(persistRes.ok).toBe(true);
+    if (persistRes.ok) {
+      const closed = await persistRes.value.close();
+      expect(closed.ok).toBe(true);
+      expect(calls).toEqual(['close']);
+    }
+  });
+
+  it('pushSessionEvent 处理 agent/thought 流式增量并跳过 isReplay 历史回放', async () => {
+    const envelopeHandle = {
+      ...HANDLE,
+      prompt: async () => ({ ok: true as const, value: { stopReason: 'end_turn' } }),
+    };
+    const session = new AcpAgentSession('s-ev', 'acp-sess-1', envelopeHandle, [], undefined);
+    const events: AgentEvent[] = [];
+    const consumer = (async () => {
+      for await (const event of session.send({ message: 'hi' })) {
+        events.push(event);
+        if (event.type === 'COMPLETED') break;
+      }
+    })();
+    session.pushSessionEvent({ sessionId: 'acp-sess-1', type: 'message_delta', role: 'agent', text: 'replay', isReplay: true });
+    session.pushSessionEvent({ sessionId: 'acp-sess-1', type: 'message_delta', role: 'thought', text: 'thinking...' });
+    session.pushSessionEvent({ sessionId: 'acp-sess-1', type: 'message_delta', role: 'agent', text: 'hello' });
+    session.pushSessionEvent({
+      sessionId: 'acp-sess-1',
+      type: 'update',
+      raw: { sessionId: 'acp-sess-1', update: { sessionUpdate: 'usage_update', used: 10, size: 100 } },
+    });
+    await consumer;
+    expect(events.some(e => e.type === 'REASONING_DELTA' && e.delta === 'thinking...')).toBe(true);
+    expect(events.find(e => e.type === 'COMPLETED')).toMatchObject({ type: 'COMPLETED', finalOutput: 'hello' });
+    expect(session.getLastUsage()).toEqual({ used: 10, size: 100 });
+  });
+
+  it('audioAttachments 在 send 时组装含 text 与 audio 的 ACP blocks', async () => {
+    let seenOptions: Record<string, unknown> | undefined;
+    const blockHandle = {
+      ...HANDLE,
+      prompt: async (_text: string, options?: Record<string, unknown>) => {
+        seenOptions = options;
+        return { ok: true as const, value: 'OK' };
+      },
+    };
+    const session = new AcpAgentSession('s-aud', 'acp-sess-1', blockHandle, [], undefined);
+    for await (const event of session.send({
+      message: 'check audio',
+      audioAttachments: [{ bytes: new Uint8Array([1, 2, 3]), mimeType: 'audio/wav' }],
+    })) {
+      if (event.type === 'COMPLETED') break;
+    }
+    expect(seenOptions?.['blocks']).toEqual([
+      { type: 'text', text: 'check audio' },
+      { type: 'audio', mimeType: 'audio/wav', data: Buffer.from([1, 2, 3]).toString('base64') },
+    ]);
   });
 });

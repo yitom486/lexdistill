@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BusinessError } from '@lexdistill/shared';
-import { getDefaultAgentDataDir } from '@yitom/acp-client';
+import { getDefaultAgentDataDir } from '@yitom/acp-client/internal';
 
 /**
  * ACP 会话台账（网关自有；历史/排队走 acp-client 的那一半拼图）。

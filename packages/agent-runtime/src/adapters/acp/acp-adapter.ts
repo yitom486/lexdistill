@@ -17,21 +17,69 @@ import type { AgentInput } from '../../contracts/context.js';
  * - 审批走 ACP `session/request_permission`：approvalPolicy never/缺席自动放行
  *   （与当前 vocab 链路零点击行为一致）；其余策略挂起等前端决策，120s 超时
  *   自动 decline（与旧通路 APPROVAL_TIMEOUT_MS 同口径）。
- * - 中断/steer 明确拒绝（E_ACP_UNSUPPORTED）；单 adapter 只建连一次。
+ * - 中断通过 `handle.cancel()` 转发 ACP `session/cancel`（老 mock 无 cancel 时回落 E_ACP_UNSUPPORTED）；
+ *   steer 仍明确拒绝（E_ACP_UNSUPPORTED）；单 adapter 只建连一次。
  */
+
+export interface AcpSessionLifecycleResult {
+  ok: true;
+  value?: unknown;
+}
+
+export interface AcpSessionFailureResult {
+  ok: false;
+  error: { code?: string; message: string };
+}
+
+export type AcpPromptContentBlockLike =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string }
+  | { type: 'audio'; mimeType: string; data: string };
+
+export interface AcpSessionOpenReportLike {
+  sessionId?: string;
+  requestedSessionId?: string | null;
+  restoreMethod?: string;
+  sessionRestored?: boolean;
+  mcpStatus?: 'none' | 'accepted' | 'not_accepted';
+}
+
+export interface AcpSessionEventLike {
+  sessionId: string;
+  raw?: Record<string, unknown>;
+  isReplay?: boolean;
+  type: string;
+  role?: 'user' | 'agent' | 'thought';
+  text?: string;
+  content?: Record<string, unknown>;
+}
 
 export interface AcpSessionHandleLike {
   readonly sessionId: string;
   /** SDK 侧已合并顶层 models 方言的 configOptions（网关用它发现真实 configId）。 */
   readonly configOptions?: unknown;
-  prompt(text: string, options?: { timeoutMs?: number; images?: AcpPromptImage[] }): Promise<
+  /** SDK 建会话/恢复结果报告（感知 restoreMethod、sessionRestored 与 mcpStatus）。 */
+  readonly openReport?: AcpSessionOpenReportLike | undefined;
+  prompt(
+    text: string,
+    options?: {
+      timeoutMs?: number;
+      idleTimeoutMs?: number;
+      maxDurationMs?: number;
+      images?: AcpPromptImage[];
+      blocks?: AcpPromptContentBlockLike[];
+    },
+  ): Promise<
     | { ok: true; value: unknown }
-    | { ok: false; error: { code?: string; message: string } }
+    | AcpSessionFailureResult
   >;
   setConfigOption(configId: string, value: string | boolean): Promise<
     | { ok: true; value: unknown }
-    | { ok: false; error: { code?: string; message: string } }
+    | AcpSessionFailureResult
   >;
+  cancel?: () => Promise<AcpSessionLifecycleResult | AcpSessionFailureResult>;
+  close?: () => Promise<AcpSessionLifecycleResult | AcpSessionFailureResult>;
+  delete?: () => Promise<AcpSessionLifecycleResult | AcpSessionFailureResult>;
 }
 
 export interface AcpPermissionPayload {
@@ -47,14 +95,18 @@ export type AcpPermissionResolution =
 export interface AcpClientLike {
   connect(): Promise<
     | { ok: true; value: unknown }
-    | { ok: false; error: { code?: string; message: string } }
+    | AcpSessionFailureResult
   >;
   createSession(options?: {
     resumeSessionId?: string | null;
+    restorePolicy?: 'restore-or-create' | 'restore-only';
     mcpServers?: unknown[];
+    mcpHealth?: unknown;
+    codeMode?: 'on' | 'off';
+    suppressReplayUpdates?: boolean;
   }): Promise<
     | { ok: true; value: AcpSessionHandleLike }
-    | { ok: false; error: { code?: string; message: string } }
+    | AcpSessionFailureResult
   >;
   disconnect(reason?: string): Promise<void>;
 }
@@ -62,6 +114,7 @@ export interface AcpClientLike {
 export interface AcpAdapterOptions {
   createClient: (callbacks: {
     onSessionUpdate: (params: Record<string, unknown>) => void;
+    onSessionEvent?: (event: AcpSessionEventLike) => void;
     onPermissionRequest: (payload: AcpPermissionPayload) => Promise<AcpPermissionResolution>;
     onLog: (level: 'info' | 'warn' | 'error', message: string, meta?: unknown) => void;
     onStderrLine: (line: string) => void;
@@ -69,10 +122,14 @@ export interface AcpAdapterOptions {
   /** 把本轮 ToolDefinition 装成 ACP mcpServers（网关侧提供 HTTP 桥实现）。 */
   buildMcpServers: (
     tools: ToolDefinition[],
-    context?: { userId: string; sessionId: string } | undefined,
+    context?: { userId: string; sessionId: string; codeMode?: 'auto' | 'on' | 'off' | undefined } | undefined,
   ) => Promise<unknown[]> | unknown[];
+  /** 判别该 MCP spec 是否已在网关桥侧启用 Pi Code Mode（避免与 Agent 侧 PTC 重复套壳）。 */
+  isGatewayCodemodeActive?: ((spec: unknown) => boolean) | undefined;
   /** 由 spec 反查桥 token（网关侧维护映射；会话 close 即 revoke）。 */
   resolveMcpToken?: ((spec: unknown) => string | undefined) | undefined;
+  /** 由 spec 反查 MCP 连接健康监测器（0.3.0 长会话自愈）。 */
+  resolveMcpHealth?: ((spec: unknown) => unknown) | undefined;
   revokeMcpServer?: ((token: string) => void) | undefined;
   /**
    * 从会话 configOptions 发现真实 configId（各 Agent 命名不一：reasoning_effort /
@@ -129,6 +186,28 @@ export function promptImagesFromAttachments(
   return attachments
     .filter((item) => item && item.png && item.png.length > 0)
     .map((item) => ({ data: Buffer.from(item.png).toString('base64'), mimeType: 'image/png' }));
+}
+
+export function promptBlocksFromInput(
+  message: string,
+  images: readonly AcpPromptImage[],
+  audioAttachments: readonly { bytes: Uint8Array; mimeType: string }[] | undefined,
+): AcpPromptContentBlockLike[] {
+  const blocks: AcpPromptContentBlockLike[] = [];
+  if (message) blocks.push({ type: 'text', text: message });
+  for (const image of images) {
+    blocks.push({ type: 'image', mimeType: image.mimeType, data: image.data });
+  }
+  for (const audio of audioAttachments ?? []) {
+    if (audio && audio.bytes && audio.bytes.length > 0 && audio.mimeType) {
+      blocks.push({
+        type: 'audio',
+        mimeType: audio.mimeType,
+        data: Buffer.from(audio.bytes).toString('base64'),
+      });
+    }
+  }
+  return blocks;
 }
 
 const APPROVAL_TIMEOUT_MS = 120_000;
@@ -230,6 +309,7 @@ export class AcpAgentSession implements AgentSession {
     toolSpecs: NonNullable<AcpAgentSession['toolSpecs']>,
     approvalPolicy: string | undefined,
     private readonly mcpRevoke?: ((token: string) => void) | undefined,
+    private readonly lifecycle?: { ephemeral?: boolean; onClose?: () => void } | undefined,
   ) {
     this.sessionId = sessionId;
     this.threadId = acpSessionId;
@@ -259,10 +339,36 @@ export class AcpAgentSession implements AgentSession {
   }
 
   public pushUpdate(params: Record<string, unknown>): void {
+    // 恢复历史回放通知不混入当前活跃回合输出（若由调用方传入 isReplay 标记则直接忽略）。
+    if (params['isReplay'] === true) return;
     const usage = usageOf(params);
     if (usage) this.lastUsage = usage;
     this.updates.push(params);
     this.wake();
+  }
+
+  /** 结构化事件入口（@yitom/acp-client onSessionEvent）；避免调用方手工解析原始方言。 */
+  public pushSessionEvent(event: AcpSessionEventLike): void {
+    if (event.isReplay === true) return;
+    if (event.raw && typeof event.raw === 'object') {
+      const usage = usageOf(event.raw);
+      if (usage) this.lastUsage = usage;
+    }
+    if (event.type === 'message_delta' && typeof event.text === 'string' && event.text.length > 0) {
+      if (event.role === 'agent') {
+        this.updates.push({
+          sessionId: event.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: event.text } },
+        });
+        this.wake();
+      } else if (event.role === 'thought') {
+        this.updates.push({
+          sessionId: event.sessionId,
+          update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: event.text } },
+        });
+        this.wake();
+      }
+    }
   }
 
   /** 本会话最近一次 Agent 上下文用量（无则 null；调用方进 turn 回执展示）。 */
@@ -332,6 +438,7 @@ export class AcpAgentSession implements AgentSession {
   }
 
   public async *send(input: AgentInput): AsyncIterable<AgentEvent> {
+    this.promptDone = false;
     const message = typeof input.message === 'string' ? input.message : '';
     let finalText: string | null = null;
     let promptError: string | null = null;
@@ -340,10 +447,16 @@ export class AcpAgentSession implements AgentSession {
     let streamedText = '';
     // 图片附件（扫描版教材页）随 prompt 直传模型；具原生读文件能力的通路走原生读文件，不经过这里。
     const images = promptImagesFromAttachments(input.attachments);
-    // 模型轮（尤其挂载 MCP 后首轮工具装载）经常超过 SDK 默认 120s：spike 给足，生产 Phase 再按 turn 预算收敛。
+    const hasAudio = (input.audioAttachments ?? []).some(item => item && item.bytes && item.bytes.length > 0);
+    // 活跃度超时（180s 空闲）＋总时长兜底（540s），兼容只认 timeoutMs 的旧桩。
+    // 仅存在音频附件时构造完整 ContentBlock[]，纯文/图保持原调用形态以兼容已有桩。
     void this.handle.prompt(message, {
+      idleTimeoutMs: 180_000,
+      maxDurationMs: 540_000,
       timeoutMs: 540_000,
-      ...(images.length > 0 ? { images } : {}),
+      ...(hasAudio
+        ? { blocks: promptBlocksFromInput(message, images, input.audioAttachments) }
+        : images.length > 0 ? { images } : {}),
     }).then(
       (result) => {
         if (!result.ok) {
@@ -417,11 +530,7 @@ export class AcpAgentSession implements AgentSession {
     return err(toBusinessError('E_ACP_UNSUPPORTED', 'ACP 暂不支持 steer（显式拒绝，不静默）'));
   }
 
-  public async interrupt(): Promise<Result<void, BusinessError>> {
-    return err(toBusinessError('E_ACP_UNSUPPORTED', 'ACP 暂不支持 interrupt（显式拒绝，不静默）'));
-  }
-
-  public async close(): Promise<Result<void, BusinessError>> {
+  private cancelAllApprovals(): void {
     for (const approval of this.approvals.splice(0)) {
       clearTimeout(approval.timer);
       approval.resolve({ outcome: 'cancelled' });
@@ -433,8 +542,44 @@ export class AcpAgentSession implements AgentSession {
       this.resolvedEvents.push({ type: 'APPROVAL_RESOLVED', approvalId: approval.approvalId, decision: 'cancel', reason: 'interrupt' });
     }
     this.inflight.clear();
+    this.wake();
+  }
+
+  public async interrupt(): Promise<Result<void, BusinessError>> {
+    this.cancelAllApprovals();
+    if (typeof this.handle.cancel !== 'function') {
+      return err(toBusinessError('E_ACP_UNSUPPORTED', '当前 ACP 会话不支持 interrupt（显式拒绝，不静默）'));
+    }
+    try {
+      const res = await this.handle.cancel();
+      if (!res.ok) {
+        return err(toBusinessError(res.error.code ?? 'E_ACP_CANCEL', res.error.message));
+      }
+      return ok(undefined);
+    } catch (cause) {
+      return err(toBusinessError('E_ACP_CANCEL', cause instanceof Error ? cause.message : String(cause)));
+    }
+  }
+
+  public async close(): Promise<Result<void, BusinessError>> {
+    this.cancelAllApprovals();
     for (const token of this.mcpTokens.splice(0)) {
       try { this.mcpRevoke?.(token); } catch { /* 撤销失败由 sweep 兜底 */ }
+    }
+    this.lifecycle?.onClose?.();
+    // 临时会话优先 delete（彻底清理）；持久会话仅 close（保留历史供后续 resume/load）。
+    // 不支持 close/delete 的运行时会返回 ACP_UNSUPPORTED，此处 best-effort 忽略，不阻断宿主的本地释放。
+    try {
+      if (this.lifecycle?.ephemeral === true && typeof this.handle.delete === 'function') {
+        const deleted = await this.handle.delete();
+        if (!deleted.ok && deleted.error.code === 'ACP_UNSUPPORTED' && typeof this.handle.close === 'function') {
+          await this.handle.close();
+        }
+      } else if (typeof this.handle.close === 'function') {
+        await this.handle.close();
+      }
+    } catch {
+      /* best-effort 远端释放 */
     }
     return ok(undefined);
   }
@@ -467,6 +612,10 @@ export class AcpAdapter implements AgentAdapter {
           this.options.debugUpdates?.(params);
           const id = sessionIdOf(params);
           if (id) this.sessions.get(id)?.pushUpdate(params);
+        },
+        onSessionEvent: (event) => {
+          if (event.raw) this.options.debugUpdates?.(event.raw);
+          if (event.sessionId) this.sessions.get(event.sessionId)?.pushSessionEvent(event);
         },
         onPermissionRequest: async (payload) => this.handlePermission(payload),
         onLog: (level, message) => { this.options.debugLog?.(level, message); },
@@ -507,9 +656,24 @@ export class AcpAdapter implements AgentAdapter {
       const mcpServers = await this.options.buildMcpServers(tools, {
         userId: sessionOptions.userId,
         sessionId: sessionOptions.sessionId,
+        codeMode: sessionOptions.codeMode,
       });
+      const mcpHealth = mcpServers.length > 0 ? this.options.resolveMcpHealth?.(mcpServers[0]) : undefined;
+      const gatewayCodemode = mcpServers.some(spec => this.options.isGatewayCodemodeActive?.(spec));
+      const codeMode = gatewayCodemode
+        ? 'off'
+        : sessionOptions.codeMode === 'off'
+          ? 'off'
+          : sessionOptions.codeMode === 'on' || tools.length > 0
+            ? 'on'
+            : undefined;
       const opened = await client.createSession({
-        ...(sessionOptions.resumeThreadId ? { resumeSessionId: sessionOptions.resumeThreadId } : {}),
+        ...(sessionOptions.resumeThreadId
+          ? { resumeSessionId: sessionOptions.resumeThreadId, suppressReplayUpdates: true }
+          : {}),
+        ...(sessionOptions.restorePolicy ? { restorePolicy: sessionOptions.restorePolicy } : {}),
+        ...(mcpHealth !== undefined ? { mcpHealth } : {}),
+        ...(codeMode !== undefined ? { codeMode } : {}),
         mcpServers,
       });
       if (!opened.ok) {
@@ -519,6 +683,12 @@ export class AcpAdapter implements AgentAdapter {
       // 模型/思考深度直通：configId 按会话真实表发现（各 Agent 命名不一），
       // 偏好级失败只警告＋走 Agent 默认，不炸整轮（toast 明示，不静默）。
       const setupWarnings: string[] = [];
+      if (sessionOptions.resumeThreadId && handle.openReport?.sessionRestored === false) {
+        setupWarnings.push('原会话恢复失败，已自动新建会话（历史上下文未延续）');
+      }
+      if (tools.length > 0 && handle.openReport?.mcpStatus === 'not_accepted') {
+        setupWarnings.push('当前运行时未接受会话 MCP 工具挂载，工具调用可能不可用');
+      }
       const discovered = this.options.describeConfigIds?.(handle.configOptions);
       const modelConfigId = discovered?.model || 'model';
       // 级联刷新：部分 Agent（OpenCode）在切模型后动态下发 effort 等二级选项；
@@ -569,6 +739,10 @@ export class AcpAdapter implements AgentAdapter {
         tools.map(tool => ({ name: tool.name, businessName: tool.name, description: tool.description, inputSchema: {} })),
         sessionOptions.approvalPolicy,
         this.options.revokeMcpServer,
+        {
+          ephemeral: Boolean(sessionOptions.ephemeral),
+          onClose: () => { this.sessions.delete(handle.sessionId); },
+        },
       );
       session.attachMcpTokens(tokens);
       session.noteSetupWarnings(setupWarnings);

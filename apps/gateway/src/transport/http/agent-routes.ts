@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError } from '@lexdistill/shared';
-import { clearAcpProvider, getAcpProviderStatus, saveAcpProvider } from '@yitom/acp-client';
+import { clearAcpProvider, getAcpProviderStatus, saveAcpProvider } from '@yitom/acp-client/internal';
 import { formatBusinessErrorResponse } from '../../errors/http-error-handler.js';
 import type { GatewayDeps } from '../../composition/gateway-deps.js';
 import { listAgentRuntimes, customRuntimeStatus } from '../../runtime/router/runtime-catalog.js';
@@ -63,24 +63,6 @@ export function createAgentRoutes(deps: GatewayDeps) {
       return formatBusinessErrorResponse(c, res.error, 'AGENT_SESSION_ARCHIVE');
     }
     return c.json({ ok: true, sessionId });
-  })
-  .post('/api/agent/sessions/:sessionId/compact', async (c) => {
-    const sessionId = c.req.param('sessionId');
-    const res = await deps.server.compactAgentSession(sessionId);
-    return formatBusinessErrorResponse(c, res.error, 'AGENT_SESSION_COMPACT');
-  })
-  .post('/api/agent/sessions/:sessionId/fork', async (c) => {
-    const sessionId = c.req.param('sessionId');
-    const body = (await c.req.json().catch(() => ({}))) as {
-      ephemeral?: boolean;
-      model?: string;
-    };
-    const res = await deps.server.forkAgentSession({
-      sessionId,
-      ...(typeof body.ephemeral === 'boolean' ? { ephemeral: body.ephemeral } : {}),
-      ...(body.model ? { model: body.model } : {}),
-    });
-    return formatBusinessErrorResponse(c, res.error, 'AGENT_SESSION_FORK');
   })
   .get('/api/agent/sessions/:sessionId/queue', async (c) => {
     const sessionId = c.req.param('sessionId');
@@ -158,6 +140,15 @@ export function createAgentRoutes(deps: GatewayDeps) {
     }
     const model = c.req.query('model') || undefined;
     return c.json(await deps.server.acpAdapterPool.getRuntimeOptions(id, model ? { model } : undefined));
+  })
+  .get('/api/agent/runtimes/:id/quota', async (c) => {
+    const id = c.req.param('id');
+    if (!id) {
+      return formatBusinessErrorResponse(c,
+        new BusinessError('E_INVALID_INPUT', '缺少运行时 id', 'VALIDATION'), 'AGENT_RUNTIME_QUOTA');
+    }
+    const quota = await deps.server.acpAdapterPool.getRuntimeQuota(id);
+    return c.json({ runtimeId: id, quota });
   })
   .get('/api/agent/provider', async (c) => {
     // 自定义供应商状态（脱敏：Key 永不回传）。
