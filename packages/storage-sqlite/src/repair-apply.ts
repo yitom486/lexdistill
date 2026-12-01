@@ -39,7 +39,6 @@ export const REPAIR_ALLOWLIST = [
   'textbook_fts',
   'reading_positions',
   'annotations',
-  'document_structure',
 ] as const;
 
 /**

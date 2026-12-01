@@ -24,12 +24,7 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 
 ## 1. 教材组（Textbook）
 
-### textbook_import_events —— 导入诊断历史（v035）
-
-- 固定表，按导入事件加行；sequence 自增，索引 `(user_id, trace_id, sequence)`。
-- 列保存实际教材/job/目录节点/session/thread/attempt/call 关联、事件类型和时间；详情 JSON 按需读取。目录创建前允许关联身份为空。
-- writer：Gateway 导入监视器；reader：桌面通过 Gateway 的任务查询及 SSE。用户和 trace 双重过滤。
-- classification：Event；历史交互不能由教材重建。它不是内容 SSOT，不参与教材完成判断；记录失败与教材事务隔离并显示缺失。
+> **遥测与诊断物理隔离**：教材导入过程诊断、Model/MCP 工具 Trace 与 Span Waterfall 已迁移至独立 SQLite 遥测库 `lexdistill-telemetry.db`（`SqliteTelemetryStore` + OpenTelemetry SDK，支持自动滚动裁剪与可选 OTLP/HTTP 外送）；主业务库 `lexdistill.db` 不再包含 `textbook_import_events` 表。
 
 ### documents —— 教材元信息与章节列表
 
@@ -63,11 +58,6 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 ### textbook_fts —— 全文索引（Cache-Index，contentful）
 - FTS5 虚表（**contentful，自带拷贝**，手工同步）；`kind ∈ {vocab, line}`；`ref` 为对应内容的真实 ID
 - lifecycle：内容写入同事务重建；坏了可 DROP 重建；rebuildable：是。绝不反向当 truth。
-
-### document_structure —— 目录分类观测（Derived/观测）
-- 一文档一行（PK `document_id`）；`headings_json` 输入候选 / `classes_json` 校验后输出 / `model/effort/dropped`
-- writer：`saveDocumentStructure`（后跑覆盖先跑）；reader：导入页目录预览
-- 目录候选仅为解析观测；已确认的章节列表以 documents.chapters_json 为准。
 
 ### document_imports —— 导入任务台账（Event）
 - `status ∈ {processing, done, failed}`（非法值读侧回退 processing）；`document_id/lessons/error` 回填
@@ -113,7 +103,7 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 ### card_drafts —— AI 提议草稿箱（Canonical/Staging）
 - `status ∈ {pending, accepted, dismissed}`；同 `(user,lang,term_key,source_ref,pending)` 去重；终态不可改，保留行不删
 - 链路：`propose → update（记 edited_fields）→ accept（事务建卡+天然讲透）/ dismiss`
-- **原则：AI 建议 ≠ canonical，确认才入库**（`document_structure` 同理：观测 ≠ 目录真相）
+- **原则：AI 建议 ≠ canonical，确认才入库**（章节目录同样只有经人工/管线确认后才写入 `documents.chapters_json`）
 
 ### quiz_questions —— 题库池（Canonical + 池复用）
 - PK `id`；`user_id='default_user'` 为公共池；`tested_skill_id/difficulty/extras_json`（仅 dictation 用 extras）
@@ -209,7 +199,7 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 教材身份为 documents.id，章节身份与展示顺序在 chapters_json 中由系统保存。标题按教材的实际章节标题展示。章节内容分别有 id 和本章同类 ord；模型只填写内容，不生成这些字段。文章与句子合并生成阅读段时，由系统重新计算连续顺序，避免两类内容各自从零开始导致冲突。
 ## 5. 已知一致性风险（doctor 覆盖项的依据）
 
-1. **删文档留孤儿（已证实，已修）**：`deleteDocument` 曾只删 annotations + documents 本行。现随删集：六张章节内容表 + `knowledge_points` + FTS + reading_positions + document_structure + annotations（v30 起含知识点）。
+1. **删文档留孤儿（已证实，已修）**：`deleteDocument` 曾只删 annotations + documents 本行。现随删集：六张章节内容表 + `knowledge_points` + FTS + reading_positions + annotations。
 2. **lesson_number 展示错位**（见 §4，数据问题非孤儿，doctor 不查，P1 修模型）。
 3. ~~**term_map.entry_id 悬空**~~（v30 删除：表已 DROP；词典卸载不再有悬空行可言）。
 4. **FTS stale**：textbook_fts 在内容事务中重建；若有人直写行表（运维脚本！）就会 stale。doctor 双向查。
@@ -237,8 +227,8 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 - writer：`saveAnkiSettings`（不存在 INSERT 存在 UPDATE）；reader：推送前读开关。classification：Config。
 
 ### schema_migrations —— 迁移登记（Metadata）
-- PK `version`；`(name, applied_at)`。`runMigrations` 按序执行 `migrations/index.ts` 中 `SCHEMA_MIGRATIONS` 缺失项，每条事务包裹。
-- 只增不改；v1 为 legacy 基线。classification：Config/Metadata。rebuildable：否（删了会重跑迁移——幂等所以无害，但别手贱）。
+- PK `version`；`(name, applied_at)`。`runMigrations` 按序执行 `migrations/index.ts` 中 `SCHEMA_MIGRATIONS` 缺失项，每条严格事务包裹。
+- 历史迁移已折叠为 `v1-clean-baseline`；后续只向前新增 `v002+`。classification：Config/Metadata。rebuildable：否。
 
 ## 8. 文档删除生命周期（P0.5 决议，代码见 `deleteDocument`）
 
@@ -248,7 +238,6 @@ local_dictionary_fts 由触发器增量同步（insert/delete，无 update 触�
 | global_vocabulary | **保留** | 跨教材复用的个人词汇资产 |
 | knowledge_points | **随删**（同事务） | 目录挂载蒸馏点，源文档已删，留即孤儿 |
 | textbook_fts | **随删**（同事务） | doc-scoped 索引 |
-| document_structure | **随删**（同事务） | 1:1 观测，源没了观测无意义 |
 | reading_positions | **随删**（同事务） | 私人游标，文档没了位置无意义 |
 | annotations | **随删**（已有） | 用户资产但依附文档存在 |
 | document_imports | **保留**（审计） | 任务历史；删了等于销毁"我导过什么"的证据。doctor 置 WARN 不置 FAIL（见 doctor 规则注释） |

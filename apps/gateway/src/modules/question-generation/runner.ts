@@ -10,6 +10,7 @@ import type { GenerationAudioRenderer, QuestionGenerationRepository } from './po
 import { assertBlueprintFitsConfig, verifyPaperMeetsBlueprint } from './blueprint.js';
 import { buildGenerationSystemPrompt } from './system-prompt.js';
 import type { GenerationTaskService } from './service.js';
+import type { TelemetryRuntime } from '../../infrastructure/telemetry/otel-runtime.js';
 
 export interface GenerationRunRequest {
   userId: string;
@@ -21,6 +22,7 @@ export interface GenerationRunRequest {
    */
   acp: { adapter: AgentAdapter; toolRegistry: ToolRegistry };
   signal?: AbortSignal | undefined;
+  telemetry?: TelemetryRuntime | undefined;
 }
 
 export interface GenerationRunResult {
@@ -47,6 +49,27 @@ const ALLOWED = new Set<string>(GENERATION_TOOL_NAMES);
  * - 不传入 `workingDirectory`，不复用主对话 thread，不共享历史；
  */
 export async function runGenerationTask(
+  service: GenerationTaskService,
+  repository: QuestionGenerationRepository,
+  audio: GenerationAudioRenderer | undefined,
+  request: GenerationRunRequest,
+): Promise<GenerationRunResult> {
+  if (!request.telemetry) {
+    return runGenerationTaskInner(service, repository, audio, request);
+  }
+  return request.telemetry.withSpan(
+    'ai.question_generation',
+    {
+      attributes: {
+        'user.id': request.userId,
+        'generation.task_id': request.taskId,
+      },
+    },
+    () => runGenerationTaskInner(service, repository, audio, request),
+  );
+}
+
+async function runGenerationTaskInner(
   service: GenerationTaskService,
   repository: QuestionGenerationRepository,
   audio: GenerationAudioRenderer | undefined,

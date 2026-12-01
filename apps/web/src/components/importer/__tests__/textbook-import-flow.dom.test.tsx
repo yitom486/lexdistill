@@ -67,8 +67,8 @@ function DesktopImporterHarness() {
   return <TextbookPipelineImporterTab pdfPath={pdfPath} setPdfPath={setPdfPath}
     pdfFile={null} setPdfFile={() => {}} docPath="" setDocPath={() => {}} docUrl="" setDocUrl={() => {}}
     setParseError={() => {}} setDocNote={() => {}} pdfNote={null} setPdfNote={() => {}}
-    pdfFileError={null} setPdfFileError={() => {}} docNote={null} parsedAST={null} setParsedAST={() => {}}
-    setInputText={() => {}} onClose={() => {}} onSelectJsonFile={() => {}} />;
+    pdfFileError={null} setPdfFileError={() => {}} docNote={null}
+    onClose={() => {}} />;
 }
 async function tickUntil(predicate: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -169,10 +169,10 @@ afterEach(() => {
 });
 
 describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码组件', () => {
-  it('文件导入只显示步骤操作；JSON 确认只属于 JSON 入口', async () => {
+  it('教材导入弹窗直接呈现文件流水线步骤（不含已退役 JSON 标签页）', async () => {
     if (process.env['LINGUA_IMPORT_DIALOG_CHILD'] !== '1') {
       // Base UI caches a no-op layout hook when SSR tests load it before a DOM exists.
-      const child = Bun.spawn([process.execPath, 'test', '--path-ignore-patterns', '**/dist/**', import.meta.path, '--test-name-pattern', '文件导入只显示步骤操作'], {
+      const child = Bun.spawn([process.execPath, 'test', '--path-ignore-patterns', '**/dist/**', import.meta.path, '--test-name-pattern', '教材导入弹窗直接呈现文件流水线步骤'], {
         env: { ...process.env, LINGUA_IMPORT_DIALOG_CHILD: '1' }, stdout: 'ignore', stderr: 'pipe',
       });
       const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
@@ -182,17 +182,13 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     await prepare();
     const { TextbookImporterModal } = await import('../../TextbookImporterModal.js');
     let closed = 0;
-    act(() => dom!.root.render(<QueryClientProvider client={client!}><TextbookImporterModal isOpen onClose={() => { closed++; }} onImportBook={() => {}} onAddCardsBatch={() => {}} /></QueryClientProvider>));
+    act(() => dom!.root.render(<QueryClientProvider client={client!}><TextbookImporterModal isOpen onClose={() => { closed++; }} /></QueryClientProvider>));
     await tickUntil(() => Boolean(document.querySelector('[role="dialog"]')));
     expect(document.querySelector('input[aria-label="本地 PDF 路径"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('JSON 内容');
     expect([...document.querySelectorAll('button')].find(button => button.textContent?.includes('确认导入并激活'))).toBeUndefined();
     await click('使用文件路径或网址');
     expect(document.querySelector('input[aria-label="本地 PDF 路径"]')).not.toBeNull();
-    await click('JSON 内容');
-    const confirm = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('确认导入并激活'));
-    expect(confirm?.disabled).toBe(true);
-    await click('教材文件');
-    expect([...document.querySelectorAll('button')].find(button => button.textContent?.includes('确认导入并激活'))).toBeUndefined();
     await click('Close');
     expect(closed).toBe(1);
   });

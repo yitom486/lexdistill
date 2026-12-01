@@ -32,7 +32,6 @@ export interface StreamTurnOptions {
     approvalPolicy?: string;
     threadId?: string;
     ephemeral?: boolean;
-    collaborationMode?: string;
     /** 显式工具 allowlist（业务名）：固定任务建会话/升级会话时直接采用，不走关键词正则 */
     tools?: string[];
     /** 固定任务 id（网关按中央目录解析；旧网关忽略本字段，仍用 tools） */
@@ -71,10 +70,6 @@ export interface StreamTurnOptions {
     agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
     /** 仅在 Agent 回退时提供的面向用户的错误说明（新字段）。 */
     agentFailureMessage?: string;
-    /** @deprecated 旧字段别名（与 agentOutcome 同值），兼容旧网关 */
-    codexOutcome?: 'streamed' | 'fallback' | 'not_requested';
-    /** @deprecated 旧字段别名（与 agentFailureMessage 同值），兼容旧网关 */
-    codexFailureMessage?: string;
     model?: string;
     threadId?: string;
     queueRemaining?: number;
@@ -126,15 +121,6 @@ export interface QuizSubmitPayload {
   explanation?: string;
 }
 
-export interface SubjectiveGradePayload {
-  questionId: string;
-  prompt: string;
-  standardAnswer: string;
-  userSubmission: string;
-  testedSkillId: string;
-  contextSentence?: string;
-}
-
 /** AGENT_TURN_COMPLETED payload 的前端消费视图（与 StreamTurnOptions.onComplete 入参同源）。 */
 export type TurnCompletedPayload = Parameters<StreamTurnOptions['onComplete']>[0];
 
@@ -184,7 +170,6 @@ export class GatewayClient {
   private pingSentAt = 0;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private activeStream: ActiveStream | null = null;
-  private pendingResolvers = new Map<string, (val: unknown) => void>();
   private started = false;
   private eventSubscribers = new Map<string, Set<WsEventHandler>>();
   private options: Required<GatewayClientOptions> = {
@@ -397,28 +382,7 @@ export class GatewayClient {
     });
   }
 
-  // 双传输收敛：WS reviewCard 已删除——卡片评分唯一路径为 HTTP
-  // POST /api/cards/:userId/:cardId/review（Gateway 单点计算 FSRS）。
-
-  public async generateAdaptiveQuiz(options?: {
-    weaknessSkillId?: string;
-    count?: number;
-  }): Promise<unknown> {
-    const profile = useUserProfileStore.getState().profile;
-    return this.sendRequest(WsEventTypes.CLIENT_QUIZ_GENERATE, {
-      userId: this.options.userId,
-      targetLanguage: profile.targetLanguage || 'en',
-      targetLevel: profile.overallLevel || 'CEFR B1',
-      ...options,
-    });
-  }
-
-  public async gradeSubjectiveQuiz(data: SubjectiveGradePayload): Promise<unknown> {
-    return this.sendRequest(WsEventTypes.CLIENT_QUIZ_GRADE_SUBJECTIVE, {
-      userId: this.options.userId,
-      ...data,
-    });
-  }
+  // 双传输收敛：reviewCard / generateAdaptiveQuiz / gradeSubjectiveQuiz WS 通道已全部迁移为 HTTP。
 
   public sendTurnStream(options: StreamTurnOptions): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -525,32 +489,6 @@ export class GatewayClient {
     this.ws?.send(JSON.stringify(envelope));
   }
 
-  private sendRequest<T = unknown>(type: WsEventType, payload: unknown): Promise<T> {
-    return new Promise((resolve, reject) => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-        reject(new Error('Gateway is not connected'));
-        return;
-      }
-
-      this.pendingResolvers.set(type, resolve as (val: unknown) => void);
-      this.sendRaw({
-        version: '1.0',
-        id: generateId('req'),
-        sessionId: this.sessionId ?? 'active_session',
-        type,
-        payload,
-        timestamp: Date.now(),
-      });
-
-      setTimeout(() => {
-        if (this.pendingResolvers.has(type)) {
-          this.pendingResolvers.delete(type);
-          reject(new Error('Gateway request timed out'));
-        }
-      }, 6000);
-    });
-  }
-
   private handleMessage(raw: string): void {
     try {
       const envelope = JSON.parse(raw) as WsEnvelope;
@@ -581,25 +519,6 @@ export class GatewayClient {
         if (status === 'INITIALIZED') {
           this.sessionId = envelope.sessionId;
           useGatewayStore.getState().setSessionId(envelope.sessionId);
-          return;
-        } else if (Array.isArray((envelope.payload as { questions?: unknown })?.questions)) {
-          const resolver = this.pendingResolvers.get(WsEventTypes.CLIENT_QUIZ_GENERATE);
-          if (resolver) {
-            this.pendingResolvers.delete(WsEventTypes.CLIENT_QUIZ_GENERATE);
-            resolver(envelope.payload);
-          }
-          return;
-        } else if (
-          (envelope.payload as { refinementSuggestion?: unknown })?.refinementSuggestion !== undefined ||
-          (envelope.payload as { errorDiagnosis?: unknown })?.errorDiagnosis !== undefined
-        ) {
-          const resolver = this.pendingResolvers.get(
-            WsEventTypes.CLIENT_QUIZ_GRADE_SUBJECTIVE
-          );
-          if (resolver) {
-            this.pendingResolvers.delete(WsEventTypes.CLIENT_QUIZ_GRADE_SUBJECTIVE);
-            resolver(envelope.payload);
-          }
           return;
         }
         if (status === 'RECORDED') return;

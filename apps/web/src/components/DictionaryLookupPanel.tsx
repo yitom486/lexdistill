@@ -9,7 +9,7 @@ import { useLevelInfoQuery } from '../queries/profile-plan-analysis.js';
 import { useWordlistsQuery } from '../queries/wordlists.js';
 import { QUERY_KEYS } from '../queries/query-keys.js';
 import { Badge } from './ui/badge.js';
-import { buildPitchGraphSvg } from '@lexdistill/learner-core';
+import { buildPitchGraphSvg } from '@lexdistill/flashcards/render';
 import { DictionarySearchForm } from './dictionary/DictionarySearchForm.js';
 import { DictionaryWordlist } from './dictionary/DictionaryWordlist.js';
 import { DictionaryEntryRow } from './dictionary/DictionaryEntryRow.js';

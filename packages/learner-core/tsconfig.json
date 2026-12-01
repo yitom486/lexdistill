@@ -8,7 +8,6 @@
   "references": [
     { "path": "../shared" },
     { "path": "../protocol" },
-    { "path": "../flashcards" },
     { "path": "../learning-algorithms" }
   ],
   "include": ["src/**/*"]

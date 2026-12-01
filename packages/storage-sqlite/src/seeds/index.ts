@@ -23,7 +23,5 @@ export {
   PITCH_LEXICON,
   lookupPitchEntries,
   extractPitchQueryTokens,
-  tryPitchLexiconCoachReply,
-  formatPitchLexiconCoachReply,
   type PitchLexiconEntry,
 } from './pitch-seed.js';

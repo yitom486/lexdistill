@@ -167,12 +167,21 @@ describe('encountered-terms（相遇词钥匙实体）', () => {
     expect(relisted.value.find((t) => t.headword === '食べる')?.exposureCount).toBe(2);
   });
 
-  it('迁移版本化：基线 v1 + 本轮 v2 落 schema_migrations', () => {
+  it('v1-clean-baseline 落 schema_migrations 且 encountered_terms 可用', () => {
     const rows = repo
       .getRawDb()
-      .query<{ version: number }, []>('SELECT version AS version FROM schema_migrations ORDER BY version')
+      .query<{ version: number; name: string }, []>(
+        'SELECT version, name FROM schema_migrations ORDER BY version'
+      )
       .all();
-    expect(rows.map((r) => r.version).slice(0, 2)).toEqual([1, 2]);
+    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    const tbl = repo
+      .getRawDb()
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'encountered_terms'"
+      )
+      .get();
+    expect(tbl?.name).toBe('encountered_terms');
   });
 
   it('reading 批量：记整课生词；同课同天跳过；已收藏不降级', async () => {

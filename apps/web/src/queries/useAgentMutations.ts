@@ -1,24 +1,36 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  gatewayClient,
-  type SubjectiveGradePayload,
-} from '../lib/gateway-client.js';
+  ObjectiveAnswerResultSchema,
+  QuizGradingResultSchema,
+  type ObjectiveAnswerInput,
+  type QuizGradingResult,
+} from '@lexdistill/protocol';
 import { useGatewayStore } from '../stores/useGatewayStore.js';
-import { QUERY_KEYS } from './query-keys.js';
+import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { ObjectiveAnswerResultSchema, type ObjectiveAnswerInput } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
+import { QUERY_KEYS } from './query-keys.js';
 
-function assertConnected(): void {
-  if (!useGatewayStore.getState().isConnected && !gatewayClient.isConnected) {
-    const err = new Error('Gateway 未连接，请稍后重试。') as Error & {
-      userMessage?: string;
-      retryable?: boolean;
-    };
-    err.userMessage = '学习助手尚未连上，请确认 Gateway 已启动。';
-    err.retryable = true;
-    throw err;
+export interface SubjectiveGradePayload {
+  questionId: string;
+  prompt: string;
+  standardAnswer: string;
+  userSubmission: string;
+  testedSkillId: string;
+  contextSentence?: string;
+  language?: 'ja' | 'en' | 'ko';
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: { userMessage?: string } };
+    if (typeof body?.error?.userMessage === 'string' && body.error.userMessage.trim()) {
+      return body.error.userMessage;
+    }
+  } catch {
+    // 响应非 JSON 时保留兜底提示
   }
+  return fallback;
 }
 
 /** Only committed answers update learning queries and the persisted profile mirror. */
@@ -47,22 +59,73 @@ export function useSubmitQuizMutation() {
   });
 }
 
-/** 自适应出题（WS request/response） */
+/** 自适应出题（HTTP learning.content） */
 export function useGenerateAdaptiveQuizMutation() {
+  const queryClient = useQueryClient();
+  const userId = useUserProfileStore(s => s.profile.userId);
+
   return useMutation({
-    mutationFn: async (options?: { weaknessSkillId?: string; count?: number }) => {
-      assertConnected();
-      return gatewayClient.generateAdaptiveQuiz(options);
+    mutationFn: async (options?: { weaknessSkillId?: string; count?: number; targetLanguage?: string }) => {
+      const targetLanguage =
+        options?.targetLanguage || useUserProfileStore.getState().profile.targetLanguage || 'ja';
+      const response = await fetch(
+        `${GATEWAY_BASE_URL}/api/questions/${encodeURIComponent(userId)}/generate`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(options?.weaknessSkillId ? { weaknessSkillId: options.weaknessSkillId } : {}),
+            ...(typeof options?.count === 'number' ? { count: options.count } : {}),
+            targetLanguage,
+          }),
+        }
+      );
+      if (!response.ok) {
+        throw new Error(await readErrorMessage(response, '准备题目失败，请稍后重试。'));
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.QUESTIONS });
     },
   });
 }
 
-/** 主观题批改 */
+/** 主观题真 AI 批改（走 TextbookGrading preview 通道；无模型配置大声报错） */
 export function useGradeSubjectiveMutation() {
+  const queryClient = useQueryClient();
+  const userId = useUserProfileStore(s => s.profile.userId);
+
   return useMutation({
-    mutationFn: async (payload: SubjectiveGradePayload) => {
-      assertConnected();
-      return gatewayClient.gradeSubjectiveQuiz(payload);
+    mutationFn: async (payload: SubjectiveGradePayload): Promise<QuizGradingResult> => {
+      const prefs = usePreferencesStore.getState();
+      const runtimeId = prefs.agentRuntimeId;
+      const model = (runtimeId ? prefs.runtimeModels[runtimeId] : undefined) || prefs.coachModelId || undefined;
+      const effort = (runtimeId ? prefs.runtimeEfforts[runtimeId] : undefined) || prefs.coachEffort || undefined;
+      const response = await fetch(
+        `${GATEWAY_BASE_URL}/api/practice/${encodeURIComponent(userId)}/grade-subjective`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            ...(runtimeId ? { runtimeId } : {}),
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+          }),
+        }
+      );
+      if (!response.ok) {
+        throw new Error(await readErrorMessage(response, '批改服务暂时不可用，请稍后重试。'));
+      }
+      return QuizGradingResultSchema.parse(await response.json());
+    },
+    onSuccess: (result) => {
+      if (result.mistakeRecorded) {
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LEARNING_ANALYSIS });
+      }
     },
   });
 }

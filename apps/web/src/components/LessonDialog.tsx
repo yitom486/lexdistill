@@ -16,7 +16,6 @@ import { useLessonStore } from '../stores/useLessonStore.js';
 import { useLessonsQuery, useCompleteLessonMutation, type LessonItem } from '../queries/lessons.js';
 import { useGenerateAdaptiveQuizMutation } from '../queries/useAgentMutations.js';
 import { usePrependQuestionMutation } from '../queries/cards-mistakes-questions.js';
-import { useGatewayStore } from '../stores/useGatewayStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { toUiQuizType } from '@lexdistill/protocol';
 import type { QuizQuestionItem } from '../models/learning.js';
@@ -35,7 +34,6 @@ export function LessonDialog() {
   const complete = useCompleteLessonMutation();
   const generateAdaptive = useGenerateAdaptiveQuizMutation();
   const prependQuestion = usePrependQuestionMutation();
-  const isGatewayConnected = useGatewayStore((s) => s.isConnected);
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
   const setQuestionIndex = useStudySessionStore((s) => s.setQuestionIndex);
   const [quizzing, setQuizzing] = useState(false);
@@ -46,10 +44,6 @@ export function LessonDialog() {
 
   // 课内小测：显式点名考点（用户明确意图，不受讲义锁限制），题目推进公共题库后切 QUIZ。
   const startLessonQuiz = async (lesson: LessonItem) => {
-    if (!isGatewayConnected) {
-      toast.error('网关未连接，先连上再出题');
-      return;
-    }
     sound.playClick();
     setQuizzing(true);
     try {
@@ -85,8 +79,8 @@ export function LessonDialog() {
       closeLesson();
       setActiveTab('QUIZ');
       toast.success(`已出【${lesson.title}】小测，去做题吧`);
-    } catch {
-      toast.error('出题请求失败，请重试');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '出题请求失败，请重试');
     } finally {
       setQuizzing(false);
     }

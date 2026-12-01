@@ -47,7 +47,6 @@ import type {
   PracticeRunStatus,
   LearnerLevel,
 } from '@lexdistill/protocol';
-import type { TextbookAST } from '@lexdistill/document-model';
 
 // P0-1 拆分：语种 / 词典 / 通用工具已下沉 domains；本地 import 供剩余方法使用，
 // 底部 export 保持对外契约不变（index.ts 经 export * 转出）。
@@ -146,17 +145,8 @@ import {
   type WordlistGroup,
 } from '@lexdistill/storage-sqlite';
 import {
-  saveDocumentStructure as saveDocumentStructureDomain,
-  getDocumentStructure as getDocumentStructureDomain,
-  type SavedDocumentStructure,
-} from '../modules/library/persistence/document-structure.js';
-import {
-  shredDocument as shredDocumentDomain,
-  shredIntoTransaction as shredIntoTransactionDomain,
   reprojectDocumentSegments as reprojectDocumentSegmentsDomain,
   findDocumentsMissingSegments as findDocumentsMissingSegmentsDomain,
-  projectLinesSegments as projectLinesSegmentsDomain,
-  findDocumentsMissingLineSegments as findDocumentsMissingLineSegmentsDomain,
   listContentSegments as listContentSegmentsDomain,
   recordAiArtifactRun as recordAiArtifactRunDomain,
   listAiArtifactRuns as listAiArtifactRunsDomain,
@@ -164,7 +154,6 @@ import {
   type RecordAiArtifactInput,
   type ListAiArtifactRunsInput,
   type AiArtifactRun,
-  type ShredStats,
 } from '@lexdistill/storage-sqlite';
 import {
   saveKnowledgePoints as saveKnowledgePointsDomain,
@@ -205,7 +194,7 @@ import {
 } from '@lexdistill/storage-sqlite';
 import { storeMedia as storeMediaDomain } from '@lexdistill/storage-sqlite';
 import type { StoredMedia } from '@lexdistill/storage-sqlite';
-import type { AnkiCardFormat } from '@lexdistill/learner-core';
+import type { AnkiCardFormat } from '@lexdistill/flashcards';
 import {
   resolveActiveLanguage as resolveActiveLanguageDomain,
   ensureLanguageProfile as ensureLanguageProfileDomain,
@@ -250,7 +239,6 @@ import {
 } from '../modules/learning-progress/persistence/mistakes.js';
 import {
   saveDocument as saveDocumentDomain,
-  saveCanonicalAst as saveCanonicalAstDomain,
   listDocuments as listDocumentsDomain,
   getDocumentById as getDocumentByIdDomain,
   deleteDocument as deleteDocumentDomain,
@@ -269,7 +257,6 @@ import {
 import {
   seedTextbookTocSkeleton as seedTextbookTocSkeletonDomain,
   writeTextbookContent, readTextbookMaterial, completeTextbookChapter, readTextbookChapter, commitTextbookLesson, type TextbookScope,
-  appendImportEvent, listImportEvents, getImportEvent,
   listTextbookLessonSlots as listTextbookLessonSlotsDomain,
   getTextbookAssetStats as getTextbookAssetStatsDomain,
   type SeedTocSkeletonInput,
@@ -362,7 +349,7 @@ export class DrizzleLearnerRepository
   //  A 词典读/写      searchLocalDictionary…getTermExamples        → modules/dictionary/persistence/
   //  B 卡片草稿        proposeCardDrafts…dismissCardDraft           → modules/flashcards/persistence/
   //  C 课程与课文      getLevelInfo…listWordlists                   → modules/curriculum/persistence/
-  //  D 文档段     saveDocumentStructure → modules/library/persistence/ + storage-sqlite
+  //  D 文档段        reprojectDocumentSegments/listContentSegments → storage-sqlite
   //  D2 目录挂载知识点 saveKnowledgePoints/listKnowledgePoints     → modules/library/persistence/knowledge-points.ts
   //  E 定级与阅读      getStudyGate…getReadingPosition              → modules/practice/persistence/
   //  F 卡片格式/Anki/媒体 sampleLocalDictionaryEntries止           → modules/flashcards/persistence/ + tts-proxy
@@ -606,36 +593,7 @@ export class DrizzleLearnerRepository
     return listWordlistsDomain(this.deps, userId, language);
   }
 
-  // ==================== D 文档段/种子物化（→ modules/library/persistence/ + storage-sqlite） ====================
-
-  /** 保存文档结构分类。实现已下沉 library 域，此处仅委托。 */
-  public async saveDocumentStructure(
-    userId: string,
-    documentId: string,
-    input: {
-      headings: Array<{ page: number; text: string }>;
-      classes: Array<{
-        text: string;
-        page: number;
-        kind: 'lesson' | 'section' | 'toc' | 'noise';
-        lessonNo: string | null;
-        skillId: string | null;
-      }>;
-      model: string;
-      effort: string;
-      dropped: number;
-    }
-  ): Promise<Result<SavedDocumentStructure, BusinessError>> {
-    return saveDocumentStructureDomain(this.deps, userId, documentId, input);
-  }
-
-  /** 读取文档结构分类（无记录返回 null）。实现已下沉 library 域，此处仅委托。 */
-  public async getDocumentStructure(
-    userId: string,
-    documentId: string
-  ): Promise<Result<SavedDocumentStructure | null, BusinessError>> {
-    return getDocumentStructureDomain(this.deps, userId, documentId);
-  }
+  // ==================== D 文档段/教材资产 (→ storage-sqlite) ====================
 
   /**
    * AI-Native 教材端到端导入一条龙流水线。
@@ -663,10 +621,6 @@ export class DrizzleLearnerRepository
   public readTextbookChapter(scope: TextbookScope) { return readTextbookChapter(this.deps, scope); }
   public commitTextbookLesson(scope: TextbookScope, changes: readonly import('@lexdistill/document-model').TextbookContentChange[]) { return commitTextbookLesson(this.deps, scope, changes); }
 
-  public appendImportEvent(input: Parameters<typeof appendImportEvent>[1]) { return appendImportEvent(this.deps, input); }
-  public listImportEvents(query: Parameters<typeof listImportEvents>[1]) { return listImportEvents(this.deps, query); }
-  public getImportEvent(userId: string, traceId: string, sequence: number) { return getImportEvent(this.deps, userId, traceId, sequence); }
-
   /**
    * 章节内容提炼原子回填（TOC 白名单对齐核验 + 槽位状态翻转为 ready）。
    */
@@ -690,17 +644,6 @@ export class DrizzleLearnerRepository
   }
 
   /**
-   * 教材 shred（AST 大绳拆关系行 + FTS + 精确映射，同事务全删全插）。
-   * AST 落库为主路径；调用方失败只 warn，不推翻已存课文。实现已下沉 library 域。
-   */
-  public async shredDocument(
-    documentId: string,
-    book: TextbookAST
-  ): Promise<Result<ShredStats, BusinessError>> {
-    return shredDocumentDomain(this.deps, documentId, book);
-  }
-
-  /**
    * 段显式重放（P2-1 恢复路径）：读行 content→切分→投影，hash 幂等；
    * 供脚本／测试／未来装配显式调用，不配路由／Tool。
    */
@@ -718,26 +661,6 @@ export class DrizzleLearnerRepository
     userId?: string | undefined
   ): Promise<Result<Array<{ id: string; userId: string; sourceKind: string }>, BusinessError>> {
     return findDocumentsMissingSegmentsDomain(this.deps, userId);
-  }
-
-  /**
-   * lines → segments 投影（P2-2a；提交后显式步骤，整单事务化；
-   * 已有段整单跳过）。供 PDF／TOC／enrich／种子装配显式调用。
-   */
-  public async projectLinesSegments(
-    userId: string,
-    documentId: string
-  ): Promise<Result<{ inserted: number; skipped: number; note?: string }, BusinessError>> {
-    return projectLinesSegmentsDomain(this.deps, { userId, documentId });
-  }
-
-  /**
-   * 待投影（lines）查询：有资格、lines＞0、尚无 segments。只读。
-   */
-  public async findDocumentsMissingLineSegments(
-    userId?: string | undefined
-  ): Promise<Result<Array<{ id: string; userId: string; sourceKind: string }>, BusinessError>> {
-    return findDocumentsMissingLineSegmentsDomain(this.deps, userId);
   }
 
   /**
@@ -1366,16 +1289,6 @@ export class DrizzleLearnerRepository
    */
   public async saveDocument(doc: DocumentItem): Promise<Result<DocumentItem, BusinessError>> {
     return saveDocumentDomain(this.deps, doc);
-  }
-
-  /**
-   * 唯一 canonical AST 写入口（documents 写回 + shred 同一事务；失败整体回滚）。
-   */
-  public async saveCanonicalAst(
-    docBase: Omit<DocumentItem, 'astJson'>,
-    book: TextbookAST
-  ): Promise<Result<DocumentItem, BusinessError>> {
-    return saveCanonicalAstDomain(this.deps, docBase, book);
   }
 
   /**

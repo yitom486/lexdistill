@@ -24,7 +24,7 @@ export function createBankGradingRoutes(deps: GatewayDeps) {
         if (!(tool instanceof SubmitExerciseGradeTool)) throw new BusinessError('E_GRADING_UNAVAILABLE', '批改服务尚未就绪，作答仍保留。', 'AGENT_RUNTIME', true);
         const adapter = parsed.data.runtimeId ? deps.server.resolveAgentAdapter(parsed.data.runtimeId) : deps.server.agentAdapter;
         grading = new BankGrading({ repo: deps.repo, adapterId: adapter.id,
-          grading: new TextbookGrading({ repo: deps.repo, adapter, tool, toolRegistry: deps.server.toolRegistry }) });
+          grading: new TextbookGrading({ repo: deps.repo, adapter, tool, toolRegistry: deps.server.toolRegistry, telemetry: deps.server.telemetry }) });
         gradingByRuntime.set(key, grading);
       }
       const result = await grading.grade(c.req.param('userId'), parsed.data);

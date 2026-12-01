@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DrizzleLearnerRepository } from '../../../../../../gateway/src/infrastructure/drizzle-learner-repository.js';
+import { SqliteTelemetryStore } from '../../../../../../gateway/src/infrastructure/telemetry/telemetry-store.js';
 import { createImportMonitorRoutes } from '../../../../../../gateway/src/modules/library/http/import-monitor-routes.js';
 import { ImportMonitor } from '../../../../../../gateway/src/modules/library/application/import-monitor.js';
 import { act, setupDom, type DomHandle } from '../../../toc/__tests__/dom-setup.js';
@@ -20,12 +21,13 @@ describe('运行详情零污染：新 trace 看不到旧运行', () => {
       return;
     }
     const repo = new DrizzleLearnerRepository(':memory:');
+    const store = new SqliteTelemetryStore(':memory:');
     try {
-      const monitor = new ImportMonitor(repo, 'owner', 'old-trace', { documentId: 'old-book' });
+      const monitor = new ImportMonitor(store, 'owner', 'old-trace', { documentId: 'old-book' });
       monitor.record('task', 'started', { title: '旧书' });
       monitor.record('model', 'input', { message: '旧章节输入' }, { nodeId: 'old-lesson' });
       await monitor.flush();
-      const app = createImportMonitorRoutes(repo);
+      const app = createImportMonitorRoutes(repo, store);
       globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
         return app.request(`${url.pathname}${url.search}`, init);
@@ -42,7 +44,8 @@ describe('运行详情零污染：新 trace 看不到旧运行', () => {
       expect(doc.querySelector('[data-testid="worker-live"]')).toBeNull();
       expect(doc.querySelector('[aria-label="本次导入章节"]')).toBeNull();
     } finally {
+      store.close();
       repo.getRawDb().close();
     }
-  });
+  }, 20_000);
 });

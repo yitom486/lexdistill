@@ -3,7 +3,6 @@ import {
   PITCH_LEXICON,
   extractPitchQueryTokens,
   lookupPitchEntries,
-  tryPitchLexiconCoachReply,
 } from '@lexdistill/storage-sqlite';
 import { buildOjadSearchUrl } from '../modules/dictionary/application/dictionary-external-links.js';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
@@ -27,18 +26,6 @@ describe('pitch lexicon coach', () => {
     const tokens = extractPitchQueryTokens('「橋」と はし の声调怎么读？');
     expect(tokens).toContain('橋');
     expect(tokens).toContain('はし');
-  });
-
-  it('formats a curriculum-backed reply for pitch questions', () => {
-    const reply = tryPitchLexiconCoachReply('「雨」的声调怎么读？');
-    expect(reply).toBeTruthy();
-    expect(reply!).toContain('课程声调词表');
-    expect(reply!).toContain('雨');
-    expect(reply!).toContain('头高型');
-  });
-
-  it('returns null for non-pitch prompts', () => {
-    expect(tryPitchLexiconCoachReply('今天天气怎么样')).toBeNull();
   });
 
   it('seeds curriculum entries into the local SQLite dictionary', async () => {

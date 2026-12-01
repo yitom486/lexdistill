@@ -1,7 +1,8 @@
+import { trace } from '@opentelemetry/api';
 import type { AgentEvent, AgentSession } from '@lexdistill/agent-runtime';
 import type { ImportEventInput } from '@lexdistill/document-model';
 import { logger, nowIso } from '@lexdistill/shared';
-import type { ContentRepository } from '../ports.js';
+import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 
 type EventScope = Partial<Pick<ImportEventInput, 'documentId' | 'jobId' | 'nodeId' | 'sessionId' | 'threadId' | 'attemptId' | 'callId'>>;
 const warnings = new Map<string, string>();
@@ -9,15 +10,24 @@ const key = (userId: string, traceId: string) => JSON.stringify([userId, traceId
 export const getImportMonitorWarning = (userId: string, traceId: string) => warnings.get(key(userId, traceId));
 export const IMPORT_MONITOR_REFRESH_MS = 1000;
 
-/** 串行写诊断，失败与教材事务隔离；只接收业务白名单内容，不接收鉴权配置。 */
+/** 串行写诊断至隔离的 OTel TelemetryStore，失败与教材事务隔离；同步附加事件到当前 OTel Span。 */
 export class ImportMonitor {
   private pending: Promise<void> = Promise.resolve();
-  constructor(private readonly repo: ContentRepository, readonly userId: string, readonly traceId: string, private readonly scope: EventScope = {}) {}
+  constructor(private readonly store: TelemetryTimelineStore | undefined, readonly userId: string, readonly traceId: string, private readonly scope: EventScope = {}) {}
   record(category: ImportEventInput['category'], name: string, detail?: unknown, scope: EventScope = {}): void {
     const occurredAt = nowIso();
+    const mergedScope = { ...this.scope, ...scope };
+    trace.getActiveSpan()?.addEvent(`import.${category}.${name}`, {
+      'import.trace_id': this.traceId,
+      ...(mergedScope.documentId ? { 'import.document_id': mergedScope.documentId } : {}),
+      ...(mergedScope.nodeId ? { 'import.node_id': mergedScope.nodeId } : {}),
+      ...(mergedScope.sessionId ? { 'import.session_id': mergedScope.sessionId } : {}),
+    });
+    if (!this.store) return;
+    const store = this.store;
     this.pending = this.pending.then(async () => {
       try {
-        const result = await this.repo.appendImportEvent({ userId: this.userId, traceId: this.traceId, ...this.scope, ...scope, category, name, detail, occurredAt });
+        const result = await store.appendTimelineEvent({ userId: this.userId, traceId: this.traceId, ...mergedScope, category, name, detail, occurredAt });
         if (!result.ok) throw result.error;
       } catch {
         warnings.set(key(this.userId, this.traceId), '监视记录不完整：部分交互记录保存失败；教材保存结果请核对数据库。');

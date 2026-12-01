@@ -1,8 +1,6 @@
 import type { ToolRegistry } from '@lexdistill/tool-core';
 import type { LearnerRepository } from '@lexdistill/learner-core';
 import type { AgentAdapter } from '@lexdistill/agent-runtime';
-import { GenerateAdaptiveQuizTool } from './generate-adaptive-quiz.js';
-import { GradeSubjectiveQuizTool } from './grade-subjective-quiz.js';
 import { LearningAssessTool } from './learning-assess-tool.js';
 import { LearningPracticeTool } from './learning-practice-tool.js';
 import { SubmitExerciseGradeTool } from './submit-exercise-grade.js';
@@ -17,8 +15,6 @@ export function registerPracticeTools(
   learnerRepo: LearnerRepository,
   adapter?: AgentAdapter | undefined
 ): void {
-  registry.register(new GenerateAdaptiveQuizTool(learnerRepo));
-  registry.register(new GradeSubjectiveQuizTool(learnerRepo));
   registry.register(new LearningAssessTool(learnerRepo, adapter));
   registry.register(new LearningPracticeTool(learnerRepo));
   registry.register(new SubmitExerciseGradeTool());

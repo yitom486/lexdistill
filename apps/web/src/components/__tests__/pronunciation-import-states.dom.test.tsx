@@ -365,12 +365,11 @@ it('PDF 行级加卡：用行内词条数据，不误用当前划选', async () 
   expect(seen[0]).toMatchObject({ kanji: '水', kana: 'みず', chinese: '水' });
 }, 30000);
 
-it('假名单词与导入 JSON：失败分支诚实，校验错误可见', async () => {
+it('假名单词：失败分支诚实，可触发重新加载', async () => {
   await freshDom();
   const toasts: string[] = [];
   mockInfra(toasts);
   const { KanaWordExercise } = await import('../kana-studio/KanaWordExercise.js');
-  const { TextbookJsonImporterTab } = await import('../importer/TextbookJsonImporterTab.js');
   const doc = dom!.dom.window.document;
   const noopState = {
     allKana: [], scriptMode: 'HIRAGANA', drillMode: 'WORD_DICTATION', selectedOption: null,
@@ -384,37 +383,6 @@ it('假名单词与导入 JSON：失败分支诚实，校验错误可见', async
   await waitFor(() => !!doc.body.textContent?.includes('假名单词加载失败'));
   await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '重新加载') as HTMLButtonElement).click(); });
   expect(toasts).toContain('retry-words');
-
-  const { useState } = await import('react');
-  function JsonHarness() {
-    const [text, setText] = useState('');
-    const [error, setError] = useState<string | null>(null);
-    return (
-      <div>
-        <TextbookJsonImporterTab
-          inputText={text}
-          setInputText={setText}
-          parsedAST={null}
-          setParsedAST={noop}
-          setParseError={setError}
-        />
-        {error && <p role="alert">{error}</p>}
-      </div>
-    );
-  }
-  const client = makeClient();
-  await act(async () => { dom!.root.render(<QueryClientProvider client={client}><JsonHarness /></QueryClientProvider>); });
-  const area = doc.querySelector('textarea') as HTMLTextAreaElement;
-  await act(async () => {
-    const native = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(area), 'value')?.set;
-    native?.call(area, '{ bad json');
-    area.dispatchEvent(new dom!.dom.window.Event('input', { bubbles: true }));
-  });
-  await settle();
-  // 非法 JSON 给出校验错误，不伪装成功
-  await waitFor(() => !!doc.body.textContent?.includes('JSON 语法错误'));
-  expect(doc.querySelector('input[aria-label="上传教材 JSON 文件"]')).toBeTruthy();
-  client.clear();
 }, 60000);
 
 it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权与启动失败回收', async () => {
@@ -494,39 +462,6 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
     if (mediaDescriptor) Object.defineProperty(navigator, 'mediaDevices', mediaDescriptor);
     else delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
   }
-}, 60000);
-
-it('JSON导入：等待真实回执，部分失败保输入，重试不重存教材且卡片身份稳定', async () => {
-  await freshDom();
-  const toasts: string[] = [];
-  mockInfra(toasts);
-  const { useJsonImportAction } = await import('../importer/useJsonImportAction.js');
-  const { SAMPLE_TEXTBOOK_JSON } = await import('../../fixtures/textbook-sample-ast.js');
-  const { vocabToStudyCard } = await import('../../queries/cards-mistakes-questions.js');
-  let hook!: ReturnType<typeof useJsonImportAction>;
-  let releaseBook!: () => void;
-  const gate = new Promise<void>(resolve => { releaseBook = resolve; });
-  let bookCalls = 0, cardFail = true, closes = 0;
-  const cardBatches: Array<Array<{ id?: string; front: string; back: string; category: string; prompt: string }>> = [];
-  function Harness() {
-    hook = useJsonImportAction({ parsedAST: SAMPLE_TEXTBOOK_JSON, autoGenerateCards: true,
-      onImportBook: async () => { bookCalls++; await gate; },
-      onAddCardsBatch: async cards => { cardBatches.push(cards); if (cardFail) throw new Error('card failure'); },
-      onClose: () => { closes++; } });
-    return <p>{hook.error}</p>;
-  }
-  await act(async () => { dom!.root.render(<Harness />); });
-  let pending!: Promise<void>;
-  await act(async () => { pending = hook.confirm(); void hook.confirm(); });
-  expect(bookCalls).toBe(1); expect(cardBatches).toHaveLength(0); expect(closes).toBe(0);
-  await act(async () => { releaseBook(); await pending; });
-  expect(hook.error).toContain('教材已保存'); expect(closes).toBe(0);
-  cardFail = false;
-  await act(async () => { await hook.confirm(); });
-  expect(bookCalls).toBe(1); expect(cardBatches).toHaveLength(2); expect(closes).toBe(1);
-  expect(cardBatches[0]!.map(card => card.id)).toEqual(cardBatches[1]!.map(card => card.id));
-  expect(vocabToStudyCard(cardBatches[0]![0]!).id).toBe(cardBatches[0]![0]!.id!);
-  expect(toasts.some(message => message.includes('教材已导入'))).toBe(true);
 }, 60000);
 
 it('PDF回执：行内词条、防连击、失败保选择与切课迟到隔离', async () => {

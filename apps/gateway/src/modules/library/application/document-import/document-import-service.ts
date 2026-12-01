@@ -12,8 +12,6 @@ import {
 import type { DocumentItem } from '@lexdistill/protocol';
 import type { TextbookAST } from '@lexdistill/document-model';
 import { markdownToAst } from '@lexdistill/content';
-import { convertPdfToAst } from '../pdf-import/pdf-import-service.js';
-import type { PdfImportServiceDeps } from '../pdf-import/pdf-import-service.js';
 import {
   DOCUMENT_SOURCE_KINDS,
   guessSourceKind,
@@ -32,7 +30,7 @@ import {
   isProjectionEligible,
   type ImportTask,
 } from '@lexdistill/storage-sqlite';
-import { saveCanonicalAst } from '../../persistence/documents-annotations.js';
+import { saveDocument } from '../../persistence/documents-annotations.js';
 import type { RepoDeps } from '../../../../infrastructure/persistence/repo-context.js';
 
 /**
@@ -156,7 +154,7 @@ export interface DocumentImportOutput {
 }
 
 export interface DocumentImportDeps {
-  loadInspector?: PdfImportServiceDeps['loadInspector'];
+  loadInspector?: unknown;
   runtimeDir?: string;
 }
 
@@ -167,13 +165,16 @@ function failReason(e: unknown): string {
 
 export async function importDocument(
   deps: RepoDeps,
-  readers: DocumentImportDeps,
+  _readers: DocumentImportDeps,
   input: DocumentImportInput
 ): Promise<Result<DocumentImportOutput, BusinessError>> {
   const kind: DocumentSourceKind =
     input.kind ?? guessSourceKind(input.filename) ?? 'text';
   if (!DOCUMENT_SOURCE_KINDS.includes(kind)) {
-    return err(new BusinessError('E_INVALID_INPUT', '不支持的导入来源（pdf/epub/mobi/txt/md/url）', 'VALIDATION', false));
+    return err(new BusinessError('E_INVALID_INPUT', '不支持的导入来源（epub/mobi/txt/md/url）', 'VALIDATION', false));
+  }
+  if (kind === 'pdf') {
+    return err(new BusinessError('E_PDF_USE_TEXTBOOK_PIPELINE', 'PDF 教材请使用章节导入流水线', 'VALIDATION', false));
   }
   if (kind !== 'url' && (!input.bytes || input.bytes.length === 0)) {
     return err(new BusinessError('E_INVALID_INPUT', '文件为空，无法导入', 'VALIDATION', false));
@@ -189,69 +190,33 @@ export async function importDocument(
   if (!isOk(taskCreated)) return taskCreated;
   const task = taskCreated.value;
   try {
-    let title: string;
-    let markdown: string;
-    let toc: string[] = [];
-    if (kind === 'pdf') {
-      if (!input.bytes) throw new BusinessError('E_INVALID_INPUT', 'PDF 导入需要文件字节', 'VALIDATION', false);
-      const converted = await convertPdfToAst(
-        {
-          ...(readers.loadInspector ? { loadInspector: readers.loadInspector } : {}),
-          ...(readers.runtimeDir ? { runtimeDir: readers.runtimeDir } : {}),
-        },
-        {
-          userId: input.userId,
-          filename: input.filename,
-          bytes: input.bytes,
-          ...(input.classes !== undefined ? { classes: input.classes } : {}),
-        }
-      );
-      if (!isOk(converted)) throw converted.error;
-      title = converted.value.book.title;
-      markdown = converted.value.markdown;
-    } else {
-      const importer = IMPORTERS[kind];
-      const extracted = await importer.extract({
-        ...(input.bytes ? { bytes: input.bytes } : {}),
-        ...(input.url ? { url: input.url } : {}),
-        filename: input.filename,
-      });
-      title = extracted.title;
-      markdown = extracted.markdown;
-      if (extracted.units) toc = extracted.units.filter((t): t is string => typeof t === 'string');
-    }
+    const importer = IMPORTERS[kind];
+    const extracted = await importer.extract({
+      ...(input.bytes ? { bytes: input.bytes } : {}),
+      ...(input.url ? { url: input.url } : {}),
+      filename: input.filename,
+    });
+    const title = extracted.title;
+    const markdown = extracted.markdown;
+    const toc = extracted.units ? extracted.units.filter((t): t is string => typeof t === 'string') : [];
     const ast = markdownToAst(markdown, { title });
     if (!isOk(ast)) throw ast.error;
     const book = ast.value;
     const now = nowIso();
-    // 唯一 canonical 写入口：AST + shred 同一事务；失败即抛（任务 failed），
-    // 不再“AST 已存、shred 失败仅 WARN”（旧双源漂移，已消除）。
-    const saved = await saveCanonicalAst(deps, {
+    const saved = await saveDocument(deps, {
       id: generateId('doc'),
       userId: input.userId,
       title: book.title,
       sourceKind: 'user_import',
       language: book.language.toLowerCase(),
       content: markdown.slice(0, 2000),
+      astJson: JSON.stringify(book),
       sourcePublisher: TEXT_PUBLISHER[kind],
       createdAt: now,
       updatedAt: now,
-    }, book);
+    });
     if (!isOk(saved)) throw saved.error;
-    // P2-1 段投影（提交后显式步骤，非同一事务；失败只 warn 不挡导入，
-    // 重试信号见 findDocumentsMissingSegments，重放见 reprojectDocumentSegments）。
-    // 资格与 missing／重放共用 isProjectionEligible（P2-1a）；输入即持久化
-    // content 切片（入库恒截 2000 字，超大跳过语义已删除，无双语义）。
-    // P2-2a：统一命令 PDF 分支走 lines 投影（与 pdf-import-service 同形）。
-    if (kind === 'pdf') {
-      const linesProjected = await deps.repo.projectLinesSegments(input.userId, saved.value.id);
-      if (!isOk(linesProjected)) {
-        logger.warn('[document-import] lines projection failed', {
-          documentId: saved.value.id,
-          code: linesProjected.error.code,
-        });
-      }
-    } else if (isProjectionEligible(saved.value.sourceKind, kind)) {
+    if (isProjectionEligible(saved.value.sourceKind, kind)) {
       const chunks = chunkTextToSegments(saved.value.content);
       const projected = await projectContentSegments(deps, {
         userId: input.userId,

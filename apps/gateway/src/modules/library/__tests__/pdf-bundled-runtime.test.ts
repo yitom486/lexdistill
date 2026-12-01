@@ -10,7 +10,7 @@ const platform = currentRuntimePlatform();
 const pins = PLATFORM_ARTIFACTS[platform];
 const roots: string[] = [];
 const originalFetch = globalThis.fetch;
-const envKeys = ['PDFIUM_LIB_PATH', 'STUDY_STUDIO_PDF_RUNTIME_DIR', 'STUDY_STUDIO_RUNTIME_DIR'];
+const envKeys = ['PDFIUM_LIB_PATH', 'LEXDISTILL_PDF_RUNTIME_DIR', 'LEXDISTILL_RUNTIME_DIR', 'STUDY_STUDIO_PDF_RUNTIME_DIR', 'STUDY_STUDIO_RUNTIME_DIR'];
 const savedEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
 afterEach(async () => {
   globalThis.fetch = originalFetch;
@@ -49,7 +49,9 @@ describe('随安装包交付的 PDF 组件', () => {
     await fsp.cp(source, installation, { recursive: true });
     const userCache = path.join(await fresh(), 'never-created');
     process.env.STUDY_STUDIO_RUNTIME_DIR = userCache;
+    process.env.LEXDISTILL_RUNTIME_DIR = userCache;
     process.env.STUDY_STUDIO_PDF_RUNTIME_DIR = installation;
+    process.env.LEXDISTILL_PDF_RUNTIME_DIR = installation;
     process.env.PDFIUM_LIB_PATH = 'stale-pdfium-library';
     let calls = 0;
     globalThis.fetch = (() => { calls++; throw new Error('network must not be used'); }) as unknown as typeof fetch;

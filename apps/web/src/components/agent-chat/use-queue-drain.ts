@@ -25,8 +25,6 @@ export interface QueueDrainDeps {
     source?: string;
     agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
     agentFailureMessage?: string;
-    codexOutcome?: 'streamed' | 'fallback' | 'not_requested';
-    codexFailureMessage?: string;
     outcome?: 'streamed' | 'fallback' | 'not_requested';
     failure?: { code: string; userMessage: string; category: 'SESSION_CREATE' | 'STREAM' | 'QUEUE' | 'INTERRUPTED' | 'UNKNOWN'; retryable?: boolean };
     fromQueue?: boolean;

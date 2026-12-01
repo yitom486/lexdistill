@@ -10,7 +10,6 @@ import type {
   ReadingPassageSet,
   SubmitReadingPractice,
 } from '@lexdistill/protocol';
-import type { TextbookAST, ImportEvent, ImportEventInput, ImportEventQuery } from '@lexdistill/document-model';
 import type { TextbookScope } from '@lexdistill/storage-sqlite';
 import type { TextbookLearningContent, TextbookContentChange } from '@lexdistill/document-model';
 import type { ImportTask, ImportTaskStatus } from '@lexdistill/storage-sqlite';
@@ -19,8 +18,6 @@ import type {
   DocumentImportOutput,
   DocumentImportDeps,
 } from './application/document-import/document-import-service.js';
-import type { SavedDocumentStructure } from './persistence/document-structure.js';
-import type { ShredStats } from '@lexdistill/storage-sqlite';
 import type { ReadingPosition } from '@lexdistill/storage-sqlite';
 import type {
   SaveKnowledgePointInput,
@@ -47,9 +44,6 @@ import type {
 export interface ContentRepository {
   readTextbookChapter(scope: TextbookScope): Promise<Result<TextbookLearningContent, BusinessError>>;
   commitTextbookLesson(scope: TextbookScope, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>>;
-  appendImportEvent(input: ImportEventInput): Promise<Result<ImportEvent, BusinessError>>;
-  listImportEvents(query: ImportEventQuery): Promise<Result<ImportEvent[], BusinessError>>;
-  getImportEvent(userId: string, traceId: string, sequence: number): Promise<Result<ImportEvent | null, BusinessError>>;
   executeTextbookPipeline(
     input: TextbookPipelineInput
   ): Promise<Result<TextbookPipelineOutput, BusinessError>>;
@@ -69,10 +63,6 @@ export interface ContentRepository {
     sourceKind?: string
   ): Promise<Result<DocumentItem[], BusinessError>>;
   deleteDocument(id: string, userId: string): Promise<Result<void, BusinessError>>;
-  saveCanonicalAst(
-    docBase: Omit<DocumentItem, 'astJson'>,
-    book: TextbookAST
-  ): Promise<Result<DocumentItem, BusinessError>>;
   createImportTask(input: {
     userId: string;
     sourceKind: ImportTask['sourceKind'];
@@ -107,27 +97,6 @@ export interface ContentRepository {
       phonetic?: string | undefined;
     }
   ): Promise<Result<Flashcard, BusinessError>>;
-  saveDocumentStructure(
-    userId: string,
-    documentId: string,
-    input: {
-      headings: Array<{ page: number; text: string }>;
-      classes: Array<{
-        text: string;
-        page: number;
-        kind: 'lesson' | 'section' | 'toc' | 'noise';
-        lessonNo: string | null;
-        skillId: string | null;
-      }>;
-      model: string;
-      effort: string;
-      dropped: number;
-    }
-  ): Promise<Result<SavedDocumentStructure, BusinessError>>;
-  getDocumentStructure(
-    userId: string,
-    documentId: string
-  ): Promise<Result<SavedDocumentStructure | null, BusinessError>>;
   listDocumentLessonRefs(documentId: string): Promise<Result<string[], BusinessError>>;
   saveKnowledgePoints(input: {
     documentId: string;
@@ -147,10 +116,6 @@ export interface ContentRepository {
     userId: string,
     documentId: string
   ): Promise<Result<ReadingPosition | null, BusinessError>>;
-  shredDocument(
-    documentId: string,
-    book: TextbookAST
-  ): Promise<Result<ShredStats, BusinessError>>;
   getAdaptiveKanaQueue(
     userId: string,
     options?: AdaptiveKanaQueueOptions

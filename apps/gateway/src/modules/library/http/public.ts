@@ -4,8 +4,5 @@
  */
 export { createLibraryRoutes } from './library-routes.js';
 export { createDocumentImportRoutes } from './document-import-routes.js';
-export { createDocumentEnrichRoutes } from './document-enrich-routes.js';
-export { createEnrichJobRoutes } from './enrich-job-routes.js';
-export { createDocumentStructureRoutes } from './document-structure-routes.js';
 export { createTextbookQuizRoutes } from './textbook-quiz-routes.js';
 export { createPdfImportRoutes } from './pdf-import-routes.js';

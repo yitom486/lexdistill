@@ -149,15 +149,10 @@ export class ContextBuilder {
     const { profile, currentQuestion, userAnswer, selectedWord, focus, ui } = params;
     const track = normalizeTrackLanguage(profile.targetLanguage);
 
-    const topWeaknesses = profile.weaknesses
-      .filter((w) => skillMatchesTrack(w.id, track) && w.totalAttempts > 0)
-      .slice(0, 5)
-      .map((w) => ({ skillId: w.id, name: w.name, proficiency: w.proficiency }));
-
-
+    // 暂停上送学习者画像：多视角用户画像定型前不上送 learnerLevel / topWeaknesses / learnerDigest
     return {
       targetLanguage: track,
-      learnerLevel: profile.profile?.learnerLevel ?? 'UNKNOWN',
+      learnerLevel: 'UNKNOWN',
       locale: 'zh-CN',
       ui: ui || { activeTab: 'TUTOR' },
       focus: focus || (currentQuestion ? {
@@ -169,12 +164,7 @@ export class ContextBuilder {
         explanation: currentQuestion.explanation,
         skillTag: currentQuestion.testedSkillId,
       } : undefined),
-      learnerDigest: {
-        topWeaknesses,
-        ...(profile.profile ? { recordedStage: profile.profile.learnerLevel, studyGoal: profile.profile.studyGoal } : {}),
-        practiceEvidence: summarizeLearningEvidence(profile.allMetrics ?? [], track),
-      },
-      topWeaknesses: topWeaknesses.map((w) => `${w.skillId} (${w.name})`),
+      topWeaknesses: [],
       currentQuestion: currentQuestion
         ? {
             id: currentQuestion.id,
@@ -189,8 +179,7 @@ export class ContextBuilder {
   }
 
   /**
-   * 从 Repository 与客户端快照实时聚合完整 ContextSnapshot
-   * （学情 digest 以 DB 为准；ui / focus / intent 优先客户端）
+   * 从客户端快照实时聚合轻量 ContextSnapshot（保持轨道与焦点真实，暂停上送学习者画像摘要）
    */
   public async buildTurnSnapshot(
     userId: string,
@@ -200,98 +189,17 @@ export class ContextBuilder {
     const profileRes = await learnerRepo.getLearnerProfile(userId);
     const activeProfile = isOk(profileRes) ? profileRes.value : null;
     const track = resolveTrack(clientSnapshot, activeProfile?.targetLanguage);
-    const [snapshotRes, dueCardsRes, mistakesRes, planRes, routeRes] = await Promise.all([
-      learnerRepo.getProfileSnapshot(userId, track),
-      learnerRepo.getDueCards(userId, 100, { language: track }),
-      learnerRepo.getMistakes(userId, { resolved: false, language: track }),
-      learnerRepo.getOrCreateDailyStudyPlan(userId),
-      learnerRepo.getCourseRoute?.(userId, track),
-    ]);
-    const snapshot = isOk(snapshotRes) ? snapshotRes.value : null;
-    const profile = snapshot?.profile?.targetLanguage === track ? snapshot.profile
-      : activeProfile?.targetLanguage === track ? activeProfile : null;
-    const nowIso = new Date().toISOString();
-
-    const dueCardsCount = isOk(dueCardsRes)
-      ? countDueCards(dueCardsRes.value, nowIso)
-      : 0;
-
-    const unresolvedMistakes = isOk(mistakesRes) ? mistakesRes.value : [];
-    const unresolvedMistakesCount = unresolvedMistakes.length;
-
-    const weaknesses = (snapshot?.weaknesses || [])
-      .filter((w) => skillMatchesTrack(w.id, track) && w.totalAttempts > 0)
-      .slice(0, 5)
-      .map((w) => ({
-        skillId: w.id,
-        name: w.name,
-        proficiency: w.proficiency,
-      }));
-
-    const allMetrics = snapshot?.allMetrics ?? [];
-    const recentErrorTags = deriveRecentErrorTags(
-      unresolvedMistakes
-        .filter((m) => skillMatchesTrack(String(m.question?.testedSkillId || ''), track))
-        .map((m) => ({
-          question: {
-            testedSkillId: m.question?.testedSkillId,
-            category: (m.question as { category?: string } | undefined)?.category,
-          },
-        })),
-      weaknesses
-    );
-
     const coachMeta = buildTrackCoachMetadata(track);
-
-    // 课程路线摘要（长期路线；推荐理由与解锁判断共用同一份快照）。
-    const routeDigest =
-      routeRes && isOk(routeRes)
-        ? (() => {
-            const units = routeRes.value.units ?? [];
-            const nextUp = units.find((u) => u.unit.id === routeRes.value.nextUpId) ?? null;
-            const stageNum = nextUp
-              ? nextUp.unit.stage
-              : units.length > 0
-                ? Math.max(...units.map((u) => u.unit.stage))
-                : 0;
-            const stage = COURSE_STAGES.find((s) => s.stage === stageNum)?.name ?? `阶段${stageNum}`;
-            return {
-              courseRoute: {
-                stage,
-                ...(nextUp ? { nextUpTitle: nextUp.unit.title, nextUpProgress: nextUp.progress } : {}),
-                mastered: units.filter((u) => u.status === 'mastered').length,
-                total: units.length,
-              },
-            };
-          })()
-        : {};
 
     return {
       targetLanguage: track,
-      learnerLevel: profile?.learnerLevel ?? 'UNKNOWN',
+      learnerLevel: 'UNKNOWN',
       locale: clientSnapshot?.locale || 'zh-CN',
       ui: clientSnapshot?.ui || { activeTab: 'TUTOR' },
       focus: clientSnapshot?.focus,
-      learnerDigest: {
-        topWeaknesses: weaknesses,
-        ...(profile ? { recordedStage: profile.learnerLevel, studyGoal: profile.studyGoal } : {}),
-        ...(snapshot ? { practiceEvidence: summarizeLearningEvidence(allMetrics, track) } : {}),
-        ...routeDigest,
-        ...(isOk(dueCardsRes) ? { dueCardsCount } : {}),
-        ...(isOk(mistakesRes) ? { unresolvedMistakesCount } : {}),
-        ...(profile ? { streakDays: profile.streakDays } : {}),
-        recentErrorTags,
-        ...(isOk(planRes) && planRes.value.language === track
-          ? {
-              dailyPlanRemaining: planRes.value.steps
-                .filter((step) => !step.done)
-                .map((step) => step.title),
-            }
-          : {}),
-      },
       userIntentHint: clientSnapshot?.userIntentHint || 'EXPLAIN',
       constraints: clientSnapshot?.constraints,
-      topWeaknesses: weaknesses.map((w) => `${w.skillId} (${w.name})`),
+      topWeaknesses: [],
       metadata: {
         ...(clientSnapshot?.metadata || {}),
         ...coachMeta,

@@ -1,3 +1,6 @@
+# 许可证正文随包分发，按字节与上游包比对；统一 LF，避免 Windows 检出把断言变红。
+apps/web/public/licenses/** text eol=lf
+
 # 二进制资产不做换行转换（PDF xref 偏移按字节算，CRLF 会搞坏文件）
 *.pdf binary
 *.png binary

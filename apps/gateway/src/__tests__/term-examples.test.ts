@@ -117,13 +117,20 @@ describe('term-examples（例句生成+缓存）', () => {
     expect(isOk(miss)).toBe(false);
   });
 
-  it('迁移 v10 落库', () => {
+  it('v1-clean-baseline 含 term_examples 表', () => {
     const rows = repo
       .getRawDb()
-      .query<{ version: number }, []>(
-        'SELECT version AS version FROM schema_migrations ORDER BY version'
+      .query<{ version: number; name: string }, []>(
+        'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows.map((r) => r.version)).toContain(10);
+    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    const tbl = repo
+      .getRawDb()
+      .query<{ name: string }, []>(
+        "SELECT name AS name FROM sqlite_master WHERE type = 'table' AND name = 'term_examples'"
+      )
+      .get();
+    expect(tbl?.name).toBe('term_examples');
   });
 });

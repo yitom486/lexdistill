@@ -1,3 +1,4 @@
+import type { AgentRuntimeOptions } from './router/runtime-options.js';
 import { SessionManager, type AgentLane } from './session/session-manager.js';
 import { ContextBuilder } from './context/context-builder.js';
 import { ToolRouter } from './router/tool-router.js';
@@ -12,10 +13,8 @@ import {
 } from './acp-history/acp-conversation-ledger.js';
 import { ToolRegistry } from '@lexdistill/tool-core';
 import type { AcpAdapter, AgentAdapter } from '@lexdistill/agent-runtime';
-import { ResponsesAdapter } from '@lexdistill/agent-runtime';
 import {
   type WsEnvelope,
-  type EnrichJobSnapshot,
   WsEventTypes,
 } from '@lexdistill/protocol';
 import {
@@ -28,11 +27,8 @@ import {
 } from '@lexdistill/shared';
 import { type LearnerRepository } from '@lexdistill/learner-core';
 import {
-  handleQuizGenerate,
-  handleQuizGradeSubjective,
   handleQuizSubmit,
   type PracticeQuizSubmitWebSocketDependencies,
-  type PracticeQuizToolWebSocketDependencies,
 } from '../modules/practice/public.js';
 import {
   handleProfileGet,
@@ -42,7 +38,6 @@ import {
   type LearningProgressWebSocketDependencies,
 } from '../modules/learning-progress/public.js';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
-import { EnrichJobRegistry, buildEnrichWsEnvelope } from '../modules/library/application/pdf-import/enrich-job-runner.js';
 import { TextbookPipelineJobRegistry } from '../modules/library/application/pipeline-job-runner.js';
 import { registerGatewayTools } from '../transport/tools/register-tools.js';
 import { handleTurnSend } from './handlers/turn-handlers.js';
@@ -53,22 +48,25 @@ import {
   handleTurnSteer,
   handleToolResult,
 } from './handlers/control-handlers.js';
+import {
+  createTelemetryRuntime,
+  type TelemetryRuntime,
+} from '../infrastructure/telemetry/otel-runtime.js';
 
 export class GatewayServer {
   public readonly sessionManager = new SessionManager();
   public readonly contextBuilder = new ContextBuilder();
   public readonly toolRegistry = new ToolRegistry();
   public readonly toolRouter = new ToolRouter(this.toolRegistry);
+  /** 统一 OpenTelemetry 运行时（Traces + SpanExporter + 日志 traceId 关联） */
+  public readonly telemetry: TelemetryRuntime;
   /** 默认 Agent 适配器（codex-acp 温复用池实例）。 */
   public readonly agentAdapter: AgentAdapter;
   /** 会话级工具 MCP 桥（ACP 多运行时底座；基址由启动层 listen 后绑定）。 */
-  public readonly sessionToolBridge = new SessionToolBridge({
-    execute: (toolName, args, context) => this.toolRegistry.execute(toolName, args, context),
-    resolveBaseUrl: () => this.mcpBaseUrl,
-  });
+  public readonly sessionToolBridge: SessionToolBridge;
   public mcpBaseUrl = 'http://127.0.0.1:8080';
   /** ACP 适配器池（按 runtime 温复用；默认适配器即 codex-acp 池实例）。 */
-  public readonly acpAdapterPool = new AcpAdapterPool({ bridge: this.sessionToolBridge });
+  public readonly acpAdapterPool: AcpAdapterPool;
   /** ACP 会话台账（历史/排队走 acp-client 的网关侧索引）。 */
   public readonly acpLedger: AcpConversationLedger;
 
@@ -119,21 +117,27 @@ export class GatewayServer {
     const checked = await this.checkBatchModelEffort(resolveAgentRuntimeId(runtimeId), model, undefined);
     return { dropModel: checked.dropModel, warnings: checked.warnings };
   }
-  /** 轻量旁路：快问快答（本地课程资产优先，未命中再走模型） */
-  public readonly responsesAdapter = new ResponsesAdapter();
+
+  /**
+   * Proxy normalized runtime model/effort options for domain HTTP routes within module boundaries.
+   */
+  public getRuntimeOptions(
+    runtimeId?: string | undefined,
+    model?: string | undefined,
+  ): Promise<AgentRuntimeOptions> {
+    return this.acpAdapterPool.getRuntimeOptions(
+      resolveAgentRuntimeId(runtimeId),
+      model ? { model } : undefined,
+    );
+  }
   public readonly learnerRepo: LearnerRepository;
-  private readonly practiceWsDependencies: PracticeQuizSubmitWebSocketDependencies &
-    PracticeQuizToolWebSocketDependencies;
+  private readonly practiceWsDependencies: PracticeQuizSubmitWebSocketDependencies;
   private readonly learningProgressWsDependencies: LearningProgressWebSocketDependencies;
   /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
   public readonly activeStreamControllers = new Map<string, AbortController>();
   /** sessionId → 当前进行中的 Agent lane（steer / interrupt / approval） */
   /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
   public readonly activeTurnLane = new Map<string, AgentLane>();
-  /** sessionId → 持久 WS 下发（旁路通知用） */
-  private readonly sessionEmitters = new Map<string, (env: WsEnvelope) => void>();
-  /** 整本 enrich 后台任务注册表（进程内；已落库课天然续跑，重启不丢数据） */
-  public readonly enrichJobs = new EnrichJobRegistry();
   public readonly pipelineJobs = new TextbookPipelineJobRegistry();
 
   constructor(
@@ -141,17 +145,22 @@ export class GatewayServer {
     /** @internal 测试注入 mock adapter；产品使用 codex-acp 池默认 */
     adapterOverride?: AgentAdapter,
     /** 台账持久化后端（缺席走文件；单测注入内存后端） */
-    ledgerBackend?: AcpLedgerBackend
+    ledgerBackend?: AcpLedgerBackend,
+    /** OpenTelemetry 运行时（createGateway 注入真实遥测库，单测默认内存库） */
+    telemetry?: TelemetryRuntime,
   ) {
+    this.telemetry = telemetry ?? createTelemetryRuntime({ dbPath: ':memory:' });
+    this.sessionToolBridge = new SessionToolBridge({
+      execute: (toolName, args, context) => this.toolRegistry.execute(toolName, args, context),
+      resolveBaseUrl: () => this.mcpBaseUrl,
+      telemetry: this.telemetry,
+    });
+    this.acpAdapterPool = new AcpAdapterPool({ bridge: this.sessionToolBridge });
     this.acpLedger = new AcpConversationLedger(ledgerBackend);
     this.learnerRepo = learnerRepo ?? new DrizzleLearnerRepository(':memory:');
     const repository = this.learnerRepo;
     this.practiceWsDependencies = {
       learnerRepo: repository,
-      toolRegistry: this.toolRegistry,
-      ...(repository instanceof DrizzleLearnerRepository
-        ? { saveGeneratedQuestions: (questions) => repository.saveQuestions(questions) }
-        : {}),
     };
     this.learningProgressWsDependencies = { learnerRepo: repository };
 
@@ -161,31 +170,6 @@ export class GatewayServer {
     this.agentAdapter = adapterOverride ?? this.acpAdapterPool.get('codex-acp');
 
     registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
-  }
-
-  public registerSessionEmit(
-    sessionId: string,
-    emit: (env: WsEnvelope) => void
-  ): void {
-    if (!sessionId) return;
-    this.sessionEmitters.set(sessionId, emit);
-  }
-
-  public unregisterSessionEmit(sessionId: string | undefined): void {
-    if (!sessionId) return;
-    this.sessionEmitters.delete(sessionId);
-  }
-
-  /**
-   * 向指定浏览器会话定向推送（enrich 后台任务进度用）。
-   * 会话已断开时静默跳过——前端 GET 轮询会兜底补齐状态。
-   */
-  public emitToSession(sessionId: string, type: string, payload: unknown): void {
-    const emit = this.sessionEmitters.get(sessionId);
-    if (!emit) return;
-    emit(
-      buildEnrichWsEnvelope(sessionId, type, payload as EnrichJobSnapshot)
-    );
   }
 
   /** Provider-neutral runtime status for the public Agent API. */
@@ -268,26 +252,6 @@ export class GatewayServer {
     return ok(undefined);
   }
 
-  public async compactAgentSession(sessionId: string) {
-    // ACP 无压缩原语：大声拒绝，不静默走错后端。
-    if (!this.acpLedger.has(sessionId)) {
-      return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
-    }
-    return err(new BusinessError('E_ACP_UNSUPPORTED', 'ACP 会话暂不支持压缩（显式拒绝）', 'AGENT_RUNTIME'));
-  }
-
-  public async forkAgentSession(params: {
-    sessionId: string;
-    ephemeral?: boolean;
-    model?: string;
-  }) {
-    // ACP 无 fork 原语：大声拒绝，不静默走错后端。
-    if (!this.acpLedger.has(params.sessionId)) {
-      return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
-    }
-    return err(new BusinessError('E_ACP_UNSUPPORTED', 'ACP 会话暂不支持分支（显式拒绝）', 'AGENT_RUNTIME'));
-  }
-
   public async queueAgentAdd(params: {
     sessionId: string;
     message: string;
@@ -354,9 +318,6 @@ export class GatewayServer {
     envelope: WsEnvelope,
     emit?: (env: WsEnvelope) => void
   ): Promise<Result<WsEnvelope, BusinessError>> {
-    if (emit && envelope.sessionId) {
-      this.registerSessionEmit(envelope.sessionId, emit);
-    }
     switch (envelope.type) {
       case WsEventTypes.CLIENT_SESSION_INIT: {
         const payload = envelope.payload as {
@@ -381,10 +342,6 @@ export class GatewayServer {
         // 获取该学习者的最新画像快照
         const snapshotRes = await this.learnerRepo.getProfileSnapshot(payload.userId);
         const snapshot = isOk(snapshotRes) ? snapshotRes.value : undefined;
-
-        if (emit) {
-          this.registerSessionEmit(sessionRes.value.id, emit);
-        }
 
         return ok({
           version: '1.0',
@@ -424,12 +381,6 @@ export class GatewayServer {
 
       case WsEventTypes.CLIENT_TASK_ACTIVITY_RECORD:
         return handleTaskActivityRecord(this.learningProgressWsDependencies, envelope);
-
-      case WsEventTypes.CLIENT_QUIZ_GENERATE:
-        return handleQuizGenerate(this.practiceWsDependencies, envelope);
-
-      case WsEventTypes.CLIENT_QUIZ_GRADE_SUBJECTIVE:
-        return handleQuizGradeSubjective(this.practiceWsDependencies, envelope);
 
       case WsEventTypes.CLIENT_TURN_SEND:
         return handleTurnSend(this, envelope, emit);

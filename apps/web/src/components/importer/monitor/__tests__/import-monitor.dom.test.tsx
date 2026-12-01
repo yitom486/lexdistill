@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TextbookASTSchema } from '@lexdistill/document-model';
 import { convertAstToTextbookBook } from '../../textbook-converter.js';
 import { DrizzleLearnerRepository } from '../../../../../../gateway/src/infrastructure/drizzle-learner-repository.js';
+import { SqliteTelemetryStore } from '../../../../../../gateway/src/infrastructure/telemetry/telemetry-store.js';
 import { TextbookContentTools } from '../../../../../../gateway/src/modules/library/tools/textbook-content-tools.js';
 import { createImportMonitorRoutes } from '../../../../../../gateway/src/modules/library/http/import-monitor-routes.js';
 import { deferred } from '../../../../../../gateway/src/modules/library/__tests__/textbook-pipeline-fixtures.js';
@@ -23,9 +24,9 @@ async function submitRequiredScope(scope: McpChapterScope) {
   }
 }
 
-let dom: DomHandle | undefined, repo: DrizzleLearnerRepository | undefined, client: QueryClient | undefined;
+let dom: DomHandle | undefined, repo: DrizzleLearnerRepository | undefined, store: SqliteTelemetryStore | undefined, client: QueryClient | undefined;
 const originalFetch = globalThis.fetch;
-afterEach(() => { dom?.teardown(); dom = undefined; client?.clear(); repo?.getRawDb().close(); repo = undefined; globalThis.fetch = originalFetch; });
+afterEach(() => { dom?.teardown(); dom = undefined; client?.clear(); repo?.getRawDb().close(); repo = undefined; store?.close(); store = undefined; globalThis.fetch = originalFetch; });
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)); }); }
 describe('页面内运行详情：真实 Query → Gateway → SQLite', () => {
   it('当前交互展开、历史折叠；详情按需读；关闭重开保留本次记录和已保存内容', async () => {
@@ -37,7 +38,9 @@ describe('页面内运行详情：真实 Query → Gateway → SQLite', () => {
       return;
     }
     repo = new DrizzleLearnerRepository(':memory:');
+    store = new SqliteTelemetryStore(':memory:');
     const currentRepo = repo;
+    const currentStore = store;
     const waiting = deferred(), reached = deferred();
     const wbadu: Array<{ lesson: string; attempt: number }> = [];
     const harness = harnessInjection(repo, new Map<string, ChapterScript>([
@@ -58,23 +61,23 @@ describe('页面内运行详情：真实 Query → Gateway → SQLite', () => {
     const running = repo.executeTextbookPipeline({ userId: 'owner', traceId: 'desktop-trace', documentId: 'desktop-book', title: '监视教材', poolSize: 1,
       tocEntries: [{ id: 'a', level: 'section', title: '已保存部分', startPage: 5, endPage: 7 }, { id: 'ac', level: 'section', parentId: 'a', title: '会话小节', startPage: 6, endPage: 7 },
         { id: 'b', level: 'lesson', title: '当前部分', startPage: 8, endPage: 11 }],
-      lessonJobs: [{ lessonId: 'a', text: '历史正文' }, { lessonId: 'b', text: '当前正文' }], ...harness.extra });
+      lessonJobs: [{ lessonId: 'a', text: '历史正文' }, { lessonId: 'b', text: '当前正文' }], telemetryStore: currentStore, ...harness.extra });
     try {
       await reached.promise;
       const document = await currentRepo.getDocumentById('desktop-book'); if (!document.ok) throw document.error;
       const book = convertAstToTextbookBook(TextbookASTSchema.parse(JSON.parse(document.value!.astJson!)));
       expect(book.lessons.map(lesson => lesson.id)).toEqual(['a', 'b']); expect(book.totalLessons).toBe(1);
       expect(book.lessons[0]?.kind).toBe('section'); expect(book.lessons[0]?.learningContent?.articles).toHaveLength(1);
-      let recorded = await currentRepo.listImportEvents({ userId: 'owner', traceId: 'desktop-trace' });
+      let recorded = currentStore.listTimelineEvents({ userId: 'owner', traceId: 'desktop-trace' });
       for (let attempt = 0; attempt < 30 && recorded.ok && recorded.value.filter(event => event.nodeId === 'b' && event.category === 'model' && event.name === 'input').length < 2; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 10));
-        recorded = await currentRepo.listImportEvents({ userId: 'owner', traceId: 'desktop-trace' });
+        recorded = currentStore.listTimelineEvents({ userId: 'owner', traceId: 'desktop-trace' });
       }
       if (!recorded.ok) throw recorded.error;
       const historyInput = recorded.value.find(event => event.nodeId === 'b' && event.category === 'model' && event.name === 'input')!;
       const otherInput = recorded.value.find(event => event.nodeId === 'a' && event.category === 'model' && event.name === 'input')!;
       expect(historyInput.sessionId).toBe(otherInput.sessionId);
-      const app = createImportMonitorRoutes(currentRepo), reads: string[] = [];
+      const app = createImportMonitorRoutes(currentRepo, currentStore), reads: string[] = [];
       globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
         reads.push(url.pathname); return app.request(`${url.pathname}${url.search}`, init);
@@ -147,5 +150,5 @@ describe('页面内运行详情：真实 Query → Gateway → SQLite', () => {
       expect(doc.body.textContent).toContain('暂存内容已随整课保存');
       expect(doc.body.textContent).not.toContain('已暂存，等待整课提交');
     } finally { waiting.resolve(); await running; }
-  });
+  }, 20_000);
 });

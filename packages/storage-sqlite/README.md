@@ -27,8 +27,8 @@ createDrizzleDb(path | Database)
 
 | 文件 | 职责 | 主要导出 / 使用说明 |
 |---|---|---|
-| `ddl.ts` | **最新库的完整建表 SSOT + 迁移调度**。`initSchema` 用静态 `CREATE TABLE` 一次建成最新结构；`runMigrations` 按 `schema_migrations` 只执行未应用版本；`ensureDictionaryFts` 确保词典 FTS。 | 新增表或列时必须同时改本文件的 CREATE、`schema.ts`，并在 `migrations/` 追加新版本。 |
-| `migrations/` | **已发布的逐步升级 SQL**（v2 起；v1 为 legacy-baseline）。一文件一条，由 `index.ts` 汇总。 | 禁止改已发布文件的 version/name/sql。详见 `migrations/README.md`。 |
+| `ddl.ts` | **最新库的完整建表 SSOT + 迁移调度**。`initSchema` 用静态 `CREATE TABLE` 一次建成 clean v1 结构（`v1-clean-baseline`）；`runMigrations` 按 `schema_migrations` 执行 v2 起前向版本；`ensureDictionaryFts` 确保词典 FTS。 | 新增表或列时必须同时改本文件的 CREATE、`schema.ts`，并在 `migrations/` 追加 v002+ 新版本。 |
+| `migrations/` | **从 v002 起的前向升级 SQL 槽位**（历史 v002–v048 已折叠为 `v1-clean-baseline`）。 | 禁止修改已发布版本的 version/name/sql。 |
 | `schema.ts` | Drizzle 的表与列类型定义。字段、默认值和表名必须与 `ddl.ts` 一字对应。 | 导出 `learnerProfiles`、`flashcards`、`documents`、`textbook*`、`localDictionaryEntries` 等所有 `sqliteTable` 定义，供 Repository 用 Drizzle builder 做类型安全 CRUD。它不负责建表。 |
 | `index.ts` | 本包唯一公共出口（白名单制）与数据库实例工厂。 | `createDrizzleDb()` 创建 SQLite + Drizzle 实例并完成初始化/补种；`DrizzleDb`、`DrizzleInstance` 描述返回类型；同时 re-export schema、常用种子、`initSchema` 和 `seedInitialData`。连接工厂实现见 `connection.ts`。 |
 | `seed-bootstrap.ts` | 把 `seeds/` 中的静态课程资产写进 SQLite 的唯一启动编排器。 | `seedInitialData(sqlite)`：以“空库首次写入”或 `INSERT OR IGNORE`“旧库增量补齐”的策略导入资产；`pitchMeaningToGlosses()`：把声调词表的“中文 (English)”标签转为通用词典使用的英文 gloss。课程资产可随版本更新，用户学习资产不可被它覆盖。 |
@@ -123,30 +123,16 @@ createDrizzleDb(path | Database)
 保留卡片内容、ID、FSRS 和历史。教材词条导入后即可查询，加入复习由用户选择。
 v40 只关联能唯一匹配的旧卡，不合并或删除重复、已修改、归属不明的卡片。
 
-## 附：`migrations/` 维护约（随包搬迁，原文合并）
+## 附：`migrations/` 维护约
 
-本目录是 **已发布** 的 SQLite 升级步骤。`ddl.ts` 的 `initSchema()` 仍负责新库一次建成最新结构；本目录负责把**旧库**一步步升到同一版本。`runMigrations()` 从包入口 `index.ts` 的 `SCHEMA_MIGRATIONS` 调度。
+历史 v002–v048 迁移已折叠进 `ddl.ts` 的 `v1-clean-baseline`；检测到大版本前的旧库文件时，`createDrizzleDb` 会自动重命名为 `*.pre-v1-<timestamp>.bak` 后初始化新基线。后续前向迁移从 **v002** 起记录在 `migrations/` 并由 `SCHEMA_MIGRATIONS` 调度。
 
 | 位置 | 职责 |
 | --- | --- |
-| `ddl.ts` `initSchema()` | 最新完整 `CREATE TABLE IF NOT EXISTS`（新安装） |
-| `schema.ts` | Drizzle 类型，必须与最新 CREATE 对齐 |
-| `migrations/vNNN-*.ts` | 从旧版升到新版的逐步 SQL |
-| `schema_migrations` 表 | 某个用户库已经执行到哪个 version |
-| `runMigrations()`（`ddl.ts`） | 按 version 只跑尚未登记的条目；v4/v5 登记修复留在调度器里 |
+| `ddl.ts` `initSchema()` | 完整 `v1-clean-baseline` `CREATE TABLE IF NOT EXISTS`（新安装） |
+| `schema.ts` | Drizzle 类型，必须与 `ddl.ts` 列名和列顺序 1-to-1 对齐 |
+| `migrations/vNNN-*.ts` | v002 起的前向升级 SQL |
+| `schema_migrations` 表 | 记录已执行版本（新库默认写入 `version = 1, name = 'v1-clean-baseline'`） |
+| `runMigrations()`（`ddl.ts`） | 严格事务执行尚未登记的 `SCHEMA_MIGRATIONS` 条目，不吞错误 |
 
-v1 没有文件：空库跑完 legacy DDL 后，`runMigrations` 写入 `legacy-baseline`。本目录从 **v2** 起。
-
-规则（必须遵守）：只向前（禁改已发布 `version` / `name` / `sql`，修问题加更高 version）；三处对齐（`initSchema` CREATE ＋ `schema.ts` ＋ 本目录新文件）；新文件命名 `vNNN-short-name.ts` 并追加到 `SCHEMA_MIGRATIONS` **末尾**；version 连续递增，下一条是 **v23**；一条迁移一个事务；不在迁移里猜用户数据；不要自动回滚用户库。
-
-当前副本已从历史 `ddl.ts` 内联数组复刻 **v2–v22**，运行时改由本目录调度。
-
----
-
-## 搬迁注记（M4/D2，文档 truth 订正）
-
-- 本包由 `apps/gateway/src/infrastructure/db/` 机械搬迁而来，SQL 与逻辑逐字节不变；
-  `connection.ts` 为原 `db/index.ts` 的工厂部分分拆，其余文件原样平移。
-- 订正两处过期文档（SQL 未动）：本 README“已发布迁移到 v20”→ v22；
-  migrations 约“下一条是 v19”→ v23、“复刻 v2–v18”→ v2–v22。
-- 原 `db/README.md`（含工作区 owner 未提交的 98 行版本）已 verbatim 并入本文件上半部分。
+规则：只向前（禁改已发布 `version` / `name` / `sql`，修问题加更高 version）；三处对齐（`ddl.ts` ＋ `schema.ts` ＋ `migrations/vNNN-*.ts`）；一条迁移一个事务；不在迁移里猜用户数据；不要自动回滚用户库。

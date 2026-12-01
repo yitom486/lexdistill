@@ -59,9 +59,8 @@ export function AiTutorDrawer({
     if (!context) return undefined;
     return buildTutorClientSnapshot(context, activeTab, {
       targetLanguage: normalizeTutorLanguage(profile.targetLanguage),
-      overallLevel: profile.overallLevel,
     });
-  }, [context, activeTab, profile.targetLanguage, profile.overallLevel]);
+  }, [context, activeTab, profile.targetLanguage]);
 
   const {
     messages,

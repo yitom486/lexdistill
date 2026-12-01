@@ -11,17 +11,14 @@ import {
   logger,
 } from '@lexdistill/shared';
 import type { DocumentItem, AnnotationItem, Flashcard } from '@lexdistill/protocol';
-import type { TextbookAST } from '@lexdistill/document-model';
-import { parseTextbookAST } from '@lexdistill/document-model';
 import {
   AnnotationKindSchema,
   type AnnotationKind,
   DocumentSourceKindSchema,
   type DocumentSourceKind,
 } from '@lexdistill/protocol';
-import { documents, annotations, textbookVocabulary, textbookKnowledge, textbookArticles, textbookSentences, textbookExerciseItems, textbookMaterials, textbookViewInTx, knowledgePoints, documentStructures, readingPositions, captureSelectionContext } from '@lexdistill/storage-sqlite';
+import { documents, annotations, textbookVocabulary, textbookKnowledge, textbookArticles, textbookSentences, textbookExerciseItems, textbookMaterials, textbookViewInTx, knowledgePoints, readingPositions, captureSelectionContext } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
-import { shredIntoTransaction } from '@lexdistill/storage-sqlite';
 import { recordTermExposure } from '../../dictionary/public.js';
 
 /**
@@ -48,8 +45,6 @@ export async function saveDocument(
   deps: RepoDeps,
   doc: DocumentItem
 ): Promise<Result<DocumentItem, BusinessError>> {
-  // 注意：教材形 AST 禁止走这里静默落库（无 shred、无原子性）——教材写一律用
-  // saveCanonicalAst；本函数仅服务非教材 document 与刻意构造漂移态的测试/修复脚本。
   try {
     const existing = await deps.db
       .select()
@@ -99,83 +94,6 @@ export async function saveDocument(
       translateToBusinessError(error, {
         category: 'DATABASE',
         action: 'saveDocument',
-        entityId: doc.id,
-      })
-    );
-  }
-}
-
-/**
- * 唯一 canonical AST 写入口（P1-C0.75 Task 2）：
- * canonical TextbookAST
- *   → 内部 validate + JSON.stringify
- *   → documents.ast_json write + shredIntoTransaction，同一 transaction commit。
- *
- * - 不接受独立 doc.astJson：调用方传不含 astJson 的 docBase + 已解析 book，
- *   ast_json 一律由入口内部从验证后的 book 生成，杜绝“两份 canonical 不一致”；
- * - 任一步失败整体 rollback 并返回 err（绝不 WARN 后返回成功）；
- * - 复用 shredIntoTransaction，不复制 shred 实现；
- * - 非教材 document（{questions} 等）继续走普通 saveDocument；
- * - 教材形 AST 禁止再经普通 saveDocument 静默落库（各生产调用方已迁移，见下）。
- */
-export async function saveCanonicalAst(
-  deps: RepoDeps,
-  docBase: Omit<DocumentItem, 'astJson'>,
-  book: TextbookAST
-): Promise<Result<DocumentItem, BusinessError>> {
-  const checked = parseTextbookAST(JSON.parse(JSON.stringify(book)));
-  if (!checked.ok) return err(checked.error);
-  const canonical = checked.value;
-  const doc: DocumentItem = { ...docBase, astJson: JSON.stringify(canonical) };
-  try {
-    deps.db.transaction((tx) => {
-      const existing = tx.select().from(documents).where(eq(documents.id, doc.id)).limit(1).all();
-      if (existing.length > 0) {
-        tx.update(documents)
-          .set({
-            title: doc.title,
-            sourceKind: doc.sourceKind,
-            language: doc.language,
-            content: '',
-            astJson: null,
-            topic: doc.topic ?? null,
-            difficulty: doc.difficulty ?? null,
-            sourceUrl: doc.sourceUrl ?? null,
-            sourcePublisher: doc.sourcePublisher ?? null,
-            examTag: doc.examTag ?? null,
-            updatedAt: doc.updatedAt || nowIso(),
-          })
-          .where(eq(documents.id, doc.id))
-          .run();
-      } else {
-        tx.insert(documents)
-          .values({
-            id: doc.id,
-            userId: doc.userId,
-            title: doc.title,
-            sourceKind: doc.sourceKind,
-            language: doc.language,
-            content: doc.content,
-            astJson: doc.astJson ?? null,
-            topic: doc.topic ?? null,
-            difficulty: doc.difficulty ?? null,
-            sourceUrl: doc.sourceUrl ?? null,
-            sourcePublisher: doc.sourcePublisher ?? null,
-            examTag: doc.examTag ?? null,
-            createdAt: doc.createdAt || nowIso(),
-            updatedAt: doc.updatedAt || nowIso(),
-          })
-          .run();
-      }
-      shredIntoTransaction(tx, doc.id, canonical);
-    });
-    return getDocumentById(deps, doc.id).then(result => result.ok && result.value ? ok(result.value) : err(result.ok ? new BusinessError('E_NOT_FOUND', '教材保存结果不可读取', 'DATABASE') : result.error));
-  } catch (error) {
-    if (error instanceof BusinessError) return err(error);
-    return err(
-      translateToBusinessError(error, {
-        category: 'DATABASE',
-        action: 'saveCanonicalAst',
         entityId: doc.id,
       })
     );
@@ -277,13 +195,11 @@ export async function deleteDocument(
   userId: string
 ): Promise<Result<void, BusinessError>> {
   // 删除生命周期（见 docs/database-architecture.md §8）：
-  // - 随删（同事务）：annotations + shred 五表 + knowledge_points + textbook_fts + document_structure + reading_positions；
-  // - 目标为整书导入 session 的 target document 时：关联 session 同事务进 `target_deleted`
-  //   终态（document_id 快照保留审计，永不再 resume；计划行不删）；
+  // - 随删（同事务）：annotations + 教材学习表 + knowledge_points + textbook_fts + reading_positions；
   // - 保留（审计/历史）：document_imports、作答事件、草稿（含 source_ref 出处文本）、相遇审计；
   // - 单事务：中途失败整体回滚，不留半删除。
   try {
-    // 先验归属：shred 行表无 user_id 列，id 归属必须在清行前确认，否则可跨用户清别人的行。
+    // 先验归属：内容表无 user_id 列，id 归属必须在清行前确认，否则可跨用户清别人的行。
     const got = await getDocumentById(deps, id);
     if (!isOk(got)) return err(got.error);
     if (!got.value || got.value.userId !== userId) {
@@ -296,7 +212,6 @@ export async function deleteDocument(
       for (const table of [textbookVocabulary, textbookKnowledge, textbookArticles, textbookSentences, textbookExerciseItems, textbookMaterials]) tx.delete(table).where(eq(table.documentId, id)).run();
       tx.delete(knowledgePoints).where(eq(knowledgePoints.documentId, id)).run();
       tx.run(sql`DELETE FROM textbook_fts WHERE document_id = ${id}`);
-      tx.delete(documentStructures).where(eq(documentStructures.documentId, id)).run();
       tx.delete(readingPositions).where(eq(readingPositions.documentId, id)).run();
 
       tx.delete(documents)

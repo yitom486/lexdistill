@@ -303,31 +303,15 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
   await freshDom();
   const toasts: string[] = [];
   mockInfra(toasts);
-  mock.module('../../lib/gateway-client.js', () => {
-    let releaseGrade!: (v: unknown) => void;
-    const state = { held: false as boolean, calls: 0, fail: false };
-    return {
-      gatewayClient: {
-        isConnected: true,
-        generateAdaptiveQuiz: async () => { throw new Error('Gateway 未连接，请稍后重试。'); },
-        gradeSubjectiveQuiz: (payload: unknown) => {
-          state.calls += 1;
-          if (state.fail) return Promise.reject(new Error('受控批改失败'));
-          if (!state.held) return Promise.resolve({ isCorrect: true, score: 90, explanation: '很好', errorDiagnosis: null, refinementSuggestion: null });
-          return new Promise((resolve) => { releaseGrade = resolve as (v: unknown) => void; });
-        },
-        __test: state,
-        __release: (v: unknown) => releaseGrade(v),
-        __hold: () => { state.held = true; },
-      },
-    };
-  });
   const { SubjectiveWritingWorkbench } = await import('../SubjectiveWritingWorkbench.js');
-  const gw = await import('../../lib/gateway-client.js') as unknown as { gatewayClient: { __test: { calls: number; held: boolean; fail: boolean }; __hold: () => void; __release: (v: unknown) => void } };
   const doc = dom!.dom.window.document;
   const originalFetch = globalThis.fetch;
   try {
     let genMode: 'fail' | 'ok' = 'fail';
+    let gradeHeld = false;
+    let gradeFail = false;
+    let gradeCalls = 0;
+    let releaseGrade!: (v: Response) => void;
     const { fetchFn } = makeFetch(async (url, init) => {
       if (url.includes('/api/learning/content/') && init?.method === 'POST') {
         if (genMode === 'fail') return new Response('boom', { status: 500 });
@@ -335,6 +319,24 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
           { id: 'w1', category: '翻译', chinesePrompt: '我是学生。', contextHint: '判断句', testedSkillId: 's1', standardAnswer: '私は学生です。', grammarFocus: 'です' },
           { id: 'w2', category: '翻译', chinesePrompt: '他吃饭。', contextHint: '动词', testedSkillId: 's2', standardAnswer: '彼はご飯を食べます。', grammarFocus: 'を' },
         ] });
+      }
+      if (url.includes('/api/practice/') && url.includes('/grade-subjective') && init?.method === 'POST') {
+        gradeCalls += 1;
+        if (gradeFail) {
+          return Response.json({ success: false, error: { userMessage: '受控批改失败' } }, { status: 502 });
+        }
+        if (gradeHeld) {
+          return new Promise<Response>((resolve) => { releaseGrade = resolve; });
+        }
+        return Response.json({
+          questionId: 'w2',
+          isCorrect: true,
+          score: 90,
+          correctAnswer: '彼はご飯を食べます。',
+          userSubmission: '彼はご飯を食べます。',
+          explanation: '很好',
+          mistakeRecorded: false,
+        });
       }
       return Response.json({});
     });
@@ -350,7 +352,7 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     genMode = 'ok';
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成新题干') as HTMLButtonElement).click(); });
     await waitFor(() => !!doc.body.textContent?.includes('我是学生'));
-    gw.gatewayClient.__hold();
+    gradeHeld = true;
     const area = doc.querySelector('#subjective-answer') as HTMLTextAreaElement;
     await act(async () => {
       const native = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(area), 'value')?.set;
@@ -362,14 +364,22 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     // 切到第二题再释放旧回执：旧回执必须被丢弃
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '题目 2') as HTMLButtonElement).click(); });
     expect((doc.querySelector('#subjective-answer') as HTMLTextAreaElement).value).toBe('');
-    gw.gatewayClient.__release({ isCorrect: true, score: 90, explanation: '很好', errorDiagnosis: null, refinementSuggestion: null });
+    releaseGrade(Response.json({
+      questionId: 'w1',
+      isCorrect: true,
+      score: 90,
+      correctAnswer: '私は学生です。',
+      userSubmission: '私は学生です。',
+      explanation: '很好',
+      mistakeRecorded: false,
+    }));
     await settle();
     await settle();
     expect(doc.body.textContent).not.toContain('综合评分');
-    expect(gw.gatewayClient.__test.calls).toBe(1);
+    expect(gradeCalls).toBe(1);
     await waitFor(() => !doc.body.textContent?.includes('批改中'));
-    gw.gatewayClient.__test.held = false;
-    gw.gatewayClient.__test.fail = true;
+    gradeHeld = false;
+    gradeFail = true;
     const nextArea = doc.querySelector('#subjective-answer') as HTMLTextAreaElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(nextArea), 'value')?.set?.call(nextArea, '彼はご飯を食べます。');
@@ -378,19 +388,19 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     const grade = [...doc.querySelectorAll('button')].find((b) => b.textContent === '提交批改') as HTMLButtonElement;
     await act(async () => { grade.click(); grade.click(); });
     await waitFor(() => toasts.includes('受控批改失败'));
-    expect(gw.gatewayClient.__test.calls).toBe(2);
+    expect(gradeCalls).toBe(2);
     expect(nextArea.value).toBe('彼はご飯を食べます。');
-    gw.gatewayClient.__test.fail = false;
+    gradeFail = false;
     await act(async () => { grade.click(); });
     await waitFor(() => !!doc.body.textContent?.includes('综合评分'));
-    expect(gw.gatewayClient.__test.calls).toBe(3);
+    expect(gradeCalls).toBe(3);
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;
   }
 }, 60000);
 
-it('自适应：空/失败重试分离，离线出题诚实失败', async () => {
+it('自适应：空/失败重试分离，HTTP出题失败诚实提示', async () => {
   await freshDom();
   const toasts: string[] = [];
   mockInfra(toasts);
@@ -401,7 +411,10 @@ it('自适应：空/失败重试分离，离线出题诚实失败', async () => 
     let mode: 'hold' | 'error' | 'empty' = 'hold';
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const { fetchFn, calls } = makeFetch(async (url) => {
+    const { fetchFn, calls } = makeFetch(async (url, init) => {
+      if (url.includes('/api/questions/') && url.endsWith('/generate') && init?.method === 'POST') {
+        return Response.json({ success: false, error: { userMessage: '准备题目失败，网关暂不可用。' } }, { status: 502 });
+      }
       if (url.includes('/api/questions/')) {
         if (mode === 'hold') await gate;
         if (mode === 'error') return new Response('boom', { status: 500 });
@@ -422,9 +435,9 @@ it('自适应：空/失败重试分离，离线出题诚实失败', async () => 
     mode = 'empty';
     await act(async () => { await client.invalidateQueries({ queryKey: ['learner', 'questions'] }); });
     await waitFor(() => !!doc.body.textContent && !doc.body.textContent.includes('正在读取题库'));
-    // 网关未连接时出题：诚实失败，不伪造题目（精确匹配出题按钮，不误点 Tab）
+    // HTTP 出题接口失败：诚实提示，不伪造题目（精确匹配出题按钮，不误点 Tab）
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '针对弱项练习') as HTMLButtonElement).click(); });
-    await waitFor(() => toasts.some((t) => t.includes('Gateway') || t.includes('准备题目失败') || t.includes('尚未连上')));
+    await waitFor(() => toasts.some((t) => t.includes('准备题目失败')));
     expect(doc.body.textContent).not.toContain('已准备');
     client.clear();
   } finally {

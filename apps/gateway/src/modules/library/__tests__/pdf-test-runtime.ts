@@ -24,13 +24,15 @@ export function testRuntimeDir(): string {
 }
 
 /**
- * 把本进程的默认运行时钉到测试目录：无条件覆盖 `STUDY_STUDIO_RUNTIME_DIR`。
- * 产品代码只认该 env（见 defaultRuntimeDir），故一次设置即让所有 `{}` 空依赖调用
- * 走测试运行时；即使外部传入了指向生产 runtime 的该变量也会被改写——测试永不读写外部生产路径。
- * 仅测试 setup 模块调用（进程局部副作用）。
+ * 把本进程的默认运行时钉到测试目录：无条件覆盖全部运行时 env。
+ * 产品解析按 `LEXDISTILL_*` 优先、`STUDY_STUDIO_*` 兼容的顺序（见 defaultRuntimeDir /
+ * defaultPdfRuntimeDir），故两族都必须是测试目录；外部导出的生产路径一律被改写，
+ * 测试永不读写外部生产路径。仅测试 setup 模块调用（进程局部副作用）。
  */
 export function pinProcessToTestRuntime(): string {
   const dir = testRuntimeDir();
+  process.env.LEXDISTILL_RUNTIME_DIR = dir;
+  process.env.LEXDISTILL_PDF_RUNTIME_DIR = dir;
   process.env.STUDY_STUDIO_RUNTIME_DIR = dir;
   process.env.STUDY_STUDIO_PDF_RUNTIME_DIR = dir;
   return dir;

@@ -286,51 +286,43 @@ describe('deleteDocument 生命周期（P0.5）', () => {
     repo = new DrizzleLearnerRepository(':memory:');
   });
 
-  const BOOK = {
-    id: 'lifecycle-book',
-    language: 'JA' as const,
-    title: '删前有料书',
-    shortTitle: '删',
-    level: 'N5',
-    lessons: [
-      {
-        id: 'll1',
-        lessonNumber: 1,
-        title: '第1課',
-        vocabularies: [
-          {
-            id: 'lv1',
-            kanji: '食べる',
-            kana: 'たべる',
-            pos: '动词',
-            pitchAccent: '②',
-            chinese: '吃',
-            example: { japanese: 'ご飯を食べる', chinese: '吃饭' },
-          },
-        ],
-        grammarPoints: [],
-        dialogues: [{ speaker: 'A', japanese: 'おはよう', chinese: '早上好' }],
-        exercises: [],
-      },
-    ],
-  };
-
   async function seedFullDoc(docId: string): Promise<void> {
     const now = new Date().toISOString();
-    const saved = await repo.saveDocument({
-      id: docId,
+    const skel = await repo.seedTextbookTocSkeleton({
+      documentId: docId,
       userId: testUserId,
       title: '待删书',
-      sourceKind: 'user_import',
       language: 'ja',
-      content: 'x',
-      astJson: JSON.stringify(BOOK),
-      createdAt: now,
-      updatedAt: now,
+      entries: [{ id: 'll1', title: '第1課', level: 'lesson', startPage: 1 }],
     });
-    expect(isOk(saved)).toBe(true);
-    const shredded = await repo.shredDocument(docId, BOOK);
-    expect(isOk(shredded)).toBe(true);
+    expect(isOk(skel)).toBe(true);
+    const db = repo.getRawDb();
+    db.run(
+      `INSERT OR IGNORE INTO global_vocabulary (id, user_id, language, word, reading, meaning, created_at)
+       VALUES ('gv-1', ?, 'ja', '食べる', 'たべる', '吃', ?)`,
+      [testUserId, now]
+    );
+    db.run(
+      `INSERT INTO textbook_vocabulary (id, document_id, chapter_id, ord, vocabulary_id, meaning, source)
+       VALUES (?, ?, 'll1', 0, 'gv-1', '吃', 'TEXTBOOK')`,
+      [`tv-${docId}`, docId]
+    );
+    db.run(
+      `INSERT INTO textbook_sentences (id, document_id, chapter_id, ord, text, speaker, source)
+       VALUES (?, ?, 'll1', 0, 'おはよう', 'A', 'TEXTBOOK')`,
+      [`ts-${docId}`, docId]
+    );
+    db.run(
+      `INSERT INTO textbook_materials (document_id, chapter_id, text, updated_at)
+       VALUES (?, 'll1', 'おはよう', ?)`,
+      [docId, now]
+    );
+    db.run(
+      `INSERT INTO textbook_fts (surface, reading, gloss, ja, zh, document_id, lesson_id, kind, ref)
+       VALUES ('食べる', 'たべる', '吃', NULL, NULL, ?, 'll1', 'vocab', ?),
+              (NULL, NULL, NULL, 'おはよう', NULL, ?, 'll1', 'line', ?)`,
+      [docId, `tv-${docId}`, docId, `ts-${docId}`]
+    );
     expect(isOk(await repo.saveAnnotation({
       id: `ann-${docId}`,
       documentId: docId,
@@ -343,13 +335,6 @@ describe('deleteDocument 生命周期（P0.5）', () => {
       createdAt: now,
     }))).toBe(true);
     expect(isOk(await repo.saveReadingPosition(testUserId, docId, { lessonId: 'll1' }))).toBe(true);
-    expect(isOk(await repo.saveDocumentStructure(testUserId, docId, {
-      headings: [],
-      classes: [],
-      model: 'm',
-      effort: 'e',
-      dropped: 0,
-    }))).toBe(true);
   }
 
   function countFor(docId: string, table: string): number {
@@ -360,7 +345,7 @@ describe('deleteDocument 生命周期（P0.5）', () => {
     return row.n;
   }
 
-  it('删除清掉 shred/FTS/位置/批注/结构，doctor 无孤儿', async () => {
+  it('删除清掉学习内容表/FTS/位置/批注，doctor 无孤儿', async () => {
     const { runDoctor } = await import('@lexdistill/storage-sqlite');
     await seedFullDoc('doc_life_01');
     expect(countFor('doc_life_01', 'textbook_vocabulary')).toBe(1);
@@ -371,7 +356,7 @@ describe('deleteDocument 生命周期（P0.5）', () => {
     for (const t of [
       'textbook_materials', 'textbook_sentences', 'textbook_vocabulary', 'textbook_knowledge',
       'textbook_exercise_items', 'knowledge_points', 'textbook_fts',
-      'reading_positions', 'annotations', 'document_structure',
+      'reading_positions', 'annotations',
     ]) {
       expect(countFor('doc_life_01', t)).toBe(0);
     }

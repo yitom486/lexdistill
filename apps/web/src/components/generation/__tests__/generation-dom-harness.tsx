@@ -252,7 +252,7 @@ export async function bootDomBackend(): Promise<DomHarness> {
     .route('/', createBankGradingRoutes({ repo, server, port: 0 } as unknown as GatewayDeps))
     .get('/api/agent/runtimes', c => c.json({ runtimes: [
       { id: 'codex-acp', label: 'ChatGPT', hint: '', configured: true,
-        capabilities: { supportsModelPicker: false, supportsEffort: false, supportsThreads: false, supportsUsage: false, supportsHistory: true, supportsSessionTools: true } },
+        capabilities: { supportsHistory: true, supportsSessionTools: true } },
     ] }))
     .get('/api/agent/runtimes/:id/options', c => c.json({ models: [{ value: 'test-model', label: 'Test' }], efforts: [] }))
     .post('/api/task/activity/:userId', async c => {

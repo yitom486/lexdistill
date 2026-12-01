@@ -1,4 +1,4 @@
-import { Sparkles, Zap, BookmarkCheck, BookmarkPlus, BookOpen, Lightbulb } from 'lucide-react';
+import { Zap, BookmarkCheck, BookmarkPlus, BookOpen, Lightbulb } from 'lucide-react';
 import { sound } from '../../utils/audio.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from '../ui/tabs.js';
 import { Button } from '../ui/button.js';
@@ -60,19 +60,6 @@ export function StoredLessonDetail({
 
           {/* 针对本课出题按钮 */}
           <div className="flex items-center gap-2 shrink-0">
-            {lesson.vocabularies.length === 0 && book.documentId && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={actions.enriching}
-                onClick={actions.enrichCurrentLesson}
-                className="gap-1.5"
-                title="AI 按本课课文抽生词与文法（非法条目自动丢弃）"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-tone-amber-500" />
-                <span>{actions.enriching ? '抽取中…' : 'AI 抽生词'}</span>
-              </Button>
-            )}
             <ShimmerButton
               onClick={() => {
                 sound.playClick();

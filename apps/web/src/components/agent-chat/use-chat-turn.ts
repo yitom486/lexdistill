@@ -44,7 +44,6 @@ export interface ChatTurnDeps {
   coachApprovalPolicy: string;
   coachThreadId: string;
   coachPersistThread: boolean;
-  coachCollaborationMode: string;
   setCoachThreadId: (v: string) => void;
   queryClient: QueryClient;
   refetchAgentStatus: () => void;
@@ -77,7 +76,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
     coachApprovalPolicy,
     coachThreadId,
     coachPersistThread,
-    coachCollaborationMode,
     setCoachThreadId,
     queryClient,
     refetchAgentStatus,
@@ -90,9 +88,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
       // 新字段（优先）
       agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
       agentFailureMessage?: string;
-      // 旧字段（兼容旧网关）
-      codexOutcome?: 'streamed' | 'fallback' | 'not_requested';
-      codexFailureMessage?: string;
       // P3-C 结构化字段（优先）
       outcome?: 'streamed' | 'fallback' | 'not_requested';
       failure?: {
@@ -111,11 +106,10 @@ export function useChatTurn(deps: ChatTurnDeps) {
         setAgentTurnHealth({ state: 'idle' });
         return;
       }
-      // P3-C：优先读结构化 outcome / failure，旧字段作为兜底
-      const outcome = data.outcome ?? data.agentOutcome ?? data.codexOutcome;
-      const failMessage =
-        data.failure?.userMessage || data.agentFailureMessage || data.codexFailureMessage;
-      if (outcome === 'streamed' || data.source === 'agent' || data.source === 'codex') {
+      // P3-C：优先读结构化 outcome / failure
+      const outcome = data.outcome ?? data.agentOutcome;
+      const failMessage = data.failure?.userMessage || data.agentFailureMessage;
+      if (outcome === 'streamed' || data.source === 'agent') {
         setAgentTurnHealth({ state: 'healthy' });
         return;
       }
@@ -210,9 +204,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
           ...(coachEffort ? { effort: coachEffort } : {}),
           ...(coachApprovalPolicy ? { approvalPolicy: coachApprovalPolicy } : {}),
           ...(coachThreadId ? { threadId: coachThreadId } : {}),
-          ...(coachCollaborationMode
-            ? { collaborationMode: coachCollaborationMode }
-            : {}),
           ...(usePreferencesStore.getState().agentRuntimeId
             ? { runtimeId: usePreferencesStore.getState().agentRuntimeId }
             : {}),
@@ -312,7 +303,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
       coachEffort,
       coachApprovalPolicy,
       coachThreadId,
-      coachCollaborationMode,
       setCoachThreadId,
       queryClient,
       startQueuedTurn,

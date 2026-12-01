@@ -82,9 +82,11 @@ it('两导师会话归属隔离：题目 EXPLAIN/QUESTION vs 自由 FREE_COACH',
     { targetLanguage: 'ja', overallLevel: 'N3' }
   );
   expect(tutor.userIntentHint).toBe('EXPLAIN');
+  expect(tutor.learnerLevel).toBe('UNKNOWN');
   expect((tutor.focus as { kind: string }).kind).toBe('QUESTION');
   const coach = buildCoachClientSnapshot({ track: 'ja', learnerLevel: 'N3', activeTab: 'QUIZ', readingDocumentId: null, readingSurface: null });
   expect(coach.userIntentHint).toBe('FREE_COACH');
+  expect(coach.learnerLevel).toBe('UNKNOWN');
   expect('focus' in coach).toBe(false);
   const coachReading = buildCoachClientSnapshot({ track: 'ja', learnerLevel: 'N3', activeTab: 'READING', readingDocumentId: 'd1', readingSurface: '课文' });
   expect((coachReading.focus as { kind: string }).kind).toBe('READING_PASSAGE');
@@ -137,7 +139,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
       gateway: gw, busy, setBusy, setMessages, setAgentTurnHealth: setHealth,
       queueDrainRef, lastCoachPromptRef: lastPrompt, snapshot: () => ({}),
       track: 'ja', setInput, coachModelId: '', coachEffort: '', coachApprovalPolicy: 'never',
-      coachThreadId: '', coachPersistThread: true, coachCollaborationMode: '',
+      coachThreadId: '', coachPersistThread: true,
       setCoachThreadId: (v: string) => { coachThread = v; }, queryClient, refetchAgentStatus: () => {},
     });
     useEffect(() => {
@@ -462,7 +464,7 @@ it('历史刷新不覆盖正在生成的自由导师回复', async () => {
   const holder: { current: any } = { current: null };
   function Harness({ items }: { items: any[] }) {
     const [messages, setMessages] = useState<any[]>([]);
-    useCoachBootMessages({ track: 'ja', setMessages, coachThreadId: 'history', threadItems: items, threadItemsFetched: true, supportsThreadsOrHistory: true });
+    useCoachBootMessages({ track: 'ja', setMessages, coachThreadId: 'history', threadItems: items, threadItemsFetched: true, supportsHistory: true });
     useEffect(() => { holder.current = { messages, setMessages }; });
     return null;
   }

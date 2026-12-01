@@ -64,7 +64,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
     const coachEffort = prefs.coachEffort;
     const snapshot = {
       targetLanguage: normalizeTrackLanguage(profile.targetLanguage),
-      learnerLevel: profile.overallLevel,
+      learnerLevel: 'UNKNOWN',
       locale: 'zh-CN',
       ui: { activeTab: 'CARDS', openTutor: false },
       focus: {

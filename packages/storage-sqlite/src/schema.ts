@@ -41,14 +41,6 @@ export const textbookMaterials = sqliteTable('textbook_materials', {
   documentId: text('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }), chapterId: text('chapter_id').notNull(), text: text('text').notNull(), updatedAt: text('updated_at').notNull(),
 }, table => [primaryKey({ columns: [table.documentId, table.chapterId] })]);
 
-export const textbookImportEvents = sqliteTable('textbook_import_events', {
-  sequence: integer('sequence').primaryKey({ autoIncrement: true }),
-  userId: text('user_id').notNull(), traceId: text('trace_id').notNull(),
-  documentId: text('document_id'), jobId: text('job_id'), nodeId: text('node_id'),
-  sessionId: text('session_id'), threadId: text('thread_id'), attemptId: text('attempt_id'), callId: text('call_id'),
-  category: text('category').notNull(), name: text('name').notNull(), occurredAt: text('occurred_at').notNull(), detailJson: text('detail_json').notNull(),
-}, table => [index('idx_textbook_import_events_trace').on(table.userId, table.traceId, table.sequence)]);
-
 /**
  * 学习者档案表 (Learner Profiles)
  * displayName + 当前激活轨道 target_language；其余学情字段为「当前轨道镜像」，
@@ -726,21 +718,7 @@ export const readingPositions = sqliteTable(
 );
 
 /**
- * 文档结构分类结果（一文档一行，后跑覆盖先跑；与 ddl.ts v15 对齐）。
- */
-export const documentStructures = sqliteTable('document_structure', {
-  documentId: text('document_id').primaryKey(),
-  userId: text('user_id').notNull(),
-  headingsJson: text('headings_json').notNull().default('[]'),
-  classesJson: text('classes_json').notNull().default('[]'),
-  model: text('model').notNull().default(''),
-  effort: text('effort').notNull().default(''),
-  dropped: integer('dropped').notNull().default(0),
-  createdAt: text('created_at').notNull(),
-});
-
-/**
- * 内容段地址（v23；与 ddl.ts 建表 SQL 一字对齐，SSOT 是 ddl.ts）。
+ * 内容段地址（v1-clean-baseline；与 ddl.ts 建表 SQL 一字对齐，SSOT 是 ddl.ts）。
  * - lesson_id='' 即文档直属段，明确无外键（与真实 lesson_id 互斥）；
  * - hash 为作用域身份（document/lesson/ord/text），UNIQUE(hash) 保并发投影零重复；
  * - 用户隔离经 documents 行继承，查询一律带 document 归属。

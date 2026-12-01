@@ -20,6 +20,7 @@
       "@lexdistill/gateway": ["../gateway/src/index.ts"],
       "@lexdistill/shared": ["../../packages/shared/src/index.ts"],
       "@lexdistill/document-model": ["../../packages/document-model/src/index.ts"],
+      "@lexdistill/flashcards/render": ["../../packages/flashcards/src/render/index.ts"],
       "@lexdistill/protocol": ["../../packages/protocol/src/index.ts"],
       "@lexdistill/learner-core": ["../../packages/learner-core/src/index.ts"],
       "@lexdistill/speech": ["../../packages/speech/src/index.ts"],
@@ -30,6 +31,7 @@
   "references": [
     { "path": "../../packages/shared" },
     { "path": "../../packages/document-model" },
+    { "path": "../../packages/flashcards" },
     { "path": "../../packages/protocol" },
     { "path": "../../packages/learner-core" },
     { "path": "../../packages/speech" },

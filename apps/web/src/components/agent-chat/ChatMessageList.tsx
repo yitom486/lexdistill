@@ -31,7 +31,7 @@ interface ChatMessageListProps {
 }
 
 function sourceLabel(source: string): string {
-  if (source === 'agent' || source === 'codex') return '由 AI 生成';
+  if (source === 'agent') return '由 AI 生成';
   return '本地整理';
 }
 

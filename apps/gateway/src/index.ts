@@ -11,14 +11,13 @@ export * from './runtime/gateway-runtime.js';
 export * from './runtime/session/session-manager.js';
 export * from './runtime/context/context-builder.js';
 export * from './runtime/router/tool-router.js';
-export * from './runtime/router/agent-router.js';
 export * from '@lexdistill/storage-sqlite';
 export * from './infrastructure/drizzle-learner-repository.js';
 export * from './errors/http-error-handler.js';
 
 // 生产单例：进程内只装配一次。测试如需隔离请用 createGateway() 显式注入，
 // 不要依赖本模块单例；路由装配见 transport/http/create-app.ts。
-// 注：createGateway 为 async（含种子 shred 回填），顶层 await 装配完成再 export。
+// 注：createGateway 为 async，顶层 await 装配完成再 export。
 const gateway = await createGateway();
 export const drizzleRepo = gateway.repo;
 export const gatewayServer = gateway.server;
@@ -54,6 +53,7 @@ if (import.meta.main) {
     stop: async (closeActiveConnections) => {
       await listener.stop(closeActiveConnections);
       await gatewayServer.pipelineJobs.shutdown();
+      await gatewayServer.telemetry.shutdown();
     },
     exit: (code) => process.exit(code),
     reportError: (error) => {

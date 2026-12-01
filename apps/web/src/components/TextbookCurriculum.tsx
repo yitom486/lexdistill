@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { sound } from '../utils/audio.js';
 import { usePipelineJobStore } from '../stores/usePipelineJobStore.js';
 import { TextbookImporterModal } from './TextbookImporterModal.js';
-import { useTextbooksQuery, useImportTextbookMutation } from '../queries/textbook-library.js';
+import { useTextbooksQuery } from '../queries/textbook-library.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useVocabularyQuery } from '../queries/vocabulary.js';
 import { pickDefaultTextbook, targetLanguageToFilter } from '../lib/textbook-default.js';
@@ -35,13 +35,11 @@ export function TextbookCurriculum(props: TextbookCurriculumProps) {
 function StoredTextbookCurriculum({
   onStartLessonQuiz,
   onAddCardFromTextbook,
-  onAddCardsBatch,
   onAskAiTutor,
 }: TextbookCurriculumProps) {
   const textbooksQuery = useTextbooksQuery();
   const booksList = textbooksQuery.data ?? [];
   const targetLanguage = useUserProfileStore((s) => s.profile.targetLanguage);
-  const importTextbook = useImportTextbookMutation();
   const [selectedBookId, setSelectedBookId] = useState<string>('');
   const [selectedLessonId, setSelectedLessonId] = useState<string>('');
   const [lessonSubTab, setLessonSubTab] = useState<LessonSubTab>('READER');
@@ -129,13 +127,6 @@ function StoredTextbookCurriculum({
           title: b.shortTitle || b.title,
           lessons: b.lessons.length,
         }))}
-      onImportBook={async (newBook) => {
-        await importTextbook.mutateAsync(newBook);
-        if (usePipelineJobStore.getState().isImporterModalOpen) {
-            setSelectedBookId(newBook.id);
-            setSelectedLessonId(newBook.lessons[0]?.id ?? '');
-        }
-      }}
       onSelectBook={(documentId) => {
         const matched = booksList.find((b) => b.id === documentId || (b.documentId && b.documentId === documentId));
         if (matched) {
@@ -146,13 +137,6 @@ function StoredTextbookCurriculum({
         }
         setIsImporterOpen(false);
         sound.playCorrect();
-      }}
-      onAddCardsBatch={async (cards) => {
-        if (onAddCardsBatch) {
-          await onAddCardsBatch(cards);
-        } else {
-          await Promise.all(cards.map(c => onAddCardFromTextbook(c)));
-        }
       }}
     />
   );

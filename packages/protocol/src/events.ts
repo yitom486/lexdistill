@@ -6,8 +6,6 @@ export const WsEventTypes = {
   CLIENT_SESSION_INIT: 'client.session.init',
   CLIENT_TURN_SEND: 'client.turn.send',
   CLIENT_QUIZ_SUBMIT: 'client.quiz.submit',
-  CLIENT_QUIZ_GENERATE: 'client.quiz.generate',
-  CLIENT_QUIZ_GRADE_SUBJECTIVE: 'client.quiz.grade_subjective',
   CLIENT_CARD_REVIEW: 'client.card.review',
   CLIENT_TOOL_RESULT: 'client.tool.result',
   CLIENT_APPROVAL_RESPOND: 'client.approval.respond',
@@ -37,10 +35,6 @@ export const WsEventTypes = {
   LEARNER_PROFILE_UPDATED: 'learner.profile.updated',
   LEARNER_DAILY_TASK_UPDATED: 'learner.daily_task.updated',
   LEARNER_MISTAKE_ADDED: 'learner.mistake.added',
-  /** 整本 enrich 后台任务：逐课进度 / 终态（成功） / 终态（失败或取消） */
-  IMPORT_ENRICH_PROGRESS: 'import.enrich.progress',
-  IMPORT_ENRICH_COMPLETED: 'import.enrich.completed',
-  IMPORT_ENRICH_FAILED: 'import.enrich.failed',
   GATEWAY_PONG: 'gateway.pong',
 } as const;
 

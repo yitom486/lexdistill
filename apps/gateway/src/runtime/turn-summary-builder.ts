@@ -95,14 +95,11 @@ function inferCategoryFromError(error: BusinessError | null | undefined): TurnFa
   return 'UNKNOWN';
 }
 
-/** 回退到本地提示时的脚注：只给真实原因，不误导检查已连通的 Gateway。 */
+/** 失败回退脚注：只给真实原因，不伪造本地学习提示。 */
 export function formatAgentLocalFallbackNote(
   reason: string,
   _error?: BusinessError | null
 ): string {
   const trimmed = reason.trim();
-  return `\n\n—\n（${trimmed} 已改用本地学习提示。可点击「重试」后再试一次。）`;
+  return `${trimmed}（可点击「重试」后再试一次。）`;
 }
-
-/** @deprecated 用 formatAgentLocalFallbackNote（旧名别名，兼容未改的调用方） */
-export const formatCodexLocalFallbackNote = formatAgentLocalFallbackNote;

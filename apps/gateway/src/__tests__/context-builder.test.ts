@@ -131,7 +131,7 @@ function mockRepo(overrides: {
 }
 
 describe('ContextBuilder.buildTurnSnapshot', () => {
-  it('fills digest from due cards, unresolved mistakes, kana mastery, and error tags', async () => {
+  it('pauses upstream learner digest and weakness injection while keeping ui, focus, and track metadata', async () => {
     const past = new Date(Date.now() - 86400000).toISOString();
     const future = new Date(Date.now() + 86400000).toISOString();
 
@@ -200,24 +200,15 @@ describe('ContextBuilder.buildTurnSnapshot', () => {
 
     expect(snapshot.ui?.activeTab).toBe('QUIZ');
     expect(snapshot.focus?.surface).toBe('题干');
-    expect(snapshot.learnerDigest?.dueCardsCount).toBe(1);
-    expect(snapshot.learnerDigest?.unresolvedMistakesCount).toBe(2);
-    expect(snapshot.learnerDigest?.streakDays).toBe(7);
-    expect(snapshot.learnerDigest?.practiceEvidence?.attempts).toBe(30);
-    expect(snapshot.learnerDigest?.practiceEvidence?.accuracy).toBe(0.5);
-    expect(snapshot.learnerDigest?.kanaMastery).toBeUndefined();
-    expect(snapshot.learnerDigest?.recentErrorTags?.length).toBeGreaterThan(0);
-    expect(snapshot.learnerDigest?.topWeaknesses.some((w) => w.skillId.includes('particle'))).toBe(
-      true
-    );
-    // 不以客户端假数据覆盖 digest 计数
-    expect(snapshot.learnerDigest?.unresolvedMistakesCount).not.toBe(0);
+    expect(snapshot.learnerLevel).toBe('UNKNOWN');
+    expect(snapshot.learnerDigest).toBeUndefined();
+    expect(snapshot.topWeaknesses).toEqual([]);
     expect(snapshot.targetLanguage).toBe('ja');
     expect(snapshot.metadata?.coachTrack).toBe('ja');
     expect(Array.isArray(snapshot.metadata?.coachHints)).toBe(true);
   });
 
-  it('fills hangul mastery on ko track and omits kana mastery', async () => {
+  it('keeps ko track resolution with paused profile injection', async () => {
     const builder = new ContextBuilder();
     const snapshot = await builder.buildTurnSnapshot(
       'u1',
@@ -237,12 +228,12 @@ describe('ContextBuilder.buildTurnSnapshot', () => {
     );
 
     expect(snapshot.targetLanguage).toBe('ko');
-    expect(snapshot.learnerDigest?.practiceEvidence?.observedSkillCount).toBe(3);
-    expect(snapshot.learnerDigest?.hangulMastery).toBeUndefined();
-    expect(snapshot.learnerDigest?.kanaMastery).toBeUndefined();
+    expect(snapshot.learnerLevel).toBe('UNKNOWN');
+    expect(snapshot.learnerDigest).toBeUndefined();
+    expect(snapshot.topWeaknesses).toEqual([]);
   });
 
-  it('omits kana mastery and filters jp skills when track is en', async () => {
+  it('keeps en track resolution without leaking learner profile data', async () => {
     const builder = new ContextBuilder();
     const snapshot = await builder.buildTurnSnapshot(
       'u1',
@@ -275,10 +266,9 @@ describe('ContextBuilder.buildTurnSnapshot', () => {
 
     expect(snapshot.targetLanguage).toBe('en');
     expect(snapshot.metadata?.coachTrack).toBe('en');
-    expect(snapshot.learnerDigest?.kanaMastery).toBeUndefined();
-    expect(snapshot.learnerDigest?.topWeaknesses.every((w) => w.skillId.startsWith('en.'))).toBe(
-      true
-    );
+    expect(snapshot.learnerLevel).toBe('UNKNOWN');
+    expect(snapshot.learnerDigest).toBeUndefined();
+    expect(snapshot.topWeaknesses).toEqual([]);
   });
 });
 
@@ -297,16 +287,17 @@ describe('deriveRecentErrorTags', () => {
   });
 });
 
-it('服务端记录阶段优先于客户端及旧 N3 标签，目标单独传递', async () => {
+it('暂停上送学习者等级，即使客户端传值或数据库有档案也固定为 UNKNOWN', async () => {
   const snapshot = await new ContextBuilder().buildTurnSnapshot('u1', mockRepo({ overallLevel: 'N3-' }), { learnerLevel: 'C2' });
-  expect(snapshot.learnerLevel).toBe('BEGINNER');
-  expect(snapshot.learnerDigest?.studyGoal).toBe('JLPT_N5');
-  expect(snapshot.learnerDigest?.practiceEvidence?.accuracy).toBeNull();
-});
-it('异语种画像不可作为当前语种等级或计划', async () => {
-  const snapshot = await new ContextBuilder().buildTurnSnapshot('u1', mockRepo({ targetLanguage: 'ja' }), { targetLanguage: 'en', learnerLevel: 'B2' });
   expect(snapshot.learnerLevel).toBe('UNKNOWN');
-  expect(snapshot.learnerDigest?.dailyPlanRemaining).toBeUndefined();
+  expect(snapshot.learnerDigest).toBeUndefined();
+  expect(snapshot.topWeaknesses).toEqual([]);
+});
+it('异语种请求保留轨道并同样不上送学习者画像', async () => {
+  const snapshot = await new ContextBuilder().buildTurnSnapshot('u1', mockRepo({ targetLanguage: 'ja' }), { targetLanguage: 'en', learnerLevel: 'B2' });
+  expect(snapshot.targetLanguage).toBe('en');
+  expect(snapshot.learnerLevel).toBe('UNKNOWN');
+  expect(snapshot.learnerDigest).toBeUndefined();
 });
 
 describe('sanitizeSnapshotReading (P3-3)', () => {

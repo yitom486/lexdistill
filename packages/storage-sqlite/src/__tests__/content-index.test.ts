@@ -1,14 +1,10 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { isOk } from '@lexdistill/shared';
-import { initSchema, runMigrations, SCHEMA_MIGRATIONS } from '../ddl.js';
+import { initSchema } from '../ddl.js';
 import {
   projectContentSegments,
   listContentSegments,
-  listTextbookLines,
-  isLinesProjectionEligible,
-  projectLinesSegments,
-  findDocumentsMissingLineSegments,
   reprojectDocumentSegments,
   findDocumentsMissingSegments,
   segmentHash,
@@ -26,7 +22,6 @@ import {
   recordReadingExposures,
   buildTermKey,
 } from '../adapters/dictionary/encountered-terms.js';
-import { V027_RECOUNT_SQL } from '../migrations/v027-encountered-term-counts.js';
 
 function freshDb(): Database {
   const db = new Database(':memory:');
@@ -292,28 +287,6 @@ describe('P1-3 encountered-term counts（CI-1/2/3/5）', () => {
       .get() as { e: number; l: number; r: number };
     expect(row).toEqual({ e: 1, l: 0, r: 1 });
   });
-
-  it('v027 回填：清零后重放恢复，重跑稳定', async () => {
-    const deps = { sqlite: db };
-    db.prepare(
-      `INSERT INTO documents (id, user_id, title, source_kind, language, content, created_at, updated_at)
-       VALUES ('d1', 'u1', 'T', 'user_import', 'ja', 'c', 't', 't')`
-    ).run();
-    await recordTermExposure(deps, { userId: 'u1', language: 'ja', headword: '曖昧', source: 'lookup' });
-    await recordTermExposure(deps, { userId: 'u1', language: 'ja', headword: '曖昧', source: 'import', documentId: 'd1' });
-    // 模拟 v027 前历史行：计数清零。
-    db.run('UPDATE encountered_terms SET lookup_count = 0, read_count = 0');
-    for (const sql of V027_RECOUNT_SQL) db.run(sql);
-    const row = db
-      .query('SELECT lookup_count AS l, read_count AS r FROM encountered_terms')
-      .get() as { l: number; r: number };
-    expect(row).toEqual({ l: 1, r: 1 });
-    for (const sql of V027_RECOUNT_SQL) db.run(sql);
-    const again = db
-      .query('SELECT lookup_count AS l, read_count AS r FROM encountered_terms')
-      .get() as { l: number; r: number };
-    expect(again).toEqual({ l: 1, r: 1 });
-  });
 });
 
 describe('P1-3a 文档隔离（自有／跨用户／公共／不一致／孤儿）', () => {
@@ -512,144 +485,5 @@ describe('P2-1a 投影资格闭环（PDF／长文本／普通文本）', () => {
     expect(isOk(after)).toBe(true);
     if (!isOk(after)) return;
     expect(after.value.find((m) => m.id === 'dN')).toBe(undefined);
-  });
-});
-
-describe('P2-2a lines 投影（PDF／课程）', () => {
-  let db: Database;
-  beforeEach(() => {
-    db = freshDb();
-  });
-
-  function seedLines(docId: string, lessonId: string, rows: Array<[number, string | null, string]>): void {
-    for (const [ord,speaker,text] of rows) {
-      const id=JSON.stringify([docId,lessonId,ord]);
-      if(speaker) db.prepare("INSERT INTO textbook_sentences(id,document_id,chapter_id,ord,text,speaker,source) VALUES(?,?,?,?,?,?,'TEXTBOOK')").run(id,docId,lessonId,ord,text,speaker);
-      else db.prepare("INSERT INTO textbook_articles(id,document_id,chapter_id,ord,text,source) VALUES(?,?,?,?,?,'TEXTBOOK')").run(id,docId,lessonId,ord,text);
-    }
-  }
-
-  function seedPdfDoc(docId: string, userId: string): void {
-    seedDoc(db, docId, userId, 'user_import');
-    db.prepare(
-      `INSERT INTO document_imports
-         (id, user_id, source_kind, filename, status, document_id, created_at, updated_at)
-       VALUES ('import_' || ?, ?, 'pdf', 'a.pdf', 'done', ?, 't', 't')`
-    ).run(docId, userId, docId);
-  }
-
-  it('资格真值表：课程／PDF＋lines 通过，其余拒绝', () => {
-    expect(isLinesProjectionEligible('curriculum_textbook', null, 3)).toBe(true);
-    expect(isLinesProjectionEligible('user_import', 'pdf', 2)).toBe(true);
-    expect(isLinesProjectionEligible('user_import', 'pdf', 0)).toBe(false);
-    expect(isLinesProjectionEligible('user_import', 'epub', 5)).toBe(false);
-    expect(isLinesProjectionEligible('user_import', null, 5)).toBe(false);
-    // pilot 谓词不动：pdf 仍被 pilot 拒绝（双谓词互补）。
-    expect(isProjectionEligible('user_import', 'pdf')).toBe(false);
-  });
-
-  it('PDF：lines→段（真实 lesson／ord，speaker 判 dialogue，offsets NULL）', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    seedLines('dPdf', 'l1', [[0, 'A', 'こんにちは'], [1, null, '見出し文']]);
-    const res = await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    expect(isOk(res)).toBe(true);
-    if (!isOk(res)) return;
-    expect(res.value.inserted).toBe(2);
-    const segs = await listContentSegments({ sqlite: db }, 'dPdf');
-    expect(isOk(segs)).toBe(true);
-    if (!isOk(segs)) return;
-    expect(segs.value.map((s) => [s.lessonId, s.ord, s.kind])).toEqual([
-      ['l1', 0, 'dialogue'],
-      ['l1', 1, 'paragraph'],
-    ]);
-    expect(segs.value.every((s) => s.startOffset === undefined)).toBe(true);
-    const lines = await listTextbookLines({ sqlite: db }, 'dPdf');
-    expect(isOk(lines) && lines.value.length).toBe(2);
-  });
-
-  it('课程种子：default_user 以外用户亦可投影（公共可见）', async () => {
-    seedDoc(db, 'dSeed', 'default_user', 'curriculum_textbook');
-    seedLines('dSeed', 's-l1', [[0, null, '课文首句']]);
-    const res = await projectLinesSegments({ sqlite: db }, { userId: 'u9', documentId: 'dSeed' });
-    expect(isOk(res)).toBe(true);
-    if (!isOk(res)) return;
-    expect(res.value.inserted).toBe(1);
-  });
-
-  it('文章和句子各自从零排序时，合并投影不产生重复段序号', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    db.run("INSERT INTO textbook_articles(id,document_id,chapter_id,ord,text,source) VALUES('a','dPdf','l1',0,'Article','TEXTBOOK')");
-    db.run("INSERT INTO textbook_sentences(id,document_id,chapter_id,ord,text,speaker,source) VALUES('s','dPdf','l1',0,'Sentence','Speaker','TEXTBOOK')");
-    const projected = await projectLinesSegments({sqlite:db},{userId:'u1',documentId:'dPdf'});
-    expect(projected.ok && projected.value.inserted).toBe(2);
-    const segments = await listContentSegments({sqlite:db},'dPdf');
-    expect(segments.ok && segments.value.map(row=>row.ord)).toEqual([0,1]);
-  });
-
-  it('已有 pilot 段：整单跳过不删不合并', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    seedLines('dPdf', 'l1', [[0, 'A', 'こんにちは']]);
-    const first = await projectContentSegments({ sqlite: db }, {
-      userId: 'u1',
-      documentId: 'dPdf',
-      texts: ['旧切片段'],
-    });
-    expect(isOk(first)).toBe(true);
-    const res = await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    expect(isOk(res)).toBe(true);
-    if (!isOk(res)) return;
-    expect(res.value.note).toBe('existing-segments-kept');
-    const segs = await listContentSegments({ sqlite: db }, 'dPdf');
-    expect(isOk(segs)).toBe(true);
-    if (!isOk(segs)) return;
-    expect(segs.value.length).toBe(1);
-    expect(segs.value[0]!.text).toBe('旧切片段');
-  });
-
-  it('空 lines：拒绝（E_INVALID_INPUT）', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    const res = await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    expect(isOk(res)).toBe(false);
-    if (isOk(res)) return;
-    expect(res.error.code).toBe('E_INVALID_INPUT');
-  });
-
-  it('重复调用幂等：二次零插入', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    seedLines('dPdf', 'l1', [[0, 'A', 'こんにちは']]);
-    const first = await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    expect(isOk(first)).toBe(true);
-    // 首轮后已有段 → 次轮走整单跳过（与 hash 幂等同效，零重复行）。
-    const second = await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    expect(isOk(second)).toBe(true);
-    if (!isOk(second)) return;
-    expect(second.value.note).toBe('existing-segments-kept');
-    const n = db.query('SELECT COUNT(*) AS n FROM content_segments').get() as { n: number };
-    expect(n.n).toBe(1);
-  });
-
-  it('missing-lines：仅“有资格＋有 lines＋无段”', async () => {
-    seedPdfDoc('dPdf', 'u1');
-    seedLines('dPdf', 'l1', [[0, 'A', 'こんにちは']]);
-    seedDoc(db, 'dPdfEmpty', 'u1', 'user_import');
-    db.prepare(
-      `INSERT INTO document_imports
-         (id, user_id, source_kind, filename, status, document_id, created_at, updated_at)
-       VALUES ('import_empty', 'u1', 'pdf', 'b.pdf', 'done', 'dPdfEmpty', 't', 't')`
-    ).run();
-    seedDoc(db, 'dText', 'u1', 'user_import');
-    const missing = await findDocumentsMissingLineSegments({ sqlite: db }, 'u1');
-    expect(isOk(missing)).toBe(true);
-    if (!isOk(missing)) return;
-    const ids = missing.value.map((m) => m.id);
-    expect(ids).toContain('dPdf');
-    expect(ids).not.toContain('dPdfEmpty');
-    expect(ids).not.toContain('dText');
-    // 投影后消失。
-    await projectLinesSegments({ sqlite: db }, { userId: 'u1', documentId: 'dPdf' });
-    const after = await findDocumentsMissingLineSegments({ sqlite: db }, 'u1');
-    expect(isOk(after)).toBe(true);
-    if (!isOk(after)) return;
-    expect(after.value.map((m) => m.id)).not.toContain('dPdf');
   });
 });

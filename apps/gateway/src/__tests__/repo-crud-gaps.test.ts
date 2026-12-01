@@ -1,7 +1,6 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
 import { isOk, isErr } from '@lexdistill/shared';
 import type { GeneratedQuestion, QuizGradingResult } from '@lexdistill/protocol';
-import type { TextbookAST } from '@lexdistill/document-model';
 import { createMistakeEntry } from '@lexdistill/learner-core';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 
@@ -195,101 +194,6 @@ describe('练习收集入库', () => {
     expect(isOk(cols)).toBe(true);
     if (!isOk(cols)) return;
     expect(cols.value.map((c) => c.id)).toContain(res.value.collection.id);
-  });
-});
-
-const SEG_BOOK: TextbookAST = {
-  id: 'seg_book',
-  title: '段测试书',
-  shortTitle: '段测',
-  level: 'N5',
-  language: 'JA',
-  lessons: [
-    {
-      id: 'seg_l1',
-      lessonNumber: 1,
-      title: '第1課',
-      vocabularies: [
-        { id: 'seg_v1', kanji: '食べる', kana: 'たべる', pos: '动词', pitchAccent: '②', chinese: '吃' },
-      ],
-      grammarPoints: [
-        {
-          id: 'seg_g1',
-          title: '〜ます',
-          connection: '动词连用形',
-          explanation: '礼貌体',
-          examples: [{ japanese: '食べます', chinese: '吃' }],
-        },
-      ],
-      dialogues: [
-        { speaker: 'A', japanese: 'おはよう', chinese: '早上好' },
-        { speaker: 'B', japanese: 'こんにちは', chinese: '中午好' },
-      ],
-      exercises: [],
-    },
-  ],
-};
-
-describe('派生表三件套（缺口查询→lines 投影→列段）', () => {
-  let repo: DrizzleLearnerRepository;
-  beforeEach(() => {
-    repo = new DrizzleLearnerRepository(':memory:');
-  });
-
-  it('shred 落 lines 后可投影为 segments，且幂等', async () => {
-    // 标准写入路径：canonical AST 落库 + shred 同一事务（派生表永不手写）。
-    const saved = await repo.saveCanonicalAst(
-      {
-        id: 'seg_doc',
-        userId: 'default_user',
-        title: '段测试书',
-        sourceKind: 'curriculum_textbook',
-        language: 'ja',
-        content: '段测试书',
-        createdAt: '2026-09-24T00:00:00.000Z',
-        updatedAt: '2026-09-24T00:00:00.000Z',
-      },
-      SEG_BOOK
-    );
-    expect(isOk(saved)).toBe(true);
-    if (!isOk(saved)) return;
-
-    // 投影前：缺口查询检出本文档。
-    const missingBefore = await repo.findDocumentsMissingLineSegments();
-    expect(isOk(missingBefore)).toBe(true);
-    if (!isOk(missingBefore)) return;
-    expect(missingBefore.value.map((m) => m.id)).toContain('seg_doc');
-
-    // 投影前列段为空（只读不触发写入）。
-    const empty = await repo.listContentSegments('seg_doc');
-    expect(isOk(empty)).toBe(true);
-    if (!isOk(empty)) return;
-    expect(empty.value).toEqual([]);
-
-    // 投影：2 句对话落 2 段。
-    const projected = await repo.projectLinesSegments('default_user', 'seg_doc');
-    expect(isOk(projected)).toBe(true);
-    if (!isOk(projected)) return;
-    expect(projected.value.inserted).toBe(2);
-
-    const segs = await repo.listContentSegments('seg_doc');
-    expect(isOk(segs)).toBe(true);
-    if (!isOk(segs)) return;
-    expect(segs.value.map((s) => s.text).sort()).toEqual(['おはよう', 'こんにちは'].sort());
-
-    // 投影后缺口消失；二次投影零重复。
-    const missingAfter = await repo.findDocumentsMissingLineSegments();
-    expect(isOk(missingAfter)).toBe(true);
-    if (!isOk(missingAfter)) return;
-    expect(missingAfter.value.map((m) => m.id)).not.toContain('seg_doc');
-
-    const again = await repo.projectLinesSegments('default_user', 'seg_doc');
-    expect(isOk(again)).toBe(true);
-    if (!isOk(again)) return;
-    expect(again.value.inserted).toBe(0);
-
-    // 不可见/不存在的文档拒绝。
-    expect(isErr(await repo.projectLinesSegments('default_user', 'doc_missing'))).toBe(true);
   });
 });
 

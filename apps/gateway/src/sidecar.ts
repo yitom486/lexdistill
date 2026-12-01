@@ -17,6 +17,7 @@ const shutdown = createShutdownController({
   stop: async (closeActiveConnections) => {
     await listener.stop(closeActiveConnections);
     await gatewayServer.pipelineJobs.shutdown();
+    await gatewayServer.telemetry.shutdown();
   },
   exit: (code) => process.exit(code),
   reportError: (error) => {

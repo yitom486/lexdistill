@@ -11,7 +11,7 @@ it('a fresh database stays free of textbook examples after gateway restart', asy
   const dir = mkdtempSync(join(tmpdir(), 'lingua-empty-textbooks-'));
   try {
     for (let startup = 0; startup < 2; startup++) {
-      const { repo } = await createGateway(join(dir, 'app.db'));
+      const { repo, server } = await createGateway(join(dir, 'app.db'));
       try {
         const db = drizzle(repo.getRawDb());
         expect(db.select({ total: count() }).from(documents)
@@ -19,6 +19,7 @@ it('a fresh database stays free of textbook examples after gateway restart', asy
         expect(db.select({ total: count() }).from(textbookArticles).all()[0]?.total).toBe(0);
         expect(db.select({ total: count() }).from(seedMaterialization).all()[0]?.total).toBe(0);
       } finally {
+        await server.telemetry.shutdown();
         repo.getRawDb().close();
       }
     }

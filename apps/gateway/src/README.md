@@ -21,7 +21,7 @@ flowchart TD
         Runtime["Runtime"]
         Session["Session"]
         Context["ContextSnapshot"]
-        Router["AgentRouter + ToolRouter"]
+        Router["GatewayServer + ToolRouter"]
         Modules["Domain Modules"]
         Repository["Repository Facade"]
         SQLite["SQLite"]
@@ -89,7 +89,7 @@ transport/websocket/websocket-handler.ts
 runtime/gateway-runtime.ts
 runtime/session/session-manager.ts
 runtime/context/context-builder.ts
-runtime/router/agent-router.ts
+runtime/router/runtime-catalog.ts
 runtime/router/tool-router.ts
 ```
 
@@ -124,8 +124,8 @@ infrastructure/drizzle-learner-repository.ts
 |---|---|
 | `index.ts` | 生产入口和兼容导出；创建应用依赖并暴露 `startGatewayServer` 等入口。 |
 | `sidecar.ts` | 桌面端 sidecar 场景使用的启动入口。 |
-| `bootstrap/config.ts` | 读取 Gateway 配置，例如 `GATEWAY_PORT` 和 `STUDY_STUDIO_DB`；测试可以使用 `:memory:`。 |
-| `bootstrap/create-gateway.ts` | `createGateway()` 创建 Repository 和 GatewayServer，并执行启动期内容初始化；默认 Agent 适配器为 codex-acp 温复用池实例，Tool Registry 由 GatewayServer 构造时装配。 |
+| `bootstrap/config.ts` | `createGateway()` 前置配置，例如 `GATEWAY_PORT`、`LEXDISTILL_DB`（兼容 `STUDY_STUDIO_DB`）以及独立遥测库路径 `telemetryDbPath`（`lexdistill-telemetry.db`）；测试可以使用 `:memory:`。 |
+| `bootstrap/create-gateway.ts` | `createGateway()` 创建 Repository、`TelemetryRuntime` 和 GatewayServer，并执行启动期内容初始化；默认 Agent 适配器为 codex-acp 温复用池实例，Tool Registry 由 GatewayServer 构造时装配。 |
 | `bootstrap/start-gateway.ts` | 启动监听生命周期。通过 `Bun.serve` 承载 HTTP，并处理 `/ws` 升级；不放领域逻辑。 |
 
 `bootstrap/` 的依赖方向是单向的：它可以装配其他层，但领域代码和传输代码不应该反向依赖启动装配目录。
@@ -140,7 +140,8 @@ infrastructure/drizzle-learner-repository.ts
 
 | 文件 | 作用 |
 |---|---|
-| `create-app.ts` | 创建 Hono 应用，配置 CORS、404、统一错误兜底，并挂载各域路由。导入它本身不会打开真实数据库。 |
+| `create-app.ts` | 创建 Hono 应用，配置 CORS、OpenTelemetry HTTP 中间件、404、统一错误兜底，并挂载各域路由。导入它本身不会打开真实数据库。 |
+| `telemetry-routes.ts` | 统一 OpenTelemetry Trace 查询接口（`/api/telemetry/:userId/traces`），只读独立 `lexdistill-telemetry.db`。 |
 | `../composition/gateway-deps.ts` | 定义 HTTP 路由可使用的 `GatewayDeps`，是 repo、runtime/server 等依赖的统一来源（E4a 起家于此）。 |
 | `runtime/gateway-runtime.ts` | 网关服务：默认适配器为 codex-acp 池实例，各入口按运行时 id 经选型方法取池；各领域模块经 ToolRegistry 按名订阅，不持有 Adapter 实例。 |
 | `health-routes.ts` | 健康检查和运行状态接口。 |
@@ -256,7 +257,7 @@ getActiveTab()
 
 | 文件 | 作用 |
 |---|---|
-| `runtime/router/agent-router.ts` | 根据路由策略选择 Agent 主通路、Responses 或未来的其他 `AgentAdapter`。业务模块不直接选择厂商 SDK。 |
+| `runtime/router/runtime-catalog.ts` | 归一化并解析可用的 ACP 运行时；由 `GatewayServer` 与 `AcpAdapterPool` 统一调度，业务模块不直接选择厂商 SDK。 |
 | `runtime/router/tool-catalog.ts` | Gateway 工具中央目录：基线/意图/提示词表 + 固定任务显式集 + `resolveSessionTools` 单一解析入口（选型唯一 owner，实现仍在各域）。 |
 | `runtime/router/turn-tools.ts` | 薄包装（对外签名不变，转发 tool-catalog；历史测试入口保留）。 |
 | `runtime/router/tool-router.ts` | 根据 Tool Registry 的定义执行 Server/Client/External Tool，检查权限，并把结果回传给 Agent。 |
@@ -524,7 +525,7 @@ sequenceDiagram
     participant Runtime as GatewayRuntime
     participant Context as ContextBuilder
     participant Repo as Repository
-    participant Router as AgentRouter
+    participant Pool as AcpAdapterPool
     participant Adapter as AgentAdapter
     participant Tools as ToolRouter
     participant Content as learning-content module
@@ -536,8 +537,8 @@ sequenceDiagram
     Context->>Repo: 查询用户弱项和学习摘要
     Repo-->>Context: 返回学习摘要
     Context-->>Runtime: ContextSnapshot
-    Runtime->>Router: 路由 Turn
-    Router->>Adapter: 启动 Turn（默认 Agent）
+    Runtime->>Pool: resolveAgentAdapter(runtimeId)
+    Pool->>Adapter: 启动 Turn（ACP 运行时）
     Adapter-->>Runtime: Agent 原生 tool_call
     Runtime->>Tools: 执行 Tool
     Tools->>Content: 调用 learning.content

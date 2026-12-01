@@ -2,21 +2,18 @@ import { useAgentRuntimesQuery } from '../queries/useAgentQueries.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 
 /**
- * 当前选中运行时的能力开关（模型/思考深度控件据此禁用，禁止按 id 硬编码特例）。
- * 后端未返回或查询未就绪时全开（= 当前默认运行时行为，fail-open）。
+ * 当前选中运行时的能力开关（禁止按 id 硬编码特例）。
+ * 后端未返回或查询未就绪时按可用处理（fail-open）。
  */
 export function useSelectedRuntimeCaps(runtimeId?: string): {
-  supportsModelPicker: boolean; supportsEffort: boolean; supportsThreads: boolean; supportsUsage: boolean; supportsHistory: boolean;
+  supportsHistory: boolean; supportsSessionTools: boolean;
 } {
   const agentRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
   const targetId = runtimeId || agentRuntimeId || 'codex-acp';
   const { data: statuses = [] } = useAgentRuntimesQuery(true);
   const caps = statuses.find(entry => entry.id === targetId)?.capabilities;
   return {
-    supportsModelPicker: caps?.supportsModelPicker ?? true,
-    supportsEffort: caps?.supportsEffort ?? true,
-    supportsThreads: caps?.supportsThreads ?? true,
-    supportsUsage: caps?.supportsUsage ?? true,
     supportsHistory: caps?.supportsHistory ?? true,
+    supportsSessionTools: caps?.supportsSessionTools ?? true,
   };
 }

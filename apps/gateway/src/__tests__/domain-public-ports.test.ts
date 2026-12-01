@@ -16,12 +16,12 @@ import * as flashcardsPublic from '../modules/flashcards/public.js';
  */
 
 const CONTENT_METHODS = [
-  'getDocumentById', 'saveDocument', 'listDocuments', 'deleteDocument', 'saveCanonicalAst',
+  'getDocumentById', 'saveDocument', 'listDocuments', 'deleteDocument',
   'createImportTask', 'updateImportTask', 'getImportTask', 'executeTextbookPipeline',
   'seedTextbookTocSkeleton', 'writeTextbookContent', 'readTextbookMaterial', 'completeTextbookChapter', 'listTextbookLessonSlots', 'importDocumentFile',
   'saveAnnotation', 'listAnnotations', 'deleteAnnotation', 'convertAnnotationToCard',
-  'saveDocumentStructure', 'getDocumentStructure', 'listDocumentLessonRefs', 'saveReadingPosition',
-  'getReadingPosition', 'shredDocument', 'saveKnowledgePoints',
+  'listDocumentLessonRefs', 'saveReadingPosition',
+  'getReadingPosition', 'saveKnowledgePoints',
   'listKnowledgePoints', 'getAdaptiveKanaQueue',
   'getCurriculumHangul', 'getCurriculumKana', 'listReadingSets', 'saveReadingSet',
   'recordKanaPractice', 'recordHangulPractice', 'recordReadingPractice',

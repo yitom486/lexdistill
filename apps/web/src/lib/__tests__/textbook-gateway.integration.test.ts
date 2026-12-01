@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { SaveTextbookOutlineResultSchema } from '@lexdistill/document-model';
 import { createApp } from '../../../../gateway/src/transport/http/create-app.js';
 import { DrizzleLearnerRepository } from '../../../../gateway/src/infrastructure/drizzle-learner-repository.js';
+import { createTelemetryRuntime } from '../../../../gateway/src/infrastructure/telemetry/otel-runtime.js';
 import {
   GatewayRequestError, GATEWAY_REQUEST_FAILED_CODE, GATEWAY_UNREACHABLE_CODE,
   mapGatewayTransportFailure,
@@ -14,10 +15,11 @@ const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Textboo
 
 function startGateway() {
   const repo = new DrizzleLearnerRepository(':memory:');
+  const telemetry = createTelemetryRuntime({ dbPath: ':memory:' });
   // 只访问健康、输入校验和目录保存，不启动 Agent；完整应用仍使用生产路由顺序和 CORS。
-  const app = createApp({ repo, server: {} as never, port: 0 });
+  const app = createApp({ repo, server: { telemetry } as never, port: 0 });
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => app.fetch(request) });
-  return { repo, server, baseUrl: `http://127.0.0.1:${server.port}` };
+  return { repo, telemetry, server, baseUrl: `http://127.0.0.1:${server.port}` };
 }
 
 async function preflight(baseUrl: string, operation: string, requestedHeaders = 'content-type,x-textbook-trace,authorization') {
@@ -38,10 +40,10 @@ async function preflight(baseUrl: string, operation: string, requestedHeaders = 
 }
 
 describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLite', () => {
-  it('三条目录请求允许监视头，校验失败仍有可读 HTTP 回执，保存真正落库并记录 trace', async () => {
+  it('目录请求允许监视头，校验失败仍有可读 HTTP 回执，保存真正落库并记录 trace', async () => {
     const env = startGateway();
     try {
-      for (const operation of ['map-pdf', 'extract-toc-llm', 'textbook-outline']) {
+      for (const operation of ['extract-toc-llm', 'textbook-outline']) {
         await preflight(env.baseUrl, operation);
         const response = await fetch(`${env.baseUrl}/api/documents/${userId}/${operation}`, {
           method: 'POST', headers, body: '{}',
@@ -63,13 +65,14 @@ describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLit
       const saved = SaveTextbookOutlineResultSchema.parse(await response.json());
       const slots = await env.repo.listTextbookLessonSlots(saved.documentId);
       expect(slots.ok && slots.value.map(slot => slot.lessonId)).toEqual(['cors-lesson']);
-      const events = await env.repo.listImportEvents({ userId, traceId: headers['X-Textbook-Trace'], after: 0, limit: 200 });
+      const events = env.telemetry.store.listTimelineEvents({ userId, traceId: headers['X-Textbook-Trace'], after: 0, limit: 200 });
       expect(events.ok && events.value.map(event => event.name)).toEqual([
-        'map-pdf_started', 'map-pdf_result', 'extract-toc-llm_started', 'extract-toc-llm_result',
+        'extract-toc-llm_started', 'extract-toc-llm_result',
         'textbook-outline_started', 'textbook-outline_result', 'textbook-outline_started', 'textbook-outline_result',
       ]);
     } finally {
       await env.server.stop(true);
+      await env.telemetry.shutdown();
       env.repo.getRawDb().close();
     }
   });
@@ -85,7 +88,7 @@ describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLit
       });
       expect(response.status).toBe(204);
       expect(response.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain('x-api-key');
-      const directory = await fetch(`${env.baseUrl}/api/documents/${userId}/map-pdf`, {
+      const directory = await fetch(`${env.baseUrl}/api/documents/${userId}/extract-toc-llm`, {
         method: 'OPTIONS', headers: {
           Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-api-key',
         },
@@ -93,6 +96,7 @@ describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLit
       expect(directory.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).not.toContain('x-api-key');
     } finally {
       await env.server.stop(true);
+      await env.telemetry.shutdown();
       env.repo.getRawDb().close();
     }
   });
@@ -126,6 +130,7 @@ describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLit
       expect(unavailable.details).toEqual({ health: { reachable: false } });
     } finally {
       await env.server.stop(true);
+      await env.telemetry.shutdown();
       env.repo.getRawDb().close();
     }
   });

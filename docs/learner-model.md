@@ -169,3 +169,15 @@ export interface LearnerRepository {
   updateMistakeResolution(mistakeId: string, isResolved: boolean, consecutiveCorrect: number): Promise<void>;
 }
 ```
+
+---
+
+## 六、演进规划：多视角学习者画像 (Multi-Lens Learner Profile Roadmap)
+
+> **当前阶段策略**：本地 `lexdistill.db` 仍正常持久化学习者档案、FSRS 卡片与错题本；**向上游大模型/Agent Prompt 的画像上送已显式暂停**（网关 `ContextBuilder`、`TextbookGrading` 与前端快照构建器统一固定传 `learnerLevel: 'UNKNOWN'`，省略 `learnerDigest` 与 `topWeaknesses`）。
+
+待 ACP 全链路与统一 OpenTelemetry 观测稳定后，拟按以下 **Multi-Lens（多视角）** 模型重构上游画像表达：
+1. **Mastery Lens（能力掌握度视角）**：基于分语种 `SkillMetric` 与教材单元完成度，刻画词汇/语法/助词/读解维度的置信区间与近端稳定度。
+2. **Error Pattern Lens（错因迁移视角）**：聚合同语种近期高频 `MistakeRecord` 错因分类（如 `PARTICLE`、母语负迁移）与连续攻克趋势，而非直接倾倒原始错题列表。
+3. **Retention & Cadence Lens（记忆节奏与负荷视角）**：结合 FSRS 到期积压、连续学习天数与单次练习耗时，服务难度与复习步幅决策。
+4. **Session Goal & Modality Lens（会话目标与表达偏好视角）**：区分当下场景意图（精讲答疑 / 自由教练 / 主观批改 / 出题生成），按场景按需裁剪注入视角，避免噪音干扰与泄露无关历史。

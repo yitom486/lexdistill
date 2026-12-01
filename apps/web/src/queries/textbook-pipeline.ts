@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { logger } from '@lexdistill/shared';
-import { SavedStructureSchema } from '../lib/document-structure.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import {
   TocEntrySchema,
@@ -68,58 +67,6 @@ export interface MapPdfResult {
     candidates?: Array<{ fromPage: number; toPage: number; score: number; reasons?: string[] }>;
   } | null;
 }
-
-export type StructureHeading = {
-  page: number;
-  text: string;
-  relSize?: number;
-  bold?: boolean;
-  centered?: boolean;
-  standalone?: boolean;
-  hasNumbering?: boolean;
-  structRole?: string;
-};
-export type StructureClassKind = 'lesson' | 'section' | 'toc' | 'noise';
-export interface StructureClassItem {
-  text: string;
-  page: number;
-  kind: StructureClassKind;
-  lessonNo: string | null;
-  skillId: string | null;
-}
-export interface SavedStructure {
-  documentId: string;
-  headings: StructureHeading[];
-  classes: StructureClassItem[];
-  model: string;
-  effort: string;
-  dropped: number;
-  createdAt: string;
-}
-
-/** 读回已存分类（无记录返回 null，不报错）。 */
-export function useDocumentStructureQuery(documentId: string | undefined, userId = DEFAULT_USER_ID) {
-  return useQuery<SavedStructure | null>({
-    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, documentId ?? '', 'structure'],
-    enabled: Boolean(documentId),
-    queryFn: async () => {
-      if (!documentId) return null;
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/${encodeURIComponent(documentId)}/structure`
-      );
-      if (!res.ok) throw new Error('教材结构存档读取失败，请重试。');
-      const payload: unknown = await res.json();
-      if (payload === null) return null;
-      const parsed = SavedStructureSchema.safeParse(payload);
-      if (!parsed.success) throw new Error('教材结构存档格式不完整，请重试。');
-      if (parsed.data.documentId !== documentId) throw new Error('教材结构存档与当前教材不匹配。');
-      return parsed.data;
-    },
-    staleTime: 1000 * 60 * 5,
-  });
-}
-
-
 
 export interface ExecuteTextbookPipelineVars extends Partial<TextbookPipelineSettings> {
   documentId?: string;

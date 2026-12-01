@@ -65,7 +65,7 @@ export function buildRepairPlan(db: Database): RepairPlan {
   const derived: string[] = [
     'textbook_materials', 'textbook_articles', 'textbook_sentences', 'textbook_vocabulary', 'textbook_knowledge',
     'textbook_exercise_items', 'textbook_fts',
-    'reading_positions', 'annotations', 'document_structure',
+    'reading_positions', 'annotations',
   ].filter((t) => tables.has(t));
   for (const table of derived) {
     const rows = db.query(

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
-import { isOk, BusinessError, generateId } from '@lexdistill/shared';
+import { isOk, BusinessError, generateId, normalizeTrackLanguage } from '@lexdistill/shared';
 import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { isQuestionAllowed, resolveStudyGate } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
@@ -403,7 +403,6 @@ export function createPracticeRoutes(deps: GatewayDeps) {
     }
     const profileRes = await deps.repo.getLearnerProfile(userId);
     const targetLanguage = lang || (isOk(profileRes) ? profileRes.value.targetLanguage : 'ja');
-    // C5：优先 learning.content；旧 quiz.generateAdaptive 仅兼容回退
     const contentTool = deps.server.toolRegistry.get('learning.content');
     if (contentTool) {
       const toolRes = await contentTool.execute(
@@ -419,21 +418,75 @@ export function createPracticeRoutes(deps: GatewayDeps) {
       }
       return formatBusinessErrorResponse(c, toolRes.error);
     }
-    const tool = deps.server.toolRegistry.get('quiz.generateAdaptive');
-    if (tool) {
-      const toolRes = await tool.execute(
-        { targetLanguage, count: 2 },
+    return c.json([]);
+  })
+  .post('/api/questions/:userId/generate', async (c) => {
+    try {
+      const userId = c.req.param('userId');
+      const rawBody = await c.req.json().catch(() => ({}));
+      const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+      const weaknessSkillId =
+        typeof body.weaknessSkillId === 'string' && body.weaknessSkillId.trim()
+          ? body.weaknessSkillId.trim()
+          : undefined;
+      const rawCount =
+        typeof body.count === 'number' && Number.isFinite(body.count) ? Math.floor(body.count) : 1;
+      const count = Math.max(1, Math.min(20, rawCount));
+      const profileRes = await deps.repo.getLearnerProfile(userId);
+      const fallbackLang = isOk(profileRes) ? profileRes.value.targetLanguage : 'ja';
+      const targetLanguage = normalizeTrackLanguage(
+        typeof body.targetLanguage === 'string' ? body.targetLanguage : fallbackLang
+      );
+
+      const contentTool = deps.server.toolRegistry.get('learning.content');
+      if (!contentTool) {
+        return formatBusinessErrorResponse(
+          c,
+          new BusinessError('E_TOOL_NOT_FOUND', '出题工具 learning.content 未注册', 'AGENT_RUNTIME')
+        );
+      }
+
+      const toolRes = await contentTool.execute(
+        {
+          action: 'generate_quiz',
+          count,
+          ...(weaknessSkillId ? { skillIds: [weaknessSkillId] } : {}),
+          language: targetLanguage,
+          collect: true,
+        },
         { userId, sessionId: 'http_req' }
       );
-      if (isOk(toolRes)) {
-        const generated = ((toolRes.value as { questions?: unknown }).questions ??
-          []) as PersistableQuestion[];
-        await deps.repo.saveQuestions(generated);
-        return c.json(generated);
+      if (!isOk(toolRes)) {
+        return formatBusinessErrorResponse(c, toolRes.error);
       }
-      return formatBusinessErrorResponse(c, toolRes.error);
+
+      const out = toolRes.value as { questions?: unknown[]; message?: string };
+      const generated = (out.questions ?? []).map((question): PersistableQuestion => {
+        const record = question as Record<string, unknown>;
+        return {
+          ...record,
+          userId,
+          language: record.language ?? targetLanguage,
+          category: record.category ?? 'AI 靶向练习',
+          difficulty: record.difficulty ?? record.difficultyTier ?? 3,
+        };
+      });
+      if (generated.length > 0) {
+        const saveRes = await deps.repo.saveQuestions(generated);
+        if (!isOk(saveRes)) {
+          return formatBusinessErrorResponse(c, saveRes.error);
+        }
+      }
+
+      return c.json({
+        targetSkillId: weaknessSkillId ?? 'adaptive',
+        targetSkillName: 'learning.content 自适应组卷',
+        adaptationReason: out.message ?? '经 learning.content 生成',
+        questions: out.questions ?? [],
+      });
+    } catch (e: unknown) {
+      return formatBusinessErrorResponse(c, e, 'generateAdaptiveQuestions');
     }
-    return c.json([]);
   })
   .post(
     '/api/questions/:userId',

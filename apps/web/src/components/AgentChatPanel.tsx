@@ -8,14 +8,12 @@ import { usePreferencesStore, coachScopeOf } from '../stores/usePreferencesStore
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 import {
   useArchiveAgentSessionMutation,
-  useCompactAgentSessionMutation,
   useAgentQueueQuery,
   useAgentStatusQuery,
   useAgentSessionItemsQuery,
   useAgentSessionsQuery,
   useAgentRealtimeInvalidation,
   useDeleteAgentQueueItemMutation,
-  useForkAgentSessionMutation,
   useQueueAgentMessageMutation,
 } from '../queries/useAgentQueries.js';
 import { useQueryClient } from '@tanstack/react-query';
@@ -67,13 +65,11 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
 
   const { threadId: coachThreadId, modelId: coachModelId, effort: coachEffort } = scope;
   const { approvalPolicy: coachApprovalPolicy, persistThread: coachPersistThread } = scope;
-  const coachCollaborationMode = scope.collaborationMode;
   const setCoachModelId = (v: string) => setScope(track, { modelId: v });
   const setCoachEffort = (v: string) => setScope(track, { effort: v });
   const setCoachApprovalPolicy = (v: string) => setScope(track, { approvalPolicy: v });
   const setCoachThreadId = (v: string) => setScope(track, { threadId: v });
   const setCoachPersistThread = (v: boolean) => setScope(track, { persistThread: v });
-  const setCoachCollaborationMode = (v: string) => setScope(track, { collaborationMode: v });
   // 该语言上次使用的运行时；空=跟随全局选择
   const scopedRuntimeId = scope.runtimeId;
   const setScopedRuntimeId = (v: string) => setScope(track, { runtimeId: v });
@@ -92,22 +88,20 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     Boolean(gateway.isConnected) && agentStatus?.available === true;
   const runtimeCaps = useSelectedRuntimeCaps(effectiveRuntimeId);
   const { data: sessionsData, refetch: refetchThreads } = useAgentSessionsQuery(
-    agentQueriesReady && (runtimeCaps.supportsThreads || runtimeCaps.supportsHistory)
+    agentQueriesReady && runtimeCaps.supportsHistory
   );
   const sessions = sessionsData?.sessions ?? [];
   const { data: threadItems = [], isFetched: threadItemsFetched } = useAgentSessionItemsQuery(
     coachThreadId || null,
-    Boolean(coachThreadId) && agentQueriesReady && (runtimeCaps.supportsThreads || runtimeCaps.supportsHistory)
+    Boolean(coachThreadId) && agentQueriesReady && runtimeCaps.supportsHistory
   );
   const archiveThread = useArchiveAgentSessionMutation();
-  const compactThread = useCompactAgentSessionMutation();
-  const forkThread = useForkAgentSessionMutation();
   useAgentRealtimeInvalidation();
   const queueMessage = useQueueAgentMessageMutation();
   const deleteQueueItem = useDeleteAgentQueueItemMutation();
   const { data: queueItems = [] } = useAgentQueueQuery(
     coachThreadId || null,
-    Boolean(coachThreadId) && agentQueriesReady && (runtimeCaps.supportsThreads || runtimeCaps.supportsHistory)
+    Boolean(coachThreadId) && agentQueriesReady && runtimeCaps.supportsHistory
   );
   const [historyOpen, setHistoryOpen] = useState(false);
   const [composerSettingsOpen, setComposerSettingsOpen] = useState(false);
@@ -123,8 +117,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     coachThreadId,
     threadItems,
     threadItemsFetched,
-    supportsThreadsOrHistory:
-      runtimeCaps.supportsThreads || runtimeCaps.supportsHistory,
+    supportsHistory: runtimeCaps.supportsHistory,
   });
 
   // P3-3：标量订阅（稳定引用，防重渲染循环）；仅阅读页 store 非空才附 focus。
@@ -133,12 +126,11 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   const snapshot = useCallback(() => {
     return buildCoachClientSnapshot({
       track,
-      learnerLevel: profile.overallLevel,
       activeTab,
       readingDocumentId,
       readingSurface,
     });
-  }, [track, profile.overallLevel, activeTab, readingDocumentId, readingSurface]);
+  }, [track, activeTab, readingDocumentId, readingSurface]);
 
   const enqueueQueued = useEnqueueQueued({
     input,
@@ -170,7 +162,6 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     coachApprovalPolicy,
     coachThreadId,
     coachPersistThread,
-    coachCollaborationMode,
     setCoachThreadId,
     queryClient,
     refetchAgentStatus,
@@ -202,8 +193,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   });
 
   const composerSettingsNonDefault = Boolean(
-    Boolean(coachCollaborationMode) ||
-      (coachApprovalPolicy && coachApprovalPolicy !== 'never') ||
+    (coachApprovalPolicy && coachApprovalPolicy !== 'never') ||
       (coachEffort && coachEffort !== 'medium')
   );
 
@@ -231,8 +221,6 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
           sessions={sessions}
           startNewChat={startNewChat}
           openSession={openThread}
-          compactThread={compactThread}
-          forkThread={forkThread}
           coachPersistThread={coachPersistThread}
           setCoachPersistThread={setCoachPersistThread}
           archiveThread={archiveThread}

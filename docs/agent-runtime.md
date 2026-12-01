@@ -99,50 +99,44 @@ export type AgentEvent =
 
 ---
 
-## 三、CodexAdapter 原生对接实现机制 (`packages/agent-runtime/src/adapters/codex`)
+## 三、ACP 多运行时原生对接机制 (`packages/agent-runtime/src/adapters/acp`)
 
-第一阶段首要集成的 Agent 引擎是 **Codex App Server**。我们坚决拒绝用阉割的通用协议折损 Codex 的原生威力，而是通过 `CodexAdapter` 深度映射其特有能力：
+Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Agent Client Protocol (ACP) 的外部编码/推理运行时（`codex-acp`、`claude`、`opencode`、`custom` 等），并由网关 `AcpAdapterPool` 按运行时热复用会话、注入 Session MCP Tool Bridge：
 
 ```
 ┌──────────────────────────────────────┐          ┌──────────────────────────────────────┐
-│        Codex App Server 原生机制      │          │       LexDistill 统一抽象          │
+│        ACP 运行时原生事件/工具机制    │          │       LexDistill 统一抽象          │
 ├──────────────────────────────────────┤          ├──────────────────────────────────────┤
-│ Thread                               │ ◄──────► │ AgentSession                         │
+│ ACP Thread / Session                 │ ◄──────► │ AgentSession                         │
 │ Turn                                 │ ◄──────► │ 单次 send() 轮次周期                  │
-│ Item: type: "message"                │ ◄──────► │ AgentEvent.TEXT_DELTA                │
-│ Item: type: "reasoning"              │ ◄──────► │ AgentEvent.REASONING_DELTA           │
-│ Item: type: "dynamic_tool_call"      │ ◄──────► │ AgentEvent.TOOL_CALL_REQUESTED       │
-│ Server-side Tool Approval Intercept  │ ◄──────► │ AgentEvent.APPROVAL_REQUESTED        │
-│ Sandbox (文件与命令隔离沙箱)          │ ◄──────► │ 网关权限拦截与安全沙盒隔离           │
+│ Agent message chunk                  │ ◄──────► │ AgentEvent.TEXT_DELTA                │
+│ Agent thought chunk                  │ ◄──────► │ AgentEvent.REASONING_DELTA           │
+│ Session MCP Tool Call                │ ◄──────► │ AgentEvent.TOOL_CALL_REQUESTED       │
+│ Permission Request Intercept         │ ◄──────► │ AgentEvent.APPROVAL_REQUESTED        │
+│ Gateway Permission & Sandbox Guard   │ ◄──────► │ 网关权限拦截与安全沙盒隔离           │
 └──────────────────────────────────────┘          └──────────────────────────────────────┘
 ```
 
 ### 3.1 核心对接关键流程
-1. **Thread 绑定**：
-   - 学习会话创建时，`CodexAdapter` 调用 Codex App Server 的 `createThread` 接口建立专属线程上下文；
-   - 用户做题过程的多轮答疑均挂载在同一 Thread 下，保持上下文记忆连贯。
-2. **动态工具注入 (Dynamic Tools)**：
-   - `CodexAdapter` 在发起 Turn 时，将网关 Tool Registry 中的出题、批改、词典 Schema 转换为 Codex 原生的 `dynamic_tools` 声明；
-   - Codex App Server 直接感知系统工具并按需发起 `tool_call`，完全绕过手工拼装 prompt 的不确定性。
+1. **Session 绑定**：
+   - 学习会话创建时，`AcpAdapter` 通过 `AcpAdapterPool` 复用温进程并建立/恢复 ACP 会话；
+   - 用户做题过程的多轮答疑挂载在同一会话或网关台账记录下，保持上下文记忆连贯。
+2. **Session MCP Tool Bridge**：
+   - `AcpAdapter` 在创建会话时通过 `SessionToolBridge` 动态挂载按轮/按会话隔离的 MCP 工具，使 Agent 按需调用 `learning.content`、`learning.progress`、`learning.submit_grade` 等工具。
 3. **安全沙箱与审批拦截 (Approvals)**：
-   - 当 Agent 产生潜在破坏性动作时（如请求删除某一分类下的所有错题），触发 Codex 原生审批流；
-   - `CodexAdapter` 拦截该事件并生成内部 `APPROVAL_REQUESTED`，经 Gateway 转发至前端弹出弹窗供用户确认。
+   - 当 Agent 发起敏感工具调用时，由网关拦截并生成内部 `APPROVAL_REQUESTED`，经 Gateway 转发至前端弹出确认交互。
 
 ---
 
-## 四、未来 Adapter 扩展体系
+## 四、Adapter 扩展约束
 
-本架构预留了无缝横向扩展能力，新增任何模型仅需实现 `AgentAdapter` 接口，领域业务代码零修改：
+本架构通过统一的 `AgentAdapter` 契约保持领域业务代码与模型运行时解耦：
 
-1. **`ResponsesAdapter` (轻量快模)**：
-   - 针对“这个生词怎么读”、“单选客观题快速解析”等低复杂度场景；
-   - 直接调用单次轻量大模型 API，成本更低，首字输出延迟小于 200ms。
-2. **`ACPAdapter` (兼容第三方 Agent 协议，可选)**：
-   - 接入兼容 Agent Client Protocol (ACP) 的外部智能体；实现必须封闭在独立 Adapter 包内，经 Gateway 路由选用。
-   - **不得**用 ACP 阉割或替代 Codex App Server 原生通路；学习闭环默认仍走 Codex 原生 Tool。
-   - 工具调用优先映射为本系统 `tool-core` 原生执行；**禁止**把本域 Server Tools 无故改道 MCP 多跳一次。
-3. **`LocalModelAdapter` (离线大模型)**：
-   - 基于本地 Ollama / Llama.cpp 运行的模型，供用户在无网环境下进行离线词汇复习与批改。
+1. **`AcpAdapter` (唯一生产运行时通路)**：
+   - 由 `AcpAdapterPool` 与 `runtime-catalog.ts` 管理可用运行时（内置 ACP 客户端及自定义 OpenAI/Codex provider）。
+   - 工具调用经 Session MCP Bridge 回落到本域注册的 `ToolRegistry` 执行与校验。
+2. **`MockAdapter` / 测试桩**：
+   - 仅用于集成测试中的受控回归验证，禁止用于生产旁路或伪造 AI 响应。
 
 ### 工具通道优先级 (与 AGENTS.md 1.6 对齐)
 1. **最高优先**：引擎原生 dynamic tool / function call → Gateway `ToolRouter` → `tool-core` 注册工具。
@@ -156,3 +150,13 @@ export type AgentEvent =
 4. **降级语义**（如有）：缺 adapter / 缺登录时必须显式报错（`E_*_NO_ADAPTER`），禁止静默编造。
 5. **选型登记**：需进入回合子集或固定任务的工具，必须在 `runtime/router/tool-catalog.ts` 登记（hint 表或 `TASK_TOOL_PRESETS`），不得只在前端 `agentOptions.tools` 写字面量；教材 MCP 服务器形状/命名改动必须走 `modules/library/mcp/textbook-mcp-catalog.ts` 并同步其测试。
 参考样例：`apps/gateway/src/__tests__/ui-command-tools.test.ts`（Client Tool）、`apps/gateway/src/modules/library/__tests__/knowledge-points.test.ts`（Server Tool + 真仓储）。
+
+---
+
+## 五、上游学习者画像注入状态与多视角路线图
+
+> **当前策略（Paused）**：在多视角学习者画像方案定型并完成验证前，对话/批改通路暂停向 AI 模型上送学习者画像字段（`ContextBuilder.build` / `buildTurnSnapshot`、`TextbookGrading` 与 Web 端快照构建器均固定传递 `learnerLevel: 'UNKNOWN'`，不再注入 `learnerDigest` 与 `topWeaknesses`）。
+
+后续恢复与演进计划（待基础链路与可观测性就绪后实施，详见 [learner-model.md](learner-model.md)）：
+1. 通过按需 **Multi-Lens（多视角）画像视角** 替代单一大 JSON 上下文注入（例如仅在对应意图按需组装：能力轨迹视角、近期错因聚合视角、教材/当前单元掌握度视角、学习偏好与节奏视角）。
+2. 各 AI 能力仅声明其所需视角（最小权限与最少 Token 注入），由宿主校验轨道归属后再决定是否附带。

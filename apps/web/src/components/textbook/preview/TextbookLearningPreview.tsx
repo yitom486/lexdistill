@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '../../ui/button.js';
-import { useTextbooksQuery, useImportTextbookMutation } from '../../../queries/textbook-library.js';
+import { useTextbooksQuery } from '../../../queries/textbook-library.js';
 import { useTextbookNavigationStore } from '../../../stores/useTextbookNavigationStore.js';
 import { useUserProfileStore } from '../../../stores/useUserProfileStore.js';
 import { usePipelineJobStore } from '../../../stores/usePipelineJobStore.js';
@@ -16,12 +16,13 @@ import { TextbookImporterModal } from '../../TextbookImporterModal.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select.js';
 
 type Card = { front: string; back: string; category: string; prompt: string };
-export function TextbookLearningPreview({ onAddCardFromTextbook, onAddCardsBatch, onAskAiTutor }: {
-  onAddCardFromTextbook: (card: Card) => void | Promise<unknown>; onAddCardsBatch?: (cards: Card[]) => void | Promise<unknown>;
+export function TextbookLearningPreview({ onAskAiTutor }: {
+  onAddCardFromTextbook?: (card: Card) => void | Promise<unknown>;
+  onAddCardsBatch?: (cards: Card[]) => void | Promise<unknown>;
   onAskAiTutor?: ((text: string, context: string) => void) | undefined;
 }) {
   const userId = useUserProfileStore(state => state.profile.userId) || DEFAULT_USER_ID;
-  const query = useTextbooksQuery(userId), importBook = useImportTextbookMutation(userId);
+  const query = useTextbooksQuery(userId);
   const navigation = useTextbookNavigationStore();
   const importerOpen = usePipelineJobStore(state => state.isImporterModalOpen);
   const setImporterOpen = usePipelineJobStore(state => state.setIsImporterModalOpen);
@@ -39,8 +40,6 @@ export function TextbookLearningPreview({ onAddCardFromTextbook, onAddCardsBatch
       <div className="flex h-[calc(100dvh-220px)] min-h-[480px] flex-col overflow-hidden rounded-2xl border border-line-soft"><LearningPreviewPage key={chapter.id} bookId={selectedBook.id} bookTitle={selectedBook.title} chapterTitle={chapter.title} chapterId={chapter.id} subtitle={chapter.subtitle} language={selectedBook.language} content={chapter.content} temporary={selectedBook.temporary} study={selectedBook.temporary ? previewStudy[chapter.id] : undefined} onAskAiTutor={onAskAiTutor} /></div>
     </div> : navigation.view === 'CHAPTERS' && selectedBook ? <TextbookChapterList book={selectedBook} rememberedChapterId={navigation.chaptersByBook[selectedBook.id]} onSelect={id => navigation.openBook(selectedBook.id, id)} onBack={navigation.backToLibrary} /> : <TextbookLibraryHome books={books} rememberedChapters={navigation.chaptersByBook} onOpen={openBook} onBrowse={book => navigation.openChapterList(book.id)} onOpenExerciseExamples={() => openBook(exercisePreviewBook)} onImport={() => setImporterOpen(true)} onRefresh={() => { void query.refetch(); }} loading={query.isFetching} loadError={query.isError} hasSavedResult={query.data !== undefined} />}
     {importerOpen && <TextbookImporterModal isOpen={importerOpen} onClose={() => setImporterOpen(false)} existingBooks={(query.data ?? []).flatMap(book => book.documentId ? [{ documentId: book.documentId, title: book.title, lessons: book.lessons.length }] : [])}
-      onImportBook={async book => { await importBook.mutateAsync(book); if (usePipelineJobStore.getState().isImporterModalOpen) openBook(savedBookView(book)); }}
-      onSelectBook={id => { const book = books.find(item => item.id === id); if (book) openBook(book); setImporterOpen(false); }}
-      onAddCardsBatch={async cards => { if (onAddCardsBatch) await onAddCardsBatch(cards); else await Promise.all(cards.map(onAddCardFromTextbook)); }} />}
+      onSelectBook={id => { const book = books.find(item => item.id === id); if (book) openBook(book); setImporterOpen(false); }} />}
   </>;
 }

@@ -1,9 +1,10 @@
 import { resolveAgentFirstMessage, type AgentAdapter, type AgentEvent, type AgentSession } from '@lexdistill/agent-runtime';
-import type { LearnerRepository, TextbookPracticeRepository, TextbookGradeAudit } from '@lexdistill/learner-core';
+import type { TextbookPracticeRepository, TextbookGradeAudit } from '@lexdistill/learner-core';
 import { TextbookExerciseAttemptSchema, type ExerciseAnswer, type ExerciseSnapshot, type SubmitTextbookExercise, type TextbookExerciseAttempt } from '@lexdistill/protocol';
 import { DEFAULT_TEXTBOOK_PIPELINE_SETTINGS } from '@lexdistill/document-model';
 import { BusinessError, err, ok, generateId, nowIso, translateToBusinessError, type Result } from '@lexdistill/shared';
 import type { ToolDefinition } from '@lexdistill/tool-core';
+import type { TelemetryRuntime } from '../../../infrastructure/telemetry/otel-runtime.js';
 import { SubmitExerciseGradeTool, submitGradeAttempt, type GradeBinding } from '../tools/submit-exercise-grade.js';
 
 export const isSubjectiveExercise = (type: string) => ['TRANSLATION','SHORT_ANSWER','WRITING'].includes(type);
@@ -28,10 +29,11 @@ export function gradeTextbookObjective(snapshot: ExerciseSnapshot, answer: Exerc
 }
 
 interface Dependencies {
-  repo: TextbookPracticeRepository & Pick<LearnerRepository, 'getLearnerProfile'>;
+  repo: TextbookPracticeRepository;
   adapter: AgentAdapter; tool: SubmitExerciseGradeTool;
   /** 按次工具注册表（MCP 桥按名执行用；必填，缺席大声失败，不静默回落）。 */
   toolRegistry: { register(tool: ToolDefinition): void; unregister(name: string): boolean };
+  telemetry?: TelemetryRuntime | undefined;
   firstResponseTimeoutMs?: number; stallTimeoutMs?: number;
 }
 
@@ -59,7 +61,24 @@ export class TextbookGrading {
   submit(userId: string, input: SubmitTextbookExercise) {
     const key = `${userId}:${input.retryAttemptId ?? input.requestId}`;
     const active = this.running.get(key); if (active) return active;
-    const promise = this.run(userId, input).finally(() => this.running.delete(key));
+    const execute = () => this.deps.telemetry
+      ? this.deps.telemetry.withSpan(
+          'ai.grading',
+          {
+            attributes: {
+              'user.id': userId,
+              'ai.adapter': this.deps.adapter.id,
+              ...(input.model ? { 'ai.model': input.model } : {}),
+            },
+          },
+          async (span) => {
+            const res = await this.run(userId, input);
+            if (!res.ok) span.setAttribute('error.code', res.error.code);
+            return res;
+          },
+        )
+      : this.run(userId, input);
+    const promise = execute().finally(() => this.running.delete(key));
     this.running.set(key, promise); return promise;
   }
   private async run(userId: string, input: SubmitTextbookExercise): Promise<Result<TextbookExerciseAttempt, BusinessError>> {
@@ -85,11 +104,9 @@ export class TextbookGrading {
         return attempt.temporary ? ok({ ...attempt, status: 'GRADED', grading: grade, gradedAt: nowIso() }) : this.deps.repo.settleTextbookGrade(userId, attempt.id, undefined, grade);
       }
       if (!input.model) throw new BusinessError('E_GRADING_MODEL_REQUIRED', '请先选择批改模型，答案已经保留', 'VALIDATION', true);
-      const profile = await this.deps.repo.getLearnerProfile(userId);
-      if (!profile.ok) throw profile.error;
       const { exercise, chapterTitle, language, knowledge } = attempt.snapshot;
-      // Immutable known facts are injected directly; no scans, raw blocks, storage IDs or read tools.
-      const context = { chapterTitle, language, learnerLevel: profile.value.overallLevel, question: {
+      // 暂停上送学习者画像（多视角画像方案定型前不上送 learnerLevel；见 docs/learner-model.md）
+      const context = { chapterTitle, language, question: {
         type: exercise.type, prompt: exercise.prompt, reference: exercise.answer ?? null, gradingNotes: exercise.gradingNotes ?? null,
         difficultyTier: exercise.difficultyTier, difficultyReason: exercise.difficultyReason }, knowledge, answer: attempt.answer };
       sessionId = generateId('grading');
@@ -126,7 +143,7 @@ export class TextbookGrading {
       // ACP 无 systemPrompt 通道：身份随首消息前置（非 ACP 会话原样返回，不加料）。
       const iterator = session.send({
         message: resolveAgentFirstMessage(session, GRADING_SYSTEM_PROMPT, message),
-        contextSnapshot: { targetLanguage: language, learnerLevel: profile.value.overallLevel, userIntentHint: 'GRADE', metadata: context },
+        contextSnapshot: { targetLanguage: language, learnerLevel: 'UNKNOWN', userIntentHint: 'GRADE', metadata: context },
       })[Symbol.asyncIterator]();
       await this.consumeGradingTurn(iterator, binding);
       // consumeGradingTurn 只在 binding.result 落定后返回；防御性复核。

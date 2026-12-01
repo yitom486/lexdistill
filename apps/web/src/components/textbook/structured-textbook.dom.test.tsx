@@ -3,7 +3,7 @@ import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TextbookASTSchema, type LessonContent } from '@lexdistill/document-model';
 import { convertAstToTextbookBook } from '../importer/textbook-converter.js';
-import { useImportTextbookMutation, useTextbooksQuery } from '../../queries/textbook-library.js';
+import { useTextbooksQuery } from '../../queries/textbook-library.js';
 import { StructuredLessonPanel } from './StructuredLessonPanel.js';
 import { StructuredExerciseList } from './StructuredExerciseList.js';
 import { VocabularyExplanation } from './VocabularyExplanation.js';
@@ -12,7 +12,7 @@ import { act, setupDom, type DomHandle } from '../toc/__tests__/dom-setup.js';
 let dom: DomHandle | undefined, client: QueryClient | undefined;
 const originalFetch = globalThis.fetch;
 afterEach(() => { dom?.teardown(); client?.clear(); globalThis.fetch = originalFetch; });
-it('规范 AST 导入和教材查询沿用同一契约；段落/对话、原书/AI 讲解与七种习题正确渲染', async () => {
+it('教材查询沿用规范 AST 视图契约；段落/对话、原书/AI 讲解与七种习题正确渲染', async () => {
   dom = await setupDom();
   const content: LessonContent = {
     coverage: [{ tocId: 'lesson', status: 'EXTRACTED' }],
@@ -28,22 +28,18 @@ it('规范 AST 导入和教材查询沿用同一契约；段落/对话、原书/
     { id: 'lesson', lessonNumber: 1, title: '第一课', kind: 'lesson', content, vocabularies: [], grammarPoints: [], dialogues: [], exercises: [] },
     { id: 'section', lessonNumber: 2, title: '小节不能当成课', kind: 'section', vocabularies: [], grammarPoints: [], dialogues: [], exercises: [] },
   ] });
-  let saved: { id: string; astJson: string } | undefined;
   expect(convertAstToTextbookBook(ast).lessons[0]?.vocabularies[0]?.pitchType).toBe('');
-  globalThis.fetch = Object.assign(async (_input: string | URL | Request, init?: RequestInit) => {
-    if (init?.method === 'POST') { saved = JSON.parse(String(init.body)) as { id: string; astJson: string }; return Response.json(saved); }
-    return Response.json(saved ? [saved] : []);
+  globalThis.fetch = Object.assign(async () => {
+    return Response.json([{ id: 'book', astJson: JSON.stringify(ast) }]);
   }, { preconnect: originalFetch.preconnect });
   function Harness() {
-    const mutation = useImportTextbookMutation('render-user'), books = useTextbooksQuery('render-user');
+    const books = useTextbooksQuery('render-user');
     const book = books.data?.[0], lesson = book?.lessons[0];
-    return <><button onClick={() => mutation.mutate(convertAstToTextbookBook(ast))}>导入规范底稿</button>{book && <h2>{book.title} / {book.totalLessons} 课</h2>}{lesson?.content && <><StructuredLessonPanel content={lesson.content} tab="READER" /><StructuredLessonPanel content={lesson.content} tab="GRAMMAR" /><VocabularyExplanation word={lesson.content.vocabularies[0]!} /><StructuredExerciseList exercises={lesson.content.exercises} /></>}</>;
+    return <>{book && <h2>{book.title} / {book.totalLessons} 课</h2>}{lesson?.content && <><StructuredLessonPanel content={lesson.content} tab="READER" /><StructuredLessonPanel content={lesson.content} tab="GRAMMAR" /><VocabularyExplanation word={lesson.content.vocabularies[0]!} /><StructuredExerciseList exercises={lesson.content.exercises} /></>}</>;
   }
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
   act(() => dom!.root.render(<QueryClientProvider client={client!}><Harness /></QueryClientProvider>));
-  await act(async () => { document.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 25)); });
   for (let count = 0; !document.querySelector('[data-content-kind="DIALOGUE"]') && count < 40; count++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
-  expect(saved).toBeDefined(); expect(TextbookASTSchema.parse(JSON.parse(saved!.astJson)).lessons[0]?.content).toEqual(content);
   expect(document.querySelector('h2')?.textContent).toContain('/ 1 课');
   expect(document.querySelector('[data-content-kind="PARAGRAPH"]')?.textContent).toContain('正文段落');
   expect(document.querySelector('[data-content-kind="DIALOGUE"]')?.textContent).toContain('角色甲');

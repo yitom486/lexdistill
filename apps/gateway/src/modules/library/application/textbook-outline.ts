@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { BusinessError, err, generateId, ok, translateToBusinessError, type Result } from '@lexdistill/shared';
 import { canonicalizeTocEntries, type SaveTextbookOutlineRequest, type SaveTextbookOutlineResult } from '@lexdistill/document-model';
 import type { ContentRepository } from '../ports.js';
+import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 import { readLocalPdfFile } from './pdf-import/local-file.js';
 import { findTextbookByFingerprint } from './textbook-inspector.js';
 import { ImportMonitor } from './import-monitor.js';
 
 /** 独立保存已确认目录，不启动 OCR 或模型会话。 */
 export async function saveTextbookOutline(
-  repo: ContentRepository, userId: string, input: SaveTextbookOutlineRequest,
+  repo: ContentRepository, userId: string, input: SaveTextbookOutlineRequest, telemetryStore?: TelemetryTimelineStore,
 ): Promise<Result<SaveTextbookOutlineResult, BusinessError>> {
   try {
     const file = await readLocalPdfFile(input.filePath);
@@ -38,7 +39,7 @@ export async function saveTextbookOutline(
     });
     if (!saved.ok) return saved;
     if (input.traceId) {
-      const monitor = new ImportMonitor(repo, userId, input.traceId, { documentId });
+      const monitor = new ImportMonitor(telemetryStore, userId, input.traceId, { documentId });
       monitor.record('directory', 'confirmed_saved', { entries: canonicalizeTocEntries(entries), receipt: saved.value });
       await monitor.flush();
     }

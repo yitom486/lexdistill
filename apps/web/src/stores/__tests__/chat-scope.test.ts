@@ -8,7 +8,6 @@ const LEGACY = {
   coachModelId: 'legacy-model',
   coachEffort: 'low',
   coachApprovalPolicy: 'on-request',
-  coachCollaborationMode: '',
   coachPersistThread: true,
 };
 

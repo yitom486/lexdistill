@@ -26,14 +26,27 @@ import { createReviewRoutes } from '../../modules/review/http/public.js';
 import {
   createLibraryRoutes,
   createDocumentImportRoutes,
-  createDocumentEnrichRoutes,
-  createEnrichJobRoutes,
-  createDocumentStructureRoutes,
   createTextbookQuizRoutes,
   createPdfImportRoutes,
 } from '../../modules/library/http/public.js';
 import { createCurriculumRoutes } from '../../modules/curriculum/http/public.js';
 import { createGenerationRoutes } from '../../modules/question-generation/http/generation-routes.js';
+import { createTelemetryRoutes } from './telemetry-routes.js';
+import { SpanKind, SpanStatusCode } from '../../infrastructure/telemetry/otel-runtime.js';
+
+function extractHttpUserId(path: string): string | undefined {
+  const genMatch = path.match(/^\/api\/generation\/tasks\/([^/?#]+)/);
+  if (genMatch?.[1]) {
+    try { return decodeURIComponent(genMatch[1]); } catch { return genMatch[1]; }
+  }
+  const domainMatch = path.match(
+    /^\/api\/(?:documents|practice|textbook-practice|learning-progress|curriculum|review|flashcards|cards|media|telemetry)\/([^/?#]+)/,
+  );
+  if (domainMatch?.[1]) {
+    try { return decodeURIComponent(domainMatch[1]); } catch { return domainMatch[1]; }
+  }
+  return undefined;
+}
 
 /**
  * 应用构建工厂（G2）：只组装路由，不创建 DB/Adapter/监听。
@@ -52,6 +65,33 @@ export function createApp(deps: GatewayDeps) {
         allowHeaders: ['Content-Type', 'Authorization', 'X-Textbook-Trace'],
       }),
     )
+    .use('/api/*', async (c, next) => {
+      const telemetry = deps.server?.telemetry;
+      if (!telemetry) {
+        await next();
+        return;
+      }
+      const userId = extractHttpUserId(c.req.path);
+      return telemetry.withSpan(
+        `http.${c.req.method.toLowerCase()}`,
+        {
+          kind: SpanKind.SERVER,
+          attributes: {
+            'http.method': c.req.method,
+            'http.target': c.req.path,
+            ...(userId ? { 'user.id': userId } : {}),
+          },
+        },
+        async (span) => {
+          c.header('X-Trace-Id', span.spanContext().traceId);
+          await next();
+          span.setAttribute('http.status_code', c.res.status);
+          if (c.res.status >= 500) {
+            span.setStatus({ code: SpanStatusCode.ERROR, message: `HTTP ${c.res.status}` });
+          }
+        },
+      );
+    })
     .onError((err, c) => {
       console.error('[Gateway Hono onError]', err);
       return formatBusinessErrorResponse(c, err, 'HONO_UNCAUGHT');
@@ -64,6 +104,7 @@ export function createApp(deps: GatewayDeps) {
       );
     })
     .route('/', createHealthRoutes(deps))
+    .route('/', createTelemetryRoutes(deps))
     .route('/', createTtsDefaultsRoutes())
     .route('/', createAgentRoutes(deps))
     .route('/', createDictionaryRoutes(deps))
@@ -79,9 +120,6 @@ export function createApp(deps: GatewayDeps) {
     .route('/', createReviewRoutes(deps))
     .route('/', createLibraryRoutes(deps))
     .route('/', createDocumentImportRoutes(deps))
-    .route('/', createDocumentEnrichRoutes(deps))
-    .route('/', createEnrichJobRoutes(deps))
-    .route('/', createDocumentStructureRoutes(deps))
     .route('/', createTextbookQuizRoutes(deps))
     .route('/', createPdfImportRoutes(deps))
     .route('/', createCurriculumRoutes(deps))

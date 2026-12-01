@@ -16,7 +16,9 @@ describe('bundled font delivery', () => {
       expect(version, `${name} must use an exact version`).toMatch(/^\d+\.\d+\.\d+$/);
       const source = readFileSync(join(WEB_ROOT, 'node_modules', name, 'LICENSE'), 'utf8');
       const delivered = readFileSync(join(WEB_ROOT, 'public', 'licenses', 'fonts', `${name.split('/')[1]}-LICENSE.txt`), 'utf8');
-      expect(delivered, `${name} bundled notice must match its source`).toBe(source);
+      // 许可证是文本资产：Windows 检出（core.autocrlf）会把 LF 变 CRLF，比较正文而非行尾字节。
+      const normalize = (text: string) => text.replace(/\r\n/g, '\n');
+      expect(normalize(delivered), `${name} bundled notice must match its source`).toBe(normalize(source));
       expect(delivered).toContain('SIL OPEN FONT LICENSE Version 1.1');
     }
   });

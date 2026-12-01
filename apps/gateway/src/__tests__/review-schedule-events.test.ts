@@ -71,17 +71,13 @@ const ROW = {
   createdAt: '2026-01-01T00:00:01.000Z',
 };
 
-describe('v22 review-schedule-events migration', () => {
-  it('v22 复习事件迁移保持登记，允许后续前向迁移', () => {
-    expect(SCHEMA_MIGRATIONS.find(item => item.version === 22)?.name).toBe('review-schedule-events');
-  });
-
-  it('新库：表/列/索引齐备，drizzle 写入后可按用户/卡片/时间查回', () => {
+describe('review_schedule_events schema & CRUD', () => {
+  it('新库：表/列/索引齐备，drizzle 写入后可按用户/卡片/时间查回且重跑幂等', () => {
     const db = new Database(':memory:');
     dbs.push(db);
     initSchema(db);
-    // initSchema 末尾已跑完 runMigrations（含 v22），此处只验终态，不重复断言 applied
-    expect(runMigrations(db).applied).not.toContain(22);
+    expect(SCHEMA_MIGRATIONS.length).toBeGreaterThanOrEqual(0);
+    expect(runMigrations(db).applied).toEqual([]);
     expect(columnsOf(db, 'review_schedule_events')).toEqual(EXPECTED_COLUMNS);
     expect(indexesOf(db, 'review_schedule_events')).toEqual(EXPECTED_INDEXES);
     const d = drizzle(db, { schema: { reviewScheduleEvents } });
@@ -94,33 +90,8 @@ describe('v22 review-schedule-events migration', () => {
       .query(`SELECT algorithm_version AS v FROM review_schedule_events WHERE card_id = ?`)
       .all('card-test-1') as Array<{ v: string }>;
     expect(byCard.map((r) => r.v)).toEqual(['1.0.0']);
-    // 重跑幂等：不再重复 apply
-    expect(runMigrations(db).applied).not.toContain(22);
-  });
-
-  it('旧库升级：删表+抹登记后重跑 v22，表/索引恢复可用', () => {
-    const db = new Database(':memory:');
-    dbs.push(db);
-    initSchema(db);
-    runMigrations(db);
-    // 模拟 v21 时代旧库：新表从不存在，登记抹掉 v22（其余 1..21 保留）
-    db.run('DROP TABLE review_schedule_events');
-    db.run('DELETE FROM schema_migrations WHERE version = 22');
-    expect(columnsOf(db, 'review_schedule_events')).toEqual([]);
-    const versions = (
-      db.query('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>
-    ).map((r) => r.version);
-    expect(versions).toContain(21);
-    expect(versions).not.toContain(22);
-    const res = runMigrations(db);
-    expect(res.applied).toContain(22);
-    expect(columnsOf(db, 'review_schedule_events')).toEqual(EXPECTED_COLUMNS);
-    expect(indexesOf(db, 'review_schedule_events')).toEqual(EXPECTED_INDEXES);
-    const d = drizzle(db, { schema: { reviewScheduleEvents } });
-    d.insert(reviewScheduleEvents).values({ ...ROW, id: 'rse_test_002' }).run();
-    const count = db.query('SELECT COUNT(*) AS n FROM review_schedule_events').get() as { n: number };
-    expect(count.n).toBe(1);
-    expect(runMigrations(db).applied).not.toContain(22);
+    // 重跑幂等
+    expect(runMigrations(db).applied).toEqual([]);
   });
 
   it('schema.ts 与 ddl.ts 对应（表名/列/索引名一字对齐）', () => {

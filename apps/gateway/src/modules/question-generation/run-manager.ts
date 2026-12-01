@@ -5,6 +5,7 @@ import type { GenerationAudioRenderer, QuestionGenerationRepository } from './po
 import type { GenerationConfig } from '@lexdistill/protocol';
 import type { GenerationTaskService } from './service.js';
 import { runGenerationTask } from './runner.js';
+import type { TelemetryRuntime } from '../../infrastructure/telemetry/otel-runtime.js';
 
 export interface GenerationRunManagerDeps {
   service: GenerationTaskService;
@@ -15,6 +16,7 @@ export interface GenerationRunManagerDeps {
   toolRegistry: ToolRegistry;
   /** 按冻结配置解析语音渲染器；缺席表示未接入，听力音频将如实失败（P5 接真实 TTS）。 */
   resolveAudio?: ((config: GenerationConfig) => GenerationAudioRenderer | undefined) | undefined;
+  telemetry?: TelemetryRuntime | undefined;
 }
 
 /**
@@ -53,6 +55,7 @@ export class GenerationRunManager {
       const result = await runGenerationTask(this.deps.service, this.deps.repository, audio, {
         userId, taskId,
         acp: { adapter: runAdapter.adapter, toolRegistry: this.deps.toolRegistry },
+        telemetry: this.deps.telemetry,
       });
       this.last.set(taskId, { status: 'COMPLETED', paperId: result.paperId });
     } catch (error) {

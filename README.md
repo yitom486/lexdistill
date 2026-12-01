@@ -56,7 +56,7 @@ bun run dev:desktop   # Tauri 桌面壳（自动拉起 Gateway sidecar）
 
 ```bash
 bun run typecheck   # 全仓严格类型检查（tsc -b），提交前必须零报错
-bun run test:all    # 唯一正式门禁：全 workspace 测试（显式排除 dist 编译产物）
+bun run test:all    # 唯一正式门禁：先准备 PDF 测试运行时，再跑全 workspace 测试（排除 dist）
 bun --filter @lexdistill/web build   # Web 生产构建
 bun run build:sidecar                  # 编译 Tauri Gateway sidecar
 bun run release:sync -- 0.1.0          # 同步所有包、Tauri、Cargo 与 Changelog 版本
@@ -88,7 +88,6 @@ bun run release -- 0.1.0               # 校验、提交、打 tag 并推送，�
 | --- | --- | --- |
 | `sidecar:build` | `apps/gateway/scripts/build-sidecar.ts` | `Bun.build compile` 产出桌面端 Sidecar 到 `apps/desktop/src-tauri/binaries/`（gitignored；当前 Windows x64 文件约 111 MB，含 `bun:sqlite`；Android 不在现有构建目标内） |
 | `dictionary:import:oewn` | `apps/gateway/src/scripts/import-oewn.ts` | Open English WordNet 离线导入（默认 dry-run，`--apply` 才写库） |
-| live 私人教材验收 | `apps/gateway/src/scripts/live-corpus-map.ts` + `docs/pdf-live-corpus-playbook.md` | 本机 PDF 只读结构预览（需 `LEXDISTILL_LIVE_PDF`，不写库；未设变量只打印用法） |
 
 ## 文档索引
 

@@ -78,8 +78,7 @@ export function createWebsocketHandlers(server: GatewayServer) {
         ws.send(JSON.stringify(errorEnvelope));
       }
     },
-    close(ws: ServerWebSocket<GatewayWsData>) {
-      server.unregisterSessionEmit(ws.data.sessionId);
+    close(_ws: ServerWebSocket<GatewayWsData>) {
       console.log(`[Gateway WS] Client disconnected`);
     },
   };

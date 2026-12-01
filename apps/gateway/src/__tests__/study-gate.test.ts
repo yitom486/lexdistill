@@ -81,14 +81,18 @@ describe('studied 标记管道（M2 学习门）', () => {
     expect(isOk(other)).toBe(false);
   });
 
-  it('迁移 v7 落库', () => {
+  it('v1-clean-baseline 含 flashcards.studied_at 列', () => {
     const rows = repo
       .getRawDb()
-      .query<{ version: number }, []>(
-        'SELECT version AS version FROM schema_migrations ORDER BY version'
+      .query<{ version: number; name: string }, []>(
+        'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows.map((r) => r.version)).toContain(7);
+    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    const cols = (
+      repo.getRawDb().query("PRAGMA table_info('flashcards')").all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(cols).toContain('studied_at');
   });
 });
 

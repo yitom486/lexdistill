@@ -153,63 +153,7 @@ describe('Gateway WebSocket Server E2E', () => {
     );
     expect(completeRes.status).toBe(200);
 
-    // 5. 发送 quiz.generate 自适应出题
-    const genEnvelope: WsEnvelope = {
-      version: '1.0',
-      id: generateId('msg'),
-      sessionId: activeSessionId,
-      type: WsEventTypes.CLIENT_QUIZ_GENERATE,
-      payload: { userId: testUserId, targetLanguage: 'ja', count: 1 },
-      timestamp: Date.now(),
-    };
-
-    const genPromise = new Promise<WsEnvelope>((resolve) => {
-      const handler = (evt: MessageEvent) => {
-        const data = JSON.parse(evt.data.toString()) as WsEnvelope;
-        if (Array.isArray(payloadField(data, 'questions'))) {
-          ws.removeEventListener('message', handler);
-          resolve(data);
-        }
-      };
-      ws.addEventListener('message', handler);
-    });
-
-    ws.send(JSON.stringify(genEnvelope));
-    const genReply = await genPromise;
-    expect((payloadField(genReply, 'questions') as unknown[])?.length).toBe(1);
-    expect(payloadField(genReply, 'targetSkillId')).toBeDefined();
-
-    // 6. 发送 quiz.grade_subjective 主观题多维深度批改
-    const gradeEnvelope: WsEnvelope = {
-      version: '1.0',
-      id: generateId('msg'),
-      sessionId: activeSessionId,
-      type: WsEventTypes.CLIENT_QUIZ_GRADE_SUBJECTIVE,
-      payload: {
-        userId: testUserId,
-        questionId: 'q_ws_trans',
-        prompt: '翻译：在图书馆学习。',
-        standardAnswer: '図書館で勉強します。',
-        userSubmission: '図書館勉強します。', // 缺格助词 で
-        testedSkillId: 'jp.particle.ni_vs_de',
-      },
-      timestamp: Date.now(),
-    };
-
-    const gradePromise = new Promise<WsEnvelope>((resolve) => {
-      const handler = (evt: MessageEvent) => {
-        const data = JSON.parse(evt.data.toString()) as WsEnvelope;
-        if (payloadField(data, 'errorDiagnosis') !== undefined) {
-          ws.removeEventListener('message', handler);
-          resolve(data);
-        }
-      };
-      ws.addEventListener('message', handler);
-    });
-
-    ws.send(JSON.stringify(gradeEnvelope));
-    const gradeReply = await gradePromise;
-    // 7. 测试 CLIENT_PROFILE_GET & CLIENT_PROFILE_UPDATE
+    // 5. 测试 CLIENT_PROFILE_GET & CLIENT_PROFILE_UPDATE
     const profileGetEnvelope: WsEnvelope = {
       version: '1.0',
       id: generateId('msg'),

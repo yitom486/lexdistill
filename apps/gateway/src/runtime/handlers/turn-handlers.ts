@@ -17,13 +17,10 @@ import { AcpAgentSession } from '@lexdistill/agent-runtime';
 import { sanitizeSnapshotReading } from '../context/context-builder.js';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import type { AgentLane } from '../session/session-manager.js';
-import { buildGenericCoachReply } from '../coach-language-policy.js';
-import { selectAgentRoute } from '../router/agent-router.js';
 import { resolveSessionTools, resolveTaskTools } from '../router/tool-catalog.js';
 import { runtimeSupportsSessionTools } from '../router/runtime-catalog.js';
 import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
-import { resolveResponsesLiteCoach } from '../responses-lite-coach.js';
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
 function resolveAgentLane(
@@ -37,6 +34,46 @@ function resolveAgentLane(
 }
 
 export async function handleTurnSend(
+  server: GatewayServer,
+  envelope: WsEnvelope,
+  emit?: (env: WsEnvelope) => void
+): Promise<Result<WsEnvelope, BusinessError>> {
+  if (!server.telemetry) {
+    return handleTurnSendInner(server, envelope, emit);
+  }
+  const payload = (envelope.payload ?? {}) as {
+    userId?: string;
+    intent?: string;
+    agentOptions?: { model?: string; runtimeId?: string };
+  };
+  const userId = payload.userId || 'student_web_01';
+  const intent = typeof payload.intent === 'string' && payload.intent.trim() ? payload.intent.trim() : undefined;
+  const runtimeId = typeof payload.agentOptions?.runtimeId === 'string' && payload.agentOptions.runtimeId.trim()
+    ? payload.agentOptions.runtimeId.trim()
+    : undefined;
+  const model = typeof payload.agentOptions?.model === 'string' && payload.agentOptions.model.trim()
+    ? payload.agentOptions.model.trim()
+    : undefined;
+  return server.telemetry.withSpan(
+    'ws.turn',
+    {
+      attributes: {
+        'user.id': userId,
+        'session.id': envelope.sessionId,
+        ...(intent ? { 'ai.intent': intent } : {}),
+        ...(runtimeId ? { 'ai.runtime_id': runtimeId } : {}),
+        ...(model ? { 'ai.model': model } : {}),
+      },
+    },
+    async (span) => {
+      const res = await handleTurnSendInner(server, envelope, emit);
+      if (!res.ok) span.setAttribute('error.code', res.error.code);
+      return res;
+    },
+  );
+}
+
+async function handleTurnSendInner(
   server: GatewayServer,
   envelope: WsEnvelope,
   emit?: (env: WsEnvelope) => void
@@ -127,7 +164,7 @@ export async function handleTurnSend(
 
   let reply = '';
   let toolResults: unknown = undefined;
-  let replySource: 'agent' | 'lite' | 'local' = 'local';
+  let replySource: 'agent' | 'local' = 'local';
   let agentThreadId: string | undefined;
   let agentFailureMessage: string | undefined;
   // P3-C：保留 Agent 失败的结构化业务错误，供执行摘要翻译为用户友好状态（不泄漏栈）
@@ -141,57 +178,10 @@ export async function handleTurnSend(
 
   try {
     const track = normalizeTrackLanguage(snapshot.targetLanguage);
-    // 所有连网回合一律经 AgentRouter：关键词模板短路已删除，
-    // 任何触发词不再截获回合；离线兜底走客户端，失败走结构化回退（徽章可辨）。
+    // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
+    let streamedFromAgent = false;
+    let agentFailHint = '';
     if (!reply) {
-      const decision = selectAgentRoute({
-        userPrompt,
-        intent: typeof intent === 'string' ? intent : undefined,
-        targetLanguage: track,
-      });
-
-      if (decision.route === 'responses-lite') {
-        const coach = resolveResponsesLiteCoach({
-          prompt: userPrompt,
-          track,
-        });
-        if (coach) {
-          reply = coach.reply;
-          replySource = 'lite';
-        }
-
-        if (!reply) {
-          const liteSessionRes = await server.responsesAdapter.createSession({
-            sessionId: envelope.sessionId,
-            userId,
-          });
-          if (isOk(liteSessionRes)) {
-            let liteOut = '';
-            for await (const ev of liteSessionRes.value.send({
-              message: userPrompt,
-              contextSnapshot: snapshot,
-            })) {
-              if (abortController.signal.aborted) break;
-              if (ev.type === 'TEXT_DELTA' && 'delta' in ev && ev.delta) {
-                liteOut += ev.delta;
-              } else if (ev.type === 'COMPLETED' && 'finalOutput' in ev && ev.finalOutput) {
-                liteOut = String(ev.finalOutput);
-              } else if (ev.type === 'ERROR' && 'error' in ev) {
-                return err(ev.error);
-              }
-            }
-            if (liteOut) {
-              reply = liteOut;
-              replySource = 'lite';
-            }
-          }
-        }
-      }
-
-      // learning-loop：ACP 池流式（按 lane 复用会话，运行时按需归一）
-      let streamedFromAgent = false;
-      let agentFailHint = '';
-      if (!reply && decision.route === 'learning-loop') {
         // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
         const preferredTools = Array.isArray(payload.agentOptions?.tools)
           ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
@@ -463,38 +453,23 @@ export async function handleTurnSend(
       }
 
       if (!reply) {
-        reply = buildGenericCoachReply({
-          track,
-          userPrompt,
-          focusLabel: snapshot.focus?.skillTag || snapshot.focus?.surface,
-        });
         replySource = 'local';
-        if (agentFailHint) {
-          reply += formatAgentLocalFallbackNote(agentFailHint, agentFailureError);
-        }
+        reply = agentFailHint
+          ? formatAgentLocalFallbackNote(agentFailHint, agentFailureError)
+          : 'Agent 本轮未返回有效回复，请点击「重试」后再试一次。';
       }
 
-      // 非真流式时：本地文案假分块推流
-      if (!streamedFromAgent) {
-        const chunkSize = 6;
-        for (let i = 0; i < reply.length; i += chunkSize) {
-          if (abortController.signal.aborted) {
-            break;
-          }
-          const chunk = reply.slice(i, i + chunkSize);
-          const deltaEnvelope: WsEnvelope = {
-            version: '1.0',
-            id: generateId('delta'),
-            sessionId: envelope.sessionId,
-            type: WsEventTypes.AGENT_TEXT_DELTA,
-            payload: { delta: chunk, textDelta: chunk, source: replySource },
-            timestamp: Date.now(),
-          };
-          if (emit) emit(deltaEnvelope);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
+      // 非真流式（门禁拦截或失败错误说明）直接一次性下发，不做假打字机循环
+      if (!streamedFromAgent && reply && emit && !abortController.signal.aborted) {
+        emit({
+          version: '1.0',
+          id: generateId('delta'),
+          sessionId: envelope.sessionId,
+          type: WsEventTypes.AGENT_TEXT_DELTA,
+          payload: { delta: reply, textDelta: reply, source: replySource, lane: agentLane },
+          timestamp: Date.now(),
+        });
       }
-    }
   // ACP transcript 入台账（历史面板数据源；上下文恢复靠 session/load，不靠回放解析）。
   if (agentThreadId && reply) {
     server.acpLedger.recordTurn(agentThreadId, { user: userPrompt, agent: reply, source: replySource });
@@ -542,11 +517,8 @@ export async function handleTurnSend(
       ...summary,
       // ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物，不编）。
       ...(turnContextUsage ? { contextUsage: turnContextUsage } : {}),
-      // 新字段（agentOutcome / agentFailureMessage）与旧字段（codexOutcome / codexFailureMessage）
-      // 同值双发：旧前端读旧字段，新前端读新字段。
       agentOutcome: outcome,
-      codexOutcome: outcome,
-      ...(agentFailureMessage ? { agentFailureMessage, codexFailureMessage: agentFailureMessage } : {}),
+      ...(agentFailureMessage ? { agentFailureMessage } : {}),
       ...(toolWarnings.length > 0 ? { toolWarnings } : {}),
       // 诊断回显：本轮实际服务的适配器与请求的运行时（排障时一眼定责）。
       adapter: wantedAdapter,

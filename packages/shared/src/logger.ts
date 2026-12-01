@@ -17,7 +17,15 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   error: 3,
 };
 
+export interface LogTraceContext {
+  traceId: string;
+  spanId: string;
+}
+
+type LogContextResolver = () => LogTraceContext | undefined;
+
 let currentLevel: LogLevel = 'warn';
+let contextResolver: LogContextResolver | undefined;
 
 export function setLogLevel(level: LogLevel): void {
   currentLevel = level;
@@ -27,12 +35,37 @@ export function getLogLevel(): LogLevel {
   return currentLevel;
 }
 
+/** 注入可选日志上下文解析器（如 OTel active span traceId/spanId），不直接依赖遥测包。 */
+export function setLogContextResolver(resolver: LogContextResolver | undefined): void {
+  contextResolver = resolver;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function withTraceContext(args: unknown[]): unknown[] {
+  const ctx = contextResolver?.();
+  if (!ctx || !ctx.traceId || !ctx.spanId) return args;
+  if (args.length > 0) {
+    const last = args[args.length - 1];
+    if (isPlainRecord(last)) {
+      return [
+        ...args.slice(0, -1),
+        { traceId: ctx.traceId, spanId: ctx.spanId, ...last },
+      ];
+    }
+  }
+  return [...args, { traceId: ctx.traceId, spanId: ctx.spanId }];
+}
+
 function emit(level: LogLevel, args: unknown[]): void {
   if (LEVEL_ORDER[level] < LEVEL_ORDER[currentLevel]) return;
-  if (level === 'error') console.error(...args);
-  else if (level === 'warn') console.warn(...args);
-  else if (level === 'info') console.info(...args);
-  else console.debug(...args);
+  const payload = withTraceContext(args);
+  if (level === 'error') console.error(...payload);
+  else if (level === 'warn') console.warn(...payload);
+  else if (level === 'info') console.info(...payload);
+  else console.debug(...payload);
 }
 
 export const logger = {

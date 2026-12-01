@@ -2,7 +2,6 @@ import { ArrowRight, ArrowLeft, Check, Sparkles, BookOpen, Layers, Bot } from 'l
 import { useState } from 'react';
 import { TextbookImportMonitor } from './monitor/TextbookImportMonitor.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
-import type { TextbookAST } from '@lexdistill/document-model';
 import { Button } from '../ui/button.js';
 import { TextbookFileStep } from './TextbookFileStep.js';
 import { TextbookTocStep } from './TextbookTocStep.js';
@@ -19,12 +18,8 @@ export interface TextbookPipelineImporterTabProps extends TextbookImportSource {
   pdfFileError: string | null;
   setPdfFileError: (error: string | null) => void;
   docNote: string | null;
-  parsedAST: TextbookAST | null;
-  setParsedAST: (ast: TextbookAST | null) => void;
-  setInputText: (text: string) => void;
   existingBooks?: Array<{ documentId: string; title: string; lessons: number }>;
   onClose: () => void;
-  onSelectJsonFile: (fileOrPath: File | string) => void;
   onSelectBook?: ((documentId: string) => void) | undefined;
 }
 

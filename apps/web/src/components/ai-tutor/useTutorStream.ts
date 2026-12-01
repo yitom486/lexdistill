@@ -29,8 +29,8 @@ interface UseTutorStreamOptions {
   buildSnapshot: () => Partial<ContextSnapshot> | undefined;
 }
 
-// 与网关 agent-router.ts 的 lite 短问阈值对齐（prompt.length <= 24）。
-const LITE_SHORT_PROMPT_MAX = 24;
+// 短问题直接提问，长问题在末尾追加【追问】预测指令。
+const SHORT_PROMPT_MAX = 24;
 // 追问室所有在线 EXPLAIN 发送统一追加：让模型预测用户接下来最可能问的短问题。
 const PREDICTED_FOLLOWUP_SUFFIX =
   '\n\n【输出要求追加】回答末尾另起一段：先单独写一行【追问】，然后写 3 行，预测我接下来最可能想问的短问题（每行一个，以问号结尾，不展开讲解）。';
@@ -63,9 +63,9 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
       const setLearningThreadId = usePreferencesStore.getState().setLearningThreadId;
 
       return gateway.sendTurnStream({
-        // 短问题走极速规则通道，不追加预测指令；长问题走模型，追加【追问】预测指令。
+        // 短问题直接发送；长问题追加【追问】预测指令。
         input:
-          input.length > LITE_SHORT_PROMPT_MAX ? input + PREDICTED_FOLLOWUP_SUFFIX : input,
+          input.length > SHORT_PROMPT_MAX ? input + PREDICTED_FOLLOWUP_SUFFIX : input,
         intent,
         contextSnapshot: buildSnapshot(),
         agentOptions: {
@@ -114,7 +114,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
           setIsTyping(false);
           activeStreamMsgIdRef.current = null;
           if (data.threadId) setLearningThreadId(data.threadId);
-          const outcome = data.outcome ?? data.agentOutcome ?? data.codexOutcome;
+          const outcome = data.outcome ?? data.agentOutcome;
           const source =
             outcome === 'streamed'
               ? ('streamed' as const)

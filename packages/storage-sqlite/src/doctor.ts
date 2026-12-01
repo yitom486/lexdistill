@@ -55,7 +55,7 @@ export function runDoctor(db: Database): DoctorReport {
     'global_vocabulary', 'textbook_materials', 'textbook_articles', 'textbook_sentences', 'textbook_vocabulary', 'textbook_knowledge',
     'textbook_exercise_items', 'textbook_fts', 'knowledge_points',
     'local_dictionary_entries', 'dictionary_sources',
-    'document_imports', 'document_structure', 'reading_positions', 'annotations',
+    'document_imports', 'reading_positions', 'annotations',
     'flashcards', 'card_drafts', 'dictionary_search_history', 'practice_items',
   ];
   for (const table of EXPECTED_TABLES) {
@@ -72,7 +72,6 @@ export function runDoctor(db: Database): DoctorReport {
     ['textbook_fts', 'document_id'],
     ['reading_positions', 'document_id'],
     ['annotations', 'document_id'],
-    ['document_structure', 'document_id'],
   ];
   if (has('documents')) {
     for (const [table, col] of docChildren) {

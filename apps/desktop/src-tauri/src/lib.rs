@@ -136,20 +136,7 @@ fn gateway_db_path(app: &AppHandle) -> std::path::PathBuf {
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir());
-    let legacy_db = app_data.join("lexdistill.db");
-    let new_db = app_data.join("lexdistill.db");
-    if !new_db.exists() && legacy_db.exists() {
-        let _ = std::fs::copy(&legacy_db, &new_db);
-        let _ = std::fs::copy(
-            app_data.join("lexdistill.db-wal"),
-            app_data.join("lexdistill.db-wal"),
-        );
-        let _ = std::fs::copy(
-            app_data.join("lexdistill.db-shm"),
-            app_data.join("lexdistill.db-shm"),
-        );
-    }
-    new_db
+    app_data.join("lexdistill.db")
 }
 
 /// sidecar 子进程句柄：保活至应用退出（Tauri 退出时自动回收）。

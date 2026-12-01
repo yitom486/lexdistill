@@ -5,11 +5,8 @@ export type {
   SubmitPracticeAttemptInput,
 } from './application/submit-practice-attempt.js';
 export {
-  handleQuizGenerate,
-  handleQuizGradeSubjective,
   handleQuizSubmit,
 } from './websocket/quiz-handlers.js';
 export type {
   PracticeQuizSubmitWebSocketDependencies,
-  PracticeQuizToolWebSocketDependencies,
 } from './websocket/quiz-handlers.js';

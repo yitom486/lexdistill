@@ -56,18 +56,17 @@ C4Container
     Container_Boundary_End()
 
     Container_Boundary(c_adapters, "Agent 适配器层 (Adapter Layer)")
-        Component(codex_adapter, "CodexAdapter (packages/agent-runtime/src/adapters/codex)", "TypeScript", "对接 Codex App Server 原生 Thread/Turn/Item 事件流")
-        Component(resp_adapter, "ResponsesAdapter (预留)", "TypeScript", "轻量化单次问答与极速批改适配")
+        Component(acp_adapter, "AcpAdapter (packages/agent-runtime/src/adapters/acp)", "TypeScript", "基于 @yitom/acp-client 对接 codex-acp / claude / opencode 等多运行时 ACP 会话与 MCP Tool Bridge")
     Container_Boundary_End()
 
-    ContainerDb(db, "持久化存储 (Database)", "SQLite / PostgreSQL", "存储用户档案、熟练度指标、答题记录、错题记录与卡片状态")
+    ContainerDb(db, "持久化存储 (Database)", "SQLite", "存储用户档案、熟练度指标、答题记录、错题记录与卡片状态")
 
     Rel(web_app, session_mgr, "建立长连接与数据交互", "WebSocket & HTTP")
     Rel(desktop_shell, web_app, "嵌入渲染", "Webview")
     Rel(session_mgr, context_bldr, "请求装配上下文", "In-Process")
-    Rel(session_mgr, agent_router, "提交任务", "In-Process")
-    Rel(agent_router, codex_adapter, "派发复杂 Agent 任务", "AgentAdapter 接口")
-    Rel(codex_adapter, tool_router, "执行 Tool Call", "ToolRouter 接口")
+    Rel(session_mgr, acp_pool, "按 runtimeId 复用会话", "AcpAdapterPool")
+    Rel(acp_pool, acp_adapter, "派发 Agent 任务", "AgentAdapter 接口")
+    Rel(acp_adapter, tool_router, "经 MCP Bridge 执行 Tool Call", "ToolRouter 接口")
     Rel(tool_router, web_app, "转发 Client Tools (如高亮)", "WebSocket")
     Rel(tool_router, learner_core, "执行 Server Tools (如记错题)", "In-Process")
     Rel(learner_core, db, "读写学习者数据与错题本", "Repository 模式")
@@ -118,46 +117,43 @@ sequenceDiagram
     participant CB as Context Builder
     participant TR as Tool Router
     participant LC as Learner Core Engine
-    participant CA as CodexAdapter
-    participant CAS as Codex App Server
+    participant CA as AcpAdapter
+    participant CAS as ACP Runtime
 
-    Note over Learner, CAS: 阶段 1: AI 靶向出题流
-    Learner->>GW: 请求出题 (client.turn.send: 针对薄弱项)
+    Note over Learner, CAS: 阶段 1: AI 靶向出题与对话流
+    Learner->>GW: POST /api/questions/:userId/generate 或 client.turn.send
     GW->>CB: 抓取当前用户薄弱点 (TOP 3 错误标签)
     CB->>LC: getWeaknesses(userId)
     LC-->>CB: 返回 ['jp.particle.ni_vs_de', 'jp.tense.past']
     CB-->>GW: 装配包含等级与弱项的 ContextSnapshot
     GW->>CA: send(input, contextSnapshot)
-    CA->>CAS: 启动 Turn 并动态注入 quiz.generate 约束
-    CAS-->>CA: 触发 ToolCall: quiz.generateAdaptive(args)
-    CA->>TR: executeServerTool('quiz.generateAdaptive', args)
-    TR->>LC: 生成结构化题目
+    CA->>CAS: 启动 Turn 并注入 Session MCP Tool Bridge
+    CAS-->>CA: 触发 ToolCall: learning.content(action='generate_quiz')
+    CA->>TR: executeServerTool('learning.content', args)
+    TR->>LC: 生成结构化题目并写入题库
     LC-->>TR: 返回题目与参考解析 (Zod 校验通过)
     TR-->>CA: 回传 ToolResult
     CAS-->>CA: 流式输出试题说明 (TEXT_DELTA)
     CA-->>GW: AgentEvent.TEXT_DELTA
-    GW-->>Learner: 下发题目数据 (agent.turn.finish)
+    GW-->>Learner: 下发题目数据 (HTTP / agent.turn.completed)
 
     Note over Learner, CAS: 阶段 2: 答题与智能批改流
-    Learner->>GW: 提交作答 (client.turn.send: 用户答案)
+    Learner->>GW: POST /api/practice/:userId/grade-subjective 或教材批改端点
     alt 客观题 (单选/填空)
         GW->>LC: 0ms 本地比对标准答案与容错变体
         LC-->>GW: 即时比对成功 / 判定错误
     end
-    GW->>CB: 装配包含作答记录的 ContextSnapshot
-    GW->>CA: send(作答内容, contextSnapshot)
-    CA->>CAS: 启动批改 Turn
-    CAS-->>CA: 流式生成错因诊断与润色报告 (TEXT_DELTA)
-    CA-->>GW: 实时转发文本流
-    GW-->>Learner: 客户端实时流式渲染批改解析
-    CAS-->>CA: 触发 ToolCall: learner.recordMistake(...)
-    CA->>TR: executeServerTool('learner.recordMistake', errorInfo)
-    TR->>LC: 写入错题本并更新用户薄弱项指标
+    GW->>CB: 装配包含作答与评分基准的独立上下文
+    GW->>CA: TextbookGrading 启动独立批改会话
+    CA->>CAS: 启动批改 Turn（只授权 learning.submit_grade）
+    CAS-->>CA: 提交结构化评分与修改建议
+    CA->>TR: executeServerTool('learning.submit_grade', grade)
+    TR->>LC: 写入批改结果与错题记录
     LC-->>TR: 确认持久化完成
     TR-->>CA: 回传结果
     CAS-->>CA: Turn 结束
-    CA-->>GW: agent.turn.completed
-    GW-->>Learner: 批改完成，已自动沉淀入错题本
+    CA-->>GW: 批改结果落库
+    GW-->>Learner: 返回结构化评分，低于 80 分自动沉淀入错题本
 ```
 
 ---

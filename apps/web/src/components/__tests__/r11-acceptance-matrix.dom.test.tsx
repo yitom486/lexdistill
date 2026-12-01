@@ -248,11 +248,8 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
     };
     const astJson = JSON.stringify({ ...ast, lessons: [...(ast.lessons as unknown[]), secondLesson] });
     const { fetchFn, calls } = makeFetch(async (url, init) => {
-      if (url.includes('/api/documents/') && !url.includes('/position') && !url.includes('/reading-exposures') && !url.includes('/structure') && (!init?.method || init.method === 'GET')) {
+      if (url.includes('/api/documents/') && !url.includes('/position') && !url.includes('/reading-exposures') && (!init?.method || init.method === 'GET')) {
         return Response.json([{ id: 'doc1', astJson }]);
-      }
-      if (url.includes('/structure')) {
-        return Response.json({ documentId: 'doc1', headings: [], classes: [], model: '', effort: '', dropped: 0, createdAt: '' });
       }
       if (url.includes('/position') && (!init?.method || init.method === 'GET')) {
         if (positionMode === 'fail') return new Response('boom', { status: 500 });
@@ -289,53 +286,5 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
     globalThis.fetch = originalFetch;
   }
 }, 60000);
-
-it('结构存档：畸形/跨书回执显示失败，缓存保留，真实null静默隐藏', async () => {
-  await freshDom();
-  mockInfra();
-  const { BookStructureRow } = await import('../BookStructureRow.js');
-  const doc = dom!.dom.window.document;
-  const originalFetch = globalThis.fetch;
-  try {
-    let payload: unknown = { unexpected: true };
-    let status = 200;
-    const { fetchFn } = makeFetch(async (url) => {
-      if (url.includes('/structure')) return Response.json(payload, { status });
-      return Response.json({});
-    });
-    globalThis.fetch = fetchFn;
-    const client = makeClient();
-    await act(async () => {
-      dom!.root.render(
-        <QueryClientProvider client={client}>
-          <BookStructureRow documentId="doc1" bookTitle="标日" />
-        </QueryClientProvider>
-      );
-    });
-    await waitFor(() => !!doc.body.textContent?.includes('结构存档读取失败'));
-    expect(doc.body.textContent).not.toContain('AI 结构存档');
-    const valid = { documentId: 'doc1', headings: [], classes: [{ text: '第一课', page: 1, kind: 'lesson', lessonNo: '1', skillId: null }], model: 'model-one', effort: '', dropped: 0, createdAt: '' };
-    for (const bad of [{ ...valid, classes: [null] }, { ...valid, model: {} }, { ...valid, documentId: 'other-book' }]) {
-      payload = bad;
-      await act(async () => { await client.refetchQueries(); });
-      expect(doc.body.textContent).toContain('结构存档读取失败');
-      expect(doc.body.textContent).not.toContain('AI 结构存档');
-    }
-    payload = valid;
-    await act(async () => { await client.refetchQueries(); });
-    await waitFor(() => !!doc.body.textContent?.includes('AI 结构存档'));
-    status = 500;
-    await act(async () => { await client.refetchQueries(); });
-    await waitFor(() => !!doc.body.textContent?.includes('上次读取结果'));
-    expect(doc.body.textContent).toContain('model-one');
-    status = 200; payload = null;
-    await act(async () => { (doc.querySelector('button') as HTMLButtonElement).click(); });
-    await waitFor(() => !doc.body.textContent?.includes('结构存档读取失败'));
-    expect(doc.body.textContent).not.toContain('AI 结构存档');
-    client.clear();
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-}, 30000);
 
 }

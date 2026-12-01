@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ImportEventPageSchema, ImportEventSchema } from '@lexdistill/document-model';
 import { BusinessError, err } from '@lexdistill/shared';
 import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
+import { SqliteTelemetryStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 import { createImportMonitorRoutes } from '../http/import-monitor-routes.js';
 import { ImportMonitor } from '../application/import-monitor.js';
 import { harnessInjection, type ChapterScript } from './agentpool-pipeline-harness.js';
@@ -23,9 +24,14 @@ async function submitRequiredScope(scope: McpChapterScope) {
   await submitScope(scope, 'articles', { items: [{ text: '本课正文' }] });
 }
 
-const repos: DrizzleLearnerRepository[] = [], dirs: string[] = [];
-afterEach(async () => { for (const repo of repos.splice(0)) repo.getRawDb().close(); Bun.gc(true); for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
-async function run(repo: DrizzleLearnerRepository, traceId = 'this-import') {
+const repos: DrizzleLearnerRepository[] = [], stores: SqliteTelemetryStore[] = [], dirs: string[] = [];
+afterEach(async () => {
+  for (const repo of repos.splice(0)) repo.getRawDb().close();
+  for (const store of stores.splice(0)) store.close();
+  Bun.gc(true);
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+async function run(repo: DrizzleLearnerRepository, store: SqliteTelemetryStore, traceId = 'this-import') {
   const harness = harnessInjection(repo, new Map<string, ChapterScript>([
     ['a', async (scope) => { await submitRequiredScope(scope); }],
     ['b', async (scope) => { await submitRequiredScope(scope); }],
@@ -33,14 +39,16 @@ async function run(repo: DrizzleLearnerRepository, traceId = 'this-import') {
   const result = await repo.executeTextbookPipeline({ userId: 'owner', traceId, documentId: 'monitored-book', title: '监视集成教材',
     tocEntries: [{ id: 'a', title: '第一部分', level: 'lesson', startPage: 7, endPage: 9 }, { id: 'b', title: '第二部分', level: 'lesson', startPage: 10, endPage: 15 }],
     lessonJobs: [{ lessonId: 'a', text: '第一部分真实输入' }, { lessonId: 'b', text: '第二部分真实输入' }],
-    poolSize: 2, modelRetries: 0, ...harness.extra });
-  return { result, harness, app: createImportMonitorRoutes(repo) };
+    poolSize: 2, modelRetries: 0, telemetryStore: store, ...harness.extra });
+  return { result, harness, store, app: createImportMonitorRoutes(repo, store) };
 }
 const base = '/api/documents/owner/textbook-imports/this-import';
-describe('导入监视：实际会话工具 → SQLite 事件 → Gateway 查询与 SSE', () => {
-  it('两个 Worker 的目录输入、工具、校验及事务可按任务与会话逐项对应，列表不携带大参数', async () => {
+describe('导入监视：实际会话工具 → OTel 遥测库事件 → Gateway 查询与 SSE', () => {
+  it('两个 Worker 的目录输入、工具、校验及事务可按任务与会话逐项对应，列表不携带大参数，主库无 legacy 表', async () => {
     const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
-    const flow = await run(repo);
+    const store = new SqliteTelemetryStore(':memory:'); stores.push(store);
+    expect(repo.getRawDb().query("SELECT name FROM sqlite_master WHERE name = 'textbook_import_events'").get()).toBeNull();
+    const flow = await run(repo, store);
     expect(flow.result.ok && flow.result.value.allLessonsReady).toBe(true);
     const page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
     expect(page.events.length).toBeGreaterThan(20);
@@ -65,13 +73,16 @@ describe('导入监视：实际会话工具 → SQLite 事件 → Gateway 查询
     expect((await flow.app.request(`${base.replace('/owner/', '/another/')}/details/${page.events[0]!.sequence}`)).status).toBe(404);
     expect((await flow.app.request('/api/documents/another/textbook-saved/monitored-book/a')).status).toBe(404);
   });
-  it('游标补取和 SSE 重连只发送后续事件，数据库重开保留真实提示词', async () => {
+  it('游标补取和 SSE 重连只发送后续事件，遥测库重开保留真实提示词', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lingua-monitor-')); dirs.push(dir);
     const repo = new DrizzleLearnerRepository(join(dir, 'test.db'));
-    const flow = await run(repo), page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
+    const store = new SqliteTelemetryStore(join(dir, 'test-telemetry.db'));
+    const flow = await run(repo, store), page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
     repo.getRawDb().close();
+    store.close();
     const reopened = new DrizzleLearnerRepository(join(dir, 'test.db')); repos.push(reopened);
-    const app = createImportMonitorRoutes(reopened);
+    const reopenedStore = new SqliteTelemetryStore(join(dir, 'test-telemetry.db')); stores.push(reopenedStore);
+    const app = createImportMonitorRoutes(reopened, reopenedStore);
     const after = page.events.at(-2)!.sequence;
     const remaining = ImportEventPageSchema.parse(await (await app.request(`${base}?after=${after}`)).json());
     expect(remaining.events.map(event => event.sequence)).toEqual([page.cursor]);
@@ -85,9 +96,10 @@ describe('导入监视：实际会话工具 → SQLite 事件 → Gateway 查询
   });
   it('导入事件写入失败显式报告记录不完整，不改变成功保存的教材', async () => {
     const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
-    const append = repo.appendImportEvent.bind(repo); let fail = true;
-    repo.appendImportEvent = input => { if (fail) { fail = false; return Promise.resolve(err(new BusinessError('E_TEST_STORAGE', '模拟诊断写入失败', 'DATABASE'))); } return append(input); };
-    const flow = await run(repo);
+    const store = new SqliteTelemetryStore(':memory:'); stores.push(store);
+    const append = store.appendTimelineEvent.bind(store); let fail = true;
+    store.appendTimelineEvent = input => { if (fail) { fail = false; return err(new BusinessError('E_TEST_STORAGE', '模拟诊断写入失败', 'DATABASE')); } return append(input); };
+    const flow = await run(repo, store);
     expect(flow.result.ok && flow.result.value.allLessonsReady).toBe(true);
     const page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
     expect(page.warning).toContain('记录不完整');
@@ -95,23 +107,23 @@ describe('导入监视：实际会话工具 → SQLite 事件 → Gateway 查询
     expect(stats.ok && stats.value.readyLessons).toBe(2);
   });
   it('失败类事件在列表中自带详情，成功路径保持轻量', async () => {
-    const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
-    const monitor = new ImportMonitor(repo, 'owner', 'detail-trace');
+    const store = new SqliteTelemetryStore(':memory:'); stores.push(store);
+    const monitor = new ImportMonitor(store, 'owner', 'detail-trace');
     monitor.record('task', 'started', { title: '教材' }, { nodeId: 'l1' });
     monitor.record('task', 'failed', { stats: {}, error: '模型未通过工具提交有效内容' }, { nodeId: 'l1' });
     await monitor.flush();
-    const result = await repo.listImportEvents({ userId: 'owner', traceId: 'detail-trace' });
+    const result = store.listTimelineEvents({ userId: 'owner', traceId: 'detail-trace' });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.find(event => event.name === 'failed')!.detail).toEqual(expect.objectContaining({ error: '模型未通过工具提交有效内容' }));
     expect('detail' in result.value.find(event => event.name === 'started')!).toBe(false);
   });
   it('目录创建之前允许没有教材和 job 身份，详情不会串到其他操作', async () => {
-    const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
-    const monitor = new ImportMonitor(repo, 'owner', 'directory-only');
+    const store = new SqliteTelemetryStore(':memory:'); stores.push(store);
+    const monitor = new ImportMonitor(store, 'owner', 'directory-only');
     monitor.record('directory', 'probe_result', { fromPage: 12, toPage: 17 }); await monitor.flush();
-    const result = await repo.listImportEvents({ userId: 'owner', traceId: 'directory-only' });
+    const result = store.listTimelineEvents({ userId: 'owner', traceId: 'directory-only' });
     expect(result.ok && result.value[0]).toEqual(expect.objectContaining({ documentId: null, jobId: null, sessionId: null }));
-    expect((await repo.listImportEvents({ userId: 'owner', traceId: 'this-import' })).ok).toBe(true);
+    expect(store.listTimelineEvents({ userId: 'owner', traceId: 'this-import' }).ok).toBe(true);
   });
 });

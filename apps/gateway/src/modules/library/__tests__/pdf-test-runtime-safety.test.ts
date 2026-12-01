@@ -1,6 +1,6 @@
 import { describe, expect, it, afterEach } from 'bun:test';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { defaultRuntimeDir } from '../../../infrastructure/persistence/app-paths.js';
 import { defaultPdfRuntimeDir } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
 import { pinProcessToTestRuntime, testRuntimeDir } from './pdf-test-runtime.js';
@@ -51,6 +51,8 @@ describe('pdf-test-runtime safety', () => {
     setEnv(PROD_VAR, prodPath);
     setEnv(TEST_VAR, undefined);
     setEnv('STUDY_STUDIO_PDF_RUNTIME_DIR', prodPath);
+    setEnv('LEXDISTILL_RUNTIME_DIR', undefined);
+    setEnv('LEXDISTILL_PDF_RUNTIME_DIR', undefined);
     const pinned = pinProcessToTestRuntime();
     expect(pinned).toBe(DEFAULT_TEST_DIR);
     // 产品解析（空依赖调用走这里）已被钉到测试目录，不再是外部生产路径
@@ -60,9 +62,25 @@ describe('pdf-test-runtime safety', () => {
     expect(defaultRuntimeDir()).not.toBe(prodPath);
   });
 
-  it('对照组：产品 defaultRuntimeDir 行为一字未动', () => {
+  it('pin 覆盖现行 LEXDISTILL_* 变量：命名优先于 STUDY_STUDIO_* 也钉不穿', () => {
+    // 产品解析顺序是 LEXDISTILL_* 优先；只钉旧族会把这些变量漏到生产目录。
+    const prodPath = join(homedir(), '.lexdistill', 'runtime');
+    setEnv('LEXDISTILL_RUNTIME_DIR', prodPath);
+    setEnv('LEXDISTILL_PDF_RUNTIME_DIR', prodPath);
     setEnv(PROD_VAR, undefined);
-    expect(defaultRuntimeDir()).toBe(join(homedir(), '.study-studio', 'runtime'));
+    setEnv(TEST_VAR, undefined);
+    expect(pinProcessToTestRuntime()).toBe(DEFAULT_TEST_DIR);
+    expect(defaultRuntimeDir()).toBe(DEFAULT_TEST_DIR);
+    expect(defaultPdfRuntimeDir()).toBe(DEFAULT_TEST_DIR);
+  });
+
+  it('对照组：产品 defaultRuntimeDir 行为一字未动', () => {
+    setEnv('LEXDISTILL_RUNTIME_DIR', undefined);
+    setEnv(PROD_VAR, undefined);
+    // 无覆盖时指向用户主目录下的应用数据 runtime（`~/.lexdistill`，存在旧目录时回退 `~/.study-studio`）。
+    const bare = defaultRuntimeDir();
+    expect(bare.startsWith(homedir())).toBe(true);
+    expect(bare.endsWith(`${sep}runtime`)).toBe(true);
     setEnv(PROD_VAR, '/tmp/some-prod');
     expect(defaultRuntimeDir()).toBe('/tmp/some-prod');
   });

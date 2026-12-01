@@ -42,20 +42,6 @@ interface ChatPanelHeaderProps {
   sessions: AgentSessionDto[];
   startNewChat: () => void;
   openSession: (sessionId: string) => void;
-  compactThread: {
-    isPending: boolean;
-    mutate: (
-      id: string,
-      opts?: { onSuccess?: () => void; onError?: () => void }
-    ) => void;
-  };
-  forkThread: {
-    isPending: boolean;
-    mutate: (
-      vars: { sessionId: string; ephemeral?: boolean },
-      opts?: { onSuccess?: (res: { sessionId: string }) => void; onError?: () => void }
-    ) => void;
-  };
   coachPersistThread: boolean;
   setCoachPersistThread: (v: boolean) => void;
   archiveThread: {
@@ -109,8 +95,6 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
     sessions,
     startNewChat,
     openSession,
-    compactThread,
-    forkThread,
     coachPersistThread,
     setCoachPersistThread,
     archiveThread,
@@ -180,7 +164,7 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
               disabled={busy}
             />
           </div>
-          {runtimeCaps.supportsThreads || runtimeCaps.supportsHistory ? (
+          {runtimeCaps.supportsHistory ? (
             <ChatHistoryPopover
               historyOpen={historyOpen}
               setHistoryOpen={setHistoryOpen}
@@ -189,8 +173,6 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
               coachThreadId={coachThreadId}
               startNewChat={startNewChat}
               openSession={openSession}
-              compactThread={compactThread}
-              forkThread={forkThread}
               coachPersistThread={coachPersistThread}
               setCoachPersistThread={setCoachPersistThread}
               archiveThread={archiveThread}

@@ -7,7 +7,7 @@ import {
   BusinessError,
   translateToBusinessError,
 } from '@lexdistill/shared';
-import { buildCardContext, renderCard } from '@lexdistill/learner-core';
+import { buildCardContext, renderCard } from '@lexdistill/flashcards/render';
 import { flashcards, readCardExamples } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import type { TrackLanguage } from '@lexdistill/shared';

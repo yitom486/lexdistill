@@ -1,15 +1,12 @@
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
-import { isOk, BusinessError, generateId, logger } from '@lexdistill/shared';
+import { isOk, BusinessError, generateId } from '@lexdistill/shared';
 import {
   AnnotationKindSchema,
   DocumentSourceKindSchema,
 } from '@lexdistill/protocol';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
-import { parseTextbookAST, type TextbookAST } from '@lexdistill/document-model';
-import { reconcileLessons, summarizeReconciliation, type ReconLessonInput } from '@lexdistill/storage-sqlite';
-import { tryParseTextbookAst } from '@lexdistill/storage-sqlite';
 
 /** 文库域路由：文档与批注（G2 迁移，行为不变）。 */
 
@@ -18,18 +15,15 @@ const SEGMENT_TEXT_PREVIEW = 200;
 
 export type AstJsonClass =
   | { kind: 'none' }
-  | { kind: 'textbook'; book: TextbookAST }
   | { kind: 'non-textbook' }
-  | { kind: 'invalid'; code: 'E_INVALID_INPUT' | 'E_INVALID_TEXTBOOK_AST'; message: string };
+  | { kind: 'invalid'; code: 'E_INVALID_INPUT' | 'E_LEGACY_TEXTBOOK_AST_RETIRED'; message: string };
 
 /**
- * POST /api/documents 输入边界分类器（纯函数，P1-C0.75a）：
+ * POST /api/documents 输入边界分类器（纯函数）：
  * - 无 astJson → none（普通 saveDocument）；
- * - 合法 TextbookAST → textbook（saveCanonicalAst）；
  * - 已知合法非教材形（白名单：`{questions: [...]}` 阅读/新闻形，无 lessons）→ non-textbook；
- * - JSON 非法 → invalid/E_INVALID_INPUT；
- * - 含 lessons 但未通过 TextbookASTSchema（含重复 lesson.id、字段损坏）→ invalid/E_INVALID_TEXTBOOK_AST；
- * - 其他未知形态 → invalid/E_INVALID_INPUT（绝不静默当普通文档保存）。
+ * - 含 lessons 的旧版整书 AST 直写 → invalid/E_LEGACY_TEXTBOOK_AST_RETIRED（引导走教材流水线）；
+ * - JSON 非法 / 其他未知形态 → invalid/E_INVALID_INPUT（绝不静默当普通文档保存）。
  */
 export function classifyDocumentAstJson(raw: unknown): AstJsonClass {
   if (raw === undefined || raw === null || raw === '') return { kind: 'none' };
@@ -48,119 +42,21 @@ export function classifyDocumentAstJson(raw: unknown): AstJsonClass {
   }
   const rec = parsed as Record<string, unknown>;
   if (Array.isArray(rec.lessons)) {
-    const book = parseTextbookAST(parsed);
-    if (book.ok) return { kind: 'textbook', book: book.value };
-    return { kind: 'invalid', code: 'E_INVALID_TEXTBOOK_AST', message: '教材结构校验失败（课次缺失/重复课 id/字段损坏），未保存' };
+    return {
+      kind: 'invalid',
+      code: 'E_LEGACY_TEXTBOOK_AST_RETIRED',
+      message: '旧版整书 JSON 直写接口已退役，请使用教材导入流水线',
+    };
   }
   // 已知合法非教材形白名单：阅读/新闻 `{questions: [...]}`（种子与阅读管线直写，路由透传兼容）。
   if (Array.isArray(rec.questions)) return { kind: 'non-textbook' };
   return { kind: 'invalid', code: 'E_INVALID_INPUT', message: '未知文档结构（非教材亦非已知阅读形），未保存' };
 }
 
-/** TextbookLesson → reconciliation 输入（只取 speaker/japanese 与词面，不含译文）。 */
-function toReconInput(lessons: TextbookAST['lessons']): ReconLessonInput[] {
-  return lessons.map((l) => ({
-    id: l.id,
-    title: l.title,
-    dialogues: l.dialogues.map((d) => ({ speaker: d.speaker, japanese: d.japanese })),
-    vocabularies: l.vocabularies.map((v) => ({ surface: v.kanji })),
-  }));
-}
-
-/** 序列确实变化（id 或标题序列任一不同）才值得 shadow；完全相同直接跳过。 */
-function lessonsChanged(oldL: TextbookAST['lessons'], newL: TextbookAST['lessons']): boolean {
-  if (oldL.length !== newL.length) return true;
-  return oldL.some((l, i) => l.id !== newL[i]?.id || l.title !== newL[i]?.title);
-}
-
 /** Hono validator 只保证 Record 形状；字符串字段在此处一次性收窄（非字符串一律 undefined）。 */
 function strField(body: Record<string, unknown>, key: string): string | undefined {
   const value = body[key];
   return typeof value === 'string' ? value : undefined;
-}
-
-/**
- * Authorized replacement shadow（P1-C0.8，只观察不干预；P1-C0.8a 可观测性修复）。
- * 前置：existing 已授权 + 旧 AST 合法 + incoming 合法 + 序列变化。
- * 全程 fail-open：evaluator/logger 故障只记固定分类运维日志，永不阻断保存、不写库。
- * 可观测性：真实 replacement 经 logger.warn 输出（默认 level=warn 可见），明确标注为
- * “需人工审阅的 shadow observation”，不是用户可见错误；不引新框架/遥测/表/文件。
- * 安全：observation payload 仅为 summarizeReconciliation 的安全摘要（documentId、
- * 计数、AUTO 行 oldLessonId/newIndex/信号/rounded sim、risk 计数与 old ids）；
- * fault payload 仅固定 event+documentId+code；绝不记录 exception.message/stack、
- * 正文/title 原文/token/dialogue/vocab surface/sourceRef/userId/locator。
- */
-const SHADOW_OBSERVE_MSG =
-  '[lesson-reconcile-shadow] replacement observed — needs human review (shadow only, save unaffected)';
-const SHADOW_FAULT_MSG =
-  '[lesson-reconcile-shadow] evaluator fault — shadow skipped (save unaffected)';
-const SHADOW_FAULT_EVENT = 'lesson-reconcile-shadow-evaluator-error';
-const SHADOW_FAULT_CODE = 'E_SHADOW_EVALUATOR_FAILED';
-
-/** P1-C0.8a：测试断言用常量导出（不改变路由行为，仅供单测锁定触发前缀与固定分类）。 */
-export const SHADOW_OBSERVE_CONSTANTS = {
-  observeMsg: SHADOW_OBSERVE_MSG,
-  faultMsg: SHADOW_FAULT_MSG,
-  faultEvent: SHADOW_FAULT_EVENT,
-  faultCode: SHADOW_FAULT_CODE,
-} as const;
-
-function emitShadowFault(documentId: string): void {
-  try {
-    logger.warn(SHADOW_FAULT_MSG, {
-      event: SHADOW_FAULT_EVENT,
-      documentId,
-      code: SHADOW_FAULT_CODE,
-    });
-  } catch {
-    // logger 本身故障时吞掉：保存不受影响，不再套娃记录。
-  }
-}
-
-/** P1-C0.8a：导出仅供单测直验 fail-open（生产仅 POST 教材覆盖路径调用；不改路由行为）。 */
-export async function shadowReconcile(
-  deps: GatewayDeps,
-  documentId: string,
-  oldAstJson: string,
-  incoming: TextbookAST
-): Promise<void> {  try {
-    const oldBook = tryParseTextbookAst(oldAstJson);
-    if (!oldBook) return;
-    if (!lessonsChanged(oldBook.lessons, incoming.lessons)) return;
-    let result: ReturnType<typeof reconcileLessons>;
-    try {
-      result = reconcileLessons(toReconInput(oldBook.lessons), toReconInput(incoming.lessons));
-    } catch {
-      emitShadowFault(documentId);
-      return;
-    }
-    // durable risk：REMOVED/AMBIGUOUS/split/merge/absorb 涉及的旧 id 被 locator 引用即计数
-    const risky = new Set<string>();
-    for (const p of result.pairs) if (p.status === 'AMBIGUOUS') risky.add(p.oldId);
-    for (const x of result.removed) risky.add(x.oldId);
-    for (const r of result.relations) for (const id of r.oldIds) risky.add(id);
-    let atRisk: string[] = [];
-    try {
-      const refs = await deps.repo.listDocumentLessonRefs(documentId);
-      if (refs.ok) atRisk = refs.value.filter((id) => risky.has(id));
-    } catch {
-      // 位置读取失败不阻断 shadow 主体（risk 计 0）
-    }
-    let summary: ReturnType<typeof summarizeReconciliation>;
-    try {
-      summary = summarizeReconciliation(documentId, result, atRisk);
-    } catch {
-      emitShadowFault(documentId);
-      return;
-    }
-    try {
-      logger.warn(SHADOW_OBSERVE_MSG, summary);
-    } catch {
-      // 运维日志自身故障不阻断保存。
-    }
-  } catch {
-    emitShadowFault(documentId);
-  }
 }
 
 /** 文档来源标记：非法值回退 user_import（种子/正常写入均为合法枚举，不受影响）。 */
@@ -309,7 +205,7 @@ export function createLibraryRoutes(deps: GatewayDeps) {
             new BusinessError('E_NOT_FOUND', '未找到指定的教材或文档', 'LEARNER_STATE')
           );
         }
-        // AST 输入边界：分类后分流；非法教材形/未知形态直接拒绝，绝不 saveDocument。
+        // AST 输入边界：分类后分流；非法/已退役形态直接拒绝，绝不 saveDocument。
         const astClass = classifyDocumentAstJson(docItem.astJson);
         if (astClass.kind === 'invalid') {
           return formatBusinessErrorResponse(
@@ -317,19 +213,6 @@ export function createLibraryRoutes(deps: GatewayDeps) {
             new BusinessError(astClass.code, astClass.message, 'VALIDATION'),
             'saveDocument'
           );
-        }
-        if (astClass.kind === 'textbook') {
-          // 教材形走唯一 canonical 写入口（同事务；失败即 err）。
-          // Shadow：仅 existing 已授权 + 旧 AST 合法 + 序列变化时只读观察；
-          // 不改 incoming、不阻断保存、不写库。
-          if (existing.value?.astJson) {
-            await shadowReconcile(deps, docItem.id, existing.value.astJson, astClass.book);
-          }
-          const { astJson: _omit, ...docBase } = docItem;
-          void _omit;
-          const res = await deps.repo.saveCanonicalAst(docBase, astClass.book);
-          if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'saveDocument');
-          return c.json(res.value);
         }
         // none / 已知非教材形：普通保存。
         const res = await deps.repo.saveDocument(docItem);

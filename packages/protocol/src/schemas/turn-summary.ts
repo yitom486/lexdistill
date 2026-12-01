@@ -8,15 +8,15 @@ import { z } from 'zod';
 export const TurnExecutionStatusSchema = z.enum(['COMPLETED', 'INTERRUPTED', 'FAILED']);
 export type TurnExecutionStatus = z.infer<typeof TurnExecutionStatusSchema>;
 
-/** 本轮回复的执行来源（`codex` 为旧值别名，与 `agent` 等价，兼容旧网关） */
-export const TurnExecutionSourceSchema = z.enum(['agent', 'codex', 'lite', 'keyword', 'local']);
+/** 本轮回复的执行来源 */
+export const TurnExecutionSourceSchema = z.enum(['agent', 'local']);
 export type TurnExecutionSource = z.infer<typeof TurnExecutionSourceSchema>;
 
 /**
  * Agent 通路本轮结果：
  * - streamed：Agent 真流式完成
- * - fallback：Agent 失败后回退本地/Responses-lite
- * - not_requested：本轮未走 Agent（关键词模板或 lite 旁路）
+ * - fallback：Agent 失败未产出有效答复
+ * - not_requested：本轮未发送模型请求（前置门禁拦截或用户中断）
  */
 export const TurnExecutionOutcomeSchema = z.enum(['streamed', 'fallback', 'not_requested']);
 export type TurnExecutionOutcome = z.infer<typeof TurnExecutionOutcomeSchema>;

@@ -36,7 +36,7 @@ const ALLOWED_WORKSPACE_DEPS: Record<string, string[]> = {
   'protocol': ['@lexdistill/shared', '@lexdistill/document-model'],
   'tool-core': ['@lexdistill/shared', '@lexdistill/protocol'],
   'agent-runtime': ['@lexdistill/shared', '@lexdistill/tool-core', 'zod'],
-  'learner-core': ['@lexdistill/shared', '@lexdistill/protocol', '@lexdistill/learning-algorithms', '@lexdistill/flashcards'],
+  'learner-core': ['@lexdistill/shared', '@lexdistill/protocol', '@lexdistill/learning-algorithms'],
   'speech': ['@lexdistill/shared'],
   'learning-algorithms': ['@lexdistill/shared', '@lexdistill/protocol'],
   'flashcards': ['@lexdistill/shared'],
@@ -259,13 +259,9 @@ describe('M1-1 package 依赖方向', () => {
     expect(deps['@lexdistill/archive']).toBe('workspace:*');
   });
 
-  // E2g：extract-headings.ts / markdown-to-ast.ts 薄垫片已删除（消费者直引包）；
-  // layout-headings.ts 去垫片化后仍含 content 引用（运行时采集），保留在名单。
-  it('gateway PDF 摄取统一入口：原实现文件仅为兼容出口，消费者走 canonical 包（M5.1 起 canonical 为 content）', async () => {
+  it('gateway 文档摄取统一入口走 canonical @lexdistill/content 包（M5.1）', async () => {
     for (const file of [
       'modules/library/application/document-import/document-import-service.ts',
-      'modules/library/application/pdf-import/layout-headings.ts',
-      'modules/library/application/pdf-import/pdf-import-service.ts',
     ]) {
       const text = await readFile(join(repoRoot(), 'apps', 'gateway', 'src', file), 'utf-8');
       expect(text).toContain('@lexdistill/content');
@@ -292,15 +288,7 @@ describe('M1-1 package 依赖方向', () => {
     expect(integHits.filter((f) => !f.includes('__tests__'))).toEqual([]);
   });
 
-  it('learner-core 卡片兼容出口：垫片只许引用 render 子入口（禁根入口的 Node-only APKG 链；R1 Web 构建回归锁）', async () => {
-    for (const file of ['card-templates.ts', 'pitch-graph.ts']) {
-      const text = await readFile(join(repoRoot(), 'packages', 'learner-core', 'src', file), 'utf-8');
-      expect(text).toContain('@lexdistill/flashcards/render');
-      expect(text).not.toMatch(/from\s+['"]@lexdistill\/flashcards['"]/);
-    }
-  });
-
-  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；一律经 learner-core 垫片）', async () => {
+  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；只许走 @lexdistill/flashcards/render）', async () => {
     const hits = await filesWith(
       join(repoRoot(), 'apps', 'web', 'src'),
       /from\s+['"]@lexdistill\/flashcards['"]/

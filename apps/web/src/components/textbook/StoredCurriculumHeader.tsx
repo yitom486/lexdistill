@@ -11,8 +11,6 @@ import {
   SelectValue,
 } from '../ui/select.js';
 import type { TextbookBook } from '../../models/textbook.js';
-import { BookStructureRow } from '../BookStructureRow.js';
-import { EnrichJobPanel } from '../EnrichJobPanel.js';
 
 export type LanguageFilter = 'ALL' | 'JA' | 'EN' | 'KO';
 
@@ -34,7 +32,7 @@ interface CurriculumHeaderProps {
   onOpenImporter: () => void;
 }
 
-/** 教材头（纯展示）：书名信息、语种筛选、教材切换、导入入口与结构/任务行。 */
+/** 教材头（纯展示）：书名信息、语种筛选、教材切换与导入入口。 */
 export function StoredCurriculumHeader({
   booksList,
   filteredBooks,
@@ -97,18 +95,6 @@ export function StoredCurriculumHeader({
             <span>导入新教材</span>
           </Button>
         </div>
-      </div>
-      <BookStructureRow
-        documentId={currentBook?.documentId}
-        bookTitle={currentBook?.shortTitle || currentBook?.title || ''}
-      />
-      <div className="mt-3">
-        <EnrichJobPanel
-          documentId={currentBook?.documentId}
-          pendingCount={
-            currentBook?.lessons.filter((l) => l.vocabularies.length === 0).length ?? 0
-          }
-        />
       </div>
     </div>
   );

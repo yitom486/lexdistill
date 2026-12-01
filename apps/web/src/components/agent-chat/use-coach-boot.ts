@@ -16,7 +16,7 @@ interface CoachBootOptions {
   coachThreadId: string;
   threadItems: AgentSessionItemDto[];
   threadItemsFetched: boolean;
-  supportsThreadsOrHistory: boolean;
+  supportsHistory: boolean;
 }
 
 /**
@@ -29,7 +29,7 @@ export function useCoachBootMessages({
   coachThreadId,
   threadItems,
   threadItemsFetched,
-  supportsThreadsOrHistory,
+  supportsHistory,
 }: CoachBootOptions) {
   const bootedRef = useRef(false);
   /** 当前问候语所用的语种轨道；null 表示显示的不是开场问候（如会话恢复中）。 */
@@ -42,7 +42,7 @@ export function useCoachBootMessages({
       if (bootedRef.current) return;
       bootedRef.current = true;
       const threadId = usePreferencesStore.getState().coachThreadId;
-      if (threadId && supportsThreadsOrHistory) {
+      if (threadId && supportsHistory) {
         greetingTrackRef.current = null;
         setMessages([
           {
@@ -67,7 +67,7 @@ export function useCoachBootMessages({
       return;
     }
     return usePreferencesStore.persist.onFinishHydration(boot);
-  }, [track, setMessages, supportsThreadsOrHistory]);
+  }, [track, setMessages, supportsHistory]);
 
   // 切换目标语种：只重写「还停在开场问候」的那条，已发生的对话不受影响。
   // 缺这一步时，先开英语再切日语，顶栏已是日语导师而问候仍是英语文案。

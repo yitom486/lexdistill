@@ -10,7 +10,6 @@ export { collectVocabularyCardInTx, collectGlobalVocabulary, listVocabulary, get
 export type { VocabularyLearningTarget, SaveVocabularyLearningInput, VocabularyMasteryRow } from './adapters/flashcards/vocabulary-cards.js';
 export { writeTextbookContent, readTextbookMaterial, type TextbookScope, type ContentWriteReceipt } from './adapters/library/textbook-content.js';
 export { completeTextbookChapter, textbookViewInTx, type CommitLessonKnowledgeOutput } from './adapters/library/textbook-view.js';
-export { appendImportEvent, listImportEvents, getImportEvent } from './adapters/library/import-events.js';
 
 export { createDrizzleDb, type DrizzleDb, type DrizzleInstance } from './connection.js';
 export { initSchema, runMigrations, ensureDictionaryFts } from './ddl.js';
@@ -91,23 +90,10 @@ export {
   type ImportTaskStatus,
 } from './adapters/document/import-tasks.js';
 export {
-  shredDocument,
-  shredIntoTransaction,
-  tryParseTextbookAst,
-  termMapDedupKey,
-  type ShredStats,
-  type ShredTx,
-} from './adapters/library/textbook-shred.js';
-export {
   getTextbookFocus,
   type TextbookFocus,
 } from './adapters/document/textbook-focus.js';
 export { normalizeLessonDisplayTitle } from './adapters/document/lesson-display-title.js';
-export {
-  reconcileLessons,
-  summarizeReconciliation,
-  type ReconLessonInput,
-} from './adapters/document/lesson-reconciliation.js';
 export { getCourseRoute } from './adapters/learning-progress/course-route.js';
 export {
   savePracticePlanTemplate,
@@ -176,8 +162,6 @@ export {
   INITIAL_SKILL_METRIC_SEEDS,
   lookupPitchEntries,
   extractPitchQueryTokens,
-  tryPitchLexiconCoachReply,
-  formatPitchLexiconCoachReply,
   type PitchLexiconEntry,
 } from './seeds/index.js';
 export {
@@ -188,16 +172,11 @@ export {
   chunkTextToSegments,
   isProjectionEligible,
   resolveProjectionEligibility,
-  listTextbookLines,
-  isLinesProjectionEligible,
-  projectLinesSegments,
-  findDocumentsMissingLineSegments,
   segmentHash,
   type ContentSegment,
   type ContentSegmentKind,
   type ProjectSegmentsInput,
   type TextChunk,
-  type TextbookLineRef,
 } from './adapters/library/content-segments.js';
 export {
   ensureCanonicalContentSources,

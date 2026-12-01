@@ -1,5 +1,7 @@
+import { existsSync, renameSync, unlinkSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { drizzle, type BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite';
+import { logger } from '@lexdistill/shared';
 import * as schema from './schema.js';
 import { initSchema } from './ddl.js';
 import { seedInitialData } from './seed-bootstrap.js';
@@ -12,14 +14,55 @@ export interface DrizzleInstance {
 }
 
 /**
+ * Backup and reset legacy pre-v1 on-disk databases that lack `v1-clean-baseline`.
+ */
+function backupPreBaselineDbIfNeeded(dbPath: string): void {
+  if (!existsSync(dbPath)) return;
+
+  let shouldReset = false;
+  const probe = new Database(dbPath);
+  try {
+    const migrationsTable = probe
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+      )
+      .get();
+    if (migrationsTable) {
+      const cleanBaseline = probe
+        .query<{ version: number }, []>(
+          "SELECT version FROM schema_migrations WHERE version = 1 AND name = 'v1-clean-baseline'"
+        )
+        .get();
+      shouldReset = !cleanBaseline;
+    }
+  } finally {
+    probe.close();
+  }
+
+  if (!shouldReset) return;
+
+  const backupPath = `${dbPath}.pre-v1-${Date.now()}.bak`;
+  renameSync(dbPath, backupPath);
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${dbPath}${suffix}`;
+    if (existsSync(sidecar)) {
+      unlinkSync(sidecar);
+    }
+  }
+  logger.warn('Backed up pre-v1 SQLite database and initialized clean v1 baseline', {
+    dbPath,
+    backupPath,
+  });
+}
+
+/**
  * 初始化 SQLite 结构并挂载 Drizzle ORM 客户端。
- *
- * D2 起家在 storage-sqlite（前身 apps/gateway/src/infrastructure/db/index.ts
- * 的工厂部分，逻辑逐字节不变）。Gateway 保留生命周期拥有：
- * 选库（bootstrap/config.ts）/ 装配（bootstrap/create-gateway.ts）/
- * 启停与信号（bootstrap/start-gateway.ts、index.ts）/ 健康握手（transport/http）。
  */
 export function createDrizzleDb(dbOrPath: Database | string = ':memory:'): DrizzleInstance {
+  if (typeof dbOrPath === 'string' && dbOrPath !== ':memory:') {
+    backupPreBaselineDbIfNeeded(dbOrPath);
+  }
+
   const sqlite = typeof dbOrPath === 'string' ? new Database(dbOrPath, { create: true }) : dbOrPath;
 
   // 提升 SQLite 性能与数据完整性

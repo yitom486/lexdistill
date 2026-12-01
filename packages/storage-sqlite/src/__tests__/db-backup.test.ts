@@ -15,13 +15,15 @@ import { exportDatabaseSnapshot } from '../adapters/maintenance/db-backup.js';
  */
 async function rmRetry(dir: string): Promise<void> {
   let last: unknown = null;
-  for (let i = 0; i < 10; i++) {
+  // Windows 上 SQLite 句柄释放与文件删除存在竞态：关闭后目录仍可能被短暂占用。
+  // 指数退避（20ms 起，封顶 500ms）覆盖约 5s 总预算，避免机器负载下间歇性 EBUSY。
+  for (let i = 0; i < 12; i++) {
     try {
       await rm(dir, { recursive: true, force: true });
       return;
     } catch (e) {
       last = e;
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, Math.min(20 * 2 ** i, 500)));
     }
   }
   throw last;

@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
-import { parseTextbookAST, type TextbookAST } from '@lexdistill/document-model';
+import { parseTextbookAST } from '@lexdistill/document-model';
 import { apiClient, GATEWAY_BASE_URL } from '../lib/api-client.js';
-import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import {
   GatewayRequestError,
   readGatewayErrorCode,
@@ -62,57 +61,6 @@ export function useTextbooksQuery(userId = DEFAULT_USER_ID) {
   });
 }
 
-/** 追加导入教材并持久化至 Gateway SQLite */
-export function useImportTextbookMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (book: TextbookBook) => {
-      const ast = book.canonicalAst;
-      if (!ast) throw new Error('缺少教材规范底稿，请重新选择结构化文件');
-      const response = await apiClient.api.documents[':userId'].$post({
-          param: { userId },
-          json: {
-            id: book.id,
-            title: book.title,
-            sourceKind: 'user_import',
-            // E：入库语种跟 AST（JA/EN/KO → ja/en/ko），缺席回退 ja，不写死。
-            language: book.language === 'EN' ? 'en' : book.language === 'KO' ? 'ko' : 'ja',
-            content: ast.description || book.title,
-            astJson: JSON.stringify(ast),
-            sourcePublisher: book.publisher || '用户自主导入',
-          },
-        });
-      if (!response.ok) throw new Error('教材保存失败，请重试导入');
-      return book;
-    },
-    onSuccess: (book) => {
-      queryClient.setQueryData<TextbookBook[]>([...QUERY_KEYS.TEXTBOOKS, userId], (prev = []) => [
-        book,
-        ...prev.filter((b) => b.id !== book.id),
-      ]);
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-    },
-  });
-}
-
-/** 课文划线批注查询 (依托 Hono RPC 端到端强类型系统) */
-export interface ImportPdfResult {
-  book: TextbookAST;
-  classification: {
-    pdfType: string;
-    pageCount: number;
-
-    selectedPages: number[];
-    /** CMD-08 全部页夹持：超限未失败而是对首窗转换（无夹持时缺席） */
-    clampedFromAll?: boolean;
-  };
-  stats: {
-    lessons: number;
-    dialogues: number;
-  };
-}
-
 export interface ImportDocumentResult {
   documentId: string;
   title: string;
@@ -120,7 +68,7 @@ export interface ImportDocumentResult {
 }
 
 /**
- * 统一文档导入（EPUB/MOBI/文本/URL 同一命令；PDF 专线另走 import-pdf）。
+ * 统一文档导入（EPUB/MOBI/文本/URL 同一命令）。
  * 后端只接受本机绝对路径（filePath）/直传文本/网址，不收浏览器 File 上传——
  * 浏览器 File 无本地路径，EPUB/MOBI 请填本机路径（桌面端）或改走网址/文本。
  */
@@ -160,67 +108,6 @@ export function useImportDocumentMutation(userId = DEFAULT_USER_ID) {
       logger.debug('[useImportDocumentMutation] document import failed', e);
     },
   });
-}
-
-export interface EnrichLessonResult {
-  enrichedLessons: number;
-  vocabularies: number;
-  grammarPoints: number;
-  dropped: number;
-  draftsProposed: number;
-}
-/**
- * AI 抽生词：POST /api/documents/:userId/:documentId/enrich { lessonId? }。
- * 网关侧调模型抽取 + 接地校验后写回课文 AST；前端失效教材查询重拉。
- * 无模型连接时网关返回 E_ENRICH_NO_ADAPTER，这里只透出 userMessage。
- */
-export function useEnrichLessonMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (vars: { documentId: string; lessonId?: string }): Promise<EnrichLessonResult> => {
-      // 抽取走所选运行时（缺席走默认 codex-acp）。
-      const runtimeId = usePreferencesStore.getState().agentRuntimeId;
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/${encodeURIComponent(vars.documentId)}/enrich`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...(vars.lessonId ? { lessonId: vars.lessonId } : {}),
-            ...(runtimeId ? { runtimeId } : {}),
-          }),
-        }
-      );
-      const payload: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new GatewayRequestError(readGatewayUserMessage(payload, `抽生词失败（HTTP ${res.status}）`), {
-          code: readGatewayErrorCode(payload),
-          details: readGatewayErrorDetails(payload),
-        });
-      }
-      const p = (payload ?? {}) as Partial<EnrichLessonResult>;
-      return {
-        enrichedLessons: Number(p.enrichedLessons ?? 0),
-        vocabularies: Number(p.vocabularies ?? 0),
-        grammarPoints: Number(p.grammarPoints ?? 0),
-        dropped: Number(p.dropped ?? 0),
-        draftsProposed: Number(p.draftsProposed ?? 0),
-      };
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-    },
-    onError: (e) => {
-      logger.debug('[useEnrichLessonMutation] enrich failed', e);
-    },
-  });
-}
-
-export interface AppendPdfResult {
-  documentId: string;
-  addedLessons: number;
-  addedDialogues: number;
-  totalLessons: number;
 }
 
 export interface TextbookLessonQuizResult {

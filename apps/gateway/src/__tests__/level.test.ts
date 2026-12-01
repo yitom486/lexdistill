@@ -207,14 +207,14 @@ describe('placement exam（跳级通道）', () => {
     expect(isOk(finished)).toBe(false);
   });
 
-  it('迁移 v6 落库（placement_exams）', () => {
+  it('v1-clean-baseline 含 placement_exams 表', () => {
     const rows = repo
       .getRawDb()
-      .query<{ version: number }, []>(
-        'SELECT version AS version FROM schema_migrations ORDER BY version'
+      .query<{ version: number; name: string }, []>(
+        'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows.map((r) => r.version)).toContain(6);
+    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
     const tbl = repo
       .getRawDb()
       .query<{ name: string }, []>(

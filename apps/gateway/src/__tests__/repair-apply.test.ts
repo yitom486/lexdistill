@@ -28,11 +28,11 @@ function seed(): Database {
 }
 
 describe('R1-A orphan apply', () => {
-  it('白名单内容与删除生命周期一致（11 表）', () => {
+  it('白名单内容与删除生命周期一致（10 表）', () => {
     expect([...REPAIR_ALLOWLIST]).toEqual([
       'textbook_materials', 'textbook_articles', 'textbook_sentences', 'textbook_vocabulary', 'textbook_knowledge',
       'textbook_exercise_items', 'knowledge_points', 'textbook_fts',
-      'reading_positions', 'annotations', 'document_structure',
+      'reading_positions', 'annotations',
     ]);
   });
 

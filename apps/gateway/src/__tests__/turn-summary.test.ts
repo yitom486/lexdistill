@@ -299,7 +299,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
     expect(summary?.failure?.userMessage).toBe('Agent 会话创建失败，请重试。');
     expect(summary?.failure?.retryable).toBe(true);
     expect((summary as unknown as { agentOutcome?: unknown })?.agentOutcome).toBe('fallback');
-    expect((summary as unknown as { codexOutcome?: unknown })?.codexOutcome).toBe('fallback');
+    expect((summary as unknown as { codexOutcome?: unknown })?.codexOutcome).toBeUndefined();
     expect(typeof summary?.elapsedMs).toBe('number');
     expect(summary?.failure?.userMessage).not.toMatch(/ECONN|fetch failed|stack/i);
   });

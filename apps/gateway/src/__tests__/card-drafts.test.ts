@@ -154,14 +154,21 @@ describe('card-drafts（生词草稿）', () => {
     expect(res.value[0]?.sourceRef).toBe('doc1/l1');
   });
 
-  it('迁移版本全部落库', () => {
+  it('v1-clean-baseline 与 card_drafts 表结构落库', () => {
     const rows = repo
       .getRawDb()
-      .query<{ version: number }, []>(
-        'SELECT version AS version FROM schema_migrations ORDER BY version'
+      .query<{ version: number; name: string }, []>(
+        'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows.map((r) => r.version).slice(0, 3)).toEqual([1, 2, 3]);
+    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    const tbl = repo
+      .getRawDb()
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'card_drafts'"
+      )
+      .get();
+    expect(tbl?.name).toBe('card_drafts');
   });
 });
 

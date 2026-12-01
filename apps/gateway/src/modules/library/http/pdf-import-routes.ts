@@ -1,14 +1,16 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { BusinessError, isOk, logger } from '@lexdistill/shared';
+import { BusinessError, generateId, isOk, logger } from '@lexdistill/shared';
+import type { Span } from '@opentelemetry/api';
 import { PDFDocument } from 'pdf-lib';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import { convertPdfToAst, appendPdfToDocument, mapPdfPages, MAX_PDF_BYTES } from '../application/pdf-import/pdf-import-service.js';
 import { PdfTaskWorkspace, directoryWindow } from '../application/pdf-import/pdf-task-workspace.js';
+
+const MAX_PDF_BYTES = 200 * 1024 * 1024;
 import { extractTocWithLlm, loadTocImageAttachments } from '../application/toc-extractor.js';
-import { beginTocVisionTrace, listTocVisionTraces } from '../application/toc-vision-diagnostics.js';
 import { LibraryProposeTocTool } from '../tools/library-propose-toc-tool.js';
 import { type PdfInspectorLike } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
+import { SqliteTelemetryStore, type TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 import { TocEntrySchema, TextbookPipelineSettingsSchema, SaveTextbookOutlineRequestSchema } from '@lexdistill/document-model';
 import { z } from 'zod';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
@@ -42,8 +44,7 @@ const PipelineRequestSchema = TextbookPipelineSettingsSchema.extend({
 });
 
 /**
- * PDF 导入路由：前端上传 PDF → 网关分类/提取/结构化 → 返回 TextbookAST。
- * 持久化复用前端既有 useImportTextbookMutation（POST /api/documents/:userId），
+ * PDF 导入路由：目录识别、预检、目录保存及章节流水线任务管理。
  * 目录确认可独立保存；正文流水线按章保存。
  *
  * 两种输入（二选一）：
@@ -58,55 +59,27 @@ export function createPdfImportRoutes(
     loadInspector?: () => Promise<PdfInspectorLike>;
     runtimeDir?: string;
     adapter?: AgentAdapter | undefined;
+    telemetryStore?: TelemetryTimelineStore | undefined;
     poolDriver?: TextbookPipelineInput['poolDriver'];
     onChapterScope?: TextbookPipelineInput['onChapterScope'];
   }
 ) {
   const mcpRegistry = new TextbookMcpRegistry({ repo: deps.repo });
+  const telemetryStore: TelemetryTimelineStore =
+    deps.server?.telemetry?.store ?? pdfOverrides?.telemetryStore ?? new SqliteTelemetryStore(':memory:');
   return new Hono()
-    .route('', createImportMonitorRoutes(deps.repo))
+    .route('', createImportMonitorRoutes(deps.repo, telemetryStore))
     .route('', createTextbookMcpRoutes(mcpRegistry))
     .use('/api/documents/:userId/*', async (c, next) => {
       const traceId = c.req.header('X-Textbook-Trace');
-      const monitored = ['map-pdf', 'extract-toc-llm', 'textbook-outline'].includes(c.req.path.split('/').at(-1) ?? '');
+      const monitored = ['extract-toc-llm', 'textbook-outline'].includes(c.req.path.split('/').at(-1) ?? '');
       if (!traceId || !monitored) { await next(); return; }
-      const monitor = new ImportMonitor(deps.repo, c.req.param('userId')!, traceId);
+      const monitor = new ImportMonitor(telemetryStore, c.req.param('userId')!, traceId);
       const operation = c.req.path.split('/').at(-1)!;
       monitor.record('directory', `${operation}_started`);
       await next();
       monitor.record('directory', `${operation}_result`, { status: c.res.status, result: await c.res.clone().json().catch(() => null) });
       await monitor.flush();
-    })
-    .post('/api/documents/:userId/import-pdf', async (c) => {
-      const input = await readPdfInput(c);
-      if (!input.ok) return formatBusinessErrorResponse(c, input.error);
-      try {
-        const userId = c.req.param('userId');
-        if (!userId) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION')
-          );
-        }
-        const res = await convertPdfToAst(
-          {},
-          {
-            userId,
-            filename: input.value.filename,
-            bytes: input.value.bytes,
-            ...(input.value.pages ? { pages: input.value.pages } : {}),
-            ...(input.value.classes !== undefined ? { classes: input.value.classes } : {}),
-          }
-        );
-        if (!isOk(res)) return formatBusinessErrorResponse(c, res.error);
-        return c.json({
-          book: res.value.book,
-          classification: res.value.classification,
-          stats: res.value.stats,
-        });
-      } catch (e) {
-        return formatBusinessErrorResponse(c, e, 'importPdfDocument');
-      }
     })
     .post('/api/documents/:userId/inspect-import', async (c) => {
       // 服务端权威预检：根据教材文件名与文件元数据，查询 SQLite 是否已收录且完全就绪
@@ -143,132 +116,119 @@ export function createPdfImportRoutes(
       try {
         const parsed = SaveTextbookOutlineRequestSchema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '目录或 PDF 页码不完整，请核对后保存', 'VALIDATION'));
-        const result = await saveTextbookOutline(deps.repo, c.req.param('userId'), parsed.data);
+        const result = await saveTextbookOutline(deps.repo, c.req.param('userId'), parsed.data, telemetryStore);
         return result.ok ? c.json(result.value) : formatBusinessErrorResponse(c, result.error);
       } catch (cause) { return formatBusinessErrorResponse(c, cause, 'saveTextbookOutline'); }
     })
-    .post('/api/documents/:userId/map-pdf', async (c) => {      // 结构预览（目录感知第一步）：扫一个窗口页，返回每页标题 + 目录条目；
-      // 调用方按标题页选范围，再调 import-pdf 精确导入。
-      const input = await readPdfInput(c);
-      if (!input.ok) return formatBusinessErrorResponse(c, input.error);
-      try {
-        const userId = c.req.param('userId');
-        if (!userId) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION')
-          );
-        }
-        const res = await mapPdfPages(
-          {},
-          {
-            userId,
-            filename: input.value.filename,
-            bytes: input.value.bytes,
-            ...(input.value.pages ? { pages: input.value.pages } : {}),
-          }
-        );
-        if (!isOk(res)) return formatBusinessErrorResponse(c, res.error);
-        return c.json({
-          classification: res.value.classification,
-          window: res.value.window,
-          headings: res.value.headings,
-          tocEntries: res.value.tocEntries,
-          outlineSource: res.value.outlineSource,
-          embeddedOutline: res.value.embeddedOutline,
-          detectedTocRange: res.value.detectedTocRange,
-        });
-      } catch (e) {
-        return formatBusinessErrorResponse(c, e, 'mapPdfDocument');
-      }
-    })
-    .get('/api/toc-vision/:userId/traces', (c) =>
-      c.json({ traces: listTocVisionTraces(c.req.param('userId')) })
-    )
     .post('/api/documents/:userId/extract-toc-llm', async (c) => {
       const userId = c.req.param('userId');
-      const trace = beginTocVisionTrace(userId);
-      c.header('X-Toc-Trace-Id', trace.id);
-      let workspace: PdfTaskWorkspace | undefined;
-      const reject = (error: BusinessError) => { trace.finish('failed', { code: error.code }); return formatBusinessErrorResponse(c, error); };
-      try {
-        const input = await readPdfInput(c);
-        if (!input.ok) return reject(input.error);
-        const proposalTool = deps.server.toolRegistry.get('library.propose_toc');
-        if (!(proposalTool instanceof LibraryProposeTocTool)) throw new BusinessError('E_TOOL_NOT_FOUND', '目录工具尚未就绪，请重启网关', 'TOOL_EXECUTION');
-        const created = await PdfTaskWorkspace.create(input.value.bytes, c.req.raw.signal);
-        if (!created.ok) return reject(created.error);
-        workspace = created.value;
-        const bookmarkPage = workspace.findDirectoryPage();
-        const pages = input.value.pages ?? (bookmarkPage === null
-          ? Array.from({ length: Math.min(30, workspace.pageCount) }, (_, i) => i + 1)
-          : directoryWindow(workspace.pageCount, bookmarkPage));
-        const file = await workspace.slice('0.pdf', pages, c.req.raw.signal);
-        if (!file.ok) return reject(file.error);
-        // 扫描版在这里备图（目录范围小，毫秒到秒级），再开模型轮。
-        const materialized = await workspace.prepareImages(file.value, c.req.raw.signal);
-        if (!materialized.ok) return reject(materialized.error);
-        trace.record('request_accepted', { pdfPages: pages, source: 'local-pdf-file', model: input.value.model ?? 'default' });
-        const importTraceId = c.req.header('X-Textbook-Trace');
-        if (importTraceId) {
-          const preMonitor = new ImportMonitor(deps.repo, userId, importTraceId);
-          preMonitor.record('directory', 'pages_prepared', {
-            pageCount: pages.length,
-            startPage: pages[0],
-            endPage: pages.at(-1),
-            totalDocPages: workspace.pageCount,
-          });
-          void preMonitor.flush();
-        }
-        const batch = typeof deps.server.resolveBatchAdapter === 'function'
-          ? deps.server.resolveBatchAdapter(input.value.runtimeId, 'toc')
-          : { adapter: deps.server.agentAdapter, batchLane: false };
-        let embeddedText: Array<{ originalPage: number; text: string }> | undefined;
-        let attachments: AgentImageAttachment[] | undefined;
-        if (batch.batchLane) {
-          const checked = await deps.server.checkBatchModelEffort(
-            input.value.runtimeId!, input.value.model, input.value.effort);
-          if (checked.dropModel || checked.dropEffort) {
-            const message = checked.warnings.join('；');
-            trace.finish('failed', { code: 'E_TOC_MODEL_MISMATCH' });
-            return formatBusinessErrorResponse(c,
-              new BusinessError('E_TOC_MODEL_MISMATCH', `${message}（请重选该运行时的模型/档位）`, 'VALIDATION'), '目录识别');
+      const importTraceId = c.req.header('X-Textbook-Trace');
+      const runExtract = async (span?: Span) => {
+        const traceId = span?.spanContext().traceId ?? generateId('toc_trace');
+        c.header('X-Toc-Trace-Id', traceId);
+        let workspace: PdfTaskWorkspace | undefined;
+        const finishSpan = (status: 'completed' | 'failed', details?: Record<string, string | number | boolean | number[]>) => {
+          span?.setAttribute('toc.status', status);
+          if (details?.code) span?.setAttribute('error.code', String(details.code));
+          if (typeof details?.entryCount === 'number') span?.setAttribute('toc.entry_count', details.entryCount);
+          span?.addEvent(`toc.${status}`, details);
+        };
+        const reject = (error: BusinessError) => {
+          finishSpan('failed', { code: error.code });
+          return formatBusinessErrorResponse(c, error);
+        };
+        try {
+          const input = await readPdfInput(c);
+          if (!input.ok) return reject(input.error);
+          const proposalTool = deps.server.toolRegistry.get('library.propose_toc');
+          if (!(proposalTool instanceof LibraryProposeTocTool)) throw new BusinessError('E_TOOL_NOT_FOUND', '目录工具尚未就绪，请重启网关', 'TOOL_EXECUTION');
+          const created = await PdfTaskWorkspace.create(input.value.bytes, c.req.raw.signal);
+          if (!created.ok) return reject(created.error);
+          workspace = created.value;
+          const bookmarkPage = workspace.findDirectoryPage();
+          const pages = input.value.pages ?? (bookmarkPage === null
+            ? Array.from({ length: Math.min(30, workspace.pageCount) }, (_, i) => i + 1)
+            : directoryWindow(workspace.pageCount, bookmarkPage));
+          const file = await workspace.slice('0.pdf', pages, c.req.raw.signal);
+          if (!file.ok) return reject(file.error);
+          // 扫描版在这里备图（目录范围小，毫秒到秒级），再开模型轮。
+          const materialized = await workspace.prepareImages(file.value, c.req.raw.signal);
+          if (!materialized.ok) return reject(materialized.error);
+          span?.addEvent('toc.request_accepted', { pdfPages: pages, source: 'local-pdf-file', model: input.value.model ?? 'default' });
+          if (importTraceId) {
+            const preMonitor = new ImportMonitor(telemetryStore, userId, importTraceId);
+            preMonitor.record('directory', 'pages_prepared', {
+              pageCount: pages.length,
+              startPage: pages[0],
+              endPage: pages.at(-1),
+              totalDocPages: workspace.pageCount,
+            });
+            void preMonitor.flush();
           }
-          if (materialized.value.images.length > 0) {
-            // 扫描版：页面图随 prompt 直传模型读图（附件预算见 loadTocImageAttachments）。
-            const loaded = await loadTocImageAttachments(materialized.value.images);
-            if (!loaded.ok) {
-              trace.finish('failed', { code: loaded.error.code });
-              return reject(loaded.error);
+          const batch = typeof deps.server.resolveBatchAdapter === 'function'
+            ? deps.server.resolveBatchAdapter(input.value.runtimeId, 'toc')
+            : { adapter: deps.server.agentAdapter, batchLane: false };
+          let embeddedText: Array<{ originalPage: number; text: string }> | undefined;
+          let attachments: AgentImageAttachment[] | undefined;
+          if (batch.batchLane) {
+            const checked = await deps.server.checkBatchModelEffort(
+              input.value.runtimeId!, input.value.model, input.value.effort);
+            if (checked.dropModel || checked.dropEffort) {
+              const message = checked.warnings.join('；');
+              finishSpan('failed', { code: 'E_TOC_MODEL_MISMATCH' });
+              return formatBusinessErrorResponse(c,
+                new BusinessError('E_TOC_MODEL_MISMATCH', `${message}（请重选该运行时的模型/档位）`, 'VALIDATION'), '目录识别');
             }
-            attachments = loaded.value;
+            if (materialized.value.images.length > 0) {
+              // 扫描版：页面图随 prompt 直传模型读图（附件预算见 loadTocImageAttachments）。
+              const loaded = await loadTocImageAttachments(materialized.value.images);
+              if (!loaded.ok) {
+                finishSpan('failed', { code: loaded.error.code });
+                return reject(loaded.error);
+              }
+              attachments = loaded.value;
+            }
+            const texts = workspace.extractOriginalPageTexts(materialized.value.originalPages);
+            const paired = materialized.value.originalPages.map((page, index) => ({
+              originalPage: page, text: (texts?.[index] ?? '').trim(),
+            })).filter(entry => entry.text);
+            if (paired.length === 0 && !attachments?.length) {
+              finishSpan('failed', { code: 'E_TOC_NO_TEXT' });
+              return formatBusinessErrorResponse(c,
+                new BusinessError('E_TOC_NO_TEXT', '本轮取不到可内嵌文字（请更新 PDF 组件后重试，或改用原生读文件方式）', 'TOOL_EXECUTION'), '目录识别');
+            }
+            embeddedText = paired;
           }
-          const texts = workspace.extractOriginalPageTexts(materialized.value.originalPages);
-          const paired = materialized.value.originalPages.map((page, index) => ({
-            originalPage: page, text: (texts?.[index] ?? '').trim(),
-          })).filter(entry => entry.text);
-          if (paired.length === 0 && !attachments?.length) {
-            trace.finish('failed', { code: 'E_TOC_NO_TEXT' });
-            return formatBusinessErrorResponse(c,
-              new BusinessError('E_TOC_NO_TEXT', '本轮取不到可内嵌文字（请更新 PDF 组件后重试，或改用原生读文件方式）', 'TOOL_EXECUTION'), '目录识别');
-          }
-          embeddedText = paired;
-        }
-        const res = await extractTocWithLlm({ userId, title: input.value.filename.replace(/\.[^/.]+$/, ''), language: input.value.language ?? 'ja',
-          pdfFile: materialized.value, adapter: pdfOverrides?.adapter ?? batch.adapter, proposalTool, traceId: trace.id, onDiagnostic: trace.record,
-          signal: c.req.raw.signal,
-          ...(embeddedText ? { fileAccess: 'embedded-text' as const, embeddedText } : {}),
-          ...(attachments?.length ? { fileAccess: 'embedded-text' as const, attachments } : {}),
-          ...(c.req.header('X-Textbook-Trace') ? { monitor: new ImportMonitor(deps.repo, userId, c.req.header('X-Textbook-Trace')!) } : {}),
-          ...(input.value.model ? { model: input.value.model } : {}), ...(input.value.effort ? { effort: input.value.effort } : {}),
-        });
-        if (!res.ok) { trace.finish('failed', { code: res.error.code }); return formatBusinessErrorResponse(c, res.error); }
-        trace.finish('completed', { entryCount: res.value.entries.length });
-        return c.json(res.value);
-      } catch (cause) {
-        trace.finish('failed', { code: cause instanceof BusinessError ? cause.code : 'E_UNEXPECTED' });
-        return formatBusinessErrorResponse(c, cause, '目录识别');
-      } finally { await workspace?.close().catch(cause => logger.warn('TOC PDF cleanup failed', { cause: String(cause) })); }
+          const res = await extractTocWithLlm({ userId, title: input.value.filename.replace(/\.[^/.]+$/, ''), language: input.value.language ?? 'ja',
+            pdfFile: materialized.value, adapter: pdfOverrides?.adapter ?? batch.adapter, proposalTool, traceId,
+            onDiagnostic: (stage, details) => span?.addEvent(`toc.${stage}`, details),
+            signal: c.req.raw.signal,
+            ...(embeddedText ? { fileAccess: 'embedded-text' as const, embeddedText } : {}),
+            ...(attachments?.length ? { fileAccess: 'embedded-text' as const, attachments } : {}),
+            ...(importTraceId ? { monitor: new ImportMonitor(telemetryStore, userId, importTraceId) } : {}),
+            ...(input.value.model ? { model: input.value.model } : {}), ...(input.value.effort ? { effort: input.value.effort } : {}),
+          });
+          if (!res.ok) { finishSpan('failed', { code: res.error.code }); return formatBusinessErrorResponse(c, res.error); }
+          finishSpan('completed', { entryCount: res.value.entries.length });
+          return c.json(res.value);
+        } catch (cause) {
+          finishSpan('failed', { code: cause instanceof BusinessError ? cause.code : 'E_UNEXPECTED' });
+          return formatBusinessErrorResponse(c, cause, '目录识别');
+        } finally { await workspace?.close().catch(cause => logger.warn('TOC PDF cleanup failed', { cause: String(cause) })); }
+      };
+      const telemetry = deps.server?.telemetry;
+      return telemetry
+        ? telemetry.withSpan(
+            'ai.toc_extract',
+            {
+              attributes: {
+                'user.id': userId,
+                ...(importTraceId ? { 'import.trace_id': importTraceId } : {}),
+              },
+            },
+            (span) => runExtract(span),
+          )
+        : runExtract(undefined);
     })
     .post('/api/documents/:userId/execute-textbook-pipeline', async (c) => {
       // AI-Native 教材一条龙导入流水线：Phase 0 骨架建槽 + Phase 1&2 Worker并发提炼与白名单回填
@@ -335,6 +295,7 @@ export function createPdfImportRoutes(
           ...(body.runtimeId ? { runtimeId: body.runtimeId } : {}),
           ...TextbookPipelineSettingsSchema.parse(body),
           mcpRegistry,
+          telemetryStore,
           gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
           ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
           ...(pdfOverrides?.onChapterScope ? { onChapterScope: pdfOverrides.onChapterScope } : {}),
@@ -412,6 +373,7 @@ export function createPdfImportRoutes(
           ...(body.runtimeId ? { runtimeId: body.runtimeId } : {}),
           ...TextbookPipelineSettingsSchema.parse(body),
           mcpRegistry,
+          telemetryStore,
           gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
           ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
           ...(pdfOverrides?.onChapterScope ? { onChapterScope: pdfOverrides.onChapterScope } : {}),
@@ -509,47 +471,6 @@ export function createPdfImportRoutes(
         return c.json({ slots: res.value });
       } catch (e) {
         return formatBusinessErrorResponse(c, e, 'listTextbookLessonSlots');
-      }
-    })
-    .post('/api/documents/:userId/:documentId/append-pdf', async (c) => {      // 接力追加：新页段的课接在已有教材后面（大书分段导入）。
-      const input = await readPdfInput(c);
-      if (!input.ok) return formatBusinessErrorResponse(c, input.error);
-      try {
-        const userId = c.req.param('userId');
-        const documentId = c.req.param('documentId');
-        if (!userId || !documentId) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '缺少用户或文档标识', 'VALIDATION')
-          );
-        }
-        const res = await appendPdfToDocument(
-          {
-            saveDocument: (doc) => deps.repo.saveDocument(doc),
-            // 唯一 canonical 写入口（AST + shred 同一事务；失败整体回滚并 err）。
-            saveCanonicalAst: (docBase, book) => deps.repo.saveCanonicalAst(docBase, book),
-            getDocument: (id) => deps.repo.getDocumentById(id),
-            // P2-2a：提交后显式 lines 投影。
-            projectLinesSegments: (userId, documentId) =>
-              deps.repo.projectLinesSegments(userId, documentId),
-          },
-          {
-            userId,
-            documentId,
-            filename: input.value.filename,
-            bytes: input.value.bytes,
-            ...(input.value.pages ? { pages: input.value.pages } : {}),
-          }
-        );
-        if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'appendPdfDocument');
-        return c.json({
-          documentId: res.value.document.id,
-          addedLessons: res.value.addedLessons,
-          addedDialogues: res.value.addedDialogues,
-          totalLessons: res.value.totalLessons,
-        });
-      } catch (e) {
-        return formatBusinessErrorResponse(c, e, 'appendPdfDocument');
       }
     });
 }

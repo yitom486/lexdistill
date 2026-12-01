@@ -64,28 +64,3 @@ export function buildTrackCoachMetadata(track: TrackLanguage): Record<string, un
     ],
   };
 }
-
-/** Gateway 流式导师通用回复：按轨道偏置，不再写死「外语/日语」口吻 */
-export function buildGenericCoachReply(params: {
-  track: TrackLanguage;
-  userPrompt: string;
-  focusLabel?: string | undefined;
-}): string {
-  const { track, userPrompt } = params;
-  const name = trackDisplayNameZh(track);
-  const scheme = trackLevelScheme(track);
-  const focusInfo = params.focusLabel
-    ? `针对你正在学习的【${params.focusLabel}】`
-    : `针对你的${name}学情进度`;
-  const tip =
-    track === 'en'
-      ? '建议结合长难句切分与真比例句，需要时让我「讲透考点」或「给出例句」。'
-      : track === 'ko'
-        ? '建议对照조사/어미做最小对立体，需要时让我「讲透考点」或「给出例句」。'
-        : '建议把孤立语法点放入完整语境体会，需要时让我「讲透考点」或「给出例句」。';
-
-  return (
-    `你好！我是你的${name}自适应学习专属导师（${scheme}）。${focusInfo}：\n\n` +
-    `你刚刚提到：“${userPrompt}”。${tip}`
-  );
-}

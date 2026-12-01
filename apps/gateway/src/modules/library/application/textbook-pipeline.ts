@@ -10,6 +10,7 @@ import { type BatchExtractionProgress, type LessonStage } from './lesson-batch-e
 import { PdfTaskWorkspace, agentWorkspaceParent } from './pdf-import/pdf-task-workspace.js';
 import type { LessonExtractionJob } from './lesson-batch-extractor.js';
 import { ImportMonitor } from './import-monitor.js';
+import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 import type { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
 import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { bootAgentpoolChapters, runAgentpoolWorkers, closeAgentpoolChapters } from './agentpool-textbook-runner.js';
@@ -35,7 +36,8 @@ export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings>
   /** agentpools 执行所需：MCP 注册表（与 HTTP 挂载共用实例）与网关自寻址。缺省即本轮不执行模型提炼。 */
   mcpRegistry?: TextbookMcpRegistry | undefined;
   gatewayBaseUrl?: string | undefined;
-  /** 测试注入：池驱动与确定性 scope 脚本；生产不传。 */
+  /** 测试注入：池驱动、遥测存储与确定性 scope 脚本；生产经路由装配注入。 */
+  telemetryStore?: TelemetryTimelineStore | undefined;
   poolDriver?: AgentPoolDriver | undefined;
   onChapterScope?: (scope: McpChapterScope, job: LessonExtractionJob, attempt: number) => void | Promise<void>;
 }export interface TextbookPipelineOutput {
@@ -52,7 +54,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
   const validatedToc = validateTocPageOrder(input.tocEntries);
   if (!validatedToc.ok) return validatedToc;
   const documentId = input.documentId ?? generateId('doc_tb');
-  const monitor = new ImportMonitor(repo, input.userId, input.traceId ?? generateId('import'), { documentId, ...(input.jobId ? { jobId: input.jobId } : {}) });
+  const monitor = new ImportMonitor(input.telemetryStore, input.userId, input.traceId ?? generateId('import'), { documentId, ...(input.jobId ? { jobId: input.jobId } : {}) });
   const toc = Object.freeze(canonicalizeTocEntries(input.tocEntries).map(entry => Object.freeze({ ...entry })));
   const planned = planTextbookTasks(toc);
   if (!planned.ok) return planned;

@@ -182,66 +182,6 @@ export function extractPitchQueryTokens(prompt: string): string[] {
   return [...tokens];
 }
 
-export function formatPitchLexiconCoachReply(
-  prompt: string,
-  entries: PitchLexiconEntry[]
-): string {
-  if (entries.length === 0) {
-    return (
-      `【课程声调词表】未命中「${prompt.slice(0, 40)}」。` +
-      `可打开「声调纠音」浏览基准词，或换用汉字/假名再问一次。正式 OJAD 接入前请勿让模型臆造核型。`
-    );
-  }
-  const blocks = entries.slice(0, 3).map((e, i) => {
-    const pattern = e.pitchPattern.join('→');
-    const mora = e.moraList.join('·');
-    const contrast = e.contrastPair
-      ? `\n   对立：${e.contrastPair.kanji}（${e.contrastPair.kana}）· ${e.contrastPair.pitchType} · ${e.contrastPair.meaning}`
-      : '';
-    return (
-      `${i + 1}. **${e.kanji}**（${e.kana} / ${e.romaji}）\n` +
-      `   ${e.pitchType} · 拍：${mora} · 走向：${pattern}\n` +
-      `   释义：${e.meaning}\n` +
-      `   提示：${e.tip}` +
-      contrast
-    );
-  });
-  return (
-    `【课程声调词表 · 非 OJAD】根据你的提问匹配到 ${Math.min(entries.length, 3)} 条基准词：\n\n` +
-    blocks.join('\n\n') +
-    `\n\n建议在「声调纠音」页对照标准走向练读；权威词典对接后会替换为 OJAD 等在线检索。`
-  );
-}
-
-/**
- * 轻量旁路：优先用本地词表回答声调/读音类问题。
- * 返回 null 表示应交由通用 ResponsesAdapter stub。
- */
-export function tryPitchLexiconCoachReply(prompt: string): string | null {
-  const looksPitch = /读|発音|发音|声调|pitch|假名|五十音|どう読む|読み方/i.test(prompt);
-  if (!looksPitch) return null;
-
-  const tokens = extractPitchQueryTokens(prompt);
-  let hits: PitchLexiconEntry[] = [];
-  for (const t of tokens) {
-    hits = hits.concat(lookupPitchEntries(t));
-  }
-  // 去重
-  const seen = new Set<string>();
-  hits = hits.filter((e) => {
-    if (seen.has(e.id)) return false;
-    seen.add(e.id);
-    return true;
-  });
-
-  if (hits.length === 0 && tokens.length === 0) {
-    // 泛问「声调怎么练」→ 给前几条示范
-    hits = PITCH_LEXICON.slice(0, 3);
-  }
-
-  return formatPitchLexiconCoachReply(prompt, hits);
-}
-
 export function lookupPitchEntries(query: string): PitchLexiconEntry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...PITCH_LEXICON];

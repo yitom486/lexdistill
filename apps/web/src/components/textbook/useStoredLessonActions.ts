@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { sound } from '../../utils/audio.js';
-import { useTextbookLessonQuizMutation, useEnrichLessonMutation } from '../../queries/textbook-library.js';
+import { useTextbookLessonQuizMutation } from '../../queries/textbook-library.js';
 import { usePrependQuestionMutation } from '../../queries/cards-mistakes-questions.js';
 import { useCollectVocabularyMutation } from '../../queries/vocabulary.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
@@ -44,22 +44,20 @@ function toQuizItem(raw: Record<string, unknown>, category: string): QuizQuestio
 }
 
 /**
- * 课次动作编排：本课出题、AI 抽生词、教材词加卡。
- * 只做交互编排；出题/抽取/收集与持久化归 mutation。生成与提交用同步
+ * 课次动作编排：本课出题、教材词加卡。
+ * 只做交互编排；出题与收集持久化归 mutation。生成与提交用同步
  * ref 锁防同 tick 重复；失败保留上下文可重试。
  */
 export function useStoredLessonActions(input: LessonActionsInput) {
   const { currentBook, currentLesson, vocabularyEntries, onStartLessonQuiz } = input;
   const lessonQuiz = useTextbookLessonQuizMutation();
   const prependQuestion = usePrependQuestionMutation();
-  const enrichLesson = useEnrichLessonMutation();
   const collectVocabulary = useCollectVocabularyMutation();
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
   const setQuestionIndex = useStudySessionStore((s) => s.setQuestionIndex);
   const [quizzing, setQuizzing] = useState(false);
-  // 同步出题/抽取锁：与 disabled 双重保护同 tick 连击
+  // 同步出题/收藏锁：与 disabled 双重保护同 tick 连击
   const quizzingRef = useRef(false);
-  const enrichingRef = useRef(false);
   const collectingRef = useRef(false);
   const mounted = useRef(false);
   const liveKey = useRef('');
@@ -108,35 +106,6 @@ export function useStoredLessonActions(input: LessonActionsInput) {
     }
   };
 
-  const enrichCurrentLesson = () => {
-    if (!currentBook?.documentId || !currentLesson) return;
-    if (enrichingRef.current || enrichLesson.isPending) return;
-    enrichingRef.current = true;
-    sound.playClick();
-    enrichLesson.mutate(
-      { documentId: currentBook.documentId as string, lessonId: currentLesson.id },
-      {
-        onSuccess: (r) => {
-          sound.playCorrect();
-          toast.success(
-            `AI 抽取完成：生词 ${r.vocabularies} · 文法 ${r.grammarPoints}` +
-              (r.dropped > 0 ? `（丢弃可疑 ${r.dropped} 条）` : '') +
-              (r.draftsProposed > 0
-                ? ` · ${r.draftsProposed} 条已进生词草稿箱待确认`
-                : '')
-          );
-        },
-        onError: (e) => {
-          sound.playMistake();
-          toast.error(e instanceof Error ? e.message : '抽生词失败');
-        },
-        onSettled: () => {
-          enrichingRef.current = false;
-        },
-      }
-    );
-  };
-
   const handleAddCard = (word: FuriganaWord | TextbookVocabulary) => {
     if (!currentBook || !currentLesson || collectingRef.current) return;
     const isVocab = 'kanji' in word;
@@ -160,9 +129,7 @@ export function useStoredLessonActions(input: LessonActionsInput) {
 
   return {
     quizzing,
-    enriching: enrichLesson.isPending,
     startRealLessonQuiz,
-    enrichCurrentLesson,
     handleAddCard,
     addedCardsMap,
     collecting: collectVocabulary.isPending,
