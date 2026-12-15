@@ -65,10 +65,6 @@ export function selectAgentRoute(input: AgentRouteInput): AgentRouteDecision {
     return { route: 'responses-lite', reason: 'pronunciation_or_particle_lite' };
   }
 
-  if (intent === 'EXPLAIN' && prompt.length <= 24 && matchesLiteHint(prompt, track)) {
-    return { route: 'responses-lite', reason: 'short_explain_intent' };
-  }
-
   return { route: 'learning-loop', reason: 'default_learning_coach' };
 }
 

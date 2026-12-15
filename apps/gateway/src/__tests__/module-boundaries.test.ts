@@ -223,7 +223,7 @@ describe('gateway module boundaries (G5)', () => {
     expect(existsSync(join(SRC, 'modules', 'practice', 'websocket', 'quiz-handlers.ts'))).toBe(true);
     expect(existsSync(join(SRC, 'modules', 'learning-progress', 'websocket', 'learner-handlers.ts'))).toBe(true);
     expect(existsSync(join(SRC, 'runtime', 'handlers', 'learner-handlers.ts'))).toBe(false);
-    for (const key of ['handleQuizSubmit', 'handleQuizGenerate', 'handleQuizGradeSubjective'] as const) {
+    for (const key of ['handleQuizGenerate', 'handleQuizGradeSubjective'] as const) {
       expect(typeof practicePublic[key]).toBe('function');
     }
     for (const key of [
@@ -242,7 +242,7 @@ describe('gateway module boundaries (G5)', () => {
       'runtime/session/session-manager.ts',
       'runtime/router/agent-router.ts',
       'runtime/router/tool-router.ts',
-      'runtime/router/turn-tools.ts',
+      'runtime/router/tool-catalog.ts',
       'runtime/router/README.md',
     ];
     const oldFiles = [
@@ -251,6 +251,7 @@ describe('gateway module boundaries (G5)', () => {
       'router/agent-router.ts',
       'router/tool-router.ts',
       'router/turn-tools.ts',
+      'runtime/router/turn-tools.ts',
       'router/README.md',
     ];
     for (const file of movedFiles) expect(existsSync(join(SRC, ...file.split('/')))).toBe(true);

@@ -9,8 +9,9 @@ import { extractTocWithLlm, loadTocImageAttachments } from '../application/toc-e
 import { beginTocVisionTrace, listTocVisionTraces } from '../application/toc-vision-diagnostics.js';
 import { LibraryProposeTocTool } from '../tools/library-propose-toc-tool.js';
 import { type PdfInspectorLike } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
-import { TocEntrySchema, TextbookPipelineSettingsSchema, SaveTextbookOutlineRequestSchema } from '@lexdistill/document-model';
+import { SaveTextbookOutlineRequestSchema } from '@lexdistill/document-model';
 import { z } from 'zod';
+import { parsePipelineInput } from './textbook-pipeline-input.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 import type { TextbookPipelineInput } from '../application/textbook-pipeline.js';
 import type { AgentAdapter, AgentImageAttachment } from '@lexdistill/agent-runtime';
@@ -21,25 +22,6 @@ import { createImportMonitorRoutes } from './import-monitor-routes.js';
 import { ImportMonitor } from '../application/import-monitor.js';
 import { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
 import { createTextbookMcpRoutes } from '../mcp/textbook-mcp-routes.js';
-
-const PipelineRequestSchema = TextbookPipelineSettingsSchema.extend({
-  traceId: z.string().min(1).optional(),
-  documentId: z.string().optional(),
-  title: z.string().min(1),
-  language: z.enum(['ja', 'en', 'ko']).optional(),
-  filename: z.string().optional(),
-  filePath: z.string().optional(),
-  pdfBase64: z.string().optional(),
-  model: z.string().optional(),
-  effort: z.string().optional(),
-  runtimeId: z.string().trim().min(1).max(60).optional(),
-  forceOverwrite: z.boolean().optional(),
-  tocEntries: z.array(TocEntrySchema).min(1),
-  lessonJobs: z.array(z.object({
-    lessonId: z.string(),
-    text: z.string(),
-  })).optional(),
-});
 
 /**
  * PDF 导入路由：前端上传 PDF → 网关分类/提取/结构化 → 返回 TextbookAST。
@@ -63,6 +45,12 @@ export function createPdfImportRoutes(
   }
 ) {
   const mcpRegistry = new TextbookMcpRegistry({ repo: deps.repo });
+  const pipelineHost = {
+    mcpRegistry,
+    gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
+    ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
+    ...(pdfOverrides?.onChapterScope ? { onChapterScope: pdfOverrides.onChapterScope } : {}),
+  };
   return new Hono()
     .route('', createImportMonitorRoutes(deps.repo))
     .route('', createTextbookMcpRoutes(mcpRegistry))
@@ -273,74 +261,9 @@ export function createPdfImportRoutes(
     .post('/api/documents/:userId/execute-textbook-pipeline', async (c) => {
       // AI-Native 教材一条龙导入流水线：Phase 0 骨架建槽 + Phase 1&2 Worker并发提炼与白名单回填
       try {
-        const userId = c.req.param('userId');
-        if (!userId) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION')
-          );
-        }
-        const parsed = PipelineRequestSchema.safeParse(await c.req.json().catch(() => null));
-        if (!parsed.success) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '请求体格式不正确，缺少 title 或 tocEntries', 'VALIDATION')
-          );
-        }
-        const body = parsed.data;
-
-        let pdfBytes: Uint8Array | undefined = undefined;
-        if (body.filePath) {
-          const fileRes = await readLocalPdfFile(body.filePath);
-          if (!fileRes.ok) {
-            return formatBusinessErrorResponse(c, fileRes.error, 'readLocalPdfFile');
-          }
-          pdfBytes = fileRes.value.bytes;
-        } else if (body.pdfBase64) {
-          try {
-            pdfBytes = new Uint8Array(Buffer.from(body.pdfBase64, 'base64'));
-          } catch (e) {
-            return formatBusinessErrorResponse(
-              c,
-              new BusinessError('E_INVALID_INPUT', '提供的 pdfBase64 无法正常解码为二进制数据', 'VALIDATION')
-            );
-          }
-        }
-
-        if ((!Array.isArray(body.lessonJobs) || body.lessonJobs.length === 0) && !pdfBytes) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError(
-              'E_INVALID_INPUT',
-              '请提供章节文本切片 (lessonJobs) 或教材文件 (filePath / pdfBase64)',
-              'VALIDATION'
-            )
-          );
-        }
-
-        const pipelineInput: TextbookPipelineInput = {
-          userId,
-          ...(body.traceId ? { traceId: body.traceId } : {}),
-          ...(body.documentId ? { documentId: body.documentId } : {}),
-          title: body.title.trim(),
-          ...(body.language ? { language: body.language } : {}),
-          ...(body.filename ? { filename: body.filename } : {}),
-          tocEntries: body.tocEntries,
-          ...(body.lessonJobs ? { lessonJobs: body.lessonJobs } : {}),
-          ...(pdfBytes ? { pdf: pdfBytes } : {}),
-          ...(body.forceOverwrite !== undefined ? { forceOverwrite: Boolean(body.forceOverwrite) } : {}),
-          ...(body.model ? { model: body.model } : {}),
-          ...(body.poolSize ? { poolSize: body.poolSize } : {}),
-          ...(body.effort ? { effort: body.effort } : {}),
-          ...(body.runtimeId ? { runtimeId: body.runtimeId } : {}),
-          ...TextbookPipelineSettingsSchema.parse(body),
-          mcpRegistry,
-          gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
-          ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
-          ...(pdfOverrides?.onChapterScope ? { onChapterScope: pdfOverrides.onChapterScope } : {}),
-        };
-
-        const res = await deps.repo.executeTextbookPipeline(pipelineInput);
+        const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost);
+        if (!input.ok) return formatBusinessErrorResponse(c, input.error);
+        const res = await deps.repo.executeTextbookPipeline(input.value);
         if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'executeTextbookPipeline');
         return c.json(res.value);
       } catch (e) {
@@ -350,74 +273,9 @@ export function createPdfImportRoutes(
     .post('/api/documents/:userId/textbook-pipeline-jobs', async (c) => {
       // 启动 AI-Native 教材一条龙提炼后台任务（非阻塞，支持 SSE 流式推模式与全局进度监控）
       try {
-        const userId = c.req.param('userId');
-        if (!userId) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION')
-          );
-        }
-        const parsed = PipelineRequestSchema.safeParse(await c.req.json().catch(() => null));
-        if (!parsed.success) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '请求体格式不正确，缺少 title 或 tocEntries', 'VALIDATION')
-          );
-        }
-        const body = parsed.data;
-
-        let pdfBytes: Uint8Array | undefined = undefined;
-        if (body.filePath) {
-          const fileRes = await readLocalPdfFile(body.filePath);
-          if (!fileRes.ok) {
-            return formatBusinessErrorResponse(c, fileRes.error, 'readLocalPdfFile');
-          }
-          pdfBytes = fileRes.value.bytes;
-        } else if (body.pdfBase64) {
-          try {
-            pdfBytes = new Uint8Array(Buffer.from(body.pdfBase64, 'base64'));
-          } catch (e) {
-            return formatBusinessErrorResponse(
-              c,
-              new BusinessError('E_INVALID_INPUT', '提供的 pdfBase64 无法正常解码为二进制数据', 'VALIDATION')
-            );
-          }
-        }
-
-        if ((!Array.isArray(body.lessonJobs) || body.lessonJobs.length === 0) && !pdfBytes) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError(
-              'E_INVALID_INPUT',
-              '请提供章节文本切片 (lessonJobs) 或教材文件 (filePath / pdfBase64)',
-              'VALIDATION'
-            )
-          );
-        }
-
-        const pipelineInput: TextbookPipelineInput = {
-          userId,
-          ...(body.traceId ? { traceId: body.traceId } : {}),
-          ...(body.documentId ? { documentId: body.documentId } : {}),
-          title: body.title.trim(),
-          ...(body.language ? { language: body.language } : {}),
-          ...(body.filename ? { filename: body.filename } : {}),
-          tocEntries: body.tocEntries,
-          ...(body.lessonJobs ? { lessonJobs: body.lessonJobs } : {}),
-          ...(pdfBytes ? { pdf: pdfBytes } : {}),
-          ...(body.forceOverwrite !== undefined ? { forceOverwrite: Boolean(body.forceOverwrite) } : {}),
-          ...(body.model ? { model: body.model } : {}),
-          ...(body.poolSize ? { poolSize: body.poolSize } : {}),
-          ...(body.effort ? { effort: body.effort } : {}),
-          ...(body.runtimeId ? { runtimeId: body.runtimeId } : {}),
-          ...TextbookPipelineSettingsSchema.parse(body),
-          mcpRegistry,
-          gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
-          ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
-          ...(pdfOverrides?.onChapterScope ? { onChapterScope: pdfOverrides.onChapterScope } : {}),
-        };
-
-        const res = deps.server.pipelineJobs.start(deps.repo, pipelineInput);
+        const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost);
+        if (!input.ok) return formatBusinessErrorResponse(c, input.error);
+        const res = deps.server.pipelineJobs.start(deps.repo, input.value);
 
         if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'startTextbookPipelineJob');
         return c.json(res.value, 202);

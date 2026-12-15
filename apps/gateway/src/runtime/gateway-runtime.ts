@@ -12,7 +12,6 @@ import {
 } from './acp-history/acp-conversation-ledger.js';
 import { ToolRegistry } from '@lexdistill/tool-core';
 import type { AcpAdapter, AgentAdapter } from '@lexdistill/agent-runtime';
-import { ResponsesAdapter } from '@lexdistill/agent-runtime';
 import {
   type WsEnvelope,
   type EnrichJobSnapshot,
@@ -30,8 +29,6 @@ import { type LearnerRepository } from '@lexdistill/learner-core';
 import {
   handleQuizGenerate,
   handleQuizGradeSubjective,
-  handleQuizSubmit,
-  type PracticeQuizSubmitWebSocketDependencies,
   type PracticeQuizToolWebSocketDependencies,
 } from '../modules/practice/public.js';
 import {
@@ -119,11 +116,8 @@ export class GatewayServer {
     const checked = await this.checkBatchModelEffort(resolveAgentRuntimeId(runtimeId), model, undefined);
     return { dropModel: checked.dropModel, warnings: checked.warnings };
   }
-  /** 轻量旁路：快问快答（本地课程资产优先，未命中再走模型） */
-  public readonly responsesAdapter = new ResponsesAdapter();
   public readonly learnerRepo: LearnerRepository;
-  private readonly practiceWsDependencies: PracticeQuizSubmitWebSocketDependencies &
-    PracticeQuizToolWebSocketDependencies;
+  private readonly practiceWsDependencies: PracticeQuizToolWebSocketDependencies;
   private readonly learningProgressWsDependencies: LearningProgressWebSocketDependencies;
   /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
   public readonly activeStreamControllers = new Map<string, AbortController>();
@@ -146,13 +140,7 @@ export class GatewayServer {
     this.acpLedger = new AcpConversationLedger(ledgerBackend);
     this.learnerRepo = learnerRepo ?? new DrizzleLearnerRepository(':memory:');
     const repository = this.learnerRepo;
-    this.practiceWsDependencies = {
-      learnerRepo: repository,
-      toolRegistry: this.toolRegistry,
-      ...(repository instanceof DrizzleLearnerRepository
-        ? { saveGeneratedQuestions: (questions) => repository.saveQuestions(questions) }
-        : {}),
-    };
+    this.practiceWsDependencies = { toolRegistry: this.toolRegistry };
     this.learningProgressWsDependencies = { learnerRepo: repository };
 
     // 默认适配器即 codex-acp 温复用池实例；各入口按 runtimeId 经
@@ -406,9 +394,6 @@ export class GatewayServer {
           timestamp: Date.now(),
         });
       }
-
-      case WsEventTypes.CLIENT_QUIZ_SUBMIT:
-        return handleQuizSubmit(this.practiceWsDependencies, envelope);
 
       // 双传输收敛：CLIENT_CARD_REVIEW WS 处理已删除——卡片评分唯一路径为
       // HTTP POST /api/cards/:userId/:cardId/review（避免双写 FSRS 状态）。

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type AgentAdapter, type AgentSession, type CreateSessionOptions } from '@lexdistill/agent-runtime';
-import { BankSubjectiveAnswerResultSchema, WsEventTypes } from '@lexdistill/protocol';
+import { BankSubjectiveAnswerResultSchema } from '@lexdistill/protocol';
 import { BusinessError, isOk, ok, err } from '@lexdistill/shared';
 import { SqliteQuestionGenerationRepository } from '@lexdistill/storage-sqlite';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
@@ -82,11 +82,12 @@ async function setup(path = ':memory:') {
     setHold: (value: Promise<void>) => { hold = value; } };
 }
 
-it('the live legacy WS dispatcher rejects client grades for bank IDs without touching learning facts', async () => {
+it('the repository rejects direct grades for bank IDs without touching learning facts', async () => {
   const f = await setup();
-  const forged = await f.server.handleClientMessage({ version: '1.0', id: 'forged', sessionId: binding.sessionId,
-    type: WsEventTypes.CLIENT_QUIZ_SUBMIT, timestamp: Date.now(), payload: { userId: binding.userId, questionId: f.mc,
-      userAnswer: 'arbitrary', isCorrect: true, score: 1, timeSpentMs: 0, testedSkillId: 'en.grammar.present' } });
+  const forged = await f.repo.recordQuizAttempt({
+    id: 'forged', userId: binding.userId, questionId: f.mc, createdAt: new Date().toISOString(),
+    userAnswer: 'arbitrary', isCorrect: true, score: 1, timeSpentMs: 0, testedSkillId: 'en.grammar.present',
+  });
   expect(forged.ok).toBe(false);
   if (!forged.ok) expect(forged.error.code).toBe('E_BANK_ANSWER_REQUIRED');
   expect(f.sqlite.query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 0 });

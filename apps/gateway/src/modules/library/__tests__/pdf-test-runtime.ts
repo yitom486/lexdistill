@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { BusinessError } from '@lexdistill/shared';
 import { ensurePdfRuntime, type PdfInspectorLike, type PdfRuntimePaths } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
 
@@ -57,13 +57,4 @@ export function ensurePdfTestRuntime(): Promise<{ inspector: PdfInspectorLike; p
     })();
   }
   return ready;
-}
-
-/** 测试运行时 manifest 是否存在（仅诊断用，不做 skip 门）。 */
-export function hasTestRuntimeManifest(): boolean {
-  try {
-    return existsSync(join(testRuntimeDir(), 'manifest.json'));
-  } catch {
-    return false;
-  }
 }

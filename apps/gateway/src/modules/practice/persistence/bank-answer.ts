@@ -11,7 +11,6 @@ import { serializePracticeWrite } from './serialized-write.js';
 import { bankAttemptId, checkBankSkill, prepareBankSubmission,
   type BankAnswerDeps } from './bank-submission.js';
 export { gradeBankSubjective } from './bank-submission.js';
-export { submitBankSubjectiveAnswer } from './bank-subjective-answer.js';
 
 const OBJECTIVE_TYPES = ['MULTIPLE_CHOICE', 'FILL_BLANK', 'REORDER'] as const;
 

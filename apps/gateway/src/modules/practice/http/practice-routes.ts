@@ -8,7 +8,7 @@ import { assemblePracticeRun } from '../application/practice-assembly.js';
 import { submitObjectiveItem } from '../application/submit-objective-item.js';
 import { createProposal, consumeProposal } from '../application/practice-proposal.js';
 import { summarizePracticeRun } from '../application/practice-summary.js';
-import type { PersistableQuestion } from '../persistence/questions.js';
+import { generatePracticeQuiz } from '../application/generate-practice-quiz.js';
 import { buildAnalysisSnapshot } from '../../learning-progress/public.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
@@ -388,7 +388,8 @@ export function createPracticeRoutes(deps: GatewayDeps) {
     const lang = c.req.query('lang');
     // 优先从 SQLite quiz_questions 获取持久化的题目列表
     const existingRes = await deps.repo.getQuestions(userId, undefined, lang);
-    if (isOk(existingRes) && existingRes.value.length > 0) {
+    if (!isOk(existingRes)) return formatBusinessErrorResponse(c, existingRes.error);
+    if (existingRes.value.length > 0) {
       // 展示侧出题门：超纲 / 讲义未学的题不列（快照读不到则 fail-open 全列，不挡展示）。
       const gate = await resolveStudyGate(deps.repo, userId, lang ?? '', null);
       const gated = existingRes.value.filter((q) => {
@@ -403,37 +404,13 @@ export function createPracticeRoutes(deps: GatewayDeps) {
     }
     const profileRes = await deps.repo.getLearnerProfile(userId);
     const targetLanguage = lang || (isOk(profileRes) ? profileRes.value.targetLanguage : 'ja');
-    // C5：优先 learning.content；旧 quiz.generateAdaptive 仅兼容回退
-    const contentTool = deps.server.toolRegistry.get('learning.content');
-    if (contentTool) {
-      const toolRes = await contentTool.execute(
-        { action: 'generate_quiz', count: 2, language: targetLanguage, collect: true },
-        { userId, sessionId: 'http_req' }
-      );
-      if (isOk(toolRes)) {
-        // Tool 输出为信任边界：此处不断言内容合法性，仓储写入侧做中性回填。
-        const generated = ((toolRes.value as { questions?: unknown }).questions ??
-          []) as PersistableQuestion[];
-        await deps.repo.saveQuestions(generated);
-        return c.json(generated);
-      }
-      return formatBusinessErrorResponse(c, toolRes.error);
-    }
-    const tool = deps.server.toolRegistry.get('quiz.generateAdaptive');
-    if (tool) {
-      const toolRes = await tool.execute(
-        { targetLanguage, count: 2 },
-        { userId, sessionId: 'http_req' }
-      );
-      if (isOk(toolRes)) {
-        const generated = ((toolRes.value as { questions?: unknown }).questions ??
-          []) as PersistableQuestion[];
-        await deps.repo.saveQuestions(generated);
-        return c.json(generated);
-      }
-      return formatBusinessErrorResponse(c, toolRes.error);
-    }
-    return c.json([]);
+    const result = await generatePracticeQuiz(
+      deps.server.toolRegistry.get('learning.content'),
+      { userId, sessionId: 'http_req' },
+      { language: targetLanguage, count: 2 }
+    );
+    if (!isOk(result)) return formatBusinessErrorResponse(c, result.error);
+    return c.json(result.value.questions);
   })
   .post(
     '/api/questions/:userId',

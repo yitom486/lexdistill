@@ -20,7 +20,7 @@ packages/
 ├── speech                 # [语音能力] TTS 引擎抽象、Azure 实现与音色匹配
 ├── ai-content             # [内容规则] AI 宽容解析、结构化题包与确定性规则兜底
 ├── tool-core              # [Agent 核心] Tool 契约定义、权限体系与注册中心
-└── agent-runtime          # [Agent 核心] 统一 Agent 抽象契约与 Responses/ACP 适配器
+└── agent-runtime          # [Agent 核心] 统一 Agent 抽象契约与 ACP 适配器
 ```
 
 ---
@@ -32,7 +32,7 @@ packages/
 | 层级 | 包含的 Package | 核心职责 |
 |---|---|---|
 | **6. 终端与网关** | `apps/gateway`, `apps/web` | 服务装配、HTTP/WS 路由、UI 呈现与状态管理 |
-| **5. Agent 运行时** | `agent-runtime`, `tool-core` | Agent 契约抽象、引擎协议适配（ACP/Responses）、工具注册与调度 |
+| **5. Agent 运行时** | `agent-runtime`, `tool-core` | Agent 契约抽象、引擎协议适配（ACP）、工具注册与调度 |
 | **4. 垂直业务领域** | `learner-core`, `learning`, `flashcards`, `lexicon`, `content`, `speech`, `ai-content` | 学习闭环、语言形态学、闪卡制作、教材解析、发音与内容提炼 |
 | **3. 核心算法层** | `learning-algorithms` | 纯数学与统计调度（FSRS v1 等），无 IO、无平台绑定 |
 | **2. 契约与持久化** | `protocol`, `document-model`, `storage-sqlite` | 通信协议（WS 信封/事件）、文档模型 AST、SQLite 存储与 Drizzle Schema |
@@ -69,7 +69,7 @@ flowchart TD
 
     subgraph L5_AgentSystem["5. Agent 运行时层"]
         ToolCore["tool-core<br/>(工具契约/权限/注册)"]
-        AgentRuntime["agent-runtime<br/>(统一契约 + ACP/Responses 适配器)"]
+        AgentRuntime["agent-runtime<br/>(统一契约 + ACP 适配器)"]
     end
 
     subgraph L6_Applications["6. 应用层"]
@@ -267,7 +267,6 @@ flowchart TD
 - **核心模块**：
   - `contracts/`：抽象端口（`AgentAdapter`, `AgentSession`, `AgentEvent`, `ContextSnapshot`）。
   - `adapters/acp/`：ACP 协议适配器（多轮会话、图片附件、MCP 工具桥接、权限确认）。
-  - `adapters/responses/`：基于轻量单次响应模式的旁路适配器。
 
 ---
 

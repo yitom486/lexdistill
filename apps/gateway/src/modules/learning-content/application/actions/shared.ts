@@ -120,7 +120,14 @@ export async function maybeCollect(
     return ok(base);
   }
   if (learnerRepo.saveQuestions) {
-    const saved = await learnerRepo.saveQuestions(questions.map(question => ({ ...question, userId: context.userId, language })));
+    // 题库写入由内容命令统一负责，HTTP 和 WebSocket 只返回生成结果。
+    const saved = await learnerRepo.saveQuestions(questions.map(question => ({
+      ...question,
+      userId: context.userId,
+      language,
+      difficulty: question.difficultyTier ?? 3,
+      ...(input.action === 'generate_quiz' ? { category: 'learning.content 自适应组卷' } : {}),
+    })));
     if (!isOk(saved)) return saved;
   }
   // P4-2 题目来源补链：模板行 id 去重保序附到既有 sourceRef（旧行 skillId 语义保留）。

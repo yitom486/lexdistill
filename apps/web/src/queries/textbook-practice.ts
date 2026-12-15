@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { TextbookExerciseAttemptSchema, TextbookExerciseHistorySchema, TextbookGrowthResponseSchema, type SubmitTextbookExercise } from '@lexdistill/protocol';
+import { TextbookExerciseAttemptSchema, TextbookGrowthResponseSchema, type SubmitTextbookExercise } from '@lexdistill/protocol';
 import { BusinessError, translateToBusinessError } from '@lexdistill/shared';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -31,14 +31,6 @@ export function useTextbookExerciseMutation(documentId: string, chapterId: strin
     retry: false,
     onSuccess: result => { if (!result.temporary) void client.invalidateQueries({ queryKey: textbookHistoryKey(userId, documentId, chapterId) }); },
   });
-}
-export function useTextbookExerciseHistory(documentId: string, chapterId: string, enabled: boolean) {
-  const userId = useUserProfileStore(state => state.profile.userId) || DEFAULT_USER_ID;
-  return useQuery({ queryKey: textbookHistoryKey(userId, documentId, chapterId), enabled,
-    queryFn: async () => {
-      const response = await fetch(`${GATEWAY_BASE_URL}/api/textbook-practice/${encodeURIComponent(userId)}/history?${new URLSearchParams({ documentId, chapterId })}`);
-      return TextbookExerciseHistorySchema.parse(await readResponse(response));
-    } });
 }
 export function useTextbookGrowth(documentId: string, chapterId: string, enabled: boolean) {
   const userId = useUserProfileStore(state => state.profile.userId) || DEFAULT_USER_ID;

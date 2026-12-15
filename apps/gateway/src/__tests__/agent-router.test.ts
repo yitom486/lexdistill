@@ -33,6 +33,12 @@ describe('selectAgentRoute', () => {
     ).toBe('drill_hangul_intent');
   });
 
+  it('keeps short explanations on the same route as the corresponding hint', () => {
+    expect(selectAgentRoute({ intent: 'EXPLAIN', userPrompt: '助词で怎么用' }))
+      .toEqual({ route: 'responses-lite', reason: 'pronunciation_or_particle_lite' });
+    expect(selectAgentRoute({ intent: 'EXPLAIN', userPrompt: '这个句子什么意思' }).route).toBe('learning-loop');
+  });
+
   it('routes track-aware lite hints', () => {
     expect(
       selectAgentRoute({

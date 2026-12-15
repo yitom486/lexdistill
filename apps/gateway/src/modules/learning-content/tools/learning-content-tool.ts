@@ -11,8 +11,6 @@ import { executeLearningContent } from '../application/execute-learning-content.
 import { MSG } from '../application/actions/shared.js';
 import type { LearningContentCommandRepository } from '../ports.js';
 
-export { LearningContentInputSchema, type LearningContentInput, type LearningContentOutput } from '../contracts.js';
-export { synthesizeContentInputForBlock } from '../application/actions/synthesize-content.js';
 
 function supportsContentCommand(repo: LearnerRepository): repo is LearnerRepository & LearningContentCommandRepository {
   return 'listContentTemplates' in repo &&

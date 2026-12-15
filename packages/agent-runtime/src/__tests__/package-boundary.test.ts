@@ -36,7 +36,7 @@ const ALLOWED_WORKSPACE_DEPS: Record<string, string[]> = {
   'protocol': ['@lexdistill/shared', '@lexdistill/document-model'],
   'tool-core': ['@lexdistill/shared', '@lexdistill/protocol'],
   'agent-runtime': ['@lexdistill/shared', '@lexdistill/tool-core', 'zod'],
-  'learner-core': ['@lexdistill/shared', '@lexdistill/protocol', '@lexdistill/learning-algorithms', '@lexdistill/flashcards'],
+  'learner-core': ['@lexdistill/shared', '@lexdistill/protocol', '@lexdistill/learning-algorithms'],
   'speech': ['@lexdistill/shared'],
   'learning-algorithms': ['@lexdistill/shared', '@lexdistill/protocol'],
   'flashcards': ['@lexdistill/shared'],
@@ -292,15 +292,12 @@ describe('M1-1 package 依赖方向', () => {
     expect(integHits.filter((f) => !f.includes('__tests__'))).toEqual([]);
   });
 
-  it('learner-core 卡片兼容出口：垫片只许引用 render 子入口（禁根入口的 Node-only APKG 链；R1 Web 构建回归锁）', async () => {
-    for (const file of ['card-templates.ts', 'pitch-graph.ts']) {
-      const text = await readFile(join(repoRoot(), 'packages', 'learner-core', 'src', file), 'utf-8');
-      expect(text).toContain('@lexdistill/flashcards/render');
-      expect(text).not.toMatch(/from\s+['"]@lexdistill\/flashcards['"]/);
-    }
+  it('learner-core 不再中转卡片渲染', async () => {
+    const hits = await filesWith(join(repoRoot(), 'packages', 'learner-core', 'src'), /@lexdistill\/flashcards/);
+    expect(hits).toEqual([]);
   });
 
-  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；一律经 learner-core 垫片）', async () => {
+  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；仅允许浏览器安全的 render 子入口）', async () => {
     const hits = await filesWith(
       join(repoRoot(), 'apps', 'web', 'src'),
       /from\s+['"]@lexdistill\/flashcards['"]/

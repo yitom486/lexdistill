@@ -215,7 +215,7 @@ export function formatPitchLexiconCoachReply(
 
 /**
  * 轻量旁路：优先用本地词表回答声调/读音类问题。
- * 返回 null 表示应交由通用 ResponsesAdapter stub。
+ * 无匹配资料时返回 null。
  */
 export function tryPitchLexiconCoachReply(prompt: string): string | null {
   const looksPitch = /读|発音|发音|声调|pitch|假名|五十音|どう読む|読み方/i.test(prompt);
@@ -234,12 +234,7 @@ export function tryPitchLexiconCoachReply(prompt: string): string | null {
     return true;
   });
 
-  if (hits.length === 0 && tokens.length === 0) {
-    // 泛问「声调怎么练」→ 给前几条示范
-    hits = PITCH_LEXICON.slice(0, 3);
-  }
-
-  return formatPitchLexiconCoachReply(prompt, hits);
+  return hits.length > 0 ? formatPitchLexiconCoachReply(prompt, hits) : null;
 }
 
 export function lookupPitchEntries(query: string): PitchLexiconEntry[] {

@@ -141,8 +141,7 @@ export async function handleTurnSend(
 
   try {
     const track = normalizeTrackLanguage(snapshot.targetLanguage);
-    // 所有连网回合一律经 AgentRouter：关键词模板短路已删除，
-    // 任何触发词不再截获回合；离线兜底走客户端，失败走结构化回退（徽章可辨）。
+    // 只在课程资料命中时本地作答，未命中沿用当前会话的 ACP 配置。
     if (!reply) {
       const decision = selectAgentRoute({
         userPrompt,
@@ -159,39 +158,12 @@ export async function handleTurnSend(
           reply = coach.reply;
           replySource = 'lite';
         }
-
-        if (!reply) {
-          const liteSessionRes = await server.responsesAdapter.createSession({
-            sessionId: envelope.sessionId,
-            userId,
-          });
-          if (isOk(liteSessionRes)) {
-            let liteOut = '';
-            for await (const ev of liteSessionRes.value.send({
-              message: userPrompt,
-              contextSnapshot: snapshot,
-            })) {
-              if (abortController.signal.aborted) break;
-              if (ev.type === 'TEXT_DELTA' && 'delta' in ev && ev.delta) {
-                liteOut += ev.delta;
-              } else if (ev.type === 'COMPLETED' && 'finalOutput' in ev && ev.finalOutput) {
-                liteOut = String(ev.finalOutput);
-              } else if (ev.type === 'ERROR' && 'error' in ev) {
-                return err(ev.error);
-              }
-            }
-            if (liteOut) {
-              reply = liteOut;
-              replySource = 'lite';
-            }
-          }
-        }
       }
 
       // learning-loop：ACP 池流式（按 lane 复用会话，运行时按需归一）
       let streamedFromAgent = false;
       let agentFailHint = '';
-      if (!reply && decision.route === 'learning-loop') {
+      if (!reply) {
         // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
         const preferredTools = Array.isArray(payload.agentOptions?.tools)
           ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
@@ -523,12 +495,12 @@ export async function handleTurnSend(
     source: replySource,
     outcome,
     failureError: isInterrupted ? null : agentFailureError ?? null,
-    failureCategory: isInterrupted ? 'INTERRUPTED' : agentFailureError ? undefined : undefined,
+    failureCategory: isInterrupted ? 'INTERRUPTED' : undefined,
     queueRemaining,
     lane: agentLane,
     threadId: agentThreadId,
     model: preferredModel,
-    legacyFailureMessage: agentFailureMessage,
+    failureMessage: agentFailureMessage,
   });
   const completedEnvelope: WsEnvelope = {
     version: '1.0',
@@ -542,11 +514,6 @@ export async function handleTurnSend(
       ...summary,
       // ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物，不编）。
       ...(turnContextUsage ? { contextUsage: turnContextUsage } : {}),
-      // 新字段（agentOutcome / agentFailureMessage）与旧字段（codexOutcome / codexFailureMessage）
-      // 同值双发：旧前端读旧字段，新前端读新字段。
-      agentOutcome: outcome,
-      codexOutcome: outcome,
-      ...(agentFailureMessage ? { agentFailureMessage, codexFailureMessage: agentFailureMessage } : {}),
       ...(toolWarnings.length > 0 ? { toolWarnings } : {}),
       // 诊断回显：本轮实际服务的适配器与请求的运行时（排障时一眼定责）。
       adapter: wantedAdapter,

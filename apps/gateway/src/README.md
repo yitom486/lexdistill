@@ -256,24 +256,12 @@ getActiveTab()
 
 | 文件 | 作用 |
 |---|---|
-| `runtime/router/agent-router.ts` | 根据路由策略选择 Agent 主通路、Responses 或未来的其他 `AgentAdapter`。业务模块不直接选择厂商 SDK。 |
+| `runtime/router/agent-router.ts` | 按意图分配 ACP 学习主通路或本地课程快查。 |
 | `runtime/router/tool-catalog.ts` | Gateway 工具中央目录：基线/意图/提示词表 + 固定任务显式集 + `resolveSessionTools` 单一解析入口（选型唯一 owner，实现仍在各域）。 |
-| `runtime/router/turn-tools.ts` | 薄包装（对外签名不变，转发 tool-catalog；历史测试入口保留）。 |
-| `runtime/router/tool-router.ts` | 根据 Tool Registry 的定义执行 Server/Client/External Tool，检查权限，并把结果回传给 Agent。 |
+| `runtime/router/tool-router.ts` | 负责 Server 与 Client 工具派发。通用 External 分支返回未实现错误。 |
+| [会话 MCP 桥](runtime/mcp/session-tool-bridge.ts) | 将当前会话可用的工具提供给 ACP 引擎，执行时进入注册表。 |
 
-推荐的数据流是：
-
-```mermaid
-flowchart LR
-    Call["Agent 原生 tool_call"] --> Router["ToolRouter"]
-    Router --> Registry["Tool Registry 中的 Tool"]
-    Registry --> Application["application 用例"]
-    Application --> IO["persistence / 外部 IO"]
-    IO --> Result["ToolResult"]
-    Result --> Submit["AgentSession.submitToolResult()"]
-```
-
-学习域工具优先走进程内的原生 Tool 调度；MCP 只用于 Anki、Notion 等外部异构系统，不作为默认学习工具总线。
+会话工具、教材章节 MCP 和通用 ToolRouter 是不同入口。工具实现仍由各领域维护。详见 [Agent 运行时](../../../docs/agent-runtime.md)。
 
 ---
 
@@ -515,71 +503,19 @@ HTTP / WebSocket 协议适配、应用路由组合，以及跨领域 Tool 的注
 
 ## 10. 两条典型调用链
 
-### 10.1 Agent 请求生成练习
+### 10.1 导师会话请求生成练习
 
-```mermaid
-sequenceDiagram
-    participant Client as Client
-    participant WS as websocket-handler
-    participant Runtime as GatewayRuntime
-    participant Context as ContextBuilder
-    participant Repo as Repository
-    participant Router as AgentRouter
-    participant Adapter as AgentAdapter
-    participant Tools as ToolRouter
-    participant Content as learning-content module
-    participant Session as AgentSession
+1. 客户端发送 `client.turn.send`，Gateway 补充学习快照并选择学习主通路。
+2. 建立 ACP 会话时，网关根据任务、意图和运行时能力提供可用工具。引擎通过会话 MCP 桥调用 `learning.content` 时，注册表进入领域实现并沿同一通道返回结果。
+3. ACP 适配器把模型输出规范为 Agent 事件，网关向客户端发送流式反馈。交互题包需要单独校验。独立后台出题走 `modules/question-generation`。
 
-    Client->>WS: client.turn.send
-    WS->>Runtime: 转发 Turn
-    Runtime->>Context: 构建 ContextSnapshot
-    Context->>Repo: 查询用户弱项和学习摘要
-    Repo-->>Context: 返回学习摘要
-    Context-->>Runtime: ContextSnapshot
-    Runtime->>Router: 路由 Turn
-    Router->>Adapter: 启动 Turn（默认 Agent）
-    Adapter-->>Runtime: Agent 原生 tool_call
-    Runtime->>Tools: 执行 Tool
-    Tools->>Content: 调用 learning.content
-    Content-->>Tools: 返回结构化内容结果
-    Tools-->>Runtime: ToolResult
-    Runtime->>Session: submitToolResult()
-    Session-->>Adapter: 继续 Agent Turn
-    Adapter-->>Runtime: agent.text.delta / agent.turn.completed
-    Runtime-->>WS: 转发 AgentEvent
-    WS-->>Client: WebSocket 返回客户端
-```
+### 10.2 普通客观题作答与错题记录
 
-要点：题目等结构化数据必须经过校验后再交给 UI；文本流用于解释，不应该代替可交互题包。
+1. 客户端将题目、答案、语言、作答耗时和提交编号发给 `POST /api/practice/answers/:userId`。
+2. [作答入口](modules/practice/http/answer-routes.ts) 校验参数，[后端](modules/practice/persistence/objective-answer.ts) 根据已保存的题目判分，并在事务内记录作答、技能指标和错题。
+3. 重试沿用同一提交编号。界面在收到成功结果后再更新学习记录，导师可按需解释错因。
 
-### 10.2 用户提交答案并沉淀错题
-
-```mermaid
-sequenceDiagram
-    participant Client as Client
-    participant Transport as transport / runtime handler
-    participant Practice as practice application
-    participant Context as ContextBuilder
-    participant Adapter as AgentAdapter
-    participant Progress as learning-progress Tool
-    participant Repo as learning-progress persistence
-
-    Client->>Transport: client.quiz.submit
-    Transport->>Practice: 提交作答
-    Practice->>Practice: 客观题先做确定性判定
-    Practice-->>Transport: 作答结果和诊断输入
-    Transport->>Context: 组装作答快照
-    Context-->>Transport: ContextSnapshot
-    Transport->>Adapter: 主观诊断或错因分析
-    Adapter-->>Transport: learning-progress tool_call
-    Transport->>Progress: 执行学习进度 Tool
-    Progress->>Repo: 写入 mistakes / learning-records
-    Repo-->>Progress: 更新 skill metrics 和错题状态
-    Progress-->>Transport: ToolResult
-    Transport-->>Client: agent.turn.completed + learner.* 事件
-```
-
-Agent 负责解释和诊断；`learner-core` 与数据库负责长期事实记录。
+试卷作答和教材作答保留各自的快照、评分与重试规则。WebSocket 不接受客户端自行判定的成绩。
 
 ---
 
@@ -619,7 +555,7 @@ flowchart TD
 1. **客户端只连接 Gateway**：不直连 SQLite、LLM 或 ACP 进程。
 2. **Provider 零泄漏**：Gateway 业务层只使用 `agent-runtime` 抽象；具体厂商实现封装在 Adapter 包内。
 3. **Context 优先**：客户端/Gateway 已知事实放入不可变 `ContextSnapshot`，不新增反向 Read Tool。
-4. **原生 Tool 优先**：学习域能力通过 Tool Registry + ToolRouter 执行；MCP 只用于外部异构系统。
+4. **工具复用**：学习域操作复用现有业务实现，ACP 会话只挂载所需工具。
 5. **学习者数据以数据库为 SSOT**：模型 Thread 不能代替 `learner-core` 和 Repository。
 6. **不要复制领域规则**：FSRS、错题生命周期、熟练度和统计应由领域层统一掌握。
 7. **错误先翻译再出网**：不要把底层异常、调用栈或厂商错误原文返回客户端。

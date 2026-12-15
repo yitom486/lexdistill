@@ -1,79 +1,22 @@
-# LexDistill - 系统架构设计规格说明书 (System Architecture Specification)
+# LexDistill 桌面端系统架构
 
-> **文档版本**：v1.1（2026-09-23：明确桌面优先与 Android 伴随端运行边界）
-> **维护责任人**：首席系统架构师  
-> **核心架构原则**：单体模块化 (Modular Monolith)、强隔离适配层、学习者资产中心化、统一网关屏障
->
-> **Gateway 演进计划**：[领域模块化迁移计划](./gateway-domain-migration-plan.md)（提议，按阶段实施；包含模块命名、文件映射与兼容性验收）
+当前实现采用模块化单体。开发顺序与状态见 [交接台账](desktop-learning-plan.md#交接台账)，运行时协议和 Pi 组件评估见 [Agent 运行时](agent-runtime.md)。下文描述当前实现，第三节保留早期选型背景。
 
----
+## 一、系统边界
 
-## 一、系统上下文架构 (C4 Context Diagram)
+| 边界 | 入口 | 责任 |
+| --- | --- | --- |
+| 桌面壳 | [Tauri](../apps/desktop/src-tauri/src/lib.rs) | 选择本机端口、管理 Gateway 子进程、系统能力和退出清理 |
+| 学习界面 | [React](../apps/web/src) | 交互、学习材料展示、音频采集和播放、服务端查询缓存与本地偏好 |
+| 本机网关 | [启动入口](../apps/gateway/src/bootstrap/start-gateway.ts) | 在本机回环地址承载 Hono HTTP 与 WebSocket。业务模块和运行时在同一 Gateway 中装配 |
+| 领域与数据 | [业务模块](../apps/gateway/src/modules)、[共享包](../packages/README.md) | 领域规则、作答与学情归属、SQLite 事务和迁移。客户端不直接修改学习库 |
+| 模型与工具 | [运行时](../apps/gateway/src/runtime/README.md) | 为学习主通路选择 ACP 适配器，装配会话上下文和工具，协调流式事件与批量任务 |
 
-```mermaid
-C4Context
-    title LexDistill - 系统上下文图 (Level 1)
+## 二、依赖与持久化
 
-    Person(learner, "外语学习者", "使用 Web 浏览器或桌面客户端进行刷卡复习、练习做题、查看错题本及接受 AI 个性化批改与辅导")
-
-    System(studyStudio, "LexDistill 系统", "提供自适应练习出题、FSRS 间隔复习调度、AI 智能批改诊断、能力画像与学习资产管理")
-
-    System_Ext(codexAppServer, "Codex App Server", "原生 Agent 执行引擎，提供 Thread/Turn 管理、流式生成、动态工具执行与沙箱审批")
-    System_Ext(externalMcp, "外部 MCP 工具集", "Anki 同步、Notion 知识库导出等第三方工具集成")
-    System_Ext(externalDict, "权威词典服务", "提供词汇词条、音标、例句等权威检索")
-
-    Rel(learner, studyStudio, "通过 Web (HTTP/WS) 或桌面端交互", "WebSocket / JSON")
-    Rel(studyStudio, codexAppServer, "派发 Agent 任务与消费流式事件", "IPC / JSON-RPC / WS")
-    Rel(studyStudio, externalMcp, "调度外部集成能力", "MCP 协议")
-    Rel(studyStudio, externalDict, "查词与例句拓展", "REST API")
-```
-
----
-
-## 二、系统容器架构 (C4 Container Diagram)
-
-```mermaid
-C4Container
-    title LexDistill - 容器与子系统图 (Level 2)
-
-    Container_Boundary(c_client, "客户端层 (Client Layer)")
-        Container(web_app, "Web 学习客户端 (apps/web)", "React 19, TypeScript, Vite, Tailwind, shadcn/ui", "展示学习卡片、答题界面、实时批改结果、错题本与优势/缺陷能力雷达")
-        Container(desktop_shell, "桌面端外壳 (apps/desktop)", "Tauri v2 (Rust)", "包装 Web 产物，提供原生系统托盘、本地文件缓存与系统级快捷键")
-    Container_Boundary_End()
-
-    Container_Boundary(c_gateway, "服务端调度中枢 (Agent Gateway - apps/gateway)")
-        Component(session_mgr, "Session Manager", "TypeScript", "管理连接生命周期、认证鉴权与学习者交互上下文")
-        Component(context_bldr, "Context Builder", "TypeScript", "提取题干、答题结果、当前弱项标签组装 Context Snapshot")
-        Component(agent_router, "Agent Router", "TypeScript", "四级路由 (DIRECT / FAST / REASONING / AGENT)")
-        Component(tool_router, "Tool Router", "TypeScript", "调度 Client / Server / MCP 工具并做权限管控")
-        Component(event_router, "Event Router", "TypeScript", "规范化双向 WebSocket 事件流")
-    Container_Boundary_End()
-
-    Container_Boundary(c_core, "核心领域引擎 (Domain Core Packages)")
-        Component(learner_core, "Learner Core (packages/learner-core)", "TypeScript", "学习者画像、薄弱项统计、做题记录、错题本生命周期与 FSRS 算法")
-        Component(agent_core, "Agent Runtime Contracts (packages/agent-runtime/src/contracts)", "TypeScript", "统一 AgentAdapter, AgentSession, AgentEvent 纯抽象")
-        Component(tool_core, "Tool Core (packages/tool-core)", "TypeScript", "统一工具契约、Zod Schema 与权限定义")
-    Container_Boundary_End()
-
-    Container_Boundary(c_adapters, "Agent 适配器层 (Adapter Layer)")
-        Component(codex_adapter, "CodexAdapter (packages/agent-runtime/src/adapters/codex)", "TypeScript", "对接 Codex App Server 原生 Thread/Turn/Item 事件流")
-        Component(resp_adapter, "ResponsesAdapter (预留)", "TypeScript", "轻量化单次问答与极速批改适配")
-    Container_Boundary_End()
-
-    ContainerDb(db, "持久化存储 (Database)", "SQLite / PostgreSQL", "存储用户档案、熟练度指标、答题记录、错题记录与卡片状态")
-
-    Rel(web_app, session_mgr, "建立长连接与数据交互", "WebSocket & HTTP")
-    Rel(desktop_shell, web_app, "嵌入渲染", "Webview")
-    Rel(session_mgr, context_bldr, "请求装配上下文", "In-Process")
-    Rel(session_mgr, agent_router, "提交任务", "In-Process")
-    Rel(agent_router, codex_adapter, "派发复杂 Agent 任务", "AgentAdapter 接口")
-    Rel(codex_adapter, tool_router, "执行 Tool Call", "ToolRouter 接口")
-    Rel(tool_router, web_app, "转发 Client Tools (如高亮)", "WebSocket")
-    Rel(tool_router, learner_core, "执行 Server Tools (如记错题)", "In-Process")
-    Rel(learner_core, db, "读写学习者数据与错题本", "Repository 模式")
-```
-
----
+- 网关装配入口组合各领域的公开能力。跨模块依赖通过公开接口或明确注入，现有例外见 [模块边界测试](../apps/gateway/src/__tests__/module-boundaries.test.ts)。
+- 学习业务经应用用例和仓储读写 SQLite。FSRS 由学习算法包维护。会话历史、待执行任务和学习结果具有不同生命周期。
+- 运行时遥测只用于排障。Pi Durable、Chord 和官方 Pi Telemetry 处于评估阶段，当前没有要求桌面用户额外部署这些服务。
 
 ## 三、客户端与数据库管理架构决策 (Tauri vs Next.js vs Vite)
 
@@ -92,7 +35,7 @@ C4Container
 
 ### 3.2 架构实施原则
 1. **统一由 Gateway 提供数据抽象**：
-   - 数据库操作全部封装在 `packages/learner-core` 的 `LearnerRepository` 接口之后。
+   - 学习数据经 Gateway 访问，仓储与迁移见 `apps/gateway/src/modules`、`packages/storage-sqlite`。
    - 业务、做题记录与错题本的 SQL 逻辑集中于 Gateway，绝不在前端散落裸露 SQL。
 2. **Web 客户端轻量化 (`apps/web`)**：
    - 采用 **Vite + React 19**，开发体验极速，构建出标准的静态产物目录 `dist/`。
@@ -108,70 +51,13 @@ C4Container
 
 ---
 
-## 四、Agent Gateway 内部拓扑与流式做题/批改数据流
+## 四、学习数据流
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Learner as 学习者 (Web / Desktop)
-    participant GW as Agent Gateway (Session & Router)
-    participant CB as Context Builder
-    participant TR as Tool Router
-    participant LC as Learner Core Engine
-    participant CA as CodexAdapter
-    participant CAS as Codex App Server
+1. 导师请求带入当前题目、课文或技能摘要。[回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) 区分本地课程快查和 ACP 学习主通路。
+2. 普通客观题经 [HTTP 作答接口](../apps/gateway/src/modules/practice/http/answer-routes.ts) 提交，由服务端依据已保存题目判分。教材与题库入口按各自作答快照处理。
+3. [教材主观题批改](../apps/gateway/src/modules/practice/application/textbook-grading.ts) 绑定作答和评分任务，校验工具回执。无有效评分的失败任务保留未评分状态。
+4. 学习结果以提交成功为准。聊天文本、模型建议和运行时追踪不能直接替代正式作答。复习评分由服务端计算并在事务内写入排程和活动。
 
-    Note over Learner, CAS: 阶段 1: AI 靶向出题流
-    Learner->>GW: 请求出题 (client.turn.send: 针对薄弱项)
-    GW->>CB: 抓取当前用户薄弱点 (TOP 3 错误标签)
-    CB->>LC: getWeaknesses(userId)
-    LC-->>CB: 返回 ['jp.particle.ni_vs_de', 'jp.tense.past']
-    CB-->>GW: 装配包含等级与弱项的 ContextSnapshot
-    GW->>CA: send(input, contextSnapshot)
-    CA->>CAS: 启动 Turn 并动态注入 quiz.generate 约束
-    CAS-->>CA: 触发 ToolCall: quiz.generateAdaptive(args)
-    CA->>TR: executeServerTool('quiz.generateAdaptive', args)
-    TR->>LC: 生成结构化题目
-    LC-->>TR: 返回题目与参考解析 (Zod 校验通过)
-    TR-->>CA: 回传 ToolResult
-    CAS-->>CA: 流式输出试题说明 (TEXT_DELTA)
-    CA-->>GW: AgentEvent.TEXT_DELTA
-    GW-->>Learner: 下发题目数据 (agent.turn.finish)
+## 五、工具执行边界
 
-    Note over Learner, CAS: 阶段 2: 答题与智能批改流
-    Learner->>GW: 提交作答 (client.turn.send: 用户答案)
-    alt 客观题 (单选/填空)
-        GW->>LC: 0ms 本地比对标准答案与容错变体
-        LC-->>GW: 即时比对成功 / 判定错误
-    end
-    GW->>CB: 装配包含作答记录的 ContextSnapshot
-    GW->>CA: send(作答内容, contextSnapshot)
-    CA->>CAS: 启动批改 Turn
-    CAS-->>CA: 流式生成错因诊断与润色报告 (TEXT_DELTA)
-    CA-->>GW: 实时转发文本流
-    GW-->>Learner: 客户端实时流式渲染批改解析
-    CAS-->>CA: 触发 ToolCall: learner.recordMistake(...)
-    CA->>TR: executeServerTool('learner.recordMistake', errorInfo)
-    TR->>LC: 写入错题本并更新用户薄弱项指标
-    LC-->>TR: 确认持久化完成
-    TR-->>CA: 回传结果
-    CAS-->>CA: Turn 结束
-    CA-->>GW: agent.turn.completed
-    GW-->>Learner: 批改完成，已自动沉淀入错题本
-```
-
----
-
-## 五、Tool 体系与三层权限模型
-
-所有的工具必须向 `packages/tool-core` 注册，并声明以下属性：
-1. **Name & Description**：语义化名称与模型易读描述。
-2. **Location**：
-   - `CLIENT`：客户端工具，网关通过 WebSocket 下发给 Web 客户端执行（如 UI 标注、短句发音）；
-   - `SERVER`：服务端工具，网关本地直接执行（如词典查询、错题沉淀）；
-   - `EXTERNAL`：外部工具，通过 MCP 适配器代理（如 Anki 同步）。
-3. **Permission**：
-   - `READ`：只读无害（无条件放行）；
-   - `WRITE`：常规数据记录（默认自动允许，产生局部日志）；
-   - `DESTRUCTIVE`：高危破坏性操作（如清空错题本，必须经用户确认）；
-   - `SENSITIVE`：隐私与敏感权限（如麦克风长期监听，需客户端授权）。
+[工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) 选择可见工具，执行时还需核对会话归属、参数、权限与业务写入条件。[会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) 让 ACP 引擎调用已注册的会话工具。[ToolRouter](../apps/gateway/src/runtime/router/tool-router.ts) 的通用 EXTERNAL 分支目前返回 E_MCP_NOT_IMPLEMENTED，两条路径不可混同。工具注册与测试要求见 [运行时文档](agent-runtime.md#工具注册与验证)。

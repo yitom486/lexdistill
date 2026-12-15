@@ -121,18 +121,13 @@ describe('news RSS integration', () => {
       });
       expect(news.title.length).toBeGreaterThan(0);
       expect(news.questions.length).toBe(3);
-      if (news.fromRss) {
-        expect(news.publisher).toBe('BBC News');
-        expect(news.sourceUrl).toBeTruthy();
-        expect(news.sourceLabel).toContain('BBC');
-        // 全文抓取视站点反爬而定：成功则原文摘录，失败仍保留 RSS 摘要
-        expect(typeof news.fromFullText).toBe('boolean');
-        expect(news.body.length).toBeGreaterThan(40);
-        expect(news.body).not.toMatch(/<\/?[a-z]+/i);
-      } else {
-        expect(news.sourceLabel).toContain('template');
-        expect(news.fromFullText).toBe(false);
-      }
+      expect(news.publisher).toBe('BBC News');
+      expect(news.sourceUrl).toBeTruthy();
+      expect(news.sourceLabel).toContain('BBC');
+      // 全文抓取视站点反爬而定：成功则原文摘录，失败仍保留 RSS 摘要
+      expect(typeof news.fromFullText).toBe('boolean');
+      expect(news.body.length).toBeGreaterThan(40);
+      expect(news.body).not.toMatch(/<\/?[a-z]+/i);
     },
     { timeout: 20_000 }
   );
@@ -147,17 +142,12 @@ describe('news RSS integration', () => {
       });
       expect(news.title.length).toBeGreaterThan(0);
       expect(news.questions.length).toBe(3);
-      if (news.fromRss) {
-        expect(news.publisher).toMatch(/NHK/);
-        expect(news.sourceUrl).toBeTruthy();
-        expect(news.sourceLabel).toMatch(/NHK/);
-        expect(typeof news.fromFullText).toBe('boolean');
-        expect(news.body.length).toBeGreaterThan(40);
-        expect(news.body).not.toMatch(/<\/?[a-z]+/i);
-      } else {
-        expect(news.sourceLabel).toContain('模板');
-        expect(news.fromFullText).toBe(false);
-      }
+      expect(news.publisher).toMatch(/NHK/);
+      expect(news.sourceUrl).toBeTruthy();
+      expect(news.sourceLabel).toMatch(/NHK/);
+      expect(typeof news.fromFullText).toBe('boolean');
+      expect(news.body.length).toBeGreaterThan(40);
+      expect(news.body).not.toMatch(/<\/?[a-z]+/i);
     },
     { timeout: 25_000 }
   );
@@ -172,16 +162,11 @@ describe('news RSS integration', () => {
       });
       expect(news.title.length).toBeGreaterThan(0);
       expect(news.questions.length).toBe(3);
-      if (news.fromRss) {
-        expect(news.publisher).toMatch(/연합|동아/);
-        expect(news.sourceUrl).toBeTruthy();
-        expect(typeof news.fromFullText).toBe('boolean');
-        expect(news.body.length).toBeGreaterThan(20);
-        expect(news.questions[0]!.prompt).toMatch(/뉴스|중심/);
-      } else {
-        expect(news.sourceLabel).toContain('템플릿');
-        expect(news.fromFullText).toBe(false);
-      }
+      expect(news.publisher).toMatch(/연합|동아/);
+      expect(news.sourceUrl).toBeTruthy();
+      expect(typeof news.fromFullText).toBe('boolean');
+      expect(news.body.length).toBeGreaterThan(20);
+      expect(news.questions[0]!.prompt).toMatch(/뉴스|중심/);
     },
     { timeout: 25_000 }
   );

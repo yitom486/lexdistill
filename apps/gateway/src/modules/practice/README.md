@@ -10,9 +10,10 @@
 | `application/practice-summary.ts` | 运行复盘（只读 run + attempts，AI/local 双源），仅依赖 packages |
 | `persistence/` | practice-plan、practice、questions（题库读写与作答记录；G4 由 cards-questions 拆分而来） |
 | `__tests__/` | assembly / grading / phase-d 单模块测试；`practice-collect.test.ts` 仍在根 `__tests__`（测 HTTP，需 `app`） |
-| `tools/` | learning-practice、learning-assess、grade-subjective-quiz、generate-adaptive-quiz（G3 已归组，公开 name/schema 不变） |
-| `http/` | 练习域路由（G2 已抽取） |
-| `websocket/` | quiz submit、adaptive generate、subjective grade 的 WS 协议适配；依赖经窄接口注入，并由 `public.ts` 暴露给 Gateway Runtime |
+| `tools/` | learning.assess、quiz.gradeSubjective、learning.submit_grade。练习提交由 HTTP 和应用层处理 |
+| `http/` | 普通客观题通过 `POST /api/practice/answers/:userId` 由后端校验、判分和记录，题库与教材使用各自的作答入口 |
+| `application/generate-practice-quiz.ts` | HTTP 与 WebSocket 共用的出题命令，校验结果。题库及练习队列写入由 learning.content 的 collect 负责 |
+| `websocket/` | adaptive generate、subjective grade 的 WS 协议适配；依赖经窄接口注入，并由 `public.ts` 暴露给 Gateway Runtime |
 
 依赖说明：`application/practice-assembly.ts` 经结构化 `ContentToolLike`
 消费内容生成能力，只从 `modules/learning-content/public.ts` type-only 导入契约，

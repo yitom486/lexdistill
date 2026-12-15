@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { z } from 'zod';
 import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
-import { TextbookContentTools } from '../tools/textbook-content-tools.js';
 import { requiredContent, submitRequired } from './textbook-pipeline-fixtures.js';
 import type { TextbookContentKind } from '@lexdistill/document-model';
 import type { BusinessError, Result } from '@lexdistill/shared';
-import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
+import { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { harnessInjection, stubPoolDriver, type ChapterScript } from './agentpool-pipeline-harness.js';
 import { createPdfImportRoutes } from '../http/pdf-import-routes.js';
+import { TextbookPipelineJobRegistry } from '../application/pipeline-job-runner.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
 const repos: DrizzleLearnerRepository[] = [];
@@ -15,9 +15,9 @@ afterEach(() => { for (const repo of repos.splice(0)) repo.getRawDb().close(); }
 const toc = [{ id: 'a', title: '第一课', level: 'lesson' as const, startPage: 1 }];
 function setup() {
   const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
-  return { repo, tool: new TextbookContentTools(repo) };
+  return { repo };
 }
-function input(env: ReturnType<typeof setup>) {
+function input() {
   return { userId: 'owner', documentId: 'book', title: '事务验证', tocEntries: toc,
     lessonJobs: [{ lessonId: 'a', text: '本课材料' }], poolSize: 1, modelRetries: 0 };
 }
@@ -26,13 +26,13 @@ function items(result: Result<unknown, BusinessError>) {
   return z.object({ items: z.array(z.object({ ref: z.string() }).passthrough()) }).parse(result.value).items;
 }
 async function bind(env: ReturnType<typeof setup>, sessionId: string, lessonId = 'a') {
-  const binding = env.tool.bind(sessionId, { userId: 'owner', documentId: 'book', lessonId, assignmentId: sessionId,
-    signal: new AbortController().signal, allowAiExercises: true });
-  env.tool.startTurn(sessionId, sessionId, 'turn:' + sessionId);
-  let call = 0;
-  const submit = (raw: unknown, kind: TextbookContentKind = 'articles') => env.tool.tools.find(tool => tool.kind === kind)!.execute(raw,
-    { userId: 'owner', sessionId, turnId: 'turn:' + sessionId, callId: `${sessionId}:${++call}` });
-  return { binding, submit };
+  const scope = new McpChapterScope(env.repo, {
+    userId: 'owner', documentId: 'book', lessonId, assignmentId: sessionId, allowAiExercises: true,
+  });
+  const binding = scope.submission;
+  const submit = (raw: unknown, kind: TextbookContentKind = 'articles') =>
+    binding.execute(kind, raw, ++rpcSeq);
+  return { binding, submit, scope };
 }
 
 let rpcSeq = 0;
@@ -47,6 +47,50 @@ async function submitRequiredScope(scope: McpChapterScope) {
 }
 
 describe('agentpool 课程 CRUD 暂存与整课事务', () => {
+  it('同步与后台入口拒绝相同的无效来源和并发设置，校验失败不启动任务', async () => {
+    const { repo } = setup();
+    const pipelineJobs = new TextbookPipelineJobRegistry();
+    const routes = createPdfImportRoutes({ repo, server: { pipelineJobs } } as GatewayDeps);
+    for (const extra of [{}, { poolSize: 0, lessonJobs: [{ lessonId: 'a', text: '本文' }] }]) {
+      const errors: unknown[] = [];
+      for (const endpoint of ['execute-textbook-pipeline', 'textbook-pipeline-jobs']) {
+        const response = await routes.request('/api/documents/owner/' + endpoint, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: '材料', tocEntries: toc, ...extra }),
+        });
+        expect(response.status).toBe(400);
+        errors.push(await response.json());
+      }
+      expect(errors[0]).toMatchObject({ error: { code: 'E_INVALID_INPUT' } });
+      expect(errors[1]).toEqual(errors[0]);
+    }
+    expect(pipelineJobs.getActive('owner')).toBeFalsy();
+  });
+
+  it('后台入口保留用户模型、并发数与章节来源，身份取自路由', async () => {
+    const { repo } = setup();
+    const pipelineJobs = new TextbookPipelineJobRegistry();
+    const harness = harnessInjection(repo, new Map<string, ChapterScript>([['a', submitRequiredScope]]));
+    const routes = createPdfImportRoutes({ repo, server: { pipelineJobs } } as GatewayDeps, {
+      poolDriver: harness.driver, onChapterScope: harness.extra.onChapterScope,
+    });
+    try {
+      const response = await routes.request('/api/documents/owner/textbook-pipeline-jobs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: 'ignored', documentId: 'source', title: '  第一课  ', model: 'chosen', poolSize: 2,
+          tocEntries: toc, lessonJobs: [{ lessonId: 'a', text: '本课材料' }],
+        }),
+      });
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({
+        userId: 'owner', documentId: 'source', title: '第一课', concurrency: 2, model: 'chosen', totalLessons: 1,
+      });
+    } finally {
+      await pipelineJobs.shutdown();
+    }
+  });
+
   it('HTTP 入口经 MCP 六工具提交，暂存期库里 0 行，保存后落库', async () => {
     const env = setup();
     const harness = harnessInjection(env.repo, new Map<string, ChapterScript>([['a', async (scope) => {
@@ -86,7 +130,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       for (const table of ['textbook_articles', 'textbook_knowledge', 'textbook_vocabulary', 'textbook_exercise_items', 'global_vocabulary', 'textbook_fts'])
         expect(env.repo.getRawDb().query(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     }]]));
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), ...harness.extra });
+    const result = await env.repo.executeTextbookPipeline({ ...input(), ...harness.extra });
     expect(result.ok && result.value.allLessonsReady).toBe(true);
     const saved = await env.repo.readTextbookChapter({ userId: 'owner', documentId: 'book', chapterId: 'a' });
     if (!saved.ok) throw saved.error;
@@ -104,7 +148,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       ['a', async (scope) => { await submitRequiredScope(scope); }],
       ['b', async (scope) => { await submitRequiredScope(scope); }],
     ]));
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), tocEntries: entries,
+    const result = await env.repo.executeTextbookPipeline({ ...input(), tocEntries: entries,
       lessonJobs: [{ lessonId: 'a', text: '甲' }, { lessonId: 'b', text: '乙' }], ...harness.extra });
     expect(result.ok && result.value.allLessonsReady).toBe(true);
     const db = env.repo.getRawDb();
@@ -154,7 +198,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       await submitRequiredScope(scope);
     }]]), driver);
     void harness;
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), storageRetries: 1, ...harnessWithDriver.extra });
+    const result = await env.repo.executeTextbookPipeline({ ...input(), storageRetries: 1, ...harnessWithDriver.extra });
     expect(result.ok && result.value.allLessonsReady).toBe(true); expect(commits).toBe(2); expect(driver.asks).toHaveLength(1);
     expect(db.query('SELECT count(*) AS n FROM global_vocabulary').get()).toEqual({ n: 1 });
     expect(db.query('SELECT count(*) AS n FROM textbook_knowledge').get()).toEqual({ n: 1 });
@@ -178,7 +222,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
         await submitRequiredScope(scope);
       }
     }]]));
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), modelRetries: 1, storageRetries: 3, ...harness.extra });
+    const result = await env.repo.executeTextbookPipeline({ ...input(), modelRetries: 1, storageRetries: 3, ...harness.extra });
     expect(result.ok && result.value.allLessonsReady).toBe(true); expect(commits).toBe(1); expect(harness.driver.asks).toHaveLength(2);
     expect(env.repo.getRawDb().query('SELECT * FROM textbook_articles').all()).toEqual([]);
   });
@@ -186,7 +230,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
   it('无有效工具提交不能保存，即使暂存为空', async () => {
     const env = setup();
     const harness = harnessInjection(env.repo, new Map<string, ChapterScript>([['a', async () => undefined]]));
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), ...harness.extra });
+    const result = await env.repo.executeTextbookPipeline({ ...input(), ...harness.extra });
     expect(result.ok && result.value.failedLessons).toBe(1);
     expect(env.repo.getRawDb().query('SELECT count(*) AS n FROM global_vocabulary').get()).toEqual({ n: 0 });
     const stats = await env.repo.getTextbookAssetStats('book'); expect(stats.ok && stats.value.readyLessons).toBe(0);
@@ -194,19 +238,16 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
 
   it('同一调用幂等且不接受冲突内容；只查询不能算本轮提交，关闭 AI 练习不能绕过', async () => {
     const env = setup();
-    await env.repo.seedTextbookTocSkeleton({ ...input(env), entries: toc });
-    const binding = env.tool.bind('idempotent', { userId: 'owner', documentId: 'book', lessonId: 'a', assignmentId: 'attempt',
-      signal: new AbortController().signal, allowAiExercises: true });
-    env.tool.startTurn('idempotent', 'attempt', 'turn');
-    const context = { userId: 'owner', sessionId: 'idempotent', turnId: 'turn', callId: 'same-call' };
-    const article = env.tool.tools.find(tool => tool.kind === 'articles')!;
-    const first = await article.execute({ items: [{ text: '一次内容' }] }, context);
-    expect(await article.execute({ items: [{ text: '一次内容' }] }, context)).toEqual(first);
-    const conflicting = await article.execute({ items: [{ text: '不能覆盖第一次' }] }, context);
+    await env.repo.seedTextbookTocSkeleton({ ...input(), entries: toc });
+    const { binding, submit, scope } = await bind(env, 'idempotent');
+    const article = (raw: unknown) => binding.execute('articles', raw, 'same-call');
+    const first = await article({ items: [{ text: '一次内容' }] });
+    expect(await article({ items: [{ text: '一次内容' }] })).toEqual(first);
+    const conflicting = await article({ items: [{ text: '不能覆盖第一次' }] });
     expect(conflicting.ok ? '' : conflicting.error.code).toBe('E_CONTENT_CALL_CONFLICT');
-    const submit: (raw: unknown, kind?: TextbookContentKind) => Promise<Result<unknown, BusinessError>> = (raw, kind = 'articles') => env.tool.tools.find(tool => tool.kind === kind)!.execute(raw,
-      { ...context, callId: 'call:' + kind });
-    await submitRequired(submit as never); expect((await binding.persist()).ok).toBe(true); env.tool.end('idempotent');
+    await submitRequired(submit);
+    expect((await binding.persist()).ok).toBe(true);
+    scope.revoke();
     expect(env.repo.getRawDb().query('SELECT text FROM textbook_articles').all()).toEqual([{ text: '一次内容' }]);
     const readOnly = await bind(env, 'read-only');
     for (const kind of ['grammar', 'vocabulary', 'exercises'] as const) expect(items(await readOnly.submit({ action: 'read' }, kind))).toHaveLength(1);
@@ -219,7 +260,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       const rejected = await scope.submission.execute('exercises', { ...requiredContent.exercises, source: 'AI' }, 'rpc-ex');
       expect(rejected.ok ? '' : rejected.error.code).toBe('E_AI_EXERCISES_DISABLED');
     }]]));
-    const result = await disabled.repo.executeTextbookPipeline({ ...input(disabled), allowAiExercises: false, ...harnessDisabled.extra });
+    const result = await disabled.repo.executeTextbookPipeline({ ...input(), allowAiExercises: false, ...harnessDisabled.extra });
     expect(result.ok && result.value.failedLessons).toBe(1);
     expect(disabled.repo.getRawDb().query('SELECT count(*) AS n FROM global_vocabulary').get()).toEqual({ n: 0 });
   });
@@ -227,13 +268,13 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
   it('重新提取失败保留原版本；成功后整课替换，不遗留旧正文', async () => {
     const env = setup();
     const good = new Map<string, ChapterScript>([['a', async (scope) => { await submitRequiredScope(scope); }]]);
-    expect((await env.repo.executeTextbookPipeline({ ...input(env), ...harnessInjection(env.repo, good).extra })).ok).toBe(true);
+    expect((await env.repo.executeTextbookPipeline({ ...input(), ...harnessInjection(env.repo, good).extra })).ok).toBe(true);
     const db = env.repo.getRawDb(), snapshot = db.query('SELECT * FROM textbook_articles').all();
     const failing = new Map<string, ChapterScript>([['a', async (scope) => {
       const row = items(await scope.submission.execute('articles', { items: [{ text: '未完成的替换' }] }, 'rpc-f1'))[0]!;
       expect((await scope.submission.execute('articles', { action: 'delete', refs: [row.ref] }, 'rpc-f2')).ok).toBe(true);
     }]]);
-    const result = await env.repo.executeTextbookPipeline({ ...input(env), forceOverwrite: true, ...harnessInjection(env.repo, failing).extra });
+    const result = await env.repo.executeTextbookPipeline({ ...input(), forceOverwrite: true, ...harnessInjection(env.repo, failing).extra });
     expect(result.ok && result.value.allLessonsReady).toBe(false);
     expect(db.query('SELECT * FROM textbook_articles').all()).toEqual(snapshot);
     const stats = await env.repo.getTextbookAssetStats('book'); expect(stats.ok && stats.value.readyLessons).toBe(1);
@@ -242,7 +283,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       expect((await scope.submission.execute('articles', { items: [{ text: '新版本正文' }] }, 'rpc-s2')).ok).toBe(true);
       expect(db.query('SELECT * FROM textbook_articles').all()).toEqual(snapshot);
     }]]);
-    const replaced = await env.repo.executeTextbookPipeline({ ...input(env), forceOverwrite: true, ...harnessInjection(env.repo, success).extra });
+    const replaced = await env.repo.executeTextbookPipeline({ ...input(), forceOverwrite: true, ...harnessInjection(env.repo, success).extra });
     expect(replaced.ok && replaced.value.allLessonsReady).toBe(true);
     expect(db.query('SELECT text FROM textbook_articles').all()).toEqual([{ text: '新版本正文' }]);
     for (const table of ['textbook_knowledge', 'textbook_vocabulary', 'textbook_exercise_items'])
@@ -252,7 +293,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
 
   it('跨并发课程的短引用和失败批次被拒绝，不污染各自最终内容', async () => {
     const env = setup();
-    await env.repo.seedTextbookTocSkeleton({ ...input(env), entries: [...toc, { ...toc[0]!, id: 'b', title: '第二课', startPage: 2 }] });
+    await env.repo.seedTextbookTocSkeleton({ ...input(), entries: [...toc, { ...toc[0]!, id: 'b', title: '第二课', startPage: 2 }] });
     const a = await bind(env, 'session-a'), b = await bind(env, 'session-b', 'b');
     const own = items(await a.submit({ items: [{ text: '甲的正文' }] }))[0]!;
     const foreign = await b.submit({ action: 'update', items: [{ ref: own.ref, text: '越权内容' }] });
@@ -262,7 +303,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
     expect((await a.submit({ action: 'update', items: [{ ref: own.ref, text: '甲的最终正文' }] })).ok).toBe(true);
     const other = items(await b.submit({ items: [{ text: '乙的正文' }] }))[0]!;
     expect((await b.submit({ action: 'update', items: [{ ref: other.ref, text: '乙的最终正文' }] })).ok).toBe(true);
-    await Promise.all([submitRequired(a.submit as never), submitRequired(b.submit as never)]);
+    await Promise.all([submitRequired(a.submit), submitRequired(b.submit)]);
     expect((await a.binding.persist()).ok).toBe(false); // Invalid add has not been repaired by an update.
     expect((await a.submit({ items: [{ text: '已封口，不能迟到修正' }] })).ok).toBe(false);
     expect((await b.binding.persist()).ok).toBe(true);
@@ -277,7 +318,7 @@ it('词汇提交可带本课用法与取义说明；落库后读回保留且来�
     await submitScope(scope, 'vocabulary', { items: [{ word: '学校', meaning: '学校', level: 'N5', usage: '学校へ行く；常见搭配', contextNote: '本课指上学的场所' }] });
     await submitScope(scope, 'exercises', requiredContent.exercises);
   }]]));
-  const result = await env.repo.executeTextbookPipeline({ ...input(env), ...harness.extra });
+  const result = await env.repo.executeTextbookPipeline({ ...input(), ...harness.extra });
   expect(result.ok && result.value.allLessonsReady).toBe(true);
   const saved = await env.repo.readTextbookChapter({ userId: 'owner', documentId: 'book', chapterId: 'a' });
   if (!saved.ok) throw saved.error;

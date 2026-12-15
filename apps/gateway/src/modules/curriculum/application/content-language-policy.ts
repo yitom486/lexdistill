@@ -18,13 +18,6 @@ export function normalizeContentLanguage(
   return fallback;
 }
 
-export function languageDisplayName(lang: StudyContentLanguage, locale: 'zh' | 'en' = 'zh'): string {
-  if (locale === 'en') {
-    return lang === 'EN' ? 'English' : lang === 'JA' ? 'Japanese' : 'Korean';
-  }
-  return lang === 'EN' ? '英语' : lang === 'JA' ? '日语' : '韩语';
-}
-
 /**
  * 英文自适应阅读篇目：面向 CET / 考研 / 日常精读，强调中式英语规避与语篇结构。
  * 当前为离线模板正文；接 LLM 时可将本函数返回值作为 system/user prompt 骨架。
@@ -55,12 +48,6 @@ You are building comprehension items for Chinese learners of English (CET-4/6, K
 Prefer: main idea, vocabulary-in-context, inference — not trivia about the publisher.
 Wrong options should be plausible Chinglish traps or over-generalizations.
 Keep option length similar; one clearly best answer.
-`.trim();
-
-/** 韩语轨道学习注记：新闻已接公开韩语 RSS；AI 篇目为 TOPIK 初中级模板正文 */
-export const KOREAN_LEARNING_NOTES = `
-Korean track news uses public Korean RSS (Yonhap / Donga) with article full-text extract when possible, else RSS summary.
-AI passages are TOPIK 1–4 level template texts with main-idea / connector / register items; swap to model generation when wired.
 `.trim();
 
 /**

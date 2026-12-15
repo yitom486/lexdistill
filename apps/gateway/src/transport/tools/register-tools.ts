@@ -20,7 +20,7 @@ import { UiNavigateTool, UiPresentTool } from './ui-command-tools.js';
  *
  * E4b：各域工具构造下沉到 `register<Domain>Tools`（纯组装，不碰 Registry
  * 生命周期/fallback/adapter）；本函数保留 fallback 计算、adapter 注入与调用顺序。
- * 注册顺序保持 learning.content 先于 mistakes.list（turn-tools 相对断言）。
+ * 注册顺序保持 learning.content 先于 mistakes.list。
  */
 export function registerGatewayTools(
   registry: ToolRegistry,

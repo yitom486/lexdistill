@@ -49,15 +49,5 @@ export function useAgentGateway() {
       approvalId: string,
       decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel'
     ) => gatewayClient.respondApproval(approvalId, decision),
-    submitQuizToGateway: gatewayClient.submitQuiz.bind(gatewayClient),
-    // 双传输收敛：reviewCardToGateway 已删除，卡片评分唯一路径为 HTTP review 端点。
-    generateAdaptiveQuiz: gatewayClient.generateAdaptiveQuiz.bind(gatewayClient),
-    gradeSubjectiveQuiz: gatewayClient.gradeSubjectiveQuiz.bind(gatewayClient),
   };
-}
-
-/** @deprecated 使用 useAgentGateway + useEnsureGateway */
-export function useGateway(options?: GatewayClientOptions) {
-  useEnsureGateway(options);
-  return useAgentGateway();
 }

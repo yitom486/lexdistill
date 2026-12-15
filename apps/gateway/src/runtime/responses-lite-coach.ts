@@ -1,12 +1,9 @@
 /**
- * responses-lite 课程资产旁路：本地 SSOT 优先于 stub。
+ * responses-lite 课程资产旁路：只返回有依据的本地资料。
  * 不引入厂商 SDK；OJAD 等权威词典由其他通路接入。
  */
 import {
   tryPitchLexiconCoachReply,
-  formatPitchLexiconCoachReply,
-  lookupPitchEntries,
-  extractPitchQueryTokens,
 } from '@lexdistill/storage-sqlite';
 import { KANA_SEEDS } from '@lexdistill/storage-sqlite';
 import { HANGUL_SEEDS } from '@lexdistill/storage-sqlite';
@@ -75,7 +72,7 @@ const PARTICLE_TIPS: Array<{
 ];
 
 /**
- * 解析 lite 旁路：课程资产命中则返回文案；否则 null（交给 ResponsesAdapter stub）。
+ * 解析 lite 旁路：课程资产命中则返回文案；否则 null（交给 ACP）。
  */
 export function resolveResponsesLiteCoach(params: {
   prompt: string;
@@ -97,19 +94,6 @@ export function resolveResponsesLiteCoach(params: {
     const pitch = tryPitchLexiconCoachReply(prompt);
     if (pitch) {
       return { reply: pitch, source: 'pitch-lexicon' };
-    }
-
-    if (/声调|pitch|怎么读|発音|发音/.test(prompt)) {
-      const tokens = extractPitchQueryTokens(prompt);
-      if (tokens.length > 0) {
-        const hits = tokens.flatMap((t) => lookupPitchEntries(t));
-        if (hits.length === 0) {
-          return {
-            reply: formatPitchLexiconCoachReply(prompt, []),
-            source: 'pitch-lexicon',
-          };
-        }
-      }
     }
   }
 
@@ -149,22 +133,6 @@ export function tryParticleCoachReply(
       return { reply: tip.reply, source: 'particle-tip' };
     }
   }
-  // 泛问「助词」
-  if (track === 'ja' && /助词|格助词/.test(prompt) && prompt.length <= 40) {
-    return {
-      reply:
-        '【课程助词速览】常见考点：に（归着/时间）· で（动作场所/手段）· を（宾语）· が/は（主语/主题）。' +
-        '可以说「に和で的区别」获取对照说明；要例句或出题请走学习闭环。',
-      source: 'particle-tip',
-    };
-  }
-  if (track === 'ko' && /조사|助词/.test(prompt) && prompt.length <= 40) {
-    return {
-      reply:
-        '【조사 안내】자주 헷갈리는 쌍: 에서/에, 은/는/이/가. 「에서와 에 차이」처럼 물어보면 대조 설명을 줄게요.',
-      source: 'particle-tip',
-    };
-  }
   return null;
 }
 
@@ -199,14 +167,7 @@ export function tryKanaCoachReply(prompt: string): LiteCoachHit | null {
     return false;
   }).slice(0, 5);
 
-  if (hits.length === 0) {
-    if (!looksKana) return null;
-    return {
-      reply:
-        '【五十音课程】未匹配到具体假名。可问「あ怎么写」「ka 的平假名」，或打开「五十音工作室」对照练习。',
-      source: 'kana-seed',
-    };
-  }
+  if (hits.length === 0) return null;
 
   const blocks = hits.map(
     (k, i) =>
@@ -255,14 +216,7 @@ export function tryHangulCoachReply(prompt: string): LiteCoachHit | null {
     return false;
   }).slice(0, 5);
 
-  if (hits.length === 0) {
-    if (!looksHangul) return null;
-    return {
-      reply:
-        '【谚文课程】未匹配到具体字母。可问「ㄱ怎么读」「ya 是哪个母音」，或打开「谚文工作室」对照练习。',
-      source: 'hangul-seed',
-    };
-  }
+  if (hits.length === 0) return null;
 
   const blocks = hits.map(
     (h, i) =>

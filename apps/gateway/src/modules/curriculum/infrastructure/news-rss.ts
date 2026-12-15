@@ -252,7 +252,7 @@ export async function fetchRssItems(
       return err(
         new BusinessError(
           'E_NEWS_RSS_HTTP',
-          `新闻源暂时不可用（HTTP ${res.status}），已保留离线模板兜底。`,
+          `新闻源暂时不可用（HTTP ${res.status}），请稍后重试或换栏目。`,
           'NETWORK',
           true
         )
@@ -278,7 +278,7 @@ export async function fetchRssItems(
         aborted ? 'E_NEWS_RSS_TIMEOUT' : 'E_NEWS_RSS_FETCH',
         aborted
           ? '拉取新闻超时，请检查网络后重试。'
-          : '拉取新闻失败，已可回退合规模板。',
+          : '拉取新闻失败，请检查网络后重试。',
         'NETWORK',
         true
       )

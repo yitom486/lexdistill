@@ -16,6 +16,12 @@ describe('responses-lite coach', () => {
     expect(hit?.reply).toContain('雨');
   });
 
+  it('未收录的声调和未指定的字母留给 ACP', () => {
+    expect(resolveResponsesLiteCoach({ prompt: '「量子纠缠」的声调', track: 'ja' })).toBeNull();
+    expect(resolveResponsesLiteCoach({ prompt: '复习五十音', track: 'ja' })).toBeNull();
+    expect(resolveResponsesLiteCoach({ prompt: '复习谚文', track: 'ko' })).toBeNull();
+  });
+
   it('hits kana seed for hiragana lookups', () => {
     const hit = tryKanaCoachReply('あ 的片假名和罗马字是什么');
     expect(hit?.source).toBe('kana-seed');
@@ -60,7 +66,7 @@ describe('responses-lite coach', () => {
     expect(hit?.reply).toContain('에서');
   });
 
-  it('returns null for free-form coaching so stub can answer', () => {
+  it('returns null for free-form coaching so ACP can answer', () => {
     expect(
       resolveResponsesLiteCoach({
         prompt: '帮我规划下周听力与阅读的时间分配，并说明理由。',

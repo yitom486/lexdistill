@@ -1,7 +1,7 @@
 import { hc } from 'hono/client';
 import type { GatewayAppType } from '@lexdistill/gateway';
 
-export const DEFAULT_GATEWAY_BASE_URL = 'http://localhost:8080';
+const DEFAULT_GATEWAY_BASE_URL = 'http://localhost:8080';
 
 /**
  * 桌面端 Gateway 端口由 Tauri 在启动时选择；导出 live binding，

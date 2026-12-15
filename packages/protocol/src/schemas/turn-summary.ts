@@ -50,7 +50,7 @@ export const TurnExecutionSummarySchema = z.object({
   source: TurnExecutionSourceSchema.optional(),
   /** Agent 通路本轮结果 */
   outcome: TurnExecutionOutcomeSchema.optional(),
-  /** 结构化失败原因；仅当 status !== COMPLETED 时可能出现 */
+  /** 结构化失败原因；中断、失败或回退时提供 */
   failure: TurnFailureSchema.optional(),
   /** 本轮耗时（毫秒） */
   elapsedMs: z.number().int().nonnegative().optional(),

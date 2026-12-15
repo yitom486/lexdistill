@@ -60,11 +60,3 @@ export function readCssColor(property: CssCustomProperty, fallback = ''): string
   const value = readCssCustomProperty(property);
   return value === '' ? fallback : value;
 }
-
-/** Phase 1 暗色表面阶梯（Canvas / Panel / Surface / Raised）的 token 名，供 JS 按需读取。 */
-export const SURFACE_ELEVATION_TOKENS = [
-  '--surface-abyss',
-  '--surface-coal',
-  '--surface-warm',
-  '--surface',
-] as const satisfies readonly CssCustomProperty[];

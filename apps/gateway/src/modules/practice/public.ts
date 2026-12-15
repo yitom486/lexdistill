@@ -1,15 +1,13 @@
 /** Stable application surface for practice capabilities used across Gateway layers. */
-export { submitPracticeAttempt } from './application/submit-practice-attempt.js';
+export { submitPracticeAttempt } from './domain/record-practice-attempt.js';
 export type {
   PracticeSubmissionRepository,
   SubmitPracticeAttemptInput,
-} from './application/submit-practice-attempt.js';
+} from './domain/record-practice-attempt.js';
 export {
   handleQuizGenerate,
   handleQuizGradeSubjective,
-  handleQuizSubmit,
 } from './websocket/quiz-handlers.js';
 export type {
-  PracticeQuizSubmitWebSocketDependencies,
   PracticeQuizToolWebSocketDependencies,
 } from './websocket/quiz-handlers.js';

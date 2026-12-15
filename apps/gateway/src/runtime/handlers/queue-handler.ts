@@ -196,7 +196,7 @@ export async function handleQueueStart(
     lane,
     threadId,
     fromQueue: true,
-    legacyFailureMessage: queueFailureError?.userMessage,
+    failureMessage: queueFailureError?.userMessage,
   });
 
   const completedEnvelope: WsEnvelope = {

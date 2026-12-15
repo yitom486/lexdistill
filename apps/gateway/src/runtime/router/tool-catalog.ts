@@ -1,22 +1,8 @@
 /**
- * Gateway 工具中央目录：一份事实，按 agent 与会话按需取子集。
- *
- * 背景：工具实现散在各域 `registerXTools`（归属不变），但“谁能拿什么”
- * 散在三处：turn-tools 的意图/正则、turn-handlers 的内联分支、
- * 各前端 `agentOptions.tools` 字面量。本文件只收敛选型，不搬实现、
- * 不碰 Registry 生命周期：
- * - Gateway 工具表（基线/意图/提示词）唯一 owner；turn-tools 只剩薄包装；
- * - 固定任务显式集（vocabulary.explain）唯一 owner，前端照单发送，网关按名解析；
- * - 教材 MCP 服务器定义住在 `modules/library/mcp/textbook-mcp-catalog.ts`
- *  （G5-R2 禁止领域反向依赖 Runtime，故 MCP 目录住领域内；两者互指）。
- *
- * 策略（沿旧 turn-tools，token 预算与误写双控）：
- * - READ 类按意图给；WRITE 类必须提示词明示，意图本身不开写权限；
- * - 固定任务命中 task 直接采用，不走关键词正则；
- * - 返回 Tool 名（registry.get 解析，缺失静默跳过）；只在建新会话时生效。
+ * 选择新会话可见的工具，具体工具仍由各业务模块注册并校验权限。
+ * 固定任务按预设选取，普通回合按意图与提示词选取，缺失工具由 turn-handlers 报告。
+ * 教材的 MCP 目录由 modules/library/mcp/textbook-mcp-catalog.ts 维护。
  */
-
-/** 存量基线（与旧写死列表一致）。 */
 export const BASE_TOOLS = [
   'learning.content',
   'learning.assess',
@@ -74,7 +60,7 @@ export const TASK_TOOL_PRESETS: Record<string, readonly string[]> = {
 
 /** 任务 id 解析：命中返回显式集副本；未知/缺席返回 undefined（调用方回退提示词路径）。 */
 export function resolveTaskTools(task?: string | undefined): string[] | undefined {
-  if (!task) return undefined;
+  if (!task || !Object.hasOwn(TASK_TOOL_PRESETS, task)) return undefined;
   const preset = TASK_TOOL_PRESETS[task];
   return preset ? [...preset] : undefined;
 }
@@ -86,7 +72,7 @@ export interface SessionToolsInput {
   task?: string | undefined;
 }
 
-/** 单一解析入口：任务显式集优先，否则意图 + 提示词子集（与旧 selectTurnTools 同行为）。 */
+/** 单一解析入口：任务显式集优先，否则意图 + 提示词子集。 */
 export function resolveSessionTools(input: SessionToolsInput): string[] {
   const taskTools = resolveTaskTools(input.task);
   if (taskTools) return taskTools;
@@ -98,7 +84,8 @@ export function resolveSessionTools(input: SessionToolsInput): string[] {
       if (!picked.includes(name)) picked.push(name);
     }
   };
-  push(READ_BY_INTENT[intent] ?? READ_BY_INTENT['FREE_COACH'] ?? []);
+  const reads = Object.hasOwn(READ_BY_INTENT, intent) ? READ_BY_INTENT[intent] : READ_BY_INTENT['FREE_COACH'];
+  push(reads ?? []);
   for (const { pattern, tools } of READ_BY_HINT) {
     if (pattern.test(prompt)) push(tools);
   }

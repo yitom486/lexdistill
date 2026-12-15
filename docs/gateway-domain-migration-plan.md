@@ -1,6 +1,6 @@
 # Gateway 领域模块化迁移计划
 
-> 状态：提议 / 待逐阶段实施；本文件不代表迁移已完成。
+> 历史迁移方案。当前任务见[交接台账](desktop-learning-plan.md#交接台账)，退役工具不按此表恢复。
 > 日期：2026-09-05。
 > 范围：`apps/gateway/src` 及必要的 import、测试、启动配置和文档引用调整。
 > 依据：`AGENTS.md`、`docs/architecture.md`，以及当前 Gateway 源码与内部运行时设计。

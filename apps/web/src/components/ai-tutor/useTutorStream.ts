@@ -114,7 +114,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
           setIsTyping(false);
           activeStreamMsgIdRef.current = null;
           if (data.threadId) setLearningThreadId(data.threadId);
-          const outcome = data.outcome ?? data.agentOutcome ?? data.codexOutcome;
+          const outcome = data.outcome;
           const source =
             outcome === 'streamed'
               ? ('streamed' as const)

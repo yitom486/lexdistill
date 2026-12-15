@@ -4,8 +4,8 @@
 
 ## 版本
 
-- `apps/web` 固定 `@yitom/chat-core` / `@yitom/chat-session` / `@yitom/chat-ui` **0.1.21**，`apps/gateway` 固定 `@yitom/acp-client` **^0.1.12**。
-- 六包必须同版本；不同版本会让 branded 类型出现多份实例。升级见文末流程。
+- `apps/web` 固定 `@yitom/chat-core` / `@yitom/chat-ui` **0.1.21**，`apps/gateway` 固定 `@yitom/acp-client` **^0.1.12**。
+- 聊天组件与其配套包保持版本一致。已移除无使用处的 `@yitom/chat-session`。`@assistant-ui/react` 由 `@yitom/chat-ui` 引入。升级见文末流程。
 
 ## 分工
 

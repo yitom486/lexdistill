@@ -1,5 +1,7 @@
 # Gateway G0 基线清单（冻结基线）
 
+> 历史快照。工具和事件已按[桌面版清理记录](desktop-learning-plan.md#c3-清理明细)退役，当前注册表以运行时测试为准。
+>
 > 日期：2026-09-05。来源：`apps/gateway/src/index.ts`（1,733 行）静态枚举 +
 > `packages/protocol/src/events.ts` + `apps/gateway/src/tools/*`。
 > 迁移期间任何阶段验收都以本清单为对照：URL、事件名、Tool name/schema/权限、

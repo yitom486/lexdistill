@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   WsEventTypes,
   type WsEventType,
+  type TurnExecutionSummary,
   type WsEnvelope,
   type GeneratedQuestion,
 } from '@lexdistill/protocol';
@@ -62,36 +63,9 @@ export interface StreamTurnOptions {
     decision: string;
     reason?: string;
   }) => void;
-  onComplete: (data: {
-    status: 'COMPLETED' | 'INTERRUPTED' | 'FAILED';
+  onComplete: (data: TurnExecutionSummary & {
     finalOutput: string;
     toolResults?: unknown;
-    source?: string;
-    /** 本轮是否由 Agent 流式完成，或因 Agent 失败回退（新字段）。 */
-    agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
-    /** 仅在 Agent 回退时提供的面向用户的错误说明（新字段）。 */
-    agentFailureMessage?: string;
-    /** @deprecated 旧字段别名（与 agentOutcome 同值），兼容旧网关 */
-    codexOutcome?: 'streamed' | 'fallback' | 'not_requested';
-    /** @deprecated 旧字段别名（与 agentFailureMessage 同值），兼容旧网关 */
-    codexFailureMessage?: string;
-    model?: string;
-    threadId?: string;
-    queueRemaining?: number;
-    fromQueue?: boolean;
-    // P3-C 结构化执行摘要字段（统一普通回合与队列回合）
-    /** Agent 通路本轮结果（与 agentOutcome 等价，统一字段名） */
-    outcome?: 'streamed' | 'fallback' | 'not_requested';
-    /** 结构化失败原因；仅含用户可读信息，不含底层错误栈 */
-    failure?: {
-      code: string;
-      userMessage: string;
-      category: 'SESSION_CREATE' | 'STREAM' | 'QUEUE' | 'INTERRUPTED' | 'UNKNOWN';
-      retryable?: boolean;
-    };
-    /** 本轮耗时（毫秒） */
-    elapsedMs?: number;
-    lane?: 'coach' | 'learning';
     /** 网关侧非致命提醒（如模型被替换为运行时默认），前端 toast 明示，不静默。 */
     toolWarnings?: string[];
     /** ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物）。 */
@@ -112,18 +86,6 @@ export interface StreamQueueStartOptions {
   onApprovalResolved?: StreamTurnOptions['onApprovalResolved'];
   onComplete: StreamTurnOptions['onComplete'];
   onError?: (err: unknown) => void;
-}
-
-export interface QuizSubmitPayload {
-  questionId: string;
-  userAnswer: string;
-  isCorrect: boolean;
-  score: number;
-  timeSpentMs: number;
-  testedSkillId: string;
-  questionContent?: string;
-  correctAnswer?: string;
-  explanation?: string;
 }
 
 export interface SubjectiveGradePayload {
@@ -388,13 +350,6 @@ export class GatewayClient {
       timestamp: Date.now(),
     });
     return true;
-  }
-
-  public submitQuiz(data: QuizSubmitPayload): boolean {
-    return this.sendEnvelope(WsEventTypes.CLIENT_QUIZ_SUBMIT, {
-      userId: this.options.userId,
-      ...data,
-    });
   }
 
   // 双传输收敛：WS reviewCard 已删除——卡片评分唯一路径为 HTTP

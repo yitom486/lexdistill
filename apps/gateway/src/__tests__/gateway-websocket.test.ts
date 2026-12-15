@@ -42,7 +42,7 @@ describe('Gateway WebSocket Server E2E', () => {
     expect(body2.bootId).toBe(body.bootId);
   });
 
-  it('should establish WebSocket connection and handle session init + ping + quiz submit', async () => {
+  it('should establish WebSocket connection and reject obsolete quiz submissions while keeping other WebSocket operations available', async () => {
     const ws = new WebSocket(`ws://localhost:${TEST_PORT}/ws`);
 
     await new Promise<void>((resolve, reject) => {
@@ -105,12 +105,12 @@ describe('Gateway WebSocket Server E2E', () => {
     const pongReply = await pongPromise;
     expect(pongReply.type).toBe(WsEventTypes.GATEWAY_PONG);
 
-    // 3. 发送 quiz.submit 并验证写入 SQLite
-    const quizEnvelope: WsEnvelope = {
+    // 3. 旧端传入的对错和分数不能写入学情。
+    const quizEnvelope = {
       version: '1.0',
       id: generateId('msg'),
       sessionId: activeSessionId,
-      type: WsEventTypes.CLIENT_QUIZ_SUBMIT,
+      type: 'client.quiz.submit',
       payload: {
         userId: testUserId,
         questionId: 'q_ws_test',
@@ -126,7 +126,7 @@ describe('Gateway WebSocket Server E2E', () => {
     const quizPromise = new Promise<WsEnvelope>((resolve) => {
       const handler = (evt: MessageEvent) => {
         const data = JSON.parse(evt.data.toString()) as WsEnvelope;
-        if (payloadField(data, 'status') === 'RECORDED') {
+        if (data.type === WsEventTypes.AGENT_ERROR || payloadField(data, 'status') === 'RECORDED') {
           ws.removeEventListener('message', handler);
           resolve(data);
         }
@@ -136,7 +136,10 @@ describe('Gateway WebSocket Server E2E', () => {
 
     ws.send(JSON.stringify(quizEnvelope));
     const quizReply = await quizPromise;
-    expect(payloadField(quizReply, 'persistedToDb')).toBe(true);
+    expect(quizReply.type).toBe(WsEventTypes.AGENT_ERROR);
+    expect(quizReply.payload).toMatchObject({ error: { code: 'E_UNSUPPORTED_EVENT' } });
+    const progress = await fetch(`http://localhost:${TEST_PORT}/api/task/progress/${testUserId}`);
+    expect(await progress.json()).toMatchObject({ quizzesCount: 0 });
 
     // 4. 先讲后测：新用户系统出题先被讲义锁拦 → 学完讲义 → 再出题放行
     const lockRes = await fetch(`http://localhost:${TEST_PORT}/api/lessons/${testUserId}?lang=ja`);

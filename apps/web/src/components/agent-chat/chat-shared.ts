@@ -27,8 +27,6 @@ export type AgentTurnHealth =
   | { state: 'fallback'; message: string }
   | { state: 'failed'; message: string };
 
-export const FALLBACK_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
-
 export const APPROVAL_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'never', label: 'Approve for me' },
   { value: 'on-request', label: 'Ask for approval' },
