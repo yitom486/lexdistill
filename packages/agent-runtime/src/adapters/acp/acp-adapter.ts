@@ -130,7 +130,7 @@ export interface AcpAdapterOptions {
   resolveMcpToken?: ((spec: unknown) => string | undefined) | undefined;
   /** 由 spec 反查 MCP 连接健康监测器（0.3.0 长会话自愈）。 */
   resolveMcpHealth?: ((spec: unknown) => unknown) | undefined;
-  revokeMcpServer?: ((token: string) => void) | undefined;
+  revokeMcpServer?: ((token: string) => void | Promise<void>) | undefined;
   /**
    * 从会话 configOptions 发现真实 configId（各 Agent 命名不一：reasoning_effort /
    * reasoning-effort / effort……）。缺席时回落硬编码（model / reasoning_effort）。
@@ -300,6 +300,11 @@ export class AcpAgentSession implements AgentSession {
   private readonly setupWarnings: string[] = [];
   private waiters: Array<() => void> = [];
   private promptDone = false;
+  private activePrompt?: ReturnType<AcpSessionHandleLike['prompt']>;
+  private stopping = false;
+  private draining?: Promise<boolean>;
+  private closing?: Promise<Result<void, BusinessError>>;
+  private cancelling?: Promise<Result<void, BusinessError>>;
   private readonly autoApprove: boolean;
 
   constructor(
@@ -308,7 +313,7 @@ export class AcpAgentSession implements AgentSession {
     private readonly handle: AcpSessionHandleLike,
     toolSpecs: NonNullable<AcpAgentSession['toolSpecs']>,
     approvalPolicy: string | undefined,
-    private readonly mcpRevoke?: ((token: string) => void) | undefined,
+    private readonly mcpRevoke?: ((token: string) => void | Promise<void>) | undefined,
     private readonly lifecycle?: { ephemeral?: boolean; onClose?: () => void } | undefined,
   ) {
     this.sessionId = sessionId;
@@ -340,16 +345,17 @@ export class AcpAgentSession implements AgentSession {
 
   public pushUpdate(params: Record<string, unknown>): void {
     // 恢复历史回放通知不混入当前活跃回合输出（若由调用方传入 isReplay 标记则直接忽略）。
-    if (params['isReplay'] === true) return;
+    if (this.stopping || params['isReplay'] === true) return;
     const usage = usageOf(params);
     if (usage) this.lastUsage = usage;
+    if (!this.activePrompt || this.promptDone) return;
     this.updates.push(params);
     this.wake();
   }
 
   /** 结构化事件入口（@yitom/acp-client onSessionEvent）；避免调用方手工解析原始方言。 */
   public pushSessionEvent(event: AcpSessionEventLike): void {
-    if (event.isReplay === true) return;
+    if (this.stopping || !this.activePrompt || this.promptDone || event.isReplay === true) return;
     if (event.raw && typeof event.raw === 'object') {
       const usage = usageOf(event.raw);
       if (usage) this.lastUsage = usage;
@@ -382,6 +388,7 @@ export class AcpAgentSession implements AgentSession {
   }
 
   public requestPermission(payload: AcpPermissionPayload): Promise<AcpPermissionResolution> {
+    if (this.stopping || !this.activePrompt || this.promptDone) return Promise.resolve({ outcome: 'cancelled' });
     if (this.autoApprove) {
       const optionId = pickAllowOptionId(payload.params);
       return Promise.resolve(
@@ -438,10 +445,16 @@ export class AcpAgentSession implements AgentSession {
   }
 
   public async *send(input: AgentInput): AsyncIterable<AgentEvent> {
+    if (this.stopping || (this.activePrompt && !this.promptDone)) {
+      yield { type: 'ERROR', error: toBusinessError('E_ACP_BUSY', '会话已停止或正在处理其他回合。') };
+      return;
+    }
+    this.lastUsage = null;
     this.promptDone = false;
     const message = typeof input.message === 'string' ? input.message : '';
     let finalText: string | null = null;
     let promptError: string | null = null;
+    let promptCode = 'E_ACP_PROMPT';
     // 流式增量累积：部分运行时（如 opencode）的 prompt 结果不带文本（仅 stopReason/usage），
     // COMPLETED 必须回吐累积文本而非结果信封，否则调用方会用信封覆盖已收到的增量。
     let streamedText = '';
@@ -450,19 +463,28 @@ export class AcpAgentSession implements AgentSession {
     const hasAudio = (input.audioAttachments ?? []).some(item => item && item.bytes && item.bytes.length > 0);
     // 活跃度超时（180s 空闲）＋总时长兜底（540s），兼容只认 timeoutMs 的旧桩。
     // 仅存在音频附件时构造完整 ContentBlock[]，纯文/图保持原调用形态以兼容已有桩。
-    void this.handle.prompt(message, {
+    this.activePrompt = this.handle.prompt(message, {
       idleTimeoutMs: 180_000,
       maxDurationMs: 540_000,
       timeoutMs: 540_000,
       ...(hasAudio
         ? { blocks: promptBlocksFromInput(message, images, input.audioAttachments) }
         : images.length > 0 ? { images } : {}),
-    }).then(
+    });
+    void this.activePrompt.then(
       (result) => {
         if (!result.ok) {
-          promptError = `${result.error.code ?? 'E_ACP_PROMPT'}: ${result.error.message}`;
+          promptCode = result.error.code ?? promptCode;
+          promptError = promptCode.includes('TIMEOUT') ? '模型请求超时，未确认引擎已停止。' : '模型请求失败。';
         } else {
-          const value = result.value as { text?: unknown; finalOutput?: unknown } | string | null | undefined;
+          const value = result.value as { text?: unknown; finalOutput?: unknown; stopReason?: unknown } | string | null | undefined;
+          if (value && typeof value === 'object' && value.stopReason !== undefined && value.stopReason !== 'end_turn') {
+            promptCode = 'E_ACP_INCOMPLETE';
+            promptError = value.stopReason === 'cancelled' ? '引擎已取消请求。'
+              : value.stopReason === 'refusal' ? '引擎拒绝了本次请求。'
+              : value.stopReason === 'max_tokens' || value.stopReason === 'max_turn_requests'
+                ? '请求达到引擎上限，回复不完整。' : '引擎未正常完成本次请求。';
+          }
           finalText =
             typeof value === 'string' ? value
             : typeof value?.text === 'string' ? value.text
@@ -472,14 +494,16 @@ export class AcpAgentSession implements AgentSession {
         this.notePromptDone();
       },
       (cause: unknown) => {
-        promptError = String(cause);
+        promptError = '模型请求异常。';
         this.notePromptDone();
       },
     );
     for (;;) {
+      if (this.stopping) return;
       await this.waitForActivity();
+      if (this.stopping) return;
       let next: Record<string, unknown> | undefined;
-      while ((next = this.updates.shift())) {
+      while (!this.stopping && (next = this.updates.shift())) {
         const chunk = chunkTextOf(next);
         if (chunk?.kind === 'text') {
           streamedText += chunk.text;
@@ -499,6 +523,7 @@ export class AcpAgentSession implements AgentSession {
         };
       }
       let resolved: AgentEvent | undefined;
+      if (this.stopping) return;
       while ((resolved = this.resolvedEvents.shift())) {
         yield resolved;
       }
@@ -506,7 +531,7 @@ export class AcpAgentSession implements AgentSession {
       if (this.promptDone && this.updates.length === 0 && this.approvals.length === 0 && this.resolvedEvents.length === 0) break;
     }
     if (promptError) {
-      yield { type: 'ERROR', error: toBusinessError('E_ACP_PROMPT', promptError) };
+      yield { type: 'ERROR', error: toBusinessError(promptCode, promptError) };
       return;
     }
     yield { type: 'COMPLETED', finalOutput: finalText ?? streamedText };
@@ -545,43 +570,74 @@ export class AcpAgentSession implements AgentSession {
     this.wake();
   }
 
-  public async interrupt(): Promise<Result<void, BusinessError>> {
+  private stopLocal(): Promise<boolean> {
+    if (this.draining) return this.draining;
+    this.stopping = true;
     this.cancelAllApprovals();
-    if (typeof this.handle.cancel !== 'function') {
-      return err(toBusinessError('E_ACP_UNSUPPORTED', '当前 ACP 会话不支持 interrupt（显式拒绝，不静默）'));
-    }
-    try {
-      const res = await this.handle.cancel();
-      if (!res.ok) {
-        return err(toBusinessError(res.error.code ?? 'E_ACP_CANCEL', res.error.message));
+    this.updates.length = this.resolvedEvents.length = 0;
+    this.wake();
+    const drains = this.mcpTokens.splice(0).map(async token => this.mcpRevoke?.(token));
+    return this.draining = Promise.allSettled(drains).then(results => results.every(r => r.status === 'fulfilled'));
+  }
+
+  public interrupt(): Promise<Result<void, BusinessError>> {
+    return this.cancelling ??= this.cancelPrompt();
+  }
+
+  private async cancelPrompt(): Promise<Result<void, BusinessError>> {
+    const prompt = this.activePrompt;
+    this.stopLocal();
+    if (!this.handle.cancel) return err(toBusinessError('E_ACP_UNSUPPORTED', '当前 ACP 会话不支持中断。'));
+    if (!prompt || this.promptDone) return err(toBusinessError('E_TURN_NOT_ACTIVE', '没有正在运行的模型请求。'));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const confirm = async (): Promise<Result<void, BusinessError>> => {
+      const sent = await this.handle.cancel!();
+      if (!sent.ok) return err(toBusinessError(sent.error.code ?? 'E_ACP_CANCEL', '引擎拒绝了中断请求。'));
+      // ACP session/cancel is a notification. Only session/prompt carries the stop reason.
+      const result = await prompt;
+      if (result.ok && (result.value as { stopReason?: unknown } | null)?.stopReason === 'cancelled') {
+        return ok(undefined);
       }
-      return ok(undefined);
-    } catch (cause) {
-      return err(toBusinessError('E_ACP_CANCEL', cause instanceof Error ? cause.message : String(cause)));
+      return err(toBusinessError('E_ACP_CANCEL_UNCONFIRMED', '模型请求已结束，但未确认取消。'));
+    };
+    try {
+      return await Promise.race([
+        confirm(),
+        new Promise<Result<void, BusinessError>>(resolve => {
+          timer = setTimeout(() => resolve(err(toBusinessError('E_INTERRUPT_TIMEOUT', '等待引擎确认停止超时。'))), 5_000);
+        }),
+      ]);
+    } catch {
+      return err(toBusinessError('E_ACP_CANCEL', '未收到引擎停止确认。'));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  public async close(): Promise<Result<void, BusinessError>> {
-    this.cancelAllApprovals();
-    for (const token of this.mcpTokens.splice(0)) {
-      try { this.mcpRevoke?.(token); } catch { /* 撤销失败由 sweep 兜底 */ }
-    }
-    this.lifecycle?.onClose?.();
-    // 临时会话优先 delete（彻底清理）；持久会话仅 close（保留历史供后续 resume/load）。
-    // 不支持 close/delete 的运行时会返回 ACP_UNSUPPORTED，此处 best-effort 忽略，不阻断宿主的本地释放。
+  public close(): Promise<Result<void, BusinessError>> {
+    return this.closing ??= this.release();
+  }
+
+  private async release(): Promise<Result<void, BusinessError>> {
+    const pending = this.activePrompt && !this.promptDone ? this.interrupt() : undefined;
+    const drained = this.stopLocal();
     try {
-      if (this.lifecycle?.ephemeral === true && typeof this.handle.delete === 'function') {
-        const deleted = await this.handle.delete();
-        if (!deleted.ok && deleted.error.code === 'ACP_UNSUPPORTED' && typeof this.handle.close === 'function') {
-          await this.handle.close();
-        }
-      } else if (typeof this.handle.close === 'function') {
-        await this.handle.close();
+      const stopped = await pending;
+      let closed = this.lifecycle?.ephemeral ? await this.handle.delete?.() : undefined;
+      if (!closed || (!closed.ok && closed.error.code === 'ACP_UNSUPPORTED')) {
+        closed = await this.handle.close?.();
       }
+      if (stopped && !stopped.ok) return stopped;
+      if (!closed) return err(toBusinessError('E_ACP_CLOSE_UNSUPPORTED', '当前引擎无法确认释放会话。'));
+      if (!closed.ok) return err(toBusinessError(closed.error.code ?? 'E_ACP_CLOSE', '引擎未确认释放会话。'));
+      return ok(undefined);
     } catch {
-      /* best-effort 远端释放 */
+      return err(toBusinessError('E_ACP_CLOSE', '释放引擎会话失败。'));
+    } finally {
+      const clean = await drained;
+      this.lifecycle?.onClose?.();
+      if (!clean) return err(toBusinessError('E_MCP_CLEANUP', '会话工具释放失败。'));
     }
-    return ok(undefined);
   }
 }
 
@@ -592,10 +648,18 @@ export class AcpAdapter implements AgentAdapter {
   private client: AcpClientLike | null = null;
   private readonly sessions = new Map<string, AcpAgentSession>();
   private connectedOnce = false;
+  private connecting: Promise<AcpClientLike> | undefined;
+  private readonly opening = new Set<string>();
+  private shutdownTask?: Promise<void>;
+
+  private checkOpen() {
+    if (this.shutdownTask) throw toBusinessError('E_ACP_SHUTDOWN', '运行时已关闭。');
+  }
 
   constructor(private readonly options: AcpAdapterOptions) {}
 
   private async connectOnce(): Promise<void> {
+    this.checkOpen();
     if (!this.client) {
       throw toBusinessError('E_ACP_CONNECT', 'ACP 客户端未创建');
     }
@@ -605,9 +669,13 @@ export class AcpAdapter implements AgentAdapter {
     }
   }
 
-  private async ensureClient(): Promise<AcpClientLike> {
+  private ensureClient(): Promise<AcpClientLike> {
+    return this.connecting ??= this.openClient().finally(() => { this.connecting = undefined; });
+  }
+
+  private async openClient(): Promise<AcpClientLike> {
     if (!this.client) {
-      this.client = await this.options.createClient({
+      const client = await this.options.createClient({
         onSessionUpdate: (params) => {
           this.options.debugUpdates?.(params);
           const id = sessionIdOf(params);
@@ -621,12 +689,18 @@ export class AcpAdapter implements AgentAdapter {
         onLog: (level, message) => { this.options.debugLog?.(level, message); },
         onStderrLine: (line) => { this.options.debugLog?.('stderr', line); },
       });
+      if (this.shutdownTask) {
+        await client.disconnect('acp adapter shutdown');
+        this.checkOpen();
+      }
+      this.client = client;
     }
     if (this.connectedOnce) return this.client;
     try {
       await this.connectOnce();
       this.connectedOnce = true;
     } catch (first) {
+      this.checkOpen();
       // 握手抖动：杀掉毒进程冷启动重试一次；再失败如实抛。
       try { await this.client.disconnect('acp handshake retry'); } catch { /* 忽略清理失败 */ }
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -650,14 +724,25 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   public async createSession(sessionOptions: CreateSessionOptions): Promise<Result<AgentSession, BusinessError>> {
+    const resume = sessionOptions.resumeThreadId;
+    const busy = () => err(toBusinessError('E_ACP_BUSY', '该引擎会话已由其他任务持有。'));
+    if (resume && (this.opening.has(resume) || this.sessions.has(resume))) return busy();
+    if (resume) this.opening.add(resume);
+    let tokens: string[] = [];
+    let unbound: AcpSessionHandleLike | undefined;
     try {
+      this.checkOpen();
       const client = await this.ensureClient();
+      this.checkOpen();
       const tools = sessionOptions.tools ?? [];
       const mcpServers = await this.options.buildMcpServers(tools, {
         userId: sessionOptions.userId,
         sessionId: sessionOptions.sessionId,
         codeMode: sessionOptions.codeMode,
       });
+      tokens = this.options.resolveMcpToken
+        ? mcpServers.map(spec => this.options.resolveMcpToken!(spec)).filter((token): token is string => !!token)
+        : [];
       const mcpHealth = mcpServers.length > 0 ? this.options.resolveMcpHealth?.(mcpServers[0]) : undefined;
       const gatewayCodemode = mcpServers.some(spec => this.options.isGatewayCodemodeActive?.(spec));
       const codeMode = gatewayCodemode
@@ -667,6 +752,7 @@ export class AcpAdapter implements AgentAdapter {
           : sessionOptions.codeMode === 'on' || tools.length > 0
             ? 'on'
             : undefined;
+      this.checkOpen();
       const opened = await client.createSession({
         ...(sessionOptions.resumeThreadId
           ? { resumeSessionId: sessionOptions.resumeThreadId, suppressReplayUpdates: true }
@@ -680,6 +766,9 @@ export class AcpAdapter implements AgentAdapter {
         return err(toBusinessError(opened.error.code ?? 'E_ACP_SESSION', `ACP 会话建立失败：${opened.error.message}`));
       }
       const handle = opened.value;
+      if (this.sessions.has(handle.sessionId)) return busy();
+      unbound = handle;
+      this.checkOpen();
       // 模型/思考深度直通：configId 按会话真实表发现（各 Agent 命名不一），
       // 偏好级失败只警告＋走 Agent 默认，不炸整轮（toast 明示，不静默）。
       const setupWarnings: string[] = [];
@@ -729,9 +818,7 @@ export class AcpAdapter implements AgentAdapter {
           setupWarnings.push(`思考深度 ${sessionOptions.effort} 在当前运行时未生效（${appliedEffort.error.message}），已改用运行时默认`);
         }
       }
-      const tokens = this.options.resolveMcpToken
-        ? mcpServers.map(spec => this.options.resolveMcpToken!(spec)).filter((token): token is string => !!token)
-        : [];
+      this.checkOpen();
       const session = new AcpAgentSession(
         sessionOptions.sessionId,
         handle.sessionId,
@@ -741,15 +828,25 @@ export class AcpAdapter implements AgentAdapter {
         this.options.revokeMcpServer,
         {
           ephemeral: Boolean(sessionOptions.ephemeral),
-          onClose: () => { this.sessions.delete(handle.sessionId); },
+          onClose: () => {
+            if (this.sessions.get(handle.sessionId) === session) this.sessions.delete(handle.sessionId);
+          },
         },
       );
       session.attachMcpTokens(tokens);
+      tokens = [];
+      unbound = undefined;
       session.noteSetupWarnings(setupWarnings);
       this.sessions.set(handle.sessionId, session);
       return ok(session);
     } catch (cause) {
-      return err(cause instanceof BusinessError ? cause : toBusinessError('E_ACP_SESSION', String(cause)));
+      return err(cause instanceof BusinessError ? cause : toBusinessError('E_ACP_SESSION', 'ACP 会话创建异常。'));
+    } finally {
+      if (resume) this.opening.delete(resume);
+      await Promise.allSettled([
+        ...tokens.map(async token => this.options.revokeMcpServer?.(token)),
+        (async () => unbound?.close?.())(),
+      ]);
     }
   }
 
@@ -758,11 +855,29 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /** 关闭底层客户端（池释放用；会话级 close 不杀共享进程）。 */
-  public async shutdown(reason = 'acp adapter shutdown'): Promise<void> {
-    this.sessions.clear();
-    if (this.client) {
-      try { await this.client.disconnect(reason); } catch { /* 忽略清理失败 */ }
-      finally { this.client = null; this.connectedOnce = false; }
-    }
+  public shutdown(reason = 'acp adapter shutdown', timeoutMs = 5_000): Promise<void> {
+    return this.shutdownTask ??= Promise.resolve().then(async () => {
+      const wait = async (work: Promise<unknown>, stage: string) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([work, new Promise<never>((_, reject) => {
+            timer = setTimeout(reject, timeoutMs);
+          })]);
+        } catch {
+          console.warn('[acp] 未确认释放', stage);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      await wait(Promise.all([...this.sessions.values()].map(async session => {
+        const closed = await session.close();
+        if (!closed.ok) console.warn('[acp] 未确认释放会话', closed.error.code);
+      })), 'sessions');
+      this.sessions.clear();
+      const client = this.client;
+      this.client = null;
+      this.connectedOnce = false;
+      if (client) await wait(Promise.resolve().then(() => client.disconnect(reason)), 'client');
+    });
   }
 }

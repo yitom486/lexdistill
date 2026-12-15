@@ -215,7 +215,8 @@ async function runWorker(
       const job = next();
       if (!job) return;
       try {
-        await runChapter(input, driver, taskToken, workerIndex, lease, job);
+        const state = await runChapter(input, driver, taskToken, workerIndex, lease, job);
+        if (state === 'retire') return;
       } catch (cause) {
         input.fail(job.lessonId, chapterFailure(cause));
       }
@@ -233,7 +234,7 @@ async function runChapter(
   workerIndex: number,
   lease: AgentPoolLease,
   job: LessonExtractionJob,
-): Promise<void> {
+): Promise<void | 'retire'> {
   const emptyStats = { vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPassage: false };
   const toolNames = ['write_grammar', 'write_vocabulary', 'write_exercises', 'write_articles', 'write_sentences', 'write_material'];
   input.emit(job.lessonId, 'extracting');
@@ -275,6 +276,10 @@ async function runChapter(
         { nodeId: job.lessonId, sessionId, attemptId: scope.assignment.assignmentId });
     }
     await input.onChapterScope?.(scope, job, attempt);
+    if (input.signal.aborted) {
+      scope.revoke();
+      return;
+    }
     const prompt = `${buildLessonExtractionPrompt(
       job,
       toolNames,
@@ -283,7 +288,6 @@ async function runChapter(
     const startedAt = Date.now();
     let firstActivityAt = 0;
     let lastActivityAt = startedAt;
-    let settled = false;
     input.monitor?.record('model', 'input', { message: prompt, model: input.model ?? null, effort: null, chapterTitle: job.title, contextMode: 'pool-worker' },
       { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, attemptId: scope.assignment.assignmentId });
     const askPromise = driver.ask(lease, prompt).then(
@@ -295,12 +299,29 @@ async function runChapter(
     );
     // 轮询间隔按超时配置自适应：生产 60s/120s 配 2s 粒度；测试小超时配 25ms 粒度，超时即失败、不空等。
     const pollMs = Math.min(2000, Math.max(25, Math.floor(Math.min(input.firstResponseTimeoutMs, input.stallTimeoutMs) / 5)));
+    const timedOut = async (code: string, message: string) => {
+      scope.revoke();
+      // Reuse a lease only if the same ask explicitly confirms cancellation.
+      let confirmed = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        driver.cancel(lease);
+        const stopped = await Promise.race([
+          askPromise,
+          new Promise<void>(resolve => { timer = setTimeout(resolve, 1_000); }),
+        ]);
+        confirmed = stopped?.ok === true && stopped.result.stopReason === 'cancelled';
+      } catch {
+        // A rejected cancel leaves the worker unsafe for further chapters.
+      } finally {
+        clearTimeout(timer);
+      }
+      return { ok: false as const, retire: !confirmed, error: new BusinessError(
+        code, message + (confirmed ? '，已确认取消本章。' : '，停止结果未知，未自动重发。'), 'AGENT_RUNTIME', false,
+      ) };
+    };
     const outcome = await (async () => {
-      while (!settled) {
-        if (input.signal.aborted) {
-          driver.cancel(lease);
-          return { ok: false as const, error: new BusinessError('E_CANCELLED', '教材提取已取消', 'TOOL_EXECUTION') };
-        }
+      while (!input.signal.aborted) {
         const events = driver.drainEvents(lease);
         for (const event of events) {
           if (event.kind === 'turn_started') {
@@ -314,30 +335,48 @@ async function runChapter(
         }
         const now = Date.now();
         // 绝对墙钟：碎碎念式的持续活动也续不了杯，到点就掐。
-        if (now - startedAt > input.wallTimeoutMs) {
-          driver.cancel(lease);
-          return { ok: false as const, error: new BusinessError('E_AGENT_WALL_TIMEOUT', '单章用时超过上限，已中断本轮', 'AGENT_RUNTIME', true) };
-        }
-        if (!firstActivityAt && now - startedAt > input.firstResponseTimeoutMs) {
-          driver.cancel(lease);
-          return { ok: false as const, error: new BusinessError('E_AGENT_FIRST_RESPONSE_TIMEOUT', '模型首响应超时，已中断本轮', 'AGENT_RUNTIME', true) };
-        }
-        if (firstActivityAt && now - lastActivityAt > input.stallTimeoutMs) {
-          driver.cancel(lease);
-          return { ok: false as const, error: new BusinessError('E_AGENT_STALL_TIMEOUT', '模型长时间无活动，已中断本轮', 'AGENT_RUNTIME', true) };
-        }
-        const raced = await Promise.race([askPromise, new Promise<'tick'>(resolve => setTimeout(() => resolve('tick'), pollMs))]);
-        if (raced !== 'tick') {
-          settled = true;
-          return raced;
+        const wallLeft = input.wallTimeoutMs - (now - startedAt);
+        const idleLeft = firstActivityAt
+          ? input.stallTimeoutMs - (now - lastActivityAt)
+          : input.firstResponseTimeoutMs - (now - startedAt);
+        if (wallLeft <= 0) return timedOut('E_AGENT_WALL_TIMEOUT', '单章用时超过上限');
+        if (idleLeft <= 0) return firstActivityAt
+          ? timedOut('E_AGENT_STALL_TIMEOUT', '模型长时间无活动')
+          : timedOut('E_AGENT_FIRST_RESPONSE_TIMEOUT', '模型首响应超时');
+        const tick = Promise.withResolvers<void>();
+        const timer = setTimeout(tick.resolve, Math.min(pollMs, wallLeft, idleLeft));
+        const wake = () => tick.resolve();
+        input.signal.addEventListener('abort', wake, { once: true });
+        try {
+          const reply = await Promise.race([askPromise, tick.promise]);
+          if (reply) return reply;
+        } finally {
+          clearTimeout(timer);
+          input.signal.removeEventListener('abort', wake);
         }
       }
       return { ok: false as const, error: new BusinessError('E_CANCELLED', '教材提取已取消', 'TOOL_EXECUTION') };
     })();
+    if (input.signal.aborted) {
+      scope.revoke();
+      return;
+    }
     if (!outcome.ok) {
+      if ('retire' in outcome) {
+        input.fail(job.lessonId, outcome.error);
+        return outcome.retire ? 'retire' : undefined;
+      }
       lastError = outcome.error;
       if (!lastError.retryable) break;
       continue;
+    }
+    const { stopReason } = outcome.result;
+    if (stopReason !== 'end_turn' && stopReason !== 'completed') {
+      scope.revoke();
+      input.fail(job.lessonId, stopReason === 'cancelled'
+        ? new BusinessError('E_CANCELLED', '引擎已取消本章提炼。', 'AGENT_RUNTIME')
+        : new BusinessError('E_AGENT_INCOMPLETE', '引擎未正常完成本章，未保存或重发。', 'AGENT_RUNTIME'));
+      return;
     }
     const submission = scope.submission;
     input.monitor?.record('model', 'turn_ended', undefined, { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, attemptId: scope.assignment.assignmentId });

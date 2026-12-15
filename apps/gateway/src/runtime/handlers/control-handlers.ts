@@ -44,7 +44,7 @@ export async function handleApprovalRespond(
   const lane: AgentLane =
     payload.lane === 'learning' || payload.lane === 'coach'
       ? payload.lane
-      : server.activeTurnLane.get(envelope.sessionId) ?? 'coach';
+      : server.activeTurns.lane(envelope.sessionId) ?? 'coach';
   const agentSession = server.sessionManager.getAgentSession(envelope.sessionId, lane);
   if (!agentSession) {
     return err(
@@ -88,26 +88,16 @@ export async function handleTurnInterrupt(
   server: GatewayServer,
   envelope: WsEnvelope
 ): Promise<Result<WsEnvelope, BusinessError>> {
-  const controller = server.activeStreamControllers.get(envelope.sessionId);
-  if (controller) {
-    controller.abort();
-    server.activeStreamControllers.delete(envelope.sessionId);
-  }
-  const payload = (envelope.payload ?? {}) as { lane?: string };
-  const lane: AgentLane =
-    payload.lane === 'learning' || payload.lane === 'coach'
-      ? payload.lane
-      : server.activeTurnLane.get(envelope.sessionId) ?? 'coach';
-  const agentSession = server.sessionManager.getAgentSession(envelope.sessionId, lane);
-  if (agentSession) {
-    void agentSession.interrupt();
-  }
+  const { lane, turnId } = (envelope.payload ?? {}) as { lane?: unknown; turnId?: unknown };
+  const target = lane === undefined ? server.activeTurns.lane(envelope.sessionId) : lane;
+  const result = await server.activeTurns.interrupt(envelope.sessionId, target, turnId ?? envelope.turnId);
+  if (!result.ok) return err(result.error);
   return ok({
     version: '1.0',
     id: generateId('msg'),
     sessionId: envelope.sessionId,
     type: WsEventTypes.AGENT_TURN_COMPLETED,
-    payload: { status: 'INTERRUPTED', lane },
+    payload: { status: 'INTERRUPT_ACK', lane: target },
     timestamp: Date.now(),
   });
 }
@@ -130,7 +120,7 @@ export async function handleTurnSteer(
   const lane: AgentLane =
     payload.lane === 'learning' || payload.lane === 'coach'
       ? payload.lane
-      : server.activeTurnLane.get(envelope.sessionId) ?? 'coach';
+      : server.activeTurns.lane(envelope.sessionId) ?? 'coach';
   const agentSession = server.sessionManager.getAgentSession(envelope.sessionId, lane);
   if (!agentSession) {
     return err(

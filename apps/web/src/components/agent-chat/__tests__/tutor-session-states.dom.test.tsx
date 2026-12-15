@@ -115,7 +115,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
       isConnected: connected,
       sendTurnStream: (opts: any) => { calls.sendTurnStream.push(opts); captured = opts; return true; },
       startQueueStream: (opts: any) => { calls.queue.push(opts); captured = opts; return true; },
-      interruptTurn: (lane?: string) => { calls.interrupt.push(lane); },
+      interruptTurn: (lane?: string) => { calls.interrupt.push(lane); return true; },
       steerTurn: (msg: string, lane?: string) => { calls.steer.push([msg, lane]); },
       respondApproval: (id: string, d: string) => { calls.approval.push([id, d]); },
     };
@@ -188,10 +188,14 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   expect(online.calls.approval).toEqual([['a1', 'accept']]);
   expect(stateOf().messages.find((m: any) => m.approval?.approvalId === 'a1').approval.status).toBe('accepted');
 
-  // 中断真正停止：调网关中断 + 清 streaming + 不忙
+  // 发送请求时仍忙，只有网关确认后才能结束本轮。
   const cancelledTurn = online.getCaptured();
   await act(async () => { holder.current.interrupt(); });
   expect(online.calls.interrupt).toEqual(['coach']);
+  expect(stateOf().busy).toBe(true);
+  expect(stateOf().health.state).toBe('running');
+  await act(async () => { cancelledTurn.onComplete({ status: 'INTERRUPTED', finalOutput: '', failure: { userMessage: '本轮已中断。' } }); });
+  expect(stateOf().health.state).toBe('idle');
   expect(stateOf().busy).toBe(false);
   expect(stateOf().messages.every((m: any) => !m.streaming)).toBe(true);
   await act(async () => { cancelledTurn.onDelta('迟到', '取消后不应出现'); });
@@ -215,9 +219,14 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   await act(async () => { holder.current.retryLastAgentTurn(); });
   expect(online.calls.sendTurnStream.length).toBe(before + 1);
   expect(online.getCaptured().agentOptions.lane).toBe('coach');
-  await act(async () => { holder.current.interrupt(); holder.current.startQueuedTurn(); });
+  await act(async () => { holder.current.interrupt(); });
+  await act(async () => {
+    online.getCaptured().onComplete({ status: 'FAILED', finalOutput: '', failure: { userMessage: '引擎未确认停止。' } });
+  });
+  expect(stateOf().health).toEqual({ state: 'failed', message: '引擎未确认停止。' });
+  await act(async () => { holder.current.startQueuedTurn(); });
   const queued = online.getCaptured();
-  await act(async () => { queued.onComplete({ finalOutput: '队列回复', queueRemaining: 1 }); });
+  await act(async () => { queued.onComplete({ status: 'COMPLETED', finalOutput: '队列回复', queueRemaining: 1 }); });
   await act(async () => { holder.current.interrupt(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
   expect(online.calls.queue).toHaveLength(1);
@@ -248,7 +257,7 @@ it('题目导师流：离线不发送 + 在线 EXPLAIN/learning + 中断 + 离�
   const onlineGw = {
     isConnected: true,
     sendTurnStream: (opts: any) => { calls.push(opts); captured = opts; return true; },
-    connect: () => {}, interruptTurn: (lane: string) => { interrupts.push(lane); },
+    connect: () => {}, interruptTurn: (lane: string) => { interrupts.push(lane); return true; },
   };
   await act(async () => { dom!.root.render(<Harness gw={onlineGw} />); });
   await act(async () => {
@@ -269,9 +278,15 @@ it('题目导师流：离线不发送 + 在线 EXPLAIN/learning + 中断 + 离�
   });
   const cancelled = captured;
   await act(async () => { holder.current.interruptStream(); });
+  const pending = holder.current.messages.find((m: any) => m.id === 'm2');
+  expect(pending.isStreaming).toBe(true);
+  expect(pending.text).toBe('一半');
+  await act(async () => {
+    cancelled.onComplete({ status: 'INTERRUPTED', finalOutput: '', failure: { userMessage: '本轮已中断。' } });
+  });
   const stopped = holder.current.messages.find((m: any) => m.id === 'm2');
   expect(stopped.isStreaming).toBe(false);
-  expect(stopped.text).toContain('终止');
+  expect(stopped.text).toContain('已中断');
   expect(interrupts).toEqual(['learning']);
   await act(async () => {
     holder.current.setMessages([{ id: 'm3', sender: 'ai', text: '', timestamp: '刚刚', isStreaming: true }]);

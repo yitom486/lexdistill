@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { ok } from '@lexdistill/shared';
 import { Hono } from 'hono';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
@@ -106,4 +107,58 @@ describe('GET /api/agent/runtimes', () => {
       repo.getRawDb().close();
     }
   });
+});
+
+it('revokes immediately, drains admitted calls and never resurrects records', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const bridge = new SessionToolBridge({
+    resolveBaseUrl: () => 'http://localhost',
+    execute: async () => { entered.resolve(); await release.promise; return ok({}); },
+  });
+  const { token } = bridge.create('u', 's', [new DictionaryLookupTool(repo)]);
+  const init = await rpc(bridge, token, 'initialize',
+    { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  const call = rpc(bridge, token, 'tools/call',
+    { name: 'dictionary.lookup', arguments: { word: 'hello', language: 'en', query: 'hello' } }, init.sessionId);
+  await entered.promise;
+  let closed = false;
+  const done = bridge.revokeAndDrain(token).then(() => { closed = true; });
+  expect((await bridge.handleRequest(token, new Request('http://localhost'))).status).toBe(404);
+  expect(closed).toBe(false);
+  release.resolve();
+  await Promise.all([call, done]);
+  expect(bridge.peekRecords(token)).toEqual([]);
+  repo.getRawDb().close();
+});
+
+it('links a detached MCP request to its turn without storing identity, arguments or exception text', async () => {
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const { telemetry } = new GatewayServer(repo);
+  const secret = 'secret-user-key';
+  const bridge = new SessionToolBridge({
+    telemetry, resolveBaseUrl: () => 'http://localhost',
+    execute: async () => { throw new Error(secret); },
+  });
+  const { token } = bridge.create(secret, secret, [new DictionaryLookupTool(repo)]);
+  const init = await rpc(bridge, token, 'initialize',
+    { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  const go = Promise.withResolvers<void>();
+  const remote = go.promise.then(() => rpc(bridge, token, 'tools/call',
+    { name: 'dictionary.lookup', arguments: { language: 'en', query: secret } }, init.sessionId));
+  await bridge.traceTurn(secret, async () => { go.resolve(); await remote; });
+  const traces = telemetry.store.listTraces();
+  expect(traces).toHaveLength(1);
+  const trace = telemetry.store.getTraceWaterfall(traces[0]!.traceId)!;
+  expect(trace.spans).toHaveLength(2);
+  const parent = trace.spans.find(span => span.name === 'ws.turn');
+  const child = trace.spans.find(span => span.name === 'mcp.tool_call');
+  expect(parent?.spanId).toBeTruthy();
+  expect(child?.parentSpanId).toBe(parent!.spanId);
+  expect(JSON.stringify(trace)).not.toContain(secret);
+  expect(JSON.stringify(trace)).not.toContain(token);
+  await bridge.revokeAndDrain(token);
+  await telemetry.shutdown();
+  repo.getRawDb().close();
 });

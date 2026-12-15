@@ -53,7 +53,7 @@ export interface AgentSession {  /** 实际注入的原生工具声明，由 Ada
   steer(message: string): Promise<Result<void, BusinessError>>;
 
   /**
-   * 中断当前轮次
+   * 成功仅表示引擎已确认本轮停止。通知送达不足以返回成功，资源释放由 close 确认。
    */
   interrupt(): Promise<Result<void, BusinessError>>;
 

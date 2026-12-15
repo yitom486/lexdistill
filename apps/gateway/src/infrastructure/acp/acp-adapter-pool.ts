@@ -242,7 +242,7 @@ export class AcpAdapterPool {
       },
       revokeMcpServer: (token) => {
         this.specTokens.forEach((value, key) => { if (value === token) this.specTokens.delete(key); });
-        this.deps.bridge.revoke(token);
+        return this.deps.bridge.revokeAndDrain(token);
       },
     };
   }
@@ -288,9 +288,7 @@ export class AcpAdapterPool {
   }
 
   public async closeAll(reason = 'pool closed'): Promise<void> {
-    for (const adapter of this.adapters.values()) {
-      await adapter.shutdown(reason);
-    }
+    await Promise.all([...this.adapters.values()].map(adapter => adapter.shutdown(reason)));
     this.adapters.clear();
     this.specTokens.clear();
   }

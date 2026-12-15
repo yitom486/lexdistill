@@ -6,9 +6,9 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**I0 已完成，下一项从 A1 开始。** 运行时与数据库以主线为准。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**下一项为 A2 真实交互、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2 已完成两版客户端的合成协议对照，真实调用需要单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
-**A1 的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
+**A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
 ### 如何续接和回写
 
@@ -29,11 +29,13 @@
 | C3e | 已完成 | C2 | 消除出题入口对题库的第二次写入，验证所有权、难度、错误和写入次数 |
 | R0 | 已完成 | — | 核对 ACP 与 Pi 各发布包和现有调用边界，记录取舍。仅完成调研，未安装 Pi 或升级产品依赖 |
 | I0 | 已完成 | C3 | [整合验证](#i0-验收)覆盖主线与交接分支的 35 个冲突文件、运行时依赖和练习入口 |
-| A1 | 待开始 | I0 | 区分停止请求、引擎结果与资源释放。拒绝和超时如实返回，迟到输出不能污染下一轮，不影响其他会话；先用受控测试证明 |
+| A1 | 已完成 | I0 | 区分停止请求、引擎结果与资源释放。拒绝和超时如实返回，迟到输出不能污染下一轮，不影响其他会话；先用受控测试证明 |
+| A1a | 已完成 | I0 | 普通回合与队列共用中断、超时及会话隔离，覆盖拒绝和迟到响应 |
+| A1b | 已完成 | A1a | ACP 停止证据、审批和 MCP 收尾、断连释放 |
 | A2 | 待验证 | A1 | 主线已升级至 0.3.0。先验证现版会话、模型、代理和批任务，再按第 4 节复核新版差异。真实交互和批任务各验证一次，实测中断 |
-| O1 | 待开始 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
-| D1 | 待开始 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
-| H1 | 条件触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
+| O1 | 已完成 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
+| D1 | 待验证 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
+| H1 | 未触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
 | L1 | 待开始 | C1 | 同语种交流与考试目标共存。先做旧档案升级与恢复验证，再打通今日活动。可与 A1 独立推进 |
 | L2 | 待开始 | A2、L1 | 日语新闻和教材各完成一轮练习、随问、纠错、重启复测。参考第 1 节，不依赖 Pi 选型通过 |
 | V1 | 待开始 | A2 | 原生音频单轮验证，换模型重查能力，验证取消、停播与设备释放，分清原音与转写 |
@@ -54,7 +56,26 @@
 | 2026-12-15～16 / Codex / C3 | [清理明细](#c3-清理明细)、[注册表测试](../apps/gateway/src/__tests__/tool-catalog.test.ts)、[出题入口回归](../apps/gateway/src/__tests__/quiz-generation-entrypoints.test.ts) | 详见 C3 验收。前端与网关需一起更新 | A1 |
 | 2026-12-16 / Codex / 交接 | 远端主线相对共同基线新增 3 个提交，双方改动有 62 个同名文件 | 未整合，C3 的测试结果只适用于交接分支 | I0 → A1 |
 | 2026-12-16 / Codex / I0 | 整合 db4ecc08 和 a5792361，逐一核对 35 个冲突文件及自动合并路径 | 待验证 | 先核对工具和协议，再跑门禁 |
-| 2026-12-16 / Codex / I0a | 已合并 HTTP 练习入口、MCP 教材提交与遥测依赖，保留主线 ACP-only 路由和锁文件 | 11 个文件 122 项定向测试通过 | I0b 全仓验证 |\n| 2026-12-16 / Codex / I0b | 全仓验证完成，更新架构、协议、版本和工具基线 | 1,712 通过、7 跳过、0 失败。构建、冻结安装通过 | A1，先覆盖中断拒绝与超时 |\n| YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
+| 2026-12-16 / Codex / I0a | 已合并 HTTP 练习入口、MCP 教材提交与遥测依赖，保留主线 ACP-only 路由和锁文件 | 11 个文件 122 项定向测试通过 | I0b 全仓验证 |
+| 2026-12-16 / Codex / I0b | 全仓验证完成，更新架构、协议、版本和工具基线 | 1,712 通过、7 跳过、0 失败。构建、冻结安装通过 | A1，先覆盖中断拒绝与超时 |
+| 2026-12-16 / Codex / A1a | [回合所有权](../apps/gateway/src/runtime/session/active-turns.ts) 管理普通、队列、分通道互斥与限时收尾。中断请求复用同一结果，取消不写入片段 | agent-streaming 首测空闲和拒绝均误报 INTERRUPTED。修复后 bun test --timeout 20000 agent-streaming.test.ts turn-summary.test.ts 26 通过。首次冻结安装 750 包成功，Codex Linux 包链接 EDQUOT | A1b 验证 ACP stopReason、MCP、断连、桌面回执，修复安装环境 |
+| 2026-12-16 / Codex / A1b | ACP 会话中断等待 prompt 的 cancelled，end_turn 不确认。关闭去重，拒绝重复恢复，建会话失败撤销 token | 新增三项首测失败（提前成功、token 泄漏），修复后 acp-session-approval 与 acp-session-config 26 通过。相同基线的主目录验证副本冻结安装 751 包通过 | 继续 MCP 在途收尾、WS 归属和客户端 |
+| 2026-12-16 / Codex / A1b | MCP 即时撤权、等待在途调用，WS 绑定初始化会话，桌面按 turnId 消费，断连及退出清理。控制回执 INTERRUPT_ACK 与唯一流终态分开 | 首次类型检查测试桩缺 value，已修复。网关与 Web 增量类型检查通过，13 文件 103 项通过（含并行、总超时、释放失败与断连）。不能撤销业务已提交事务，远端无确认时保留失败 | A2 对照发布包，O1 评估。真实模型及安装包另验 |
+| 2026-12-16 / Codex / A2 | 锁定 0.3.0 与隔离安装的正式 0.4.8 用 TS API 替换根及子路径声明，确认 internal 解析位置 | Gateway 语义诊断两版均 0，历史 19 项不再适用。13 文件 103 项含配置、路由、历史及批入口。尚未验证真实代理、交互、批任务和中断，不升级依赖 | 等待实测授权，先推进 O1 与独立恢复对照 |
+| 2026-12-16 / Codex / O1 | 本地 OpenTelemetry 单独处理 ws.turn 与 MCP，LEXDISTILL_AGENT_TRACING=0 可关。仅结果类别、数量与耗时，按在途回合绑定父上下文。同步 SQLite 无外发队列，默认 2 万条每 200 次裁剪 | 首次按时间排序会在同毫秒反转，改验父 ID。15 文件 121 通过，覆盖关闭、容量、写故障、异常脱敏。隔离 Pi Telemetry 1.10.0 在 Bun、无 Node PATH 编译产物（105 MiB）均记录 203 spans，含异常原文，未采用。此结论仅覆盖 Agent 追踪 | D1 仅离线对照，A2 实测仍待验证 |
+| 2026-12-16 / Codex / D1 | 临时 SQLite 实跑 executeTextbookPipeline、真 MCP 暂存和事务，另用 Pi Durable 1.10.0 + Chord SQLite、本地 HTTP 合成模型，独立进程强退后重开 | 现状发前退出再手动启动 1 调用，已发送未知再手动启动 2 调用，已提交再启动 1 调用共 1 章（467ms），取消 0 行，跨用户 E_NOT_FOUND。Pi 同 requestId 重复 1 调用，取消重开仍 aborted。崩溃重开 maxRetries=1 共 2 调用（2155ms），0 为 1 调用及 interrupted（102ms）。编译 106 MiB 无 Node 运行 faulted，instrumentCache.get 未初始化 | 不接入第二执行器。修正批处理超时和计时器，保留跨重启未知请求待确认的缺口 |
+| 2026-12-16 / Codex / H1 | 保留 Gateway 单一状态所有者。Chord 仅在 Pi Durable 隔离试验中使用 | 未出现需宿主和独立 worker 共同写入恢复状态的实例。未引入产品依赖，未单独测 Chord 重连 | 若未来出现共享所有权，再启动专项验证 |
+| 2026-12-16 / Codex / D1 | 批处理超时撤销本章作用域并退出本租约，保留其他 Worker，立即清除等待计时器。已取消回执不提交 | 原回归 2 章、2 次重试导致 6 次 ask，修复后 1 次 ask、1 次 cancel。agentpool-failure-isolation、lesson-content-transaction、pdf-file-flow 共 23 通过。单章进程由约 2.47s 降至 0.93s，取消约 1.03s、0 行 | 跨重启未知收费调用仍缺持久对账。A2 先验证独立 ACP 子进程。 |
+| 2026-12-16 / Codex / A2 | 本地独立 ACP 协议子进程验证两个正式版本：0.3.0、0.4.8 的 AcpClient 经产品 AcpAdapter 各完成 1 次对话、1 次取消，同时实跑锁定 agentpools 0.1.9 的单 Worker 批请求 | 两个版本均收到 cancelled 且关闭成功。原生批请求 end_turn，关池 closeErrors=[]、panickedWorkers=0。仅合成协议端，未使用账户，真实模型及代理仍未验收 | 保持 0.3.0，授权后再做真实调用。 |
+| 2026-12-16 / Codex / A1b | [共用事件流](../apps/gateway/src/runtime/handlers/agent-stream.ts) 收拢普通与队列，回执失效或静默结束时丢弃坏会话。建会话中止与已提交后关池失败均如实上报 | 两项新增测试首测误报，修复后 23 文件 150 通过。全仓首轮 1716 通过、7 跳过、11 失败，首个 textbook-outline 预期 2 章实际 0。9 项 PDFium 加载、1 项临时编译目录 EDQUOT、1 项导师测试仍假设立即中断。使用测试资源中的 PDFIUM_LIB_PATH、独立 TMPDIR，更新导师测试覆盖确认和拒绝，针对性 14 通过 | 按手册顺序复跑最终门禁 |
+| 2026-12-16 / Codex / D1 | 复核 Pi Durable 1.10.0 编译，lazy 入口触发 instrumentCache.get，使用官方静态 stream 与 streamSimple 编译 106 MiB，在空 PATH 无全局 Node 下正常完成 | 编译产物重复提交及取消重开均只发 1 次。强退后 1 次重试共发 2 次（2107ms），零重试共发 1 次、interrupted（83ms）。未接真实 ACP 或用户学习库 | 本轮不采用，依据是重复执行风险、需额外协调 ACP 调用归属，静态编译已通过。后续恢复先补任务版本、外部回执及未决状态 |
+| 2026-12-16 / Codex / D1 | 批处理首响应超时后撤销本章权限，最多等待 1 秒核对同一 ask 的 cancelled。确认停止可继续下一章，未确认则停用该 Worker，避免重复计费风险 | 第二轮全仓 1728 通过、7 跳过、1 失败，submission-correction 预期只失败 1 章实际 2 章。补上确认及未确认两条回归后，24 文件 155 通过，全仓 1729 通过、7 跳过、0 失败 | 保留跨进程重启后外部调用未决的风险。待 A2 真实链路验证 |
+| 2026-12-16 / Codex / A2 | 对比 0.3.0 和 0.4.8 的代理开关与回环地址排除，复跑完整工程门禁 | 仅验证代理环境构造，未连外部代理或真实模型。隔离验证副本按手册依次 bun test --timeout 20000（155 通过）、bunx tsc -b --force、git diff --check、bun run test:all（1729 通过、7 跳过）、bun --filter @lexdistill/web build、bun install --frozen-lockfile --ignore-scripts 通过，构建有大分块提示 | 继续核对 ACP 非正常 stopReason 与普通回合失败的状态一致性，真实调用待授权 |
+| 2026-12-16 / Codex / A1b | 正常完成仅接受成功输出。建会话、工具门禁或流式执行失败返回 FAILED。引擎主动取消、拒绝和超限的部分结果不写入成功历史 | bun test --timeout 20000 turn-summary.test.ts turn-fixed-task-runtime.test.ts acp-session-approval.test.ts 首测 7 项误报完成，修复后 35 通过 | 复核关闭超时后网关退出与资源释放，再跑全仓门禁 |
+| 2026-12-16 / Codex / A1b | 空闲会话和 ACP 池退出设限，各运行时并行清理，迟到的建会话结果不能重新登记。无活动请求不接受审批，无释放回执不报成功 | bun test agent-streaming.test.ts acp-session-approval.test.ts 首测 4 失败，修复并加入 acp-session-config.test.ts 后 49 通过。退出超时仅记录未确认，不能证明无响应的远端已释放 | 重跑统一门禁并检查残留进程 |
+| 2026-12-16 / Codex / D1 | 限制整章事务提交条件。收到 cancelled、refusal、max_tokens 或未知终态时立即撤权，丢弃暂存内容且不重发 | bun test --timeout 20000 lesson-content-transaction.integration.test.ts 首测除取消外其余 3 种异常均错误保存，复测 17 项通过。4 种异常均只发 1 次、词汇表 0 行 | 保留已提交章节的恢复对照，外部未决请求仍待持久对账 |
+| 2026-12-16 / Codex / A1 | work/agent-lifecycle 基于 a2211693。因 /tmp 配额不足，在同基线独立副本使用冻结安装、测试 PDFium、独立 TMPDIR 与 ACP 台账。收尾前 37 个变更文件逐字节一致，已清除探针，两个目录无本次残留进程 | 最终依次通过 bun test --timeout 20000（24 文件 167 项）、bunx tsc -b --force、git diff --check、bun run test:all（315 文件 1741 通过、7 跳过、0 失败）、bun --filter @lexdistill/web build 和 bun install --frozen-lockfile --ignore-scripts。3 项联网新闻与 4 项桌面窗口跳过，仍有大分块警告。未验证安装包或存量库升级 | A2 获得本次真实请求授权后再验证交互、批任务、模型与中断。D1 外部请求未知时需要恢复对账。H1 未触发 |
+| YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
 
@@ -168,7 +189,7 @@
 
 升级工作先用公开 SDK 与插件接口验证一个交互会话和一个批任务。若稳定入口缺能力，回到原组件补齐并正式发布。避免使用开发机路径或把不稳定的 internal 入口扩散到业务层。迁移时检查旧历史目录、模型选择、代理、权限、成本和中断收尾，按通过验收的固定版本交付。
 
-**第一项运行风险是中断回执。** [Gateway 控制处理](../apps/gateway/src/runtime/handlers/control-handlers.ts) 停止本地流并调用 interrupt，未等待结果就返回 INTERRUPTED。[当前 ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 的 interrupt 已调用 handle.cancel()，steer 仍明确返回不支持。现有代码不能据此确认引擎停止。优先测取消后是否仍有工具调用、写入、音频播报或在途任务，再决定具体适配方式。
+**A1 修改前的中断风险。** [Gateway 控制处理](../apps/gateway/src/runtime/handlers/control-handlers.ts) 停止本地流并调用 interrupt，未等待结果就返回 INTERRUPTED。[当前 ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 的 interrupt 已调用 handle.cancel()，steer 仍明确返回不支持。现有代码不能据此确认引擎停止。优先测取消后是否仍有工具调用、写入、音频播报或在途任务，再决定具体适配方式。
 
 | 能力 | 建设顺序与验收 |
 | --- | --- |

@@ -2,6 +2,7 @@ import {
   context,
   trace,
   SpanKind,
+  INVALID_SPAN_CONTEXT,
   SpanStatusCode,
   type Attributes,
   type HrTime,
@@ -112,11 +113,13 @@ export interface TelemetryRuntimeConfig {
   serviceName?: string;
   otlpEndpoint?: string | undefined;
   storeOptions?: TelemetryStoreOptions;
+  agentTracing?: boolean;
 }
 
 export interface TelemetryRuntime {
   readonly store: SqliteTelemetryStore;
   readonly tracer: Tracer;
+  withAgentSpan<T>(name: 'ws.turn' | 'mcp.tool_call' | 'mcp.codemode', fn: (span: Span) => Promise<T>): Promise<T>;
   /** 在独立子 Span 中执行异步/同步函数，自动传播 AsyncLocalStorage 上下文、记录异常与状态并在结束时落库。 */
   withSpan<T>(
     name: string,
@@ -165,12 +168,32 @@ export function createTelemetryRuntime(config: TelemetryRuntimeConfig = {}): Tel
     spanProcessors,
   });
 
+  // Agent diagnostics are local only. The synchronous processor has no export queue.
+  const agentProvider = new BasicTracerProvider({
+    resource: resourceFromAttributes({ 'service.name': 'lexdistill-agent' }),
+    spanProcessors: [new SimpleSpanProcessor(new SqliteSpanExporter(store))],
+  });
+  const agentTracer = agentProvider.getTracer('lexdistill-agent');
+  const agentEnabled = config.agentTracing ?? process.env.LEXDISTILL_AGENT_TRACING !== '0';
   const tracer = provider.getTracer('lexdistill-gateway');
   let isShutdown = false;
 
   return {
     store,
     tracer,
+    async withAgentSpan(name, fn) {
+      if (!agentEnabled || isShutdown) return fn(trace.wrapSpanContext(INVALID_SPAN_CONTEXT));
+      return agentTracer.startActiveSpan(name, async span => {
+        try {
+          return await fn(span);
+        } catch (error) {
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw error;
+        } finally {
+          span.end();
+        }
+      });
+    },
     async withSpan<T>(
       name: string,
       optionsOrFn: SpanOptions | ((span: Span) => Promise<T> | T),
@@ -216,6 +239,7 @@ export function createTelemetryRuntime(config: TelemetryRuntimeConfig = {}): Tel
       if (isShutdown) return;
       isShutdown = true;
       try {
+        await agentProvider.shutdown();
         await provider.shutdown();
       } finally {
         store.close();

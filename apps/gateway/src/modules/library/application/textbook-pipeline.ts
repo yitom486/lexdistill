@@ -125,7 +125,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
       const settleBoot = async (): Promise<void> => {
         if (!boot || !input.mcpRegistry) return;
         const started = await boot.catch(() => null);
-        if (started) await closeAgentpoolChapters({ registry: input.mcpRegistry, monitor }, started).catch(() => undefined);
+        if (started) ({ driverCloseFailed } = await closeAgentpoolChapters({ registry: input.mcpRegistry, monitor }, started));
       };
       try {
         if (input.pdf) {
@@ -171,12 +171,10 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
         }
       } else {
         const started = await boot;
-        if (!prepared.length) {
-          ({ driverCloseFailed } = await closeAgentpoolChapters({ registry: input.mcpRegistry, monitor }, started));
-        } else {
+        try {
           // 扫描版烘图推迟到章节开工（执行循环内），与模型轮次重叠。
           const activeWorkspace = workspace;
-          await runAgentpoolWorkers({
+          if (prepared.length) await runAgentpoolWorkers({
             registry: input.mcpRegistry,
             gatewayBaseUrl: input.gatewayBaseUrl,
             userId: input.userId,
@@ -210,10 +208,12 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
               emit(lessonId, 'saved', stats, undefined, receipt.allLessonsReady);
             },
           }, started);
+        } finally {
           ({ driverCloseFailed } = await closeAgentpoolChapters({ registry: input.mcpRegistry, monitor }, started));
         }
       }
     }
+    if (driverCloseFailed) throw new BusinessError('E_AGENTPOOL_CLOSE', '会话池未确认关闭，已保存章节保留。', 'AGENT_RUNTIME');
     if (controller.signal.aborted) throw new BusinessError('E_CANCELLED', '教材提取已取消，已保存章节保留', 'TOOL_EXECUTION');
     const stats = await repo.getTextbookAssetStats(documentId);
     if (!stats.ok) throw stats.error;

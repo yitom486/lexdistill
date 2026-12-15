@@ -191,6 +191,9 @@ export function createSessionCodemodeRunner(
     description,
     toolCount: tools.length,
     async execute(code: string): Promise<SessionCodemodeExecution> {
+      if (activeSandbox) {
+        return { ok: false, text: 'Session sandbox is busy.', callCount: 0, errorMessage: 'sandbox busy' };
+      }
       if (disposed) {
         return { ok: false, text: 'Session codemode sandbox has been closed.', callCount: 0, errorMessage: 'sandbox closed' };
       }

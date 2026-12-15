@@ -100,6 +100,9 @@ function payloadStringField(payload: unknown, key: string): string | undefined {
 }
 
 type ActiveStream = {
+  id: string;
+  stopping?: boolean;
+  lane: 'coach' | 'learning';
   onStart?: (() => void) | undefined;
   onDelta: (delta: string, accumulated: string) => void;
   onReasoningDelta?: ((delta: string, accumulated: string) => void) | undefined;
@@ -135,7 +138,14 @@ export class GatewayClient {
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private pingSentAt = 0;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-  private activeStream: ActiveStream | null = null;
+  private readonly streams = new Map<string, ActiveStream>();
+
+  private resetConnection() {
+    this.sessionId = null;
+    const pending = [...this.streams.values()];
+    this.streams.clear();
+    for (const stream of pending) stream.onError?.(new Error('连接中断，无法确认请求结果。'));
+  }
   private started = false;
   private eventSubscribers = new Map<string, Set<WsEventHandler>>();
   private options: Required<GatewayClientOptions> = {
@@ -270,10 +280,12 @@ export class GatewayClient {
       };
 
       ws.onmessage = (event) => {
-        this.handleMessage(event.data.toString());
+        if (this.ws === ws) this.handleMessage(event.data.toString());
       };
 
       ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.resetConnection();
         useGatewayStore.getState().patch({
           isConnected: false,
           isConnecting: false,
@@ -320,6 +332,7 @@ export class GatewayClient {
     if (this.ws) {
       const ws = this.ws;
       this.ws = null;
+      this.resetConnection();
       ws.close();
     }
     useGatewayStore.getState().patch({
@@ -341,28 +354,27 @@ export class GatewayClient {
     return true;
   }
 
-  public sendTurnStream(options: StreamTurnOptions): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+  private registerStream(options: StreamTurnOptions | StreamQueueStartOptions, lane: ActiveStream['lane']) {
+    if (!this.sessionId || this.ws?.readyState !== WebSocket.OPEN) {
       options.onError?.(new Error('Gateway is not connected'));
-      return false;
+      return;
     }
+    if ([...this.streams.values()].some(stream => stream.lane === lane)) {
+      options.onError?.(new Error('此通道还有未结束的回合。'));
+      return;
+    }
+    const id = generateId('turn_req');
+    this.streams.set(id, { ...options, id, lane, accumulatedText: '', accumulatedReasoning: '' });
+    return id;
+  }
 
-    this.activeStream = {
-      onStart: options.onStart,
-      onDelta: options.onDelta,
-      onReasoningDelta: options.onReasoningDelta,
-      onToolCall: options.onToolCall,
-      onApprovalRequest: options.onApprovalRequest,
-      onApprovalResolved: options.onApprovalResolved,
-      onComplete: options.onComplete,
-      onError: options.onError,
-      accumulatedText: '',
-      accumulatedReasoning: '',
-    };
-
+  public sendTurnStream(options: StreamTurnOptions): boolean {
+    const lane = options.agentOptions?.lane ?? (options.intent === 'FREE_COACH' ? 'coach' : 'learning');
+    const id = this.registerStream(options, lane);
+    if (!id) return false;
     this.sendRaw({
       version: '1.0',
-      id: generateId('turn_req'),
+      id,
       sessionId: this.sessionId ?? 'active_session',
       type: WsEventTypes.CLIENT_TURN_SEND,
       payload: {
@@ -379,27 +391,11 @@ export class GatewayClient {
 
   /** 启动队列下一项并流式推送（client.queue.start） */
   public startQueueStream(options: StreamQueueStartOptions): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      options.onError?.(new Error('Gateway is not connected'));
-      return false;
-    }
-
-    this.activeStream = {
-      onStart: options.onStart,
-      onDelta: options.onDelta,
-      onReasoningDelta: options.onReasoningDelta,
-      onToolCall: options.onToolCall,
-      onApprovalRequest: options.onApprovalRequest,
-      onApprovalResolved: options.onApprovalResolved,
-      onComplete: options.onComplete,
-      onError: options.onError,
-      accumulatedText: '',
-      accumulatedReasoning: '',
-    };
-
+    const id = this.registerStream(options, options.lane ?? 'coach');
+    if (!id) return false;
     this.sendRaw({
       version: '1.0',
-      id: generateId('queue_req'),
+      id,
       sessionId: this.sessionId ?? 'active_session',
       type: WsEventTypes.CLIENT_QUEUE_START,
       payload: {
@@ -415,9 +411,12 @@ export class GatewayClient {
   }
 
   public interruptTurn(lane?: 'coach' | 'learning'): boolean {
-    return this.sendEnvelope(WsEventTypes.CLIENT_TURN_INTERRUPT, {
-      ...(lane ? { lane } : {}),
-    });
+    const matches = [...this.streams.values()].filter(stream => !lane || stream.lane === lane);
+    const stream = matches[0];
+    if (!stream || matches.length !== 1) return false;
+    if (stream.stopping) return true;
+    stream.stopping = this.sendEnvelope(WsEventTypes.CLIENT_TURN_INTERRUPT, { lane: stream.lane, turnId: stream.id });
+    return stream.stopping;
   }
 
   public steerTurn(message: string, lane?: 'coach' | 'learning'): boolean {
@@ -450,28 +449,32 @@ export class GatewayClient {
     try {
       const envelope = JSON.parse(raw) as WsEnvelope;
 
+      const stream = envelope.turnId ? this.streams.get(envelope.turnId) : undefined;
+      if (envelope.turnId && !stream && envelope.type !== WsEventTypes.AGENT_ERROR) return;
+      if (stream?.stopping && envelope.type !== WsEventTypes.AGENT_TURN_COMPLETED &&
+          envelope.type !== WsEventTypes.AGENT_ERROR) return;
       if (envelope.type === WsEventTypes.AGENT_TURN_START) {
-        this.activeStream?.onStart?.();
+        stream?.onStart?.();
       } else if (envelope.type === WsEventTypes.AGENT_TEXT_DELTA) {
-        if (this.activeStream) {
+        if (stream) {
           const p = envelope.payload as { delta?: unknown; textDelta?: unknown };
           const delta = payloadStringField(p, 'delta') || payloadStringField(p, 'textDelta') || '';
-          this.activeStream.accumulatedText += delta;
-          this.activeStream.onDelta(delta, this.activeStream.accumulatedText);
+          stream.accumulatedText += delta;
+          stream.onDelta(delta, stream.accumulatedText);
         }
       } else if (envelope.type === WsEventTypes.AGENT_REASONING_DELTA) {
-        if (this.activeStream) {
+        if (stream) {
           const p = envelope.payload as { delta?: unknown };
           const delta = payloadStringField(p, 'delta') || '';
-          this.activeStream.accumulatedReasoning += delta;
-          this.activeStream.onReasoningDelta?.(
+          stream.accumulatedReasoning += delta;
+          stream.onReasoningDelta?.(
             delta,
-            this.activeStream.accumulatedReasoning
+            stream.accumulatedReasoning
           );
         }
       } else if (envelope.type === WsEventTypes.AGENT_TURN_COMPLETED) {
         const status = (envelope.payload as { status?: unknown })?.status;
-        if (status === 'APPROVAL_ACK' || status === 'STEER_ACK' || status === 'TOOL_RESULT_ACK') return;
+        if (status === 'INTERRUPT_ACK' || status === 'APPROVAL_ACK' || status === 'STEER_ACK' || status === 'TOOL_RESULT_ACK') return;
 
         if (status === 'INITIALIZED') {
           this.sessionId = envelope.sessionId;
@@ -479,9 +482,9 @@ export class GatewayClient {
           return;
         }
         if (status === 'RECORDED') return;
-        if (this.activeStream) {
-          const listener = this.activeStream;
-          this.activeStream = null;
+        if (stream) {
+          const listener = stream;
+          this.streams.delete(listener.id);
           listener.onComplete(envelope.payload as TurnCompletedPayload);
         }
       } else if (envelope.type === WsEventTypes.AGENT_QUEUE_CHANGED) {
@@ -499,7 +502,7 @@ export class GatewayClient {
           expiresAt?: number;
         };
         if (p?.approvalId) {
-          this.activeStream?.onApprovalRequest?.({
+          stream?.onApprovalRequest?.({
             approvalId: p.approvalId,
             action: String(p.action || 'action'),
             description: String(p.description || ''),
@@ -514,23 +517,23 @@ export class GatewayClient {
           reason?: string;
         };
         if (p?.approvalId && p.decision) {
-          this.activeStream?.onApprovalResolved?.({
+          stream?.onApprovalResolved?.({
             approvalId: p.approvalId,
             decision: p.decision,
             ...(p.reason ? { reason: p.reason } : {}),
           });
         }
       } else if (envelope.type === WsEventTypes.AGENT_TOOL_CALL) {
-        this.handleToolCall(envelope);
+        if (stream) this.handleToolCall(envelope, stream);
       } else if (envelope.type === WsEventTypes.GATEWAY_PONG) {
         if (this.pingSentAt > 0) {
           useGatewayStore.getState().setLatencyMs(Date.now() - this.pingSentAt);
         }
       } else if (envelope.type === WsEventTypes.AGENT_ERROR) {
-        if (this.activeStream) {
-          const listener = this.activeStream;
-          this.activeStream = null;
-          listener.onError?.(envelope.payload);
+        if (stream) {
+          const listener = stream;
+          this.streams.delete(listener.id);
+          listener.onError?.((envelope.payload as { error?: unknown })?.error ?? envelope.payload);
         }
         const errPayload = (envelope.payload as { error?: unknown })?.error ?? envelope.payload;
         const userMsg =
@@ -547,7 +550,7 @@ export class GatewayClient {
     }
   }
 
-  private handleToolCall(envelope: WsEnvelope): void {
+  private handleToolCall(envelope: WsEnvelope, stream: ActiveStream): void {
     const p = envelope.payload as {
       callId?: string;
       toolName?: string;
@@ -564,7 +567,7 @@ export class GatewayClient {
       } = { toolName };
       if (p.callId) toolInfo.callId = p.callId;
       if (Object.keys(args).length) toolInfo.arguments = args;
-      this.activeStream?.onToolCall?.(toolInfo);
+      stream?.onToolCall?.(toolInfo);
     }
 
     const session = useStudySessionStore.getState();

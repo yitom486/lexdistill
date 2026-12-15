@@ -13,7 +13,7 @@
 | [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
 | [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
 
-主线适配器通过 handle.cancel() 发送取消请求。网关控制处理仍未等待该结果。A1 需分别验证请求、停止与收尾，见[桌面计划](desktop-learning-plan.md#4-acp-和语音的实际边界)。运行时配置包含 Antigravity。工具还可通过 [pi-codemode 接线](../apps/gateway/src/runtime/mcp/session-codemode.ts) 暴露。已有 [OpenTelemetry 设施](../apps/gateway/src/infrastructure/telemetry) 与教材导入时间线，O1 必须先验证增量价值。
+[回合管理器](../apps/gateway/src/runtime/session/active-turns.ts) 按连接、通道和请求 ID 管理普通回合和队列。发送后中断需等 handle.cancel()、prompt 的 cancelled 及会话释放。控制请求仅回 INTERRUPT_ACK，流终态仅发一次。网关总时限 600 秒，停止和释放各等 5 秒。未确认返回失败，撤销 MCP 后不接新调用，已批准的在途工具等其结束。运行时配置包含 Antigravity。工具还可通过 [pi-codemode 接线](../apps/gateway/src/runtime/mcp/session-codemode.ts) 暴露。[本地追踪](../apps/gateway/src/infrastructure/telemetry) 可关联回合和 MCP 工具执行，教材导入时间线仍由业务层维护。
 
 ## 一、统一领域接口
 
@@ -89,7 +89,13 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 ## Pi 组件评估
 
-**以下是 2026-12-15 的选型记录。** 2026-12-16 整合后已使用 OpenTelemetry 和 pi-codemode，仍需单独验证 Pi Telemetry、Pi Durable 和 Chord。 本机 Pi 源码快照为 [356d346e4](https://github.com/earendil-works/pi/tree/356d346e48a8c88f59e92981b20ffe30245cc39f/packages)，三个官方包的本机清单均为 1.7.0。下表的 npm 版本来自本次独立查询，供复核。正式采用时仍需按通过验证的版本固定依赖。
+**2026-12-16 验证结论**（[交接台账](desktop-learning-plan.md#交接台账)）
+
+- O1 复用 OpenTelemetry。Agent 追踪使用独立的本地 SQLite 导出器，不进入 OTLP 队列。设置 `LEXDISTILL_AGENT_TRACING=0` 可关闭。受控试验中的 Pi Telemetry 1.10.0 内存记录保留了异常原文，需要额外脱敏与容量控制，未引入。
+- D1 暂不采用 Pi Durable 1.10.0。官方静态入口编译后可在无全局 Node 环境运行，但外部调用发出后强退，允许一次重试会产生第二次请求。禁用重试只能保留中断状态。现有 SQLite 保存整章事务，跨重启仍需对账，不能据此自动重发。
+- H1 未触发。Chord 只作为 Pi Durable 的隔离试验依赖。产品仍由 Gateway 管理任务，单章提炼超时立即撤销章节权限，最多等 1 秒确认同一请求已取消，未确认则停止复用该 Worker。
+
+**以下是 2026-12-15 的选型记录。** 本机 Pi 源码快照为 [356d346e4](https://github.com/earendil-works/pi/tree/356d346e48a8c88f59e92981b20ffe30245cc39f/packages)，三个官方包的本机清单均为 1.7.0。下表的 npm 版本来自本次独立查询，供复核。正式采用时仍需按通过验证的版本固定依赖。
 
 | 候选 | 可以解决什么 | LexDistill 的决定与验证入口 |
 | --- | --- | --- |

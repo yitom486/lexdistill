@@ -23,6 +23,9 @@ import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
+import { streamAgent } from './agent-stream.js';
+import type { ActiveTurn } from '../session/active-turns.js';
+
 function resolveAgentLane(
   intent: string,
   explicit?: string | null
@@ -38,42 +41,15 @@ export async function handleTurnSend(
   envelope: WsEnvelope,
   emit?: (env: WsEnvelope) => void
 ): Promise<Result<WsEnvelope, BusinessError>> {
-  if (!server.telemetry) {
-    return handleTurnSendInner(server, envelope, emit);
-  }
-  const payload = (envelope.payload ?? {}) as {
-    userId?: string;
-    intent?: string;
-    agentOptions?: { model?: string; runtimeId?: string };
-  };
-  const userId = payload.userId || 'student_web_01';
-  const intent = typeof payload.intent === 'string' && payload.intent.trim() ? payload.intent.trim() : undefined;
-  const runtimeId = typeof payload.agentOptions?.runtimeId === 'string' && payload.agentOptions.runtimeId.trim()
-    ? payload.agentOptions.runtimeId.trim()
-    : undefined;
-  const model = typeof payload.agentOptions?.model === 'string' && payload.agentOptions.model.trim()
-    ? payload.agentOptions.model.trim()
-    : undefined;
-  return server.telemetry.withSpan(
-    'ws.turn',
-    {
-      attributes: {
-        'user.id': userId,
-        'session.id': envelope.sessionId,
-        ...(intent ? { 'ai.intent': intent } : {}),
-        ...(runtimeId ? { 'ai.runtime_id': runtimeId } : {}),
-        ...(model ? { 'ai.model': model } : {}),
-      },
-    },
-    async (span) => {
-      const res = await handleTurnSendInner(server, envelope, emit);
-      if (!res.ok) span.setAttribute('error.code', res.error.code);
-      return res;
-    },
-  );
+  const input = envelope.payload as { intent?: string; contextSnapshot?: Partial<ContextSnapshot>; agentOptions?: { lane?: string } };
+  const lane = resolveAgentLane(input?.intent || input?.contextSnapshot?.userIntentHint || 'EXPLAIN', input?.agentOptions?.lane);
+  const run = () => server.activeTurns.run(envelope, lane, emit,
+    (turn, publish) => handleTurnSendInner(turn, server, envelope, publish));
+  return server.sessionToolBridge.traceTurn(envelope.sessionId + ':' + lane, run);
 }
 
 async function handleTurnSendInner(
+  turn: ActiveTurn,
   server: GatewayServer,
   envelope: WsEnvelope,
   emit?: (env: WsEnvelope) => void
@@ -144,7 +120,8 @@ async function handleTurnSendInner(
 
   // 2. 发出回合启动通知
   const intent = payload.intent || snapshot.userIntentHint || 'EXPLAIN';
-  const agentLane = resolveAgentLane(intent, payload.agentOptions?.lane);
+  turn.check();
+  const agentLane = turn.lane;
   const startEnvelope: WsEnvelope = {
     version: '1.0',
     id: generateId('turn'),
@@ -155,10 +132,7 @@ async function handleTurnSendInner(
   };
   if (emit) emit(startEnvelope);
 
-  // 3. 建立打断控制器
-  const abortController = new AbortController();
-  server.activeStreamControllers.set(envelope.sessionId, abortController);
-  server.activeTurnLane.set(envelope.sessionId, agentLane);
+  turn.check();
   // P3-C：记录回合起始时间，供执行摘要计算耗时
   const turnStartedAt = Date.now();
 
@@ -176,312 +150,203 @@ async function handleTurnSendInner(
   // ACP 新会话首轮身份前置（session/new 无 systemPrompt 字段，身份只能随首条消息下达）。
   let isNewAcpConversation = false;
 
-  try {
-    const track = normalizeTrackLanguage(snapshot.targetLanguage);
-    // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
-    let streamedFromAgent = false;
-    let agentFailHint = '';
-    if (!reply) {
-        // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
-        const preferredTools = Array.isArray(payload.agentOptions?.tools)
-          ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
-          : [];
-        const fixedTaskId =
-          typeof payload.agentOptions?.task === 'string' ? payload.agentOptions.task : undefined;
-        const fixedTaskTools = resolveTaskTools(fixedTaskId);
-        const requestedTools = fixedTaskTools ?? preferredTools;
-        // 意图感知 Tool 子集（READ 按意图、WRITE 须明示；只在建新会话时生效）
-        const resolvedNames = requestedTools.length > 0 ? requestedTools : resolveSessionTools({
-          ...(typeof intent === 'string' ? { intent } : {}),
-          userPrompt,
-        });
-        const dropped = resolvedNames.filter((name) => !server.toolRegistry.get(name));
-        if (dropped.length > 0) {
-          toolWarnings = [...dropped];
-          console.warn(`[turn-tools] 注册表缺失请求工具（已丢弃，网关构建过期请重启到最新）: ${dropped.join(', ')}`);
-        }
-        const learningTools = resolvedNames
-          .map((name) => server.toolRegistry.get(name))
-          .filter((tool): tool is ToolDefinition => Boolean(tool));
-        // 缺工具与运行时门禁均为纯本地判定，一律在探针之前：被拦的回合不拉探针子进程、不建会话。
-        if (requestedTools.length > 0 && learningTools.length === 0) {
-          reply = `当前网关缺少任务所需工具（${requestedTools.join('、')}），请把网关更新到最新构建后重启，再重发一次。`;
-          replySource = 'local';
-        }
-        // 固定工具任务运行时门禁：任务要求模型经会话 MCP 调回网关工具并多轮协作；
-        // 未验证的运行时（如 agy）实测无视 MCP、空转内置工具至 session/prompt 超时。
-        // 直接 fail-fast 明示切换，不探针、不建会话、不烧模型轮次。
-        if (!reply && fixedTaskTools && fixedTaskTools.length > 0
-          && !runtimeSupportsSessionTools(requestedRuntimeId)) {
-          const shownRuntime = requestedRuntimeId || '默认';
-          reply = `当前 Agent 运行时（${shownRuntime}）暂不支持词汇 AI 讲解所需的工具调用（实测会在工具调用阶段超时无响应），请把 Agent 运行时切换为 ChatGPT（codex-acp）或 OpenCode 后，再点一次「生成讲解」。本次未发送模型请求。`;
-          replySource = 'local';
-        }
-        // ACP 模型/思考深度校验（网关唯一口径，见 model-effort-guard；变体档只对探针时刻模型背书）。
-        // 只在继续真实建会话时探针；已被 fail-fast 的回合不拉子进程。
-        let dropModel = false;
-        let dropEffort = false;
-        if (!reply && (preferredModel || preferredEffort)) {
-          // 按模型级联验证：档位表随模型变，用目标模型的档位表证伪才准确。
-          const proven = await server.acpAdapterPool.getRuntimeOptions(
-            requestedRuntimeId ?? 'codex-acp',
-            preferredModel ? { model: preferredModel } : undefined,
-          );
-          const checked = checkProvenOptions(proven, preferredModel, preferredEffort);
-          dropModel = checked.dropModel;
-          dropEffort = checked.dropEffort;
-          toolWarnings.push(...checked.warnings);
-        }
-        // 按 lane 复用会话（coach 与 learning 互不共享；单适配器，无跨协议切换）。
-        let agentSession =
-          server.sessionManager.getAgentSession(envelope.sessionId, agentLane) ?? null;
+  const track = normalizeTrackLanguage(snapshot.targetLanguage);
+  // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
+  let streamedFromAgent = false;
+  let agentFailHint = '';
+  // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
+  const preferredTools = Array.isArray(payload.agentOptions?.tools)
+    ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
+    : [];
+  const fixedTaskId =
+    typeof payload.agentOptions?.task === 'string' ? payload.agentOptions.task : undefined;
+  const fixedTaskTools = resolveTaskTools(fixedTaskId);
+  const requestedTools = fixedTaskTools ?? preferredTools;
+  // 意图感知 Tool 子集（READ 按意图、WRITE 须明示；只在建新会话时生效）
+  const resolvedNames = requestedTools.length > 0 ? requestedTools : resolveSessionTools({
+    ...(typeof intent === 'string' ? { intent } : {}),
+    userPrompt,
+  });
+  const dropped = resolvedNames.filter((name) => !server.toolRegistry.get(name));
+  if (dropped.length > 0) {
+    toolWarnings = [...dropped];
+    console.warn(`[turn-tools] 注册表缺失请求工具（已丢弃，网关构建过期请重启到最新）: ${dropped.join(', ')}`);
+  }
+  const learningTools = resolvedNames
+    .map((name) => server.toolRegistry.get(name))
+    .filter((tool): tool is ToolDefinition => Boolean(tool));
+  // 缺工具与运行时门禁均为纯本地判定，一律在探针之前：被拦的回合不拉探针子进程、不建会话。
+  if (requestedTools.length > 0 && learningTools.length === 0) {
+    reply = `当前网关缺少任务所需工具（${requestedTools.join('、')}），请把网关更新到最新构建后重启，再重发一次。`;
+    agentFailureError = new BusinessError('E_AGENT_TOOLS_MISSING', reply, 'AGENT_RUNTIME');
+  }
+  // 固定工具任务运行时门禁：任务要求模型经会话 MCP 调回网关工具并多轮协作；
+  // 未验证的运行时（如 agy）实测无视 MCP、空转内置工具至 session/prompt 超时。
+  // 直接 fail-fast 明示切换，不探针、不建会话、不烧模型轮次。
+  if (!reply && fixedTaskTools && fixedTaskTools.length > 0
+    && !runtimeSupportsSessionTools(requestedRuntimeId)) {
+    const shownRuntime = requestedRuntimeId || '默认';
+    reply = `当前 Agent 运行时（${shownRuntime}）暂不支持词汇 AI 讲解所需的工具调用（实测会在工具调用阶段超时无响应），请把 Agent 运行时切换为 ChatGPT（codex-acp）或 OpenCode 后，再点一次「生成讲解」。本次未发送模型请求。`;
+    agentFailureError = new BusinessError('E_RUNTIME_TOOLS_UNSUPPORTED', reply, 'AGENT_RUNTIME');
+  }
+  // ACP 模型/思考深度校验（网关唯一口径，见 model-effort-guard；变体档只对探针时刻模型背书）。
+  // 只在继续真实建会话时探针；已被 fail-fast 的回合不拉子进程。
+  let dropModel = false;
+  let dropEffort = false;
+  if (!reply && (preferredModel || preferredEffort)) {
+    // 按模型级联验证：档位表随模型变，用目标模型的档位表证伪才准确。
+    const proven = await server.acpAdapterPool.getRuntimeOptions(
+      requestedRuntimeId ?? 'codex-acp',
+      preferredModel ? { model: preferredModel } : undefined,
+    );
+    const checked = checkProvenOptions(proven, preferredModel, preferredEffort);
+    dropModel = checked.dropModel;
+    dropEffort = checked.dropEffort;
+    toolWarnings.push(...checked.warnings);
+  }
+  // 按 lane 复用会话（coach 与 learning 互不共享；单适配器，无跨协议切换）。
+  turn.check();
+  let agentSession =
+    server.sessionManager.getAgentSession(envelope.sessionId, agentLane) ?? null;
 
-        // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
-        //（续接旧线程工具不变，换会话不换线程等于没升）。
-        let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
-        const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
-        if (agentSession && upgradeWanted.length > 0) {
-          const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
-          if (needsSessionToolUpgrade(have, upgradeWanted)) {
-            resumeThreadId = undefined;
-            void agentSession.close();
-            server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
-            agentSession = null;
-          }
-        }
+  // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
+  //（续接旧线程工具不变，换会话不换线程等于没升）。
+  let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
+  const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
+  if (agentSession && !reply) {
+    const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
+    const changeTools = needsSessionToolUpgrade(have, upgradeWanted)
+      || have.some(name => !upgradeWanted.includes(name));
+    const changeThread = preferredThreadId && agentSession.threadId !== preferredThreadId;
+    if (changeTools || changeThread) {
+      if (changeTools) resumeThreadId = undefined;
+      server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
+      const closed = await agentSession.close();
+      if (!closed.ok) return err(closed.error);
+      agentSession = null;
+    }
+  }
 
-        if (
-          agentSession &&
-          preferredThreadId &&
-          agentSession.threadId &&
-          agentSession.threadId !== preferredThreadId
-        ) {
-          void agentSession.close();
-          server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
-          agentSession = null;
-        }
+  turn.check();
+  if (!agentSession && !reply) {
+    const sessionOpts: {
+      sessionId: string;
+      userId: string;
+      tools?: ToolDefinition[];
+      model?: string;
+      effort?: string;
+      approvalPolicy?: string;
+      resumeThreadId?: string;
+      ephemeral?: boolean;
+    } = {
+      // 同一 Gateway WS session 下按 lane 分 key，会话互不覆盖
+      sessionId: `${envelope.sessionId}:${agentLane}`,
+      userId,
+      tools: learningTools,
+    };
+    if (preferredModel && !dropModel) sessionOpts.model = preferredModel;
+    if (preferredEffort && !dropEffort) sessionOpts.effort = preferredEffort;
+    if (preferredApproval) sessionOpts.approvalPolicy = preferredApproval;
+    if (resumeThreadId) sessionOpts.resumeThreadId = resumeThreadId;
+    if (preferPersistent === true) sessionOpts.ephemeral = false;
+    if (preferPersistent === false) sessionOpts.ephemeral = true;
 
-        if (!agentSession && !reply) {
-          const sessionOpts: {
-            sessionId: string;
-            userId: string;
-            tools?: ToolDefinition[];
-            model?: string;
-            effort?: string;
-            approvalPolicy?: string;
-            resumeThreadId?: string;
-            ephemeral?: boolean;
-          } = {
-            // 同一 Gateway WS session 下按 lane 分 key，会话互不覆盖
-            sessionId: `${envelope.sessionId}:${agentLane}`,
-            userId,
-            tools: learningTools,
-          };
-          if (preferredModel && !dropModel) sessionOpts.model = preferredModel;
-          if (preferredEffort && !dropEffort) sessionOpts.effort = preferredEffort;
-          if (preferredApproval) sessionOpts.approvalPolicy = preferredApproval;
-          if (resumeThreadId) sessionOpts.resumeThreadId = resumeThreadId;
-          if (preferPersistent === true) sessionOpts.ephemeral = false;
-          if (preferPersistent === false) sessionOpts.ephemeral = true;
-
-          // 具名运行时走池；缺席走默认适配器（产品为 codex-acp 池实例，测试可覆盖）。
-          // 池按 runtime 记忆单例，默认实例与 codex-acp 池实例为同一对象。
-          const adapter = requestedRuntimeId
-            ? server.acpAdapterPool.get(requestedRuntimeId)
-            : server.agentAdapter;
-          const sessionRes = await adapter.createSession(sessionOpts);
-          if (isOk(sessionRes)) {
-            server.sessionManager.attachAgentSession(
-              envelope.sessionId,
-              sessionRes.value,
-              agentLane
-            );
-            agentSession = sessionRes.value;
-            // ACP 建会话偏好降级（模型/思考深度未生效）合并进本轮 toast，不静默。
-            if (sessionRes.value instanceof AcpAgentSession) {
-              toolWarnings.push(...sessionRes.value.drainSetupWarnings());
-            }
-            // ACP 会话入台账（历史/队列的 id 索引）。
-            // 返回值标记本会话首轮：首条消息前置导师身份（ACP 协议无建会话身份通道）。
-            if (sessionRes.value.threadId) {
-              isNewAcpConversation = server.acpLedger.recordSessionCreated({
-                acpSessionId: sessionRes.value.threadId,
-                userId,
-                lane: agentLane,
-                runtimeId: requestedRuntimeId ?? 'codex-acp',
-                ...(preferredModel && !dropModel ? { model: preferredModel } : {}),
-                ...(preferredEffort && !dropEffort ? { effort: preferredEffort } : {}),
-              });
-            }
-          } else {
-            agentFailHint =
-              sessionRes.error.userMessage || 'Agent 服务暂时不可用，请稍后重试。';
-            agentFailureMessage = agentFailHint;
-            agentFailureError = sessionRes.error;
-            console.warn(
-              `[agent-session] ${sessionRes.error.code} ${agentFailHint}`
-            );
-          }
-        }
-
-        if (agentSession && !reply) {
-          if (agentSession.threadId) agentThreadId = agentSession.threadId;
-          let acc = '';
-          // 新 ACP 会话首条消息前置导师身份（常驻上下文靠会话 resume；重启失忆则用户重开话题即重建）。
-          // 老会话（身份版本之前建档）由台账补一次：续跑的旧上下文借此纠正身份。
-          const trackLabel = track === 'ja' ? '日语' : track === 'en' ? '英语' : track === 'ko' ? '韩语' : '外语';
-          const needsIdentity = isNewAcpConversation
-            || (agentThreadId ? server.acpLedger.ensureIdentityApplied(agentThreadId) : false);
-          const sendMessage = needsIdentity
-            ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n\n${userPrompt}`
-            : userPrompt;
-          for await (const ev of agentSession.send({
-            message: sendMessage,
-            contextSnapshot: snapshot,
-          })) {
-            if (abortController.signal.aborted) {
-              await agentSession.interrupt();
-              break;
-            }
-            if (ev.type === 'TEXT_DELTA' && ev.delta) {
-              acc += ev.delta;
-              streamedFromAgent = true;
-              if (emit) {
-                emit({
-                  version: '1.0',
-                  id: generateId('delta'),
-                  sessionId: envelope.sessionId,
-                  type: WsEventTypes.AGENT_TEXT_DELTA,
-                  payload: {
-                    delta: ev.delta,
-                    textDelta: ev.delta,
-                    source: 'agent',
-                    lane: agentLane,
-                  },
-                  timestamp: Date.now(),
-                });
-              }
-            } else if (ev.type === 'REASONING_DELTA' && ev.delta) {
-              if (emit) {
-                emit({
-                  version: '1.0',
-                  id: generateId('reason'),
-                  sessionId: envelope.sessionId,
-                  type: WsEventTypes.AGENT_REASONING_DELTA,
-                  payload: { delta: ev.delta, lane: agentLane },
-                  timestamp: Date.now(),
-                });
-              }
-            } else if (ev.type === 'TOOL_CALL_REQUESTED') {
-              if (emit) {
-                emit({
-                  version: '1.0',
-                  id: generateId('tool'),
-                  sessionId: envelope.sessionId,
-                  type: WsEventTypes.AGENT_TOOL_CALL,
-                  payload: {
-                    callId: ev.callId,
-                    toolName: ev.toolName,
-                    arguments: ev.input,
-                    args: ev.input,
-                    lane: agentLane,
-                  },
-                  timestamp: Date.now(),
-                });
-              }
-            } else if (ev.type === 'APPROVAL_REQUESTED') {
-              if (emit) {
-                emit({
-                  version: '1.0',
-                  id: generateId('appr'),
-                  sessionId: envelope.sessionId,
-                  type: WsEventTypes.AGENT_APPROVAL_REQUEST,
-                  payload: {
-                    approvalId: ev.approvalId,
-                    action: ev.action,
-                    description: ev.description,
-                    riskLevel: ev.riskLevel,
-                    expiresAt: ev.expiresAt,
-                    lane: agentLane,
-                  },
-                  timestamp: Date.now(),
-                });
-              }
-            } else if (ev.type === 'APPROVAL_RESOLVED') {
-              if (emit) {
-                emit({
-                  version: '1.0',
-                  id: generateId('appr_res'),
-                  sessionId: envelope.sessionId,
-                  type: WsEventTypes.AGENT_APPROVAL_RESOLVED,
-                  payload: {
-                    approvalId: ev.approvalId,
-                    decision: ev.decision,
-                    reason: ev.reason,
-                    lane: agentLane,
-                  },
-                  timestamp: Date.now(),
-                });
-              }
-            } else if (ev.type === 'COMPLETED' && ev.finalOutput) {
-              if (!acc) acc = String(ev.finalOutput);
-            } else if (ev.type === 'ERROR') {
-              streamedFromAgent = false;
-              acc = '';
-              agentFailHint =
-                ev.error?.userMessage || 'Agent 服务暂时不可用，请稍后重试。';
-              agentFailureMessage = agentFailHint || undefined;
-              agentFailureError = ev.error;
-              console.warn(
-                `[agent-turn] ${ev.error?.code ?? 'E_AGENT_TURN'} ${agentFailHint}`
-              );
-              // 出错时丢弃坏会话，下轮重建
-              void agentSession.close();
-              server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
-              break;
-            }
-          }
-          if (acc) {
-            reply = acc;
-            streamedFromAgent = true;
-            replySource = 'agent';
-          }
-          if (agentSession instanceof AcpAgentSession) {
-            turnContextUsage = agentSession.getLastUsage();
-          }
-        }
+    // 具名运行时走池；缺席走默认适配器（产品为 codex-acp 池实例，测试可覆盖）。
+    // 池按 runtime 记忆单例，默认实例与 codex-acp 池实例为同一对象。
+    const adapter = requestedRuntimeId
+      ? server.acpAdapterPool.get(requestedRuntimeId)
+      : server.agentAdapter;
+    const sessionRes = await adapter.createSession(sessionOpts);
+    if (isOk(sessionRes)) {
+      if (turn.stopping) {
+        const closed = await sessionRes.value.close();
+        if (!closed.ok) return err(closed.error);
+        turn.check();
       }
-
-      if (!reply) {
-        replySource = 'local';
-        reply = agentFailHint
-          ? formatAgentLocalFallbackNote(agentFailHint, agentFailureError)
-          : 'Agent 本轮未返回有效回复，请点击「重试」后再试一次。';
+      turn.session = sessionRes.value;
+      server.sessionManager.attachAgentSession(
+        envelope.sessionId,
+        sessionRes.value,
+        agentLane
+      );
+      agentSession = sessionRes.value;
+      // ACP 建会话偏好降级（模型/思考深度未生效）合并进本轮 toast，不静默。
+      if (sessionRes.value instanceof AcpAgentSession) {
+        toolWarnings.push(...sessionRes.value.drainSetupWarnings());
       }
-
-      // 非真流式（门禁拦截或失败错误说明）直接一次性下发，不做假打字机循环
-      if (!streamedFromAgent && reply && emit && !abortController.signal.aborted) {
-        emit({
-          version: '1.0',
-          id: generateId('delta'),
-          sessionId: envelope.sessionId,
-          type: WsEventTypes.AGENT_TEXT_DELTA,
-          payload: { delta: reply, textDelta: reply, source: replySource, lane: agentLane },
-          timestamp: Date.now(),
+      // ACP 会话入台账（历史/队列的 id 索引）。
+      // 返回值标记本会话首轮：首条消息前置导师身份（ACP 协议无建会话身份通道）。
+      if (sessionRes.value.threadId) {
+        isNewAcpConversation = server.acpLedger.recordSessionCreated({
+          acpSessionId: sessionRes.value.threadId,
+          userId,
+          lane: agentLane,
+          runtimeId: requestedRuntimeId ?? 'codex-acp',
+          ...(preferredModel && !dropModel ? { model: preferredModel } : {}),
+          ...(preferredEffort && !dropEffort ? { effort: preferredEffort } : {}),
         });
       }
+    } else {
+      agentFailHint =
+        sessionRes.error.userMessage || 'Agent 服务暂时不可用，请稍后重试。';
+      agentFailureMessage = agentFailHint;
+      agentFailureError = sessionRes.error;
+      console.warn('[agent-session] 会话建立失败');
+    }
+  }
+
+  if (agentSession && !reply) {
+    if (agentSession.threadId) agentThreadId = agentSession.threadId;
+    // 新 ACP 会话首条消息前置导师身份（常驻上下文靠会话 resume；重启失忆则用户重开话题即重建）。
+    // 老会话（身份版本之前建档）由台账补一次：续跑的旧上下文借此纠正身份。
+    const trackLabel = track === 'ja' ? '日语' : track === 'en' ? '英语' : track === 'ko' ? '韩语' : '外语';
+    const needsIdentity = isNewAcpConversation
+      || (agentThreadId ? server.acpLedger.ensureIdentityApplied(agentThreadId) : false);
+    const sendMessage = needsIdentity
+      ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n\n${userPrompt}`
+      : userPrompt;
+    const output = await streamAgent(server, turn, envelope.sessionId, agentSession,
+      { message: sendMessage, contextSnapshot: snapshot }, emit);
+    turn.check();
+    if (output.ok) {
+      reply = output.value;
+      streamedFromAgent = true;
+      replySource = 'agent';
+    } else {
+      agentFailureError = output.error;
+      agentFailHint = agentFailureMessage = output.error.userMessage;
+    }
+    if (agentSession instanceof AcpAgentSession) {
+      turnContextUsage = agentSession.getLastUsage();
+    }
+  }
+
+  if (!reply) {
+    replySource = 'local';
+    reply = agentFailHint
+      ? formatAgentLocalFallbackNote(agentFailHint, agentFailureError)
+      : 'Agent 本轮未返回有效回复，请点击「重试」后再试一次。';
+  }
+
+  // 非真流式（门禁拦截或失败错误说明）直接一次性下发，不做假打字机循环
+  if (!streamedFromAgent && reply && emit && !turn.stopping) {
+    emit({
+      version: '1.0',
+      id: generateId('delta'),
+      sessionId: envelope.sessionId,
+      type: WsEventTypes.AGENT_TEXT_DELTA,
+      payload: { delta: reply, textDelta: reply, source: replySource, lane: agentLane },
+      timestamp: Date.now(),
+    });
+  }
+  turn.check();
+  turn.sealed = true;
   // ACP transcript 入台账（历史面板数据源；上下文恢复靠 session/load，不靠回放解析）。
-  if (agentThreadId && reply) {
+  if (agentThreadId && reply && !agentFailureError) {
     server.acpLedger.recordTurn(agentThreadId, { user: userPrompt, agent: reply, source: replySource });
   }
-  } finally {
-    server.activeStreamControllers.delete(envelope.sessionId);
-    server.activeTurnLane.delete(envelope.sessionId);
-  }
-
-  const isInterrupted = abortController.signal.aborted;
   let queueRemaining = 0;
-  if (agentThreadId && !isInterrupted) {
+  if (agentThreadId) {
     const queued = await server.listAgentQueue({ sessionId: agentThreadId, limit: 20 });
     if (isOk(queued)) queueRemaining = queued.value.items.length;
   }
@@ -493,12 +358,11 @@ async function handleTurnSendInner(
         ? 'fallback'
         : 'not_requested';
   const summary = buildTurnExecutionSummary({
-    status: isInterrupted ? 'INTERRUPTED' : 'COMPLETED',
+    status: streamedFromAgent ? 'COMPLETED' : 'FAILED',
     startedAt: turnStartedAt,
     source: replySource,
     outcome,
-    failureError: isInterrupted ? null : agentFailureError ?? null,
-    failureCategory: isInterrupted ? 'INTERRUPTED' : undefined,
+    failureError: agentFailureError ?? null,
     queueRemaining,
     lane: agentLane,
     threadId: agentThreadId,
@@ -524,7 +388,5 @@ async function handleTurnSendInner(
     },
     timestamp: Date.now(),
   };
-  if (emit) emit(completedEnvelope);
-
   return ok(completedEnvelope);
 }

@@ -1,5 +1,6 @@
 import type { AgentRuntimeOptions } from './router/runtime-options.js';
-import { SessionManager, type AgentLane } from './session/session-manager.js';
+import { ActiveTurns, type TurnLimits } from './session/active-turns.js';
+import { SessionManager } from './session/session-manager.js';
 import { ContextBuilder } from './context/context-builder.js';
 import { ToolRouter } from './router/tool-router.js';
 import { SessionToolBridge } from './mcp/session-tool-bridge.js';
@@ -128,11 +129,7 @@ export class GatewayServer {
   }
   public readonly learnerRepo: LearnerRepository;
   private readonly learningProgressWsDependencies: LearningProgressWebSocketDependencies;
-  /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
-  public readonly activeStreamControllers = new Map<string, AbortController>();
-  /** sessionId → 当前进行中的 Agent lane（steer / interrupt / approval） */
-  /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
-  public readonly activeTurnLane = new Map<string, AgentLane>();
+  public readonly activeTurns: ActiveTurns;
   public readonly pipelineJobs = new TextbookPipelineJobRegistry();
 
   constructor(
@@ -143,7 +140,9 @@ export class GatewayServer {
     ledgerBackend?: AcpLedgerBackend,
     /** OpenTelemetry 运行时（createGateway 注入真实遥测库，单测默认内存库） */
     telemetry?: TelemetryRuntime,
+    limits?: TurnLimits,
   ) {
+    this.activeTurns = new ActiveTurns(this.sessionManager, limits);
     this.telemetry = telemetry ?? createTelemetryRuntime({ dbPath: ':memory:' });
     this.sessionToolBridge = new SessionToolBridge({
       execute: (toolName, args, context) => this.toolRegistry.execute(toolName, args, context),

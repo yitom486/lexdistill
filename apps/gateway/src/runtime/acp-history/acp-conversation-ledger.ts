@@ -164,6 +164,12 @@ export class AcpConversationLedger {
     }
   }
 
+  public owns(threadId: string, userId: string, lane: string): boolean {
+    this.ensureLoaded();
+    const entry = this.conversations.get(threadId);
+    return entry?.userId === userId && entry.lane === lane;
+  }
+
   public has(acpSessionId: string): boolean {
     if (!acpSessionId) return false;
     this.ensureLoaded();

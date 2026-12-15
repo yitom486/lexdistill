@@ -47,14 +47,20 @@ describe('简单工具纠错与运行故障隔离',()=>{
  });
  it('首响应超时结束本章且拒绝迟到调用，下一章会话恢复后继续',async()=>{
   const env=setup();let accepted:boolean|undefined;let scopes: McpChapterScope[] = [];
+  const cancelled = Promise.withResolvers<void>();
   let calls = 0;
+  let cancels = 0;
   const driver = stubPoolDriver({
     ask: async () => {
       calls++;
-      if (calls === 1) await new Promise<void>(() => undefined);
+      if (calls === 1) {
+        await cancelled.promise;
+        return { text: '', stopReason: 'cancelled' };
+      }
       return { text: 'done', stopReason: 'completed' };
     },
   });
+  driver.cancel = () => { cancels++; cancelled.resolve(); };
   const harness=harnessInjection(env.repo,new Map<string, ChapterScript>([
     ['a',async(scope)=>{ scopes.push(scope); }],
     ['b',async(scope)=>{ await scope.submission.execute('articles',{items:[{text:'第二课正文'}]},'rpc-b'); await submitRequiredScope(scope); }],
@@ -62,6 +68,7 @@ describe('简单工具纠错与运行故障隔离',()=>{
   const running=env.repo.executeTextbookPipeline({...input(),firstResponseTimeoutMs:40,stallTimeoutMs:1000,
    tocEntries:[...input().tocEntries,{id:'b',title:'第二课',level:'lesson',startPage:2}],lessonJobs:[...input().lessonJobs,{lessonId:'b',text:'二'}],...harness.extra});
   const result=await running;
+  expect({ calls, cancels }).toEqual({ calls: 2, cancels: 1 });
   expect(result.ok&&result.value.failedLessons).toBe(1);expect(result.ok&&result.value.successfulLessons).toBe(1);
   const late = await scopes[0]!.submission.execute('articles', { items: [{ text: '迟到正文' }] }, 'rpc-late');
   accepted = late.ok;

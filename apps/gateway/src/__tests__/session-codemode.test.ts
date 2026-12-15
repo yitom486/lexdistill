@@ -174,9 +174,10 @@ describe('SessionToolBridge Pi Code Mode 阈值策略与沙盒', () => {
     ]);
     expect(records.every(r => r.ok)).toBe(true);
 
-    const traces = telemetry.store.listTraces({ userId: 'u-otel' });
+    expect(telemetry.store.listTraces({ userId: 'u-otel' })).toEqual([]);
+    const traces = telemetry.store.listTraces();
     expect(traces.length).toBe(1);
-    const waterfall = telemetry.store.getTraceWaterfall(traces[0]!.traceId, 'u-otel')!;
+    const waterfall = telemetry.store.getTraceWaterfall(traces[0]!.traceId)!;
     const rootSpan = waterfall.spans.find(s => s.name === 'mcp.codemode');
     const childSpans = waterfall.spans.filter(s => s.name === 'mcp.tool_call');
     expect(rootSpan).toBeDefined();

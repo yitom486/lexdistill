@@ -191,3 +191,23 @@ describe('Unified OpenTelemetry observability & isolated SQLite telemetry store'
     expect(traces.map((t) => t.rootName)).toContain('boot.smoke');
   });
 });
+
+it('keeps agent diagnostics local, bounded and optional even when storage fails', async () => {
+  for (const enabled of [false, true]) {
+    const runtime = createTelemetryRuntime({
+      dbPath: ':memory:', agentTracing: enabled, storeOptions: { maxSpans: 10, pruneEvery: 1 },
+    });
+    let calls = 0;
+    const run = () => runtime.withAgentSpan('ws.turn', async () => ++calls);
+    try {
+      for (let i = 1; i <= 20; i++) expect(await run()).toBe(i);
+      expect(runtime.store.listTraces()).toHaveLength(enabled ? 10 : 0);
+      runtime.store.recordSpans = () => { throw new Error('private'); };
+      expect(await run()).toBe(21);
+      expect(calls).toBe(21);
+    } finally {
+      await runtime.shutdown();
+    }
+    expect(await run()).toBe(22);
+  }
+});

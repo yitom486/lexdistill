@@ -53,6 +53,8 @@ if (import.meta.main) {
     stop: async (closeActiveConnections) => {
       await listener.stop(closeActiveConnections);
       await gatewayServer.pipelineJobs.shutdown();
+      await gatewayServer.activeTurns.shutdown();
+      await gatewayServer.acpAdapterPool.closeAll();
       await gatewayServer.telemetry.shutdown();
     },
     exit: (code) => process.exit(code),

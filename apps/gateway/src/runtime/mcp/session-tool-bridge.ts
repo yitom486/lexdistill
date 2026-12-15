@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { context as otelContext } from '@opentelemetry/api';
+import { context as otelContext, ROOT_CONTEXT, SpanStatusCode, type Context } from '@opentelemetry/api';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { McpConnectionHealth } from '@yitom/acp-client';
 import type { ToolDefinition } from '@lexdistill/tool-core';
-import { BusinessError, type Result } from '@lexdistill/shared';
+import { BusinessError, err, type Result } from '@lexdistill/shared';
 import type { TelemetryRuntime } from '../../infrastructure/telemetry/otel-runtime.js';
 import {
   createSessionCodemodeRunner,
@@ -77,6 +77,7 @@ export interface SessionMcpServerSpec {
 }
 
 interface BridgeEntry {
+  pending: Set<Promise<unknown>>;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
   health: McpConnectionHealth;
@@ -119,7 +120,30 @@ export class SessionToolBridge {
   private readonly entries = new Map<string, BridgeEntry & SessionToolCallContext>();
   private readonly records = new Map<string, SessionToolCallRecord[]>();
 
+  private readonly turnContexts = new Map<string, Context>();
+
   constructor(private readonly deps: SessionToolBridgeDeps) {}
+
+  async traceTurn<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    const telemetry = this.deps.telemetry;
+    if (!telemetry || this.turnContexts.has(sessionId)) return run();
+    return otelContext.with(ROOT_CONTEXT, () => telemetry.withAgentSpan('ws.turn', async span => {
+      const parent = otelContext.active();
+      this.turnContexts.set(sessionId, parent);
+      try {
+        const result = await run();
+        const response = result as { ok?: boolean; value?: { payload?: { status?: string; failure?: unknown } } };
+        const payload = response?.value?.payload;
+        const interrupted = payload?.status === 'INTERRUPTED';
+        const failed = !interrupted && (response?.ok === false || payload?.status === 'FAILED' || !!payload?.failure);
+        span.setAttribute('turn.result', interrupted ? 'interrupted' : failed ? 'failed' : 'completed');
+        if (failed) span.setStatus({ code: SpanStatusCode.ERROR });
+        return result;
+      } finally {
+        if (this.turnContexts.get(sessionId) === parent) this.turnContexts.delete(sessionId);
+      }
+    }));
+  }
 
   private async invokeTool(
     token: string,
@@ -127,27 +151,25 @@ export class SessionToolBridge {
     args: unknown,
     context: SessionToolCallContext,
   ): Promise<Result<unknown, BusinessError>> {
+    const entry = this.entries.get(token);
+    if (!entry) return err(new BusinessError('E_TOOL_REVOKED', '工具授权已撤销。', 'VALIDATION'));
+    const pending = this.executeTool(token, toolName, args, context);
+    entry.pending.add(pending);
+    try { return await pending; }
+    finally { entry.pending.delete(pending); }
+  }
+
+  private async executeTool(token: string, toolName: string, args: unknown, context: SessionToolCallContext) {
     const executeTool = () => this.deps.execute(toolName, args, context);
     const res = this.deps.telemetry
-      ? await this.deps.telemetry.withSpan(
-          'mcp.tool_call',
-          {
-            attributes: {
-              'mcp.tool.name': toolName,
-              'user.id': context.userId,
-              'session.id': context.sessionId,
-            },
-          },
-          async (span) => {
-            const outcome = await executeTool();
-            span.setAttribute('mcp.tool.ok', outcome.ok);
-            if (!outcome.ok && outcome.error instanceof BusinessError) {
-              span.setAttribute('error.code', outcome.error.code);
-            }
-            return outcome;
-          },
-        )
+      ? await this.deps.telemetry.withAgentSpan('mcp.tool_call', async span => {
+          const outcome = await executeTool();
+          span.setAttribute('mcp.tool.ok', outcome.ok);
+          if (!outcome.ok) span.setStatus({ code: SpanStatusCode.ERROR });
+          return outcome;
+        })
       : await executeTool();
+    if (!this.entries.has(token)) return res;
     const record: SessionToolCallRecord = res.ok
       ? { toolName, args, ok: true, result: clipRecordJson(res.value), at: Date.now() }
       : {
@@ -207,22 +229,13 @@ export class SessionToolBridge {
             return runner.execute(code);
           };
           const outcome = this.deps.telemetry
-            ? await this.deps.telemetry.withSpan(
-                'mcp.codemode',
-                {
-                  attributes: {
-                    'mcp.codemode.tool_count': runner.toolCount,
-                    'user.id': userId,
-                    'session.id': sessionId,
-                  },
-                },
-                async (span) => {
-                  const res = await run();
-                  span.setAttribute('mcp.codemode.ok', res.ok);
-                  span.setAttribute('mcp.codemode.call_count', res.callCount);
-                  return res;
-                },
-              )
+            ? await this.deps.telemetry.withAgentSpan('mcp.codemode', async span => {
+                const res = await run();
+                span.setAttribute('mcp.codemode.ok', res.ok);
+                span.setAttribute('mcp.codemode.call_count', res.callCount);
+                if (!res.ok) span.setStatus({ code: SpanStatusCode.ERROR });
+                return res;
+              })
             : await run();
           return {
             content: [{ type: 'text' as const, text: outcome.text }],
@@ -257,6 +270,7 @@ export class SessionToolBridge {
       codemodeEnabled,
       disposeCodemode,
       createdAt: Date.now(),
+      pending: new Set(),
       toolNames: tools.map(tool => tool.name),
       ...context,
     });
@@ -287,33 +301,38 @@ export class SessionToolBridge {
       return Response.json({ error: 'unknown session tool bridge' }, { status: 404 });
     }
     const checkDiscovery = await isToolsListRequest(req);
-    const res = await entry.transport.handleRequest(req);
+    if (this.entries.get(token) !== entry) return new Response(null, { status: 404 });
+    const parent = this.turnContexts.get(entry.sessionId) ?? ROOT_CONTEXT;
+    const res = await otelContext.with(parent, () => entry.transport.handleRequest(req));
     if (checkDiscovery && res.ok) {
       entry.health.discovered(entry.transport);
     }
     return res;
   }
 
-  public revoke(token: string): boolean {
+  public async revokeAndDrain(token: string): Promise<void> {
     const entry = this.entries.get(token);
-    if (entry) {
-      entry.health.closed(entry.transport);
-      void entry.disposeCodemode?.();
-    }
+    if (!entry) return;
+    this.entries.delete(token);
     this.records.delete(token);
-    return this.entries.delete(token);
+    entry.health.closed(entry.transport);
+    const results = await Promise.allSettled([entry.disposeCodemode?.(), ...entry.pending]);
+    await entry.server.close();
+    if (results.some(item => item.status === 'rejected')) {
+      throw new BusinessError('E_MCP_CLEANUP', '工具执行或释放失败。', 'AGENT_RUNTIME');
+    }
+  }
+
+  public revoke(token: string): boolean {
+    if (!this.entries.has(token)) return false;
+    void this.revokeAndDrain(token).catch(() => console.warn('[mcp] 工具释放失败'));
+    return true;
   }
 
   public sweep(now = Date.now(), maxAgeMs = BRIDGE_TTL_MS): number {
     let removed = 0;
     for (const [token, entry] of this.entries) {
-      if (now - entry.createdAt > maxAgeMs) {
-        entry.health.closed(entry.transport);
-        void entry.disposeCodemode?.();
-        this.entries.delete(token);
-        this.records.delete(token);
-        removed += 1;
-      }
+      if (!entry.pending.size && now - entry.createdAt > maxAgeMs && this.revoke(token)) removed++;
     }
     return removed;
   }

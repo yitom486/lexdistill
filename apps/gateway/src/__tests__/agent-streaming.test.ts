@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
+import { memoryAcpLedgerBackend } from '../runtime/acp-history/acp-conversation-ledger.js';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { WsEventTypes, type WsEnvelope } from '@lexdistill/protocol';
-import { isOk, ok } from '@lexdistill/shared';
+import { BusinessError, err, isOk, ok } from '@lexdistill/shared';
 import type { AgentEvent, AgentSession } from '@lexdistill/agent-runtime';
 import type { AgentAdapter } from '@lexdistill/agent-runtime';
 import { LearningContentTool } from '../modules/learning-content/public.js';
@@ -277,5 +278,179 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
       expect(diagRes.value.grammarFeedback).toContain('归着点');
       expect(diagRes.value.negativeTransferTag).toBe('PARTICLE_NI_INSTEAD_OF_DE');
     }
+  });
+});
+
+describe('Agent turn ownership', () => {
+  function controlled(interrupt: AgentSession['interrupt'], close: AgentSession['close'] = async () => ok(undefined), totalMs = 600_000) {
+    const started = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<void>();
+    const adapter = makeStreamingMockAdapter();
+    adapter.createSession = async ({ sessionId }) => ok({
+      sessionId, threadId: sessionId, interrupt, close,
+      async *send(): AsyncIterable<AgentEvent> {
+        started.resolve();
+        yield { type: 'TEXT_DELTA', delta: 'partial' };
+        await late.promise;
+        yield { type: 'TEXT_DELTA', delta: 'late' };
+        yield { type: 'COMPLETED', finalOutput: 'late' };
+      },
+      async submitToolResult() { return ok(undefined); },
+      async submitApproval() { return ok(undefined); },
+      async steer() { return ok(undefined); },
+    });
+    const gateway = new GatewayServer(undefined, adapter, memoryAcpLedgerBackend(), undefined,
+      { interruptMs: 80, cleanupMs: 100, totalMs });
+    const created = gateway.sessionManager.createSession('student_web_01', 'ja', 'N3');
+    if (!created.ok) throw created.error;
+    const sessionId = created.value.id;
+    const events: WsEnvelope[] = [];
+    const request = (type: WsEnvelope['type'], payload: unknown) => gateway.handleClientMessage({
+      id: crypto.randomUUID(), sessionId, type, version: '1.0', timestamp: Date.now(), payload,
+    }, event => events.push(event));
+    const send = (lane = 'coach') => request(WsEventTypes.CLIENT_TURN_SEND, { input: 'go', agentOptions: { lane } });
+    const stop = (lane = 'coach') => request(WsEventTypes.CLIENT_TURN_INTERRUPT, { lane });
+    return { send, stop, gateway, events, started: started.promise, late, sessionId };
+  }
+
+  it('bounds idle session cleanup during shutdown', async () => {
+    const never = Promise.withResolvers<Awaited<ReturnType<AgentSession['close']>>>();
+    const t = controlled(async () => ok(undefined), () => never.promise);
+    t.late.resolve();
+    await t.send();
+    try {
+      await t.gateway.activeTurns.shutdown();
+      expect(t.gateway.sessionManager.ids()).toHaveLength(0);
+    } finally {
+      never.resolve(ok(undefined));
+    }
+  }, 500);
+
+  it('rejects idle interrupts and does not interrupt the other lane', async () => {
+    const t = controlled(async () => ok(undefined));
+    expect((await t.stop()).ok).toBe(false);
+    const turn = t.send();
+    await t.started;
+    expect((await t.stop('learning')).ok).toBe(false);
+    expect((await t.send()).ok).toBe(false);
+    t.late.resolve();
+    expect(await turn).toMatchObject({ value: { payload: { status: 'COMPLETED' } } });
+  });
+
+  it('isolates concurrent lanes and rejects stale or ambiguous interrupts', async () => {
+    const t = controlled(async () => ok(undefined));
+    const coach = t.send();
+    const learning = t.send('learning');
+    await t.started;
+    expect((await t.gateway.activeTurns.interrupt(t.sessionId, undefined)).ok).toBe(false);
+    expect((await t.gateway.activeTurns.interrupt(t.sessionId, 'coach', 'old')).ok).toBe(false);
+    await t.stop();
+    expect(await coach).toMatchObject({ value: { payload: { status: 'INTERRUPTED' } } });
+    t.late.resolve();
+    expect(await learning).toMatchObject({ value: { payload: { status: 'COMPLETED', finalOutput: 'partiallate' } } });
+  });
+
+  it('cancels during session creation, closes the late handle and never sends', async () => {
+    const adapter = makeStreamingMockAdapter();
+    const opening = Promise.withResolvers<void>();
+    const allow = Promise.withResolvers<void>();
+    const original = adapter.createSession.bind(adapter);
+    let sent = 0;
+    let closed = 0;
+    adapter.createSession = async options => {
+      opening.resolve();
+      await allow.promise;
+      const result = await original(options);
+      if (!result.ok) return result;
+      return ok({
+        ...result.value,
+        async *send(): AsyncIterable<AgentEvent> { sent++; },
+        async close() {
+          closed++;
+          return err(new BusinessError('E_SETUP_RELEASE', '释放失败', 'AGENT_RUNTIME'));
+        },
+      });
+    };
+    const gateway = new GatewayServer(undefined, adapter, memoryAcpLedgerBackend());
+    const envelope = { id: 'early', version: '1.0' as const, sessionId: 'early', timestamp: Date.now() };
+    const turn = gateway.handleClientMessage({ ...envelope, type: WsEventTypes.CLIENT_TURN_SEND, payload: { input: 'go' } });
+    await opening.promise;
+    const result = gateway.handleClientMessage({ ...envelope, type: WsEventTypes.CLIENT_TURN_INTERRUPT, payload: {} });
+    allow.resolve();
+    expect(await result).toMatchObject({ ok: false, error: { code: 'E_SETUP_RELEASE' } });
+    expect(await turn).toMatchObject({ value: { payload: { status: 'FAILED' } } });
+    expect({ sent, closed }).toEqual({ sent: 0, closed: 1 });
+  });
+
+  it('disconnect closes the active owner and prevents a late completion', async () => {
+    const t = controlled(async () => ok(undefined));
+    const turn = t.send();
+    await t.started;
+    await t.gateway.activeTurns.disconnect(t.sessionId);
+    expect(t.gateway.sessionManager.getSession(t.sessionId).ok).toBe(false);
+    t.late.resolve();
+    expect(await turn).toMatchObject({ value: { payload: { status: 'INTERRUPTED' } } });
+    expect(t.events.filter(event => event.type === WsEventTypes.AGENT_TURN_COMPLETED)).toHaveLength(1);
+  });
+
+  it('times out silent turns and invokes the engine once', async () => {
+    let calls = 0;
+    const t = controlled(async () => { calls++; return ok(undefined); }, undefined, 50);
+    expect(await t.send()).toMatchObject({ value: { payload: { status: 'FAILED', failure: { code: 'E_TURN_TIMEOUT' } } } });
+    t.late.resolve();
+    expect(calls).toBe(1);
+  });
+
+  it('cannot acknowledge an unconfirmed release', async () => {
+    const t = controlled(async () => ok(undefined), async () => err(new BusinessError('E_CLOSE', '释放失败', 'AGENT_RUNTIME')));
+    const turn = t.send();
+    await t.started;
+    expect((await t.stop()).ok).toBe(false);
+    t.late.resolve();
+    expect(await turn).toMatchObject({ value: { payload: { status: 'FAILED', failure: { code: 'E_CLOSE' } } } });
+  });
+
+  for (const mode of ['refuse', 'timeout', 'throw']) {
+    it('never acknowledges cancellation on ' + mode, async () => {
+      const t = controlled(async () => {
+        if (mode === 'throw') throw new Error('private');
+        if (mode === 'timeout') await t.late.promise;
+        return err(new BusinessError('E_DENIED', '拒绝停止', 'AGENT_RUNTIME'));
+      });
+      const turn = t.send();
+      await t.started;
+      const result = await t.stop();
+      t.late.resolve();
+      const code = mode === 'refuse' ? 'E_DENIED' : mode === 'timeout' ? 'E_INTERRUPT_TIMEOUT' : 'E_INTERRUPT_FAILED';
+      expect(result).toMatchObject({ ok: false, error: { code } });
+      expect(await turn).toMatchObject({ value: { payload: { status: 'FAILED', failure: { code } } } });
+      expect(t.gateway.sessionManager.getAgentSession(t.sessionId, 'coach')).toBeUndefined();
+      expect(JSON.stringify(t.events)).not.toContain('late');
+    });
+  }
+
+  it('coalesces interrupts, waits for close and discards partial history', async () => {
+    const closing = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    let calls = 0;
+    const t = controlled(async () => { calls++; return ok(undefined); }, async () => {
+      closing.resolve();
+      await released.promise;
+      return ok(undefined);
+    });
+    const turn = t.send();
+    await t.started;
+    let replied = false;
+    const ack = t.stop().then(result => { replied = true; return result; });
+    const duplicate = t.stop();
+    await closing.promise;
+    expect(replied).toBe(false);
+    released.resolve();
+    expect((await duplicate).ok).toBe(true);
+    expect((await ack).ok).toBe(true);
+    expect(await turn).toMatchObject({ value: { payload: { status: 'INTERRUPTED', finalOutput: '' } } });
+    t.late.resolve();
+    expect(calls).toBe(1);
+    expect(await t.gateway.listAgentSessionItems({ sessionId: t.sessionId + ':coach' })).toMatchObject({ value: { items: [] } });
   });
 });

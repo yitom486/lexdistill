@@ -290,7 +290,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
 
     const summary = getSummary(envelopes);
     expect(summary).toBeDefined();
-    expect(summary?.status).toBe('COMPLETED');
+    expect(summary?.status).toBe('FAILED');
     expect(summary?.outcome).toBe('fallback');
     expect(summary?.source).toBe('local');
     expect(summary?.failure).toBeDefined();
@@ -315,7 +315,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
     expect(isOk(res)).toBe(true);
 
     const summary = getSummary(envelopes);
-    expect(summary?.status).toBe('COMPLETED');
+    expect(summary?.status).toBe('FAILED');
     expect(summary?.outcome).toBe('fallback');
     expect(summary?.failure?.category).toBe('STREAM');
     expect(summary?.failure?.code).toBe('E_AGENT_STREAM');

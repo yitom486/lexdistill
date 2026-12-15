@@ -5,6 +5,8 @@ import type { GatewayServer } from '../../runtime/gateway-runtime.js';
 
 export interface GatewayWsData {
   sessionId?: string | undefined;
+  initializing?: boolean;
+  closed?: boolean;
 }
 
 /**
@@ -20,22 +22,34 @@ export function createWebsocketHandlers(server: GatewayServer) {
       try {
         const raw = typeof message === 'string' ? message : message.toString();
         const envelope = JSON.parse(raw) as WsEnvelope;
-        if (envelope.sessionId) {
-          ws.data.sessionId = envelope.sessionId;
-        }
-
+        const init = envelope.type === WsEventTypes.CLIENT_SESSION_INIT;
         const isStreamingTurn =
           envelope.type === WsEventTypes.CLIENT_TURN_SEND ||
           envelope.type === WsEventTypes.CLIENT_QUEUE_START;
+        const owner = ws.data.sessionId && server.sessionManager.getSession(ws.data.sessionId);
+        const payload = envelope.payload as { userId?: string; agentOptions?: { threadId?: string; lane?: string }; intent?: string };
+        const thread = payload?.agentOptions?.threadId;
+        const lane = payload?.agentOptions?.lane ?? (payload?.intent === 'FREE_COACH' ? 'coach' : 'learning');
+        if (init ? ws.data.sessionId || ws.data.initializing || !payload?.userId
+          : !owner || !owner.ok || ws.data.sessionId !== envelope.sessionId ||
+            (payload?.userId !== undefined && owner.value.userId !== payload.userId) ||
+            (isStreamingTurn && thread && !server.acpLedger.owns(thread, owner.value.userId, lane))) {
+          ws.send(JSON.stringify({
+            version: '1.0', id: generateId('err'), sessionId: ws.data.sessionId ?? 'unbound',
+            turnId: envelope.id, type: WsEventTypes.AGENT_ERROR, timestamp: Date.now(),
+            payload: { error: { code: 'E_SESSION_OWNER', userMessage: '连接与会话不匹配，请重新连接。' } },
+          }));
+          return;
+        }
+        if (isStreamingTurn && owner && owner.ok) envelope.payload = { ...payload, userId: owner.value.userId };
+        if (init) ws.data.initializing = true;
         const res = await server.handleClientMessage(envelope, (outEnv) => {
-          if (outEnv.sessionId) {
-            ws.data.sessionId = outEnv.sessionId;
-          }
-          ws.send(JSON.stringify(outEnv));
+          if (!ws.data.closed) ws.send(JSON.stringify(outEnv));
         });
         if (isOk(res)) {
-          if (res.value.sessionId) {
+          if (init) {
             ws.data.sessionId = res.value.sessionId;
+            if (ws.data.closed) return server.activeTurns.disconnect(res.value.sessionId);
           }
           if (!isStreamingTurn) {
             ws.send(JSON.stringify(res.value));
@@ -45,6 +59,7 @@ export function createWebsocketHandlers(server: GatewayServer) {
             version: '1.0',
             id: generateId('err'),
             sessionId: envelope.sessionId,
+            turnId: envelope.id,
             type: WsEventTypes.AGENT_ERROR,
             payload: {
               error: {
@@ -78,7 +93,9 @@ export function createWebsocketHandlers(server: GatewayServer) {
         ws.send(JSON.stringify(errorEnvelope));
       }
     },
-    close(_ws: ServerWebSocket<GatewayWsData>) {
+    async close(ws: ServerWebSocket<GatewayWsData>) {
+      ws.data.closed = true;
+      if (ws.data.sessionId) await server.activeTurns.disconnect(ws.data.sessionId);
       console.log(`[Gateway WS] Client disconnected`);
     },
   };

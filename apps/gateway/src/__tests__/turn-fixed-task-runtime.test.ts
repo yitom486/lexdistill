@@ -91,7 +91,8 @@ describe('Fixed tool task runtime gate', () => {
     expect(elapsedMs).toBeLessThan(30_000);
     expect(payload['source']).toBe('local');
     expect(payload['outcome']).toBe('not_requested');
-    expect(payload['failure']).toBeUndefined();
+    expect(payload['status']).toBe('FAILED');
+    expect(payload['failure']).toMatchObject({ code: 'E_RUNTIME_TOOLS_UNSUPPORTED' });
     expect(String(payload['finalOutput'] ?? '')).toContain('codex-acp');
     expect(String(payload['finalOutput'] ?? '')).toContain('本次未发送模型请求');
     ws.close();

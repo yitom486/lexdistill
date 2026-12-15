@@ -97,14 +97,17 @@ export class SessionManager {
     return undefined;
   }
 
-  public closeSession(sessionId: string): Result<void, BusinessError> {
+  public ids(): string[] {
+    return [...this.sessions.keys()];
+  }
+
+  public async closeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    if (session) {
-      for (const lane of Object.keys(session.agentByLane) as AgentLane[]) {
-        void session.agentByLane[lane]?.close();
-      }
-    }
     this.sessions.delete(sessionId);
-    return ok(undefined);
+    if (!session) return;
+    const results = await Promise.allSettled(Object.values(session.agentByLane).map(agent => agent.close()));
+    if (results.some(result => result.status === 'rejected' || !result.value.ok)) {
+      console.warn('[gateway] 部分会话未确认释放');
+    }
   }
 }

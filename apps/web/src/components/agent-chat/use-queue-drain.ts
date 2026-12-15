@@ -110,7 +110,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
             if (m.id !== aiId) return m;
             const next: ChatMessage = {
               ...m,
-              text: data.finalOutput || m.text,
+              text: data.finalOutput || data.failure?.userMessage || m.text,
               streaming: false,
             };
             const doneCalls = markToolCallsDone(m.toolCalls);
@@ -120,7 +120,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
           })
         );
         setBusy(false);
-        if ((data.queueRemaining ?? 0) > 0) {
+        if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
           queueTimerRef.current = setTimeout(() => {
             queueTimerRef.current = null;
             if (turnEpochRef.current === finishedEpoch) startQueuedTurn();

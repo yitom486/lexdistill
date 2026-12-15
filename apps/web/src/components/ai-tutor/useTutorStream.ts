@@ -110,7 +110,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
         onComplete: (data) => {
           if (!isCurrent()) return;
           streamEpoch.current++;
-          sound.playCorrect();
+          if (data.status === 'COMPLETED' && !data.failure) sound.playCorrect();
           setIsTyping(false);
           activeStreamMsgIdRef.current = null;
           if (data.threadId) setLearningThreadId(data.threadId);
@@ -126,7 +126,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
               m.id === aiMsgId
                 ? {
                     ...m,
-                    text: data.finalOutput || m.text,
+                    text: data.finalOutput || data.failure?.userMessage || m.text,
                     isStreaming: false,
                     source,
                     toolCalls: (m.toolCalls ?? []).map((t) => ({ ...t, done: true })),
@@ -162,23 +162,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
   );
 
   const interruptStream = useCallback(() => {
-    streamEpoch.current++;
-    setIsTyping(false);
-    if (!activeStreamMsgIdRef.current) return;
-    gatewayRef.current.interruptTurn('learning');
-    const msgId = activeStreamMsgIdRef.current;
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? {
-              ...m,
-              isStreaming: false,
-              text: m.text ? m.text + '\n\n*(已终止生成)*' : '*(生成已取消)*',
-            }
-          : m
-      )
-    );
-    activeStreamMsgIdRef.current = null;
+    if (activeStreamMsgIdRef.current) gatewayRef.current.interruptTurn('learning');
   }, []);
 
   /** 离线兜底气泡一键重发：网关恢复后转真 AI，仍未连通则提示重连。 */

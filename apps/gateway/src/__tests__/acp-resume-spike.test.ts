@@ -81,6 +81,7 @@ describe('ACP resume spike (manual, LINGUA_ACP_SPIKE=1)', () => {
       const threadId = first.value.threadId;
       expect(typeof threadId === 'string' && threadId.length > 0).toBe(true);
 
+      await first.value.close();
       const second = await adapter.createSession({
         sessionId: 'spike-2', userId: 'spike', tools: toolDefs,
         ...(threadId ? { resumeThreadId: threadId } : {}),

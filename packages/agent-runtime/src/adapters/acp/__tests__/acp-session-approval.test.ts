@@ -74,14 +74,15 @@ describe('AcpAgentSession approval', () => {
   it('never/缺席自动放行，不产生 APPROVAL_REQUESTED', async () => {
     for (const policy of [undefined, 'never'] as const) {
       const session = makeSession(policy);
+      const stream = Array.fromAsync(session.send({ message: 'hi' }));
       const decided = await session.requestPermission(PERMISSION);
+      await stream;
       expect(decided).toEqual({ outcome: 'selected', optionId: 'allow-once' });
     }
   });
 
   it('显式策略挂起等决策：REQUESTED→submit→RESOLVED', async () => {
     const session = makeSession('on-request');
-    const pending = session.requestPermission(PERMISSION);
     const events: AgentEvent[] = [];
     const consumer = (async () => {
       for await (const event of session.send({ message: 'hi' })) {
@@ -93,7 +94,7 @@ describe('AcpAgentSession approval', () => {
         if (event.type === 'COMPLETED') break;
       }
     })();
-    const decided = await pending;
+    const decided = await session.requestPermission(PERMISSION);
     await consumer;
     expect(decided).toEqual({ outcome: 'selected', optionId: 'allow-once' });
     expect(events.some(e => e.type === 'APPROVAL_REQUESTED')).toBe(true);
@@ -133,16 +134,22 @@ describe('AcpAgentSession approval', () => {
 
   it('interrupt 调用 handle.cancel 并取消挂起审批；无 cancel 时明确回 E_ACP_UNSUPPORTED', async () => {
     let cancelCalls = 0;
+    const prompt = Promise.withResolvers<{ ok: true; value: { stopReason: string } }>();
     const cancelHandle = {
+
       ...HANDLE,
+      prompt: () => prompt.promise,
       cancel: async () => {
+        prompt.resolve({ ok: true, value: { stopReason: 'cancelled' } });
         cancelCalls += 1;
         return { ok: true as const };
       },
     };
     const withCancel = new AcpAgentSession('s1', 'acp-sess-1', cancelHandle, [], 'on-request');
+    const consumer = Array.fromAsync(withCancel.send({ message: 'hi' }));
     const pending = withCancel.requestPermission(PERMISSION);
     const interrupted = await withCancel.interrupt();
+    await consumer;
     expect(interrupted.ok).toBe(true);
     expect(cancelCalls).toBe(1);
     expect(await pending).toEqual({ outcome: 'cancelled' });
@@ -185,7 +192,9 @@ describe('AcpAgentSession approval', () => {
     const ephemeralRes = await adapter.createSession({ sessionId: 's-eph', userId: 'u1', ephemeral: true });
     expect(ephemeralRes.ok).toBe(true);
     if (ephemeralRes.ok) {
+      const stream = Array.fromAsync(ephemeralRes.value.send({ message: 'hi' }));
       expect(await capturedOnPermission?.({ ...PERMISSION, sessionId: 'acp-temp' })).toEqual({ outcome: 'selected', optionId: 'allow-once' });
+      await stream;
       const closed = await ephemeralRes.value.close();
       expect(closed.ok).toBe(true);
       expect(calls).toEqual(['delete', 'close']);
@@ -251,5 +260,103 @@ describe('AcpAgentSession approval', () => {
       { type: 'text', text: 'check audio' },
       { type: 'audio', mimeType: 'audio/wav', data: Buffer.from([1, 2, 3]).toString('base64') },
     ]);
+  });
+});
+
+describe('ACP cancellation proof', () => {
+  for (const stopReason of ['cancelled', 'max_tokens', 'refusal', 'max_turn_requests']) {
+    it('never completes partial output after ' + stopReason, async () => {
+      const session = new AcpAgentSession('s', HANDLE.sessionId, {
+        ...HANDLE, prompt: async () => ({ ok: true as const, value: { text: 'partial', stopReason } }),
+      }, [], undefined);
+      expect(await Array.fromAsync(session.send({ message: 'hi' }))).toMatchObject([
+        { type: 'ERROR', error: { code: 'E_ACP_INCOMPLETE' } },
+      ]);
+    });
+  }
+
+  for (const reason of ['cancelled', 'end_turn']) {
+    it('waits for prompt stopReason ' + reason + ' after notification', async () => {
+      const prompt = Promise.withResolvers<{ ok: true; value: { stopReason: string } }>();
+      const session = new AcpAgentSession('s', HANDLE.sessionId, {
+        ...HANDLE, prompt: () => prompt.promise, cancel: async () => ({ ok: true }),
+      }, [], undefined);
+      const stream = Array.fromAsync(session.send({ message: 'hi' }));
+      let settled = false;
+      const cancelled = session.interrupt().then(result => { settled = true; return result; });
+      await Bun.sleep(1);
+      expect(settled).toBe(false);
+      expect(await session.requestPermission(PERMISSION)).toEqual({ outcome: 'cancelled' });
+      prompt.resolve({ ok: true, value: { stopReason: reason } });
+      expect((await cancelled).ok).toBe(reason === 'cancelled');
+      expect(await stream).toEqual([]);
+      await session.close();
+    });
+  }
+
+  it('requires a release receipt and rejects permissions before the first prompt', async () => {
+    const session = makeSession('never');
+    expect(await session.requestPermission(PERMISSION)).toEqual({ outcome: 'cancelled' });
+    expect(await session.close()).toMatchObject({ ok: false, error: { code: 'E_ACP_CLOSE_UNSUPPORTED' } });
+  });
+
+  it('disconnects the client even if a session never acknowledges close', async () => {
+    let disconnected = 0;
+    const never = Promise.withResolvers<{ ok: true }>();
+    const adapter = new AcpAdapter({
+      createClient: () => ({
+        connect: async () => ({ ok: true, value: {} }),
+        createSession: async () => ({ ok: true, value: { ...HANDLE, close: () => never.promise } }),
+        disconnect: async () => { disconnected++; },
+      }),
+      buildMcpServers: () => [],
+    });
+    expect((await adapter.createSession({ userId: 'u', sessionId: 's' })).ok).toBe(true);
+    try {
+      await adapter.shutdown('test', 20);
+      expect(disconnected).toBe(1);
+    } finally {
+      never.resolve({ ok: true });
+    }
+  }, 500);
+
+  it('closes a late handle after shutdown and revokes its MCP token', async () => {
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const adapter = new AcpAdapter({
+      createClient: () => ({
+        connect: async () => ({ ok: true, value: {} }),
+        createSession: async () => {
+          opening.resolve();
+          await resume.promise;
+          return { ok: true, value: { ...HANDLE, close: async () => { calls.push('close'); return { ok: true }; } } };
+        },
+        disconnect: async () => {},
+      }),
+      buildMcpServers: () => [{}], resolveMcpToken: () => 'token',
+      revokeMcpServer: token => { calls.push(token); },
+    });
+    const session = adapter.createSession({ userId: 'u', sessionId: 's' });
+    await opening.promise;
+    await adapter.shutdown();
+    resume.resolve();
+    expect((await session).ok).toBe(false);
+    expect(calls.sort()).toEqual(['close', 'token']);
+  });
+
+  it('revokes the bridge if opening fails', async () => {
+    const revoked: string[] = [];
+    const adapter = new AcpAdapter({
+      createClient: () => ({
+        connect: async () => ({ ok: true, value: {} }),
+        createSession: async () => ({ ok: false, error: { message: 'no' } }),
+        disconnect: async () => {},
+      }),
+      buildMcpServers: () => [{}], resolveMcpToken: () => 'token',
+      revokeMcpServer: token => { revoked.push(token); },
+    });
+    expect((await adapter.createSession({ userId: 'u', sessionId: 's' })).ok).toBe(false);
+    expect(revoked).toEqual(['token']);
   });
 });

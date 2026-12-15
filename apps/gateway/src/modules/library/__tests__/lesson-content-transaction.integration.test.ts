@@ -7,6 +7,7 @@ import type { BusinessError, Result } from '@lexdistill/shared';
 import { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { harnessInjection, stubPoolDriver, type ChapterScript } from './agentpool-pipeline-harness.js';
 import { createPdfImportRoutes } from '../http/pdf-import-routes.js';
+import { executeTextbookPipeline } from '../application/textbook-pipeline.js';
 import { TextbookPipelineJobRegistry } from '../application/pipeline-job-runner.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
@@ -90,6 +91,22 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
       await pipelineJobs.shutdown();
     }
   });
+
+  for (const stopReason of ['cancelled', 'refusal', 'max_tokens', 'unknown']) {
+    it('暂存完整但引擎没有确认完成时不写库或重发：' + stopReason, async () => {
+      const { repo } = setup();
+      let calls = 0;
+      const driver = stubPoolDriver({ ask: async () => {
+        calls++;
+        return { text: 'partial', stopReason };
+      } });
+      const harness = harnessInjection(repo, new Map([['a', submitRequiredScope]]), driver);
+      const result = await repo.executeTextbookPipeline({ ...input(), ...harness.extra, modelRetries: 2 });
+      expect(result.ok && result.value.successfulLessons).toBe(0);
+      expect(calls).toBe(1);
+      expect(repo.getRawDb().query('SELECT count(*) AS n FROM textbook_vocabulary').get()).toEqual({ n: 0 });
+    });
+  }
 
   it('HTTP 入口经 MCP 六工具提交，暂存期库里 0 行，保存后落库', async () => {
     const env = setup();
@@ -326,4 +343,13 @@ it('词汇提交可带本课用法与取义说明；落库后读回保留且来�
   expect(saved.value.vocabulary[0]).toMatchObject({ usage: '学校へ行く；常见搭配', contextNote: '本课指上学的场所', source: 'TEXTBOOK' });
   expect(env.repo.getRawDb().query('SELECT usage_notes, context_note, source FROM textbook_vocabulary').get()).toEqual(
     { usage_notes: '学校へ行く；常见搭配', context_note: '本课指上学的场所', source: 'TEXTBOOK' });
+});
+
+it('does not report successful teardown when the pool failed to close after commit', async () => {
+  const { repo } = setup();
+  const harness = harnessInjection(repo, new Map<string, ChapterScript>([['a', submitRequiredScope]]));
+  harness.driver.close = async () => ({ closeErrors: ['failed'], panickedWorkers: 0 });
+  const result = await executeTextbookPipeline(repo, { ...input(), ...harness.extra });
+  expect(result).toMatchObject({ ok: false, error: { code: 'E_AGENTPOOL_CLOSE' } });
+  expect(repo.getRawDb().query('SELECT count(*) AS n FROM textbook_vocabulary').get()).toEqual({ n: 1 });
 });

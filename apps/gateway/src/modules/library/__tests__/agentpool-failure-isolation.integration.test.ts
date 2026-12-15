@@ -75,18 +75,21 @@ describe('agentpool 失败隔离与关闭', () => {
     expect(driver.finishes).toHaveLength(1);
   });
 
-  it('持续活动也逃不过墙钟上限：超时记失败，Worker 照常领下一章', async () => {
+  it('持续活动也逃不过墙钟上限：超时后不重发，不让未确认停止的 Worker 领取下一章', async () => {
     const repo = new DrizzleLearnerRepository(':memory:');
     repos.push(repo);
     await repo.seedTextbookTocSkeleton({
       documentId: 'book', userId: 'owner', title: '墙钟', language: 'ja',
       entries: [{ id: 'a', title: '甲', level: 'lesson', startPage: 1 }, { id: 'b', title: '乙', level: 'lesson', startPage: 2 }],
     });
+    let attempts = 0;
+    let cancels = 0;
     // ask 永不返回，drain 永远有活动：模拟空转刷屏，stall 永远等不到。
     const driver = stubPoolDriver({
-      ask: (async () => new Promise<never>(() => undefined)) as never,
+      ask: async () => { attempts++; return new Promise<never>(() => undefined); },
       drainEvents: (() => [{ kind: 'activity', turnId: 'busy-turn', atMs: Date.now() }]) as never,
     });
+    driver.cancel = () => { cancels++; };
     const failed: BusinessError[] = [];
     const saved: string[] = [];
     const controller = new AbortController();
@@ -101,8 +104,8 @@ describe('agentpool 失败隔离与关闭', () => {
       allowAiExercises: true,
       firstResponseTimeoutMs: 30_000,
       stallTimeoutMs: 30_000,
-      wallTimeoutMs: 120,
-      modelRetries: 0,
+      wallTimeoutMs: 60,
+      modelRetries: 2,
       storageRetries: 0,
       signal: controller.signal,
       emit: () => undefined,
@@ -111,7 +114,9 @@ describe('agentpool 失败隔离与关闭', () => {
       driver,
     });
     expect(saved).toEqual([]);
-    expect(failed.map(error => error.code)).toEqual(['E_AGENT_WALL_TIMEOUT', 'E_AGENT_WALL_TIMEOUT']);
+    expect(attempts).toBe(1);
+    expect(cancels).toBe(1);
+    expect(failed.map(error => error.code)).toEqual(['E_AGENT_WALL_TIMEOUT', 'E_AGENTPOOL_LEASE']);
     expect(outcome.driverCloseFailed).toBe(false);
     expect(driver.finishes).toHaveLength(1);
   });

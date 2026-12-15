@@ -103,9 +103,9 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
         setIsTyping(false);
         if (data.threadId) usePreferencesStore.getState().setLearningThreadId(data.threadId);
         setMessages(previous => previous.map(message => message.id === aiMsg.id
-          ? { ...message, text: data.finalOutput || message.text, isStreaming: false, toolCalls: (message.toolCalls ?? []).map(tool => ({ ...tool, done: true })) }
+          ? { ...message, text: data.finalOutput || data.failure?.userMessage || message.text, isStreaming: false, toolCalls: (message.toolCalls ?? []).map(tool => ({ ...tool, done: true })) }
           : message));
-        options?.onComplete?.();
+        if (data.status === 'COMPLETED' && !data.failure) options?.onComplete?.();
       },
       onError: () => {
         setIsTyping(false);
@@ -117,10 +117,8 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
   }, [gateway, target, options?.onComplete]);
 
   const stop = useCallback(() => {
-    gateway.interruptTurn('learning');
-    setIsTyping(false);
-    setMessages(previous => previous.map(message => message.isStreaming ? { ...message, isStreaming: false } : message));
-  }, [gateway]);
+    if (isTyping) gateway.interruptTurn('learning');
+  }, [gateway, isTyping]);
 
   /** 发送前预检：网关缺任务工具就地提示并拦截，不浪费模型轮次；探测失败放行（网关 fail-fast 兜底）。 */
   const ensureTaskTools = useCallback(async (wanted: readonly string[]): Promise<boolean> => {

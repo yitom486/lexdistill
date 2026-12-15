@@ -87,6 +87,10 @@ export function useChatTurn(deps: ChatTurnDeps) {
       if (data.contextUsage) {
         useAgentContextUsageStore.getState().setUsage(data.contextUsage);
       }
+      if (data.status === 'INTERRUPTED' || data.status === 'FAILED') {
+        setMessages(prev => prev.map(m => m.approval?.status === 'pending'
+          ? { ...m, approval: { ...m.approval, status: 'cancelled' } } : m));
+      }
       if (data.status === 'INTERRUPTED') {
         setAgentTurnHealth({ state: 'idle' });
         return;
@@ -113,7 +117,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
         void refetchAgentStatus();
       }
     },
-    [setAgentTurnHealth, refetchAgentStatus]
+    [setAgentTurnHealth, refetchAgentStatus, setMessages]
   );
 
   const { startQueuedTurn } = useQueueDrain({
@@ -241,7 +245,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
               if (m.id !== aiId) return m;
               const next: ChatMessage = {
                 ...m,
-                text: data.finalOutput || m.text,
+                text: data.finalOutput || data.failure?.userMessage || m.text,
                 streaming: false,
               };
               const doneCalls = markToolCallsDone(m.toolCalls);
@@ -251,7 +255,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
             })
           );
           setBusy(false);
-          if ((data.queueRemaining ?? 0) > 0) {
+          if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
             queueTimerRef.current = setTimeout(() => {
               queueTimerRef.current = null;
               if (turnEpochRef.current === finishedEpoch) startQueuedTurn();
@@ -323,21 +327,14 @@ export function useChatTurn(deps: ChatTurnDeps) {
   );
 
   const interrupt = useCallback(() => {
-    turnEpochRef.current++;
-    runningRef.current = false;
     if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
     queueTimerRef.current = null;
     sound.playClick();
     queueDrainRef.current = false;
-    gateway.interruptTurn('coach');
-    setBusy(false);
-    setAgentTurnHealth({ state: 'idle' });
-    setMessages((prev) =>
-      prev.map((m) => m.approval?.status === 'pending'
-        ? { ...m, approval: { ...m.approval, status: 'cancelled' } }
-        : m.streaming ? { ...m, streaming: false } : m)
-    );
-  }, [queueDrainRef, gateway, setBusy, setAgentTurnHealth, setMessages]);
+    if (!gateway.interruptTurn('coach') && runningRef.current) {
+      setAgentTurnHealth({ state: 'failed', message: '停止请求未送达。' });
+    }
+  }, [queueDrainRef, gateway, setAgentTurnHealth]);
 
   return { recordAgentTurnCompletion, startQueuedTurn, send, retryLastAgentTurn, respondApproval, interrupt };
 }
