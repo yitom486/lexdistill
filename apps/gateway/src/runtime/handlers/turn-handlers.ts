@@ -498,12 +498,12 @@ async function handleTurnSendInner(
     source: replySource,
     outcome,
     failureError: isInterrupted ? null : agentFailureError ?? null,
-    failureCategory: isInterrupted ? 'INTERRUPTED' : agentFailureError ? undefined : undefined,
+    failureCategory: isInterrupted ? 'INTERRUPTED' : undefined,
     queueRemaining,
     lane: agentLane,
     threadId: agentThreadId,
     model: preferredModel,
-    legacyFailureMessage: agentFailureMessage,
+    failureMessage: agentFailureMessage,
   });
   const completedEnvelope: WsEnvelope = {
     version: '1.0',
@@ -517,8 +517,6 @@ async function handleTurnSendInner(
       ...summary,
       // ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物，不编）。
       ...(turnContextUsage ? { contextUsage: turnContextUsage } : {}),
-      agentOutcome: outcome,
-      ...(agentFailureMessage ? { agentFailureMessage } : {}),
       ...(toolWarnings.length > 0 ? { toolWarnings } : {}),
       // 诊断回显：本轮实际服务的适配器与请求的运行时（排障时一眼定责）。
       adapter: wantedAdapter,

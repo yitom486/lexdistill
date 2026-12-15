@@ -1,23 +1,7 @@
-export type TargetLanguage = 'ja' | 'en' | 'ko';
+import type { JlptLevel, LearnerLevel, StudyGoal, TargetLanguageCode } from '@lexdistill/protocol';
 
-import type { JlptLevel } from '@lexdistill/protocol';
-export type { JlptLevel };
-
-export type StudyGoal =
-  | 'JLPT_N5'
-  | 'JLPT_N4'
-  | 'JLPT_N3'
-  | 'JLPT_N2'
-  | 'JLPT_N1'
-  | 'KAOYAN_EN'
-  | 'CET4'
-  | 'CET6'
-  | 'DAILY_CONVERSATION'
-  | 'INTEREST_BASIC'
-  | 'TOPIK_I'
-  | 'TOPIK_II';
-
-export type LearnerLevel = 'NOVICE' | 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+export type { JlptLevel, LearnerLevel, StudyGoal };
+export type TargetLanguage = TargetLanguageCode;
 
 export type SkillDimension =
   | 'VOCABULARY'

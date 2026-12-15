@@ -2,15 +2,17 @@
 
 > AI-native adaptive language learning studio for Japanese, English, and Korean.
 
+从 [桌面版交接台账](docs/desktop-learning-plan.md#交接台账) 查看下一项任务、验收条件和验证记录。每完成一个子项就回写该表。[Agent 运行时](docs/agent-runtime.md) 说明 ACP 现状与 Pi Durable、Chord、Pi Telemetry 的评估边界。
+
 仓库：<https://github.com/yitom486/lexdistill>
 
 LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FSRS 闪卡、靶向自适应出题、主观题多维批改、
 错题本攻克流转、学情画像雷达。客户端只连接自研 Agent Gateway（HTTP + WebSocket），
-学习资产以 SQLite（`learner-core` Repository）为唯一事实源，可整体换模型而不丢失。
+学习资产由 Gateway 通过 SQLite 保存，迁移与存储实现见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
 
 **产品策略：桌面端是完整产品形态，提供本地学习数据与 Agent 辅导。**浏览器运行态用于共享界面的开发、预览和调试，不是必须独立发行的产品。Android 是后续轻量伴随端方向，首期不要求手机本地运行 Agent / ACP；远程 AI、离线与跨设备同步方案留待 Android 排期前决策。
 
-顶层协作宪章见 [`AGENTS.md`](./AGENTS.md），所有参与者（人类与 AI Agent）必须遵守。
+顶层协作原则见 [`AGENTS.md`](./AGENTS.md)。
 
 ## 仓库结构
 
@@ -22,8 +24,10 @@ apps/
 packages/
   shared/         Result/BusinessError、ID/时间、logger 门面
   protocol/       WS 信封/事件 + Zod 契约（题目、批改、计划、阅读、词典…）
-  learner-core/   纯领域规则：FSRS、日计划、练习计划、画像/错题生命周期
-  agent-runtime/  Agent 统一入口：contracts（抽象契约）＋ ACP 适配层（唯一通路，运行时由 Gateway 池化选择）
+  learner-core/   日计划、学习者画像与错题生命周期
+  learning-algorithms/  FSRS 等学习算法
+  storage-sqlite/ 表结构、迁移和持久化实现
+  agent-runtime/  Agent 契约与适配器，学习主通路由 Gateway 选择 ACP 运行时
   tool-core/      Tool 契约、权限分级、ToolRegistry
 docs/           架构、协议、学习者模型、MVP 路线等正式文档
 ```
@@ -97,7 +101,7 @@ bun run release -- 0.1.0               # 校验、提交、打 tag 并推送，�
 - 通信协议：[`docs/protocol.md`](./docs/protocol.md)
 - Agent 运行时：[`docs/agent-runtime.md`](./docs/agent-runtime.md)
 - 学习者模型：[`docs/learner-model.md`](./docs/learner-model.md)
-- 产品章程与路线：[`docs/project-charter.md`](./docs/project-charter.md)、[`docs/mvp-roadmap.md`](./docs/mvp-roadmap.md)
+- [产品章程](./docs/project-charter.md) · [桌面版计划与进度](./docs/desktop-learning-plan.md) · [早期 MVP 记录](./docs/mvp-roadmap.md)
 - Gateway 领域迁移基线：[`docs/gateway-g0-baseline.md`](./docs/gateway-g0-baseline.md)
 
 ## About

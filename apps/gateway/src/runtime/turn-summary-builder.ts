@@ -27,8 +27,8 @@ export function buildTurnExecutionSummary(params: {
   threadId?: string | undefined;
   fromQueue?: boolean | undefined;
   model?: string | undefined;
-  /** 旧字段兼容：Agent 失败时的用户文案（无结构化 error 时兜底） */
-  legacyFailureMessage?: string | undefined;
+  /** Agent 失败时的用户文案（无结构化 error 时兜底） */
+  failureMessage?: string | undefined;
 }): TurnExecutionSummary {
   const {
     status,
@@ -42,14 +42,14 @@ export function buildTurnExecutionSummary(params: {
     threadId,
     fromQueue,
     model,
-    legacyFailureMessage,
+    failureMessage,
   } = params;
 
   const elapsedMs = Math.max(0, Date.now() - startedAt);
 
   let failure: TurnFailure | undefined;
   // failure 出现条件：非 COMPLETED（中断/失败），或 COMPLETED 但发生 Agent 回退（fallback）
-  const hasFailureSignal = Boolean(failureError) || Boolean(legacyFailureMessage);
+  const hasFailureSignal = Boolean(failureError) || Boolean(failureMessage);
   if (status !== 'COMPLETED' || hasFailureSignal) {
     const category: TurnFailureCategory =
       failureCategory ??
@@ -60,7 +60,7 @@ export function buildTurnExecutionSummary(params: {
           : inferCategoryFromError(failureError));
     const userMessage =
       failureError?.userMessage ||
-      legacyFailureMessage ||
+      failureMessage ||
       (status === 'INTERRUPTED'
         ? '本轮已中断。'
         : '本轮请求未完成，请稍后重试。');

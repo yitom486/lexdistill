@@ -229,31 +229,6 @@ function todayCollectCount(
   return row?.n ?? 0;
 }
 
-/** 字母基本功（累计值）：五十音/谚文认完没有的标志；能力判定用累计，带路日常用当天。 */
-export function alphabetBasicsDoneFromMetrics(
-  metrics: Array<{ id: string; totalAttempts: number }>,
-  track: TrackLanguage
-): boolean {
-  if (track === 'en') return true;
-  const prefix = track === 'ko' ? 'ko.hangul.' : 'jp.kana.';
-  const total = metrics
-    .filter((m) => m.id.startsWith(prefix))
-    .reduce((sum, m) => sum + m.totalAttempts, 0);
-  return total >= 15;
-}
-
-/** 字母基本功（累计值）：五十音/谚文认完没有的标志；能力判定用累计，带路日常用当天。 */
-export async function alphabetBasicsDone(
-  deps: RepoDeps,
-  userId: string,
-  track: TrackLanguage
-): Promise<boolean> {
-  if (track === 'en') return true;
-  const snapshotRes = await deps.repo.getProfileSnapshot(userId, track);
-  if (!isOk(snapshotRes)) return false;
-  return alphabetBasicsDoneFromMetrics(snapshotRes.value.allMetrics ?? [], track);
-}
-
 /**
  * 聚合新手带路进度（全部按天；定义见文件头注释）。
  * 任一上游失败即整体转业务错（带路面无半吊子数据）。

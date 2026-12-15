@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
 import type { TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
 import type { TextbookPipelineSettings, TocEntry } from '@lexdistill/document-model';
@@ -122,19 +122,6 @@ export async function requestPipelineJob(
   return payload;
 }
 
-/**
- * 查询当前用户是否有正在执行中的活跃任务。
- */
-export async function requestActivePipelineJob(
-  userId: string
-): Promise<TextbookPipelineJobSnapshot | null> {
-  const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-pipeline-jobs/active`;
-  const res = await fetchPdfGateway(url);
-  if (!res.ok) return null;
-  const payload = (await res.json().catch(() => null)) as { activeJob: TextbookPipelineJobSnapshot | null } | null;
-  return payload?.activeJob ?? null;
-}
-
 export function useStartPipelineJobMutation(userId = DEFAULT_USER_ID) {
   const setActiveJob = usePipelineJobStore((s) => s.setActiveJob);
   const setActiveJobId = usePipelineJobStore((s) => s.setActiveJobId);
@@ -162,14 +149,6 @@ export function useCancelPipelineJobMutation(userId = DEFAULT_USER_ID) {
       logger.debug('[useCancelPipelineJobMutation] failed', e);
       toast.error('中止任务失败，请重试');
     },
-  });
-}
-
-export function useActivePipelineJobQuery(userId = DEFAULT_USER_ID) {
-  return useQuery<TextbookPipelineJobSnapshot | null>({
-    queryKey: ['pipeline-jobs', 'active', userId],
-    queryFn: () => requestActivePipelineJob(userId),
-    staleTime: 5000,
   });
 }
 

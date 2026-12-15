@@ -109,13 +109,13 @@ describe('buildTurnExecutionSummary (P3-C pure builder)', () => {
     expect(summary.model).toBe('gpt-5');
   });
 
-  it('无结构化 error 时用 legacyFailureMessage 兜底', () => {
+  it('无结构化 error 时用 failureMessage 兜底', () => {
     const summary = buildTurnExecutionSummary({
       status: 'COMPLETED',
       startedAt,
       source: 'local',
       outcome: 'fallback',
-      legacyFailureMessage: 'Agent 服务暂时不可用。',
+      failureMessage: 'Agent 服务暂时不可用。',
     });
     expect(summary.failure?.userMessage).toBe('Agent 服务暂时不可用。');
     expect(summary.failure?.category).toBe('UNKNOWN');
@@ -298,8 +298,9 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
     expect(summary?.failure?.code).toBe('E_AGENT_SESSION_CREATE');
     expect(summary?.failure?.userMessage).toBe('Agent 会话创建失败，请重试。');
     expect(summary?.failure?.retryable).toBe(true);
-    expect((summary as unknown as { agentOutcome?: unknown })?.agentOutcome).toBe('fallback');
-    expect((summary as unknown as { codexOutcome?: unknown })?.codexOutcome).toBeUndefined();
+    for (const alias of ['agentOutcome', 'codexOutcome', 'agentFailureMessage', 'codexFailureMessage']) {
+      expect(summary).not.toHaveProperty(alias);
+    }
     expect(typeof summary?.elapsedMs).toBe('number');
     expect(summary?.failure?.userMessage).not.toMatch(/ECONN|fetch failed|stack/i);
   });
@@ -420,7 +421,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
   });
 });
 
-describe('关键词模板已删除：触发词不再截获回合，一律经 AgentRouter', () => {
+describe('关键词模板已删除：触发词不再截获回合，一律经 Agent 主通路', () => {
   let repo: DrizzleLearnerRepository;
 
   beforeEach(() => {

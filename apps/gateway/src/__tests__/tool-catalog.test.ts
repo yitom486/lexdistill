@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { GatewayServer } from '../runtime/gateway-runtime.js';
+import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import {
   BASE_TOOLS,
   TASK_TOOL_PRESETS,
@@ -6,9 +8,23 @@ import {
   resolveSessionTools,
   resolveTaskTools,
 } from '../runtime/router/tool-catalog.js';
-import { selectTurnTools } from '../runtime/router/turn-tools.js';
 
 describe('tool-catalog（中央目录）', () => {
+  it('全局注册只含有消费者的会话工具与专用入口，教材章节工具留在 MCP 作用域', () => {
+    const repo = new DrizzleLearnerRepository(':memory:');
+    try {
+      const registry = new GatewayServer(repo).toolRegistry;
+      const session = resolveSessionTools({
+        intent: 'FREE_COACH',
+        userPrompt: '收藏，标为已会，整理成卡片，确认入库，丢弃，推送到 Anki，导入牌组，保存讲解',
+      });
+      const dedicated = ['learning.submit_grade', 'library.propose_toc'];
+      expect(registry.list().map(tool => tool.name).sort()).toEqual([...session, ...dedicated].sort());
+    } finally {
+      repo.getRawDb().close();
+    }
+  });
+
   it('词汇讲解任务集固定三件套，不受提示词干扰', () => {
     const tools = resolveSessionTools({ task: 'vocabulary.explain', userPrompt: '推送到Anki并收藏' });
     expect(tools).toEqual([...VOCABULARY_EXPLAIN_TOOLS]);
@@ -21,20 +37,27 @@ describe('tool-catalog（中央目录）', () => {
     expect(TASK_TOOL_PRESETS['vocabulary.explain']).toEqual([...VOCABULARY_EXPLAIN_TOOLS]);
   });
 
-  it('无任务时与旧 selectTurnTools 同行为（意图 × 提示词矩阵）', () => {
-    const intents = ['FREE_COACH', 'EXPLAIN', 'GENERATE_QUIZ', 'GRADE', 'REVIEW_MISTAKES', 'SOME_FUTURE_INTENT', ''];
-    const prompts = [
-      '随便聊聊',
-      '帮我收藏这个生词',
-      '推送到Anki',
-      '请为「学校」生成AI讲解并保存讲解',
-      '导入我的Anki牌组',
-      '这题我会了，标为已会',
-    ];
-    for (const intent of intents) {
-      for (const userPrompt of prompts) {
-        expect(resolveSessionTools({ intent, userPrompt })).toEqual(selectTurnTools({ intent, userPrompt }));
-      }
+  it('每个意图只追加明确请求的工具，混合提示不会重复注册', () => {
+    const coach = ['mistakes.list', 'flashcards.due', 'flashcards.render', 'learning.encounters', 'vocabulary.learning.context'];
+    const cases = [
+      ['FREE_COACH', coach],
+      ['EXPLAIN', ['mistakes.list', 'flashcards.render']],
+      ['GENERATE_QUIZ', ['mistakes.list']],
+      ['GRADE', ['mistakes.list']],
+      ['REVIEW_MISTAKES', ['mistakes.list']],
+      ['SOME_FUTURE_INTENT', coach],
+      ['constructor', coach],
+      ['', coach],
+    ] as const;
+    for (const [intent, reads] of cases) {
+      const base = [...BASE_TOOLS, ...reads];
+      expect(resolveSessionTools({ intent, userPrompt: '随便聊聊' })).toEqual(base);
+      expect(resolveSessionTools({ intent, userPrompt: '收藏这个生词并标为已会' }))
+        .toEqual([...base, 'flashcards.collect', 'mistakes.resolve']);
+      const anki = resolveSessionTools({ intent, userPrompt: '导入我的Anki牌组' });
+      expect(anki).toEqual([...new Set([...base, 'flashcards.anki_push', 'flashcards.render', 'flashcards.apkg_analyze'])]);
+      const explain = resolveSessionTools({ intent, userPrompt: '生成AI讲解并保存讲解' });
+      expect(explain).toEqual([...new Set([...base, 'vocabulary.learning.context', 'vocabulary.learning.submit'])]);
     }
   });
 
@@ -45,8 +68,10 @@ describe('tool-catalog（中央目录）', () => {
   });
 
   it('未知任务 id 回退到意图/提示词路径，不抛', () => {
-    const tools = resolveSessionTools({ task: 'no.such.task', userPrompt: '随便聊聊' });
-    expect(tools).toEqual(selectTurnTools({ userPrompt: '随便聊聊' }));
+    for (const task of ['no.such.task', 'constructor', '__proto__']) {
+      expect(resolveSessionTools({ task, intent: 'GRADE', userPrompt: '随便聊聊' }))
+        .toEqual([...BASE_TOOLS, 'mistakes.list']);
+    }
   });
 
   it('resolveTaskTools：命中返回副本，未知/缺席返回 undefined', () => {

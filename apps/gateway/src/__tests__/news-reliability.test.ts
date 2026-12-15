@@ -91,20 +91,16 @@ function makeRssWithThinArticleFetcher(): typeof fetch {
 }
 
 describe('P3-B news reliability — deterministic failure scenarios', () => {
-  it('scenario 1: RSS 超时 → 回退模板且 fetchStatus=timeout', async () => {
-    const passage = await generateNewsPassage({
+  it('scenario 1: RSS 超时 → 返回错误 timeout，不生成练习', async () => {
+    await expect(generateNewsPassage({
       setId: 'p3b_timeout',
       topic: 'technology',
       language: 'EN',
       fetcher: makeTimeoutFetcher(),
-    });
-    expect(passage.fromRss).toBe(false);
-    expect(passage.sourceKind).toBe('offline_template');
-    expect(passage.fetchStatus).toBe('timeout');
-    expect(passage.title).toContain('English Media Briefing');
+    })).rejects.toMatchObject({ code: 'E_NEWS_RSS_TIMEOUT' });
   });
 
-  it('scenario 2: RSS 返回空（无条目）→ 回退模板且 fetchStatus=empty', async () => {
+  it('scenario 2: RSS 返回空（无条目）→ 返回错误 empty，不生成练习', async () => {
     const fetcher = (() =>
       Promise.resolve(
         new Response(EMPTY_RSS_XML, {
@@ -112,15 +108,12 @@ describe('P3-B news reliability — deterministic failure scenarios', () => {
           headers: { 'content-type': 'application/rss+xml' },
         })
       )) as never;
-    const passage = await generateNewsPassage({
+    await expect(generateNewsPassage({
       setId: 'p3b_empty',
       topic: 'technology',
       language: 'EN',
       fetcher,
-    });
-    expect(passage.fromRss).toBe(false);
-    expect(passage.sourceKind).toBe('offline_template');
-    expect(passage.fetchStatus).toBe('empty');
+    })).rejects.toMatchObject({ code: 'E_NEWS_RSS_EMPTY' });
   });
 
   it('scenario 3: 正文不足（fromFullText=false）→ 用 RSS 摘要，sourceKind=rss_summary', async () => {
@@ -130,7 +123,6 @@ describe('P3-B news reliability — deterministic failure scenarios', () => {
       language: 'EN',
       fetcher: makeRssWithThinArticleFetcher(),
     });
-    expect(passage.fromRss).toBe(true);
     expect(passage.fromFullText).toBe(false);
     expect(passage.sourceKind).toBe('rss_summary');
     expect(passage.fetchStatus).toBe('ok');
@@ -138,16 +130,13 @@ describe('P3-B news reliability — deterministic failure scenarios', () => {
     expect(passage.body).not.toMatch(/<\/?[a-z]+/i);
   });
 
-  it('scenario 4: 全部来源失败（HTTP 503）→ 回退模板且 fetchStatus=network_failed', async () => {
-    const passage = await generateNewsPassage({
+  it('scenario 4: 全部来源失败（HTTP 503）→ 返回错误 network_failed，不生成练习', async () => {
+    await expect(generateNewsPassage({
       setId: 'p3b_allfail',
       topic: 'world',
       language: 'EN',
       fetcher: makeHttpFailFetcher(503),
-    });
-    expect(passage.fromRss).toBe(false);
-    expect(passage.sourceKind).toBe('offline_template');
-    expect(passage.fetchStatus).toBe('network_failed');
+    })).rejects.toMatchObject({ code: 'E_NEWS_RSS_HTTP' });
   });
 });
 
@@ -159,7 +148,6 @@ describe('P3-B structured source metadata & copyright boundary', () => {
       language: 'EN',
       fetcher: makeRssWithFullTextFetcher(),
     });
-    expect(passage.fromRss).toBe(true);
     expect(passage.fromFullText).toBe(true);
     expect(passage.sourceKind).toBe('full_text');
     expect(passage.fetchStatus).toBe('ok');

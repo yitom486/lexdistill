@@ -49,7 +49,5 @@ export function useAgentGateway() {
       approvalId: string,
       decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel'
     ) => gatewayClient.respondApproval(approvalId, decision),
-    submitQuizToGateway: gatewayClient.submitQuiz.bind(gatewayClient),
-    // 双传输收敛：卡片评分、自适应出题与主观题批改均走 HTTP，不再经 WS。
   };
 }

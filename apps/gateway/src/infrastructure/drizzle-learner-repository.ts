@@ -194,7 +194,7 @@ import {
 } from '@lexdistill/storage-sqlite';
 import { storeMedia as storeMediaDomain } from '@lexdistill/storage-sqlite';
 import type { StoredMedia } from '@lexdistill/storage-sqlite';
-import type { AnkiCardFormat } from '@lexdistill/flashcards';
+import type { AnkiCardFormat } from '@lexdistill/flashcards/render';
 import {
   resolveActiveLanguage as resolveActiveLanguageDomain,
   ensureLanguageProfile as ensureLanguageProfileDomain,

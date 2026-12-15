@@ -5,7 +5,6 @@ import { canonicalizeTocEntries, planTextbookTasks, validateTocPageOrder, Textbo
 import { BusinessError, ok, err, generateId, translateToBusinessError, logger, type Result } from '@lexdistill/shared';
 import type { ImportTask } from '@lexdistill/storage-sqlite';
 import type { ContentRepository } from '../ports.js';
-import type { TextbookContentTools } from '../tools/textbook-content-tools.js';
 import { type BatchExtractionProgress, type LessonStage } from './lesson-batch-extractor.js';
 import { PdfTaskWorkspace, agentWorkspaceParent } from './pdf-import/pdf-task-workspace.js';
 import type { LessonExtractionJob } from './lesson-batch-extractor.js';

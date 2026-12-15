@@ -5,7 +5,6 @@ import { TextbookASTSchema } from '@lexdistill/document-model';
 import { convertAstToTextbookBook } from '../../textbook-converter.js';
 import { DrizzleLearnerRepository } from '../../../../../../gateway/src/infrastructure/drizzle-learner-repository.js';
 import { SqliteTelemetryStore } from '../../../../../../gateway/src/infrastructure/telemetry/telemetry-store.js';
-import { TextbookContentTools } from '../../../../../../gateway/src/modules/library/tools/textbook-content-tools.js';
 import { createImportMonitorRoutes } from '../../../../../../gateway/src/modules/library/http/import-monitor-routes.js';
 import { deferred } from '../../../../../../gateway/src/modules/library/__tests__/textbook-pipeline-fixtures.js';
 import { harnessInjection, type ChapterScript } from '../../../../../../gateway/src/modules/library/__tests__/agentpool-pipeline-harness.js';

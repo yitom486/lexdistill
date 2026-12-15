@@ -1,3 +1,4 @@
+import type { TurnCompletedPayload } from '../../lib/gateway-client.js';
 import { useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useAgentContextUsageStore } from '../../stores/useAgentContextUsageStore.js';
@@ -82,23 +83,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
   } = deps;
 
   const recordAgentTurnCompletion = useCallback(
-    (data: {
-      status?: 'COMPLETED' | 'INTERRUPTED' | 'FAILED';
-      source?: string;
-      // 新字段（优先）
-      agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
-      agentFailureMessage?: string;
-      // P3-C 结构化字段（优先）
-      outcome?: 'streamed' | 'fallback' | 'not_requested';
-      failure?: {
-        code: string;
-        userMessage: string;
-        category: 'SESSION_CREATE' | 'STREAM' | 'QUEUE' | 'INTERRUPTED' | 'UNKNOWN';
-        retryable?: boolean;
-      };
-      fromQueue?: boolean;
-      contextUsage?: { used: number; size: number };
-    }) => {
+    (data: TurnCompletedPayload) => {
       if (data.contextUsage) {
         useAgentContextUsageStore.getState().setUsage(data.contextUsage);
       }
@@ -106,9 +91,8 @@ export function useChatTurn(deps: ChatTurnDeps) {
         setAgentTurnHealth({ state: 'idle' });
         return;
       }
-      // P3-C：优先读结构化 outcome / failure
-      const outcome = data.outcome ?? data.agentOutcome;
-      const failMessage = data.failure?.userMessage || data.agentFailureMessage;
+      const { outcome } = data;
+      const failMessage = data.failure?.userMessage;
       if (outcome === 'streamed' || data.source === 'agent') {
         setAgentTurnHealth({ state: 'healthy' });
         return;

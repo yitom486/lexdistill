@@ -126,6 +126,22 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
     expect(completedPayload.source).toBe('agent');
   });
 
+  it('助词查询进入 ACP，不被旧课程快查截获', async () => {
+    const gateway = new GatewayServer(repo, makeStreamingMockAdapter());
+    const events: WsEnvelope[] = [];
+    const res = await gateway.handleClientMessage({
+      version: '1.0',
+      id: 'env_lite_miss',
+      sessionId: 'sess_lite_miss',
+      type: WsEventTypes.CLIENT_TURN_SEND,
+      payload: { userId: 'student_web_01', input: '助词之间有哪些细微区别？', intent: 'EXPLAIN' },
+      timestamp: Date.now(),
+    }, (event) => { events.push(event); });
+    expect(isOk(res)).toBe(true);
+    expect(events.find((event) => event.type === WsEventTypes.AGENT_TURN_COMPLETED)?.payload)
+      .toMatchObject({ source: 'agent', outcome: 'streamed' });
+  });
+
   it('should allow CLIENT_TURN_INTERRUPT to halt streaming generation', async () => {
     const server = new GatewayServer(repo, makeStreamingMockAdapter());
     const emittedEvents: WsEnvelope[] = [];

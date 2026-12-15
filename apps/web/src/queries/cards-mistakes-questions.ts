@@ -441,10 +441,6 @@ export function usePrependQuestionMutation(userId = DEFAULT_USER_ID) {
   });
 }
 
-// 双传输收敛：HTTP 版 useSubmitQuizMutation（仅记足迹，曾有同名 WS 版）已删除——
-// 唯一消费是 AdaptiveQuizWorkbench 使用 useAgentMutations 的 WS 版；答题足迹由
-// Gateway WS CLIENT_QUIZ_SUBMIT 落库路径统一累计。
-
 /** 标记讲透（M2 学习门；幂等，成功后失效卡片库）。 */
 export function useMarkCardStudiedMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();

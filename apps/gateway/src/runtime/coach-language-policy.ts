@@ -10,31 +10,6 @@ function trackLevelScheme(track: TrackLanguage): string {
   return 'JLPT 能力考';
 }
 
-/** 导师工具缺省 topic（避免韩/英语轨仍落到「格助词」） */
-export function defaultCoachTopic(track: TrackLanguage): string {
-  if (track === 'en') return '学术写作搭配与长难句';
-  if (track === 'ko') return '조사 에/에서';
-  return '助词与谓语动词搭配';
-}
-
-export function defaultExplainTopic(track: TrackLanguage): string {
-  if (track === 'en') return '长难句主干与从句辨析';
-  if (track === 'ko') return '조사·어미 핵심 변별';
-  return '格助词辨析';
-}
-
-export function defaultQuizSkillId(track: TrackLanguage): string {
-  if (track === 'en') return 'en.grammar.subjunctive';
-  if (track === 'ko') return 'ko.grammar.particle_eseo';
-  return 'jp.particle.ni_vs_de';
-}
-
-export function defaultLearnerLevelLabel(track: TrackLanguage): string {
-  if (track === 'en') return 'B1';
-  if (track === 'ko') return 'A1';
-  return 'N3';
-}
-
 export function skillMatchesTrack(skillId: string, track: TrackLanguage): boolean {
   if (!skillId) return true;
   if (track === 'en') return skillId.startsWith('en.');

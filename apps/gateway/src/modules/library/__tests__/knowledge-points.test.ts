@@ -1,10 +1,6 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
 import { isOk, isErr } from '@lexdistill/shared';
 import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
-import {
-  LibraryKnowledgeSaveTool,
-  LibraryKnowledgeSaveInputSchema,
-} from '../tools/library-knowledge-tool.js';
 
 /**
  * 目录挂载知识点（v30 knowledge_points）集成测试。
@@ -101,56 +97,5 @@ describe('knowledge-points（目录挂载蒸馏点）', () => {
     expect(isErr(await repo.saveKnowledgePoints({ documentId: 'd_kp', lessonId: 'l1', points: [] }))).toBe(
       true
     );
-  });
-});
-
-describe('library.save_knowledge_points Tool', () => {
-  it('schema 拒绝非法输入（空 points / 空 concept / 非法 kind）', () => {
-    expect(
-      LibraryKnowledgeSaveInputSchema.safeParse({ documentId: 'd', lessonId: 'l', points: [] }).success
-    ).toBe(false);
-    expect(
-      LibraryKnowledgeSaveInputSchema.safeParse({
-        documentId: 'd',
-        lessonId: 'l',
-        points: [{ concept: '' }],
-      }).success
-    ).toBe(false);
-    expect(
-      LibraryKnowledgeSaveInputSchema.safeParse({
-        documentId: 'd',
-        lessonId: 'l',
-        points: [{ concept: 'c', kind: 'nope' }],
-      }).success
-    ).toBe(false);
-    expect(
-      LibraryKnowledgeSaveInputSchema.safeParse({
-        documentId: 'd',
-        lessonId: 'l',
-        points: [{ concept: 'に vs で', kind: 'rule', explanationMd: 'e' }],
-      }).success
-    ).toBe(true);
-  });
-
-  it('execute 在真仓储落库并返回计数', async () => {
-    const repo = new DrizzleLearnerRepository(':memory:');
-    const tool = new LibraryKnowledgeSaveTool(repo);
-    expect(tool.name).toBe('library.save_knowledge_points');
-    const res = await tool.execute(
-      {
-        documentId: 'd_tool',
-        lessonId: 'l1',
-        points: [{ concept: 'て形', kind: 'grammar_ref', explanationMd: '中顿' }],
-      },
-      { userId: 'u1', sessionId: 's1' }
-    );
-    expect(isOk(res)).toBe(true);
-    if (!isOk(res)) return;
-    expect(res.value).toEqual({ saved: 1, updated: 0 });
-    const listed = await repo.listKnowledgePoints('d_tool', 'l1');
-    expect(isOk(listed)).toBe(true);
-    if (!isOk(listed)) return;
-    expect(listed.value.map((p) => p.concept)).toEqual(['て形']);
-    repo.getRawDb().close();
   });
 });

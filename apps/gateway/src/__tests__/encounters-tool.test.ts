@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'bun:test';
 import { isOk } from '@lexdistill/shared';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { LearningEncountersTool } from '../modules/dictionary/tools/learning-encounters-tool.js';
-import { selectTurnTools } from '../runtime/router/turn-tools.js';
+import { resolveSessionTools } from '../runtime/router/tool-catalog.js';
 
 const CTX = { userId: 'u1', sessionId: 's1' };
 
@@ -77,19 +77,19 @@ describe('learning.encounters（相遇词信号 Tool）', () => {
   });
 });
 
-describe('turn-tools 接线 encounters', () => {
+describe('tool-catalog 接线 encounters', () => {
   it('FREE_COACH 意图自带 learning.encounters', () => {
-    const tools = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '今天学点什么' });
+    const tools = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '今天学点什么' });
     expect(tools.includes('learning.encounters')).toBe(true);
   });
 
   it('GRADE 意图不带（READ 按意图，最小暴露）', () => {
-    const tools = selectTurnTools({ intent: 'GRADE', userPrompt: '批改一下' });
+    const tools = resolveSessionTools({ intent: 'GRADE', userPrompt: '批改一下' });
     expect(tools.includes('learning.encounters')).toBe(false);
   });
 
   it('提示词“总见到”按 hint 补上', () => {
-    const tools = selectTurnTools({ intent: 'GRADE', userPrompt: '这个词总见到就是记不住' });
+    const tools = resolveSessionTools({ intent: 'GRADE', userPrompt: '这个词总见到就是记不住' });
     expect(tools.includes('learning.encounters')).toBe(true);
   });
 });

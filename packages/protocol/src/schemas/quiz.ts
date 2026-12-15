@@ -85,13 +85,6 @@ export const GeneratedQuestionSchema = z.object({
 });
 export type GeneratedQuestion = z.infer<typeof GeneratedQuestionSchema>;
 
-export const QuizSubmitPayloadSchema = z.object({
-  questionId: z.string(),
-  userSubmission: z.string(),
-  timeSpentMs: z.number().nonnegative(),
-});
-export type QuizSubmitPayload = z.infer<typeof QuizSubmitPayloadSchema>;
-
 export const ObjectiveAnswerInputSchema = z.object({
   submissionId: z.string().min(1).max(120),
   questionId: z.string().min(1),

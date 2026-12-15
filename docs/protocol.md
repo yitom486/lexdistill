@@ -53,7 +53,6 @@ export interface WsErrorPayload {
 | :--- | :--- | :--- |
 | `client.session.init` | 建立连接后初始化学习会话 | `{ userId: string, targetLanguage: 'ja' \| 'en', targetLevel: string }` |
 | `client.turn.send` | 发起提问、请求 AI 出题或深度解析 | `{ input: string, contextSnapshot?: ContextSnapshot }` |
-| `client.quiz.submit` | 提交题目作答 | `{ questionId: string, answer: string, timeSpentSeconds: number }` |
 | `client.card.review` | 提交卡片复习评级 (FSRS) | `{ cardId: string, rating: 'AGAIN' \| 'HARD' \| 'GOOD' \| 'EASY' }` |
 | `client.tool.result` | 客户端本地工具执行完成回传 | `{ callId: string, success: boolean, result: unknown, error?: string }` |
 | `client.approval.respond`| 用户对敏感操作做出授权响应 | `{ approvalId: string, approved: boolean }` |
@@ -68,7 +67,7 @@ export interface WsErrorPayload {
 | `agent.text.delta` | AI 流式文本增量块 (批改解析、建议) | `{ turnId: string, delta: string }` |
 | `agent.tool.call` | 网关指令客户端执行本地 Client Tool | `{ callId: string, toolName: string, args: Record<string, unknown> }` |
 | `agent.approval.request`| 触发敏感权限申请，等待用户在 UI 确认 | `{ approvalId: string, action: string, description: string, risk: string }` |
-| `agent.turn.completed` | 轮次全部完成（包含最终评分卡/试题） | `{ turnId: string, finalData?: unknown, usage?: { tokens: number } }` |
+| `agent.turn.completed` | 普通和队列回合返回执行摘要。练习接口单独返回 HTTP 响应 | [TurnExecutionSummary](../packages/protocol/src/schemas/turn-summary.ts) 与 `finalOutput` |
 | `agent.error` | 生成或执行中发生异常 | `{ code: string, message: string, retryable: boolean }` |
 | `learner.profile.updated`| 学习者优势或薄弱项指标发生变动 | `{ updatedMetrics: SkillMetric[], snapshot: LearnerProfileSnapshot }` |
 | `learner.mistake.added` | 新错题已自动入库通知 | `{ mistake: MistakeEntry }` |
@@ -78,16 +77,16 @@ export interface WsErrorPayload {
 
 ## 三、核心业务载荷规范 (Payload Schemas)
 
-### 3.1 客户端做题提交与批改响应载荷
-```typescript
-// 1. client.quiz.submit 载荷
-export interface ClientQuizSubmitPayload {
-  questionId: string;
-  userSubmission: string;          // 选项键名如 "B" 或主观翻译文本
-  timeSpentMs: number;
-}
+### 3.1 作答与批改
 
-// 2. agent.turn.completed (当属于批改时) 附带的最终结构化评分卡
+普通客观题走 `POST /api/practice/answers/:userId`，请求和结果以 [quiz.ts](../packages/protocol/src/schemas/quiz.ts) 中的 `ObjectiveAnswerInputSchema` 与 `ObjectiveAnswerResultSchema` 为准。客户端提供 submissionId、questionId、language、userAnswer 和 timeSpentMs。重试复用同一 submissionId，服务端依据已保存的题目判分。试卷和教材练习有各自的提交入口。
+
+普通和队列回合只从 `outcome` 和 `failure.userMessage` 读取执行结果与错误。移除 agentOutcome、codexOutcome、agentFailureMessage、codexFailureMessage 后，桌面端和网关需配套更新。历史记录的来源标识继续可读。
+
+旧事件 `client.quiz.submit` 已移除，发送该事件会收到 `E_UNSUPPORTED_EVENT`。自适应出题走 `POST /api/questions/:userId/generate`，主观题批改走 `POST /api/practice/:userId/grade-subjective`。练习不再使用 client.quiz.* 事件。
+
+```typescript
+// 下列结构描述批改响应，不作为客户端写入成绩的依据。
 export interface QuizGradingResultPayload {
   questionId: string;
   isCorrect: boolean;

@@ -27,10 +27,6 @@ import {
 } from '@lexdistill/shared';
 import { type LearnerRepository } from '@lexdistill/learner-core';
 import {
-  handleQuizSubmit,
-  type PracticeQuizSubmitWebSocketDependencies,
-} from '../modules/practice/public.js';
-import {
   handleProfileGet,
   handleProfileUpdate,
   handleTaskProgressGet,
@@ -131,7 +127,6 @@ export class GatewayServer {
     );
   }
   public readonly learnerRepo: LearnerRepository;
-  private readonly practiceWsDependencies: PracticeQuizSubmitWebSocketDependencies;
   private readonly learningProgressWsDependencies: LearningProgressWebSocketDependencies;
   /** @internal 供 runtime/handlers/turn-handlers.ts 使用 */
   public readonly activeStreamControllers = new Map<string, AbortController>();
@@ -159,9 +154,6 @@ export class GatewayServer {
     this.acpLedger = new AcpConversationLedger(ledgerBackend);
     this.learnerRepo = learnerRepo ?? new DrizzleLearnerRepository(':memory:');
     const repository = this.learnerRepo;
-    this.practiceWsDependencies = {
-      learnerRepo: repository,
-    };
     this.learningProgressWsDependencies = { learnerRepo: repository };
 
     // 默认适配器即 codex-acp 温复用池实例；各入口按 runtimeId 经
@@ -363,9 +355,6 @@ export class GatewayServer {
           timestamp: Date.now(),
         });
       }
-
-      case WsEventTypes.CLIENT_QUIZ_SUBMIT:
-        return handleQuizSubmit(this.practiceWsDependencies, envelope);
 
       // 双传输收敛：CLIENT_CARD_REVIEW WS 处理已删除——卡片评分唯一路径为
       // HTTP POST /api/cards/:userId/:cardId/review（避免双写 FSRS 状态）。

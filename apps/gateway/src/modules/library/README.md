@@ -5,5 +5,5 @@
 | 路径 | 内容 |
 |---|---|
 | `persistence/` | documents-annotations |
-| `tools/` | learning-library |
+| `tools/` | learning.library 与 library.propose_toc。按章写入由 mcp/ 管理，无全局写工具 |
 | `http/` | 文档/批注路由 |

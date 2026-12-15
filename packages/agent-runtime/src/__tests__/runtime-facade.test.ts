@@ -40,16 +40,12 @@ describe('M2-1 agent-runtime facade', () => {
     }
   });
 
-  it('根入口运行时表面锁定（3 项；新增适配器符号必须同步更新本集合）', () => {
-    const keys = new Set(Object.keys(runtime));
-    expect(keys.size).toBe(3);
-    for (const name of [
+  it('根入口仅导出 ACP 运行时所需的三个符号', () => {
+    expect(Object.keys(runtime).sort()).toEqual([
       'AcpAdapter',
       'AcpAgentSession',
       'resolveAgentFirstMessage',
-    ] as const) {
-      expect(keys.has(name)).toBe(true);
-    }
+    ]);
   });
 
   it('Gateway manifest 声明 agent-runtime', async () => {

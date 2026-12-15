@@ -1,0 +1,221 @@
+# LexDistill 桌面版能力盘点与开发计划
+
+2026-12-16 · 整合基线为主线 `db4ecc08` 和清理分支 `a5792361`。产品方向来自用户，里程碑与验收顺序为建议。文中的目标场景尚未交付。
+
+## 交接台账
+
+此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
+
+**I0 已完成，下一项从 A1 开始。** 运行时与数据库以主线为准。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+
+**A1 的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
+
+### 如何续接和回写
+
+1. 先读根目录 AGENTS.md，运行 `git status --short --branch` 和 `git log -1 --oneline`，核对工作区。基线 `6ed996b4` 早于 C1 至 C3 清理。交接分支已退役 `docs/tech-debt-cleanup-plan.md`，不要用旧清单覆盖此表。
+2. 找到前置项已满足的任务，把状态改为“进行中”，填入日期、负责人和本次范围。已有负责人时先对齐进度。任务较大就拆成 A1a、A1b 等子项，保留父项，分别标记。
+3. **每完成一个子项立即回写**，标注“已完成”“待验证”或“受阻”。同时在下方记录改动位置、测试命令与结果、未验证项和下一步。测试失败记录首个失败原因及复测结果。标记完成以该行验收条件为准，受控测试、真实模型和安装包验收分开记。
+4. 离开前更新“下一项”和交接记录。受阻时写清继续条件和可以独立推进的任务。按 [工程手册](engineering-runbook.md) 检查工作区、测试和进程。只在本机留下日志不能代替仓库内的结论。
+
+| ID | 状态 | 前置 | 工作与完成条件 |
+| --- | --- | --- | --- |
+| C1 | 已完成 | — | 退役旧 WebSocket 自报成绩，合并教材导入校验，收拢目标类型。证据见第 3、7 节 |
+| C2 | 已完成 | C1 | 清除不可达路由和仅测试使用的工具转发层。用独立预期验证工具集合、未知键及固定任务 |
+| C3 | 已完成 | C2 | [清理明细](#c3-清理明细)列明 26 个常驻工具与 11 个退役注册。已核对运行路径、旧数据读取和替代路径测试 |
+| C3a | 已完成 | C2 | 收拢出题路径、移除静态适配器与新闻失败模板，保留历史来源读取 |
+| C3b | 已完成 | C2 | 逐项复查静态分析候选、运行依赖和工具目录 |
+| C3c | 已完成 | C2 | 退役无客户端使用的写工具与六个旧章节注册，事务与八种题型测试迁到实际 MCP 作用域 |
+| C3d | 已完成 | C2 | 完成事件统一为协议摘要，卡片和声调图直连浏览器安全入口 |
+| C3e | 已完成 | C2 | 消除出题入口对题库的第二次写入，验证所有权、难度、错误和写入次数 |
+| R0 | 已完成 | — | 核对 ACP 与 Pi 各发布包和现有调用边界，记录取舍。仅完成调研，未安装 Pi 或升级产品依赖 |
+| I0 | 已完成 | C3 | [整合验证](#i0-验收)覆盖主线与交接分支的 35 个冲突文件、运行时依赖和练习入口 |
+| A1 | 待开始 | I0 | 区分停止请求、引擎结果与资源释放。拒绝和超时如实返回，迟到输出不能污染下一轮，不影响其他会话；先用受控测试证明 |
+| A2 | 待验证 | A1 | 主线已升级至 0.3.0。先验证现版会话、模型、代理和批任务，再按第 4 节复核新版差异。真实交互和批任务各验证一次，实测中断 |
+| O1 | 待开始 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
+| D1 | 待开始 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
+| H1 | 条件触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
+| L1 | 待开始 | C1 | 同语种交流与考试目标共存。先做旧档案升级与恢复验证，再打通今日活动。可与 A1 独立推进 |
+| L2 | 待开始 | A2、L1 | 日语新闻和教材各完成一轮练习、随问、纠错、重启复测。参考第 1 节，不依赖 Pi 选型通过 |
+| V1 | 待开始 | A2 | 原生音频单轮验证，换模型重查能力，验证取消、停播与设备释放，分清原音与转写 |
+| V2 | 待开始 | V1、L2 | 验证连续对话、录音隐私、发音证据和教师标注对照，单列不支持评分的情形 |
+| E1 | 待开始 | L2 | IELTS、N2 专项题型及评分依据与日常练习分开，模拟反馈可追溯 |
+| S1 | 待开始 | 本次拟发布功能 | 真实 Tauri 新装和升级、备份恢复、进程退出及已选运行时实测。未选中的 Pi 试验不阻塞发布 |
+
+### 交接记录
+
+每次追加一行。需要跨多轮完成的任务保留历史记录，表内状态只表示最新进展。
+
+| 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
+| --- | --- | --- | --- |
+| 2026-12-15 / Codex / C1 | [首轮清理](#3-第一批清理与保留边界) | 第 7 节为首轮测试基线，未实测模型及安装包 | C2 |
+| 2026-12-15 / Codex / C2 | [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts)、[回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts)、[工具测试](../apps/gateway/src/__tests__/tool-catalog.test.ts) | 7 个相关测试文件 36 项通过，完整门禁见下方 C2 验收 | A1 |
+| 2026-12-15 / Codex / R0 | [Pi 评估](agent-runtime.md#pi-组件评估)、第 4 节 SDK 声明检查 | 未验证 Bun 打包、重放、本地追踪、真实音频。无 Pi 生产依赖 | A1 → O1，A2 与 O1 完成后再做 D1 |
+| 2026-12-15 / Codex / R0 补充 | 用户确认遥测组件为官方 Pi Telemetry，已统一计划和架构说明 | 核对依赖清单，尚未接入。C1 和 C2 仅覆盖已列明的清理范围 | O1 验证官方包，C3 继续审计 |
+| 2026-12-15～16 / Codex / C3 | [清理明细](#c3-清理明细)、[注册表测试](../apps/gateway/src/__tests__/tool-catalog.test.ts)、[出题入口回归](../apps/gateway/src/__tests__/quiz-generation-entrypoints.test.ts) | 详见 C3 验收。前端与网关需一起更新 | A1 |
+| 2026-12-16 / Codex / 交接 | 远端主线相对共同基线新增 3 个提交，双方改动有 62 个同名文件 | 未整合，C3 的测试结果只适用于交接分支 | I0 → A1 |
+| 2026-12-16 / Codex / I0 | 整合 db4ecc08 和 a5792361，逐一核对 35 个冲突文件及自动合并路径 | 待验证 | 先核对工具和协议，再跑门禁 |
+| 2026-12-16 / Codex / I0a | 已合并 HTTP 练习入口、MCP 教材提交与遥测依赖，保留主线 ACP-only 路由和锁文件 | 11 个文件 122 项定向测试通过 | I0b 全仓验证 |\n| 2026-12-16 / Codex / I0b | 全仓验证完成，更新架构、协议、版本和工具基线 | 1,712 通过、7 跳过、0 失败。构建、冻结安装通过 | A1，先覆盖中断拒绝与超时 |\n| YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
+
+### I0 验收
+
+主线与交接分支共享祖先 6ed996b4。合并时 62 个文件有重叠，35 个文件产生冲突。保留主线 SQLite 基线、OpenTelemetry、Antigravity、pi-codemode、ACP 客户端及锁文件。合并后的验证范围如下。
+
+- 已保留并补齐。练习统一使用 HTTP，旧 client.quiz.* 事件退出。初次读取题库和显式出题共享[生成命令](../apps/gateway/src/modules/practice/application/generate-practice-quiz.ts)。[回归测试](../apps/gateway/src/__tests__/quiz-generation-entrypoints.test.ts) 检查 GET 和 POST 两种路径的题目归属、难度、单次写入和失败响应。主观题沿用主线的 HTTP 批改。
+- 已由主线替代。旧课程快查路由和 quiz.gradeSubjective 随主线退役，生产会话直接走 ACP。教材同步与后台入口共用[输入解析](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主传入 MCP 注册表和遥测存储。保留旧新闻记录可读性及失败时不制造新模板题的约束。
+- 验收通过。11 个文件 122 项定向测试通过，覆盖出题、旧协议拒绝、工具目录、回合摘要、MCP 章节事务与包边界。`bun run typecheck` 和 `git diff --cached --check` 通过。`bun run test:all` 共 315 个文件，1,712 项通过、7 项跳过、0 项失败。与 C3 分支的测试数差异包含主线对历史迁移和旧教材流程的清理。
+- `bun --filter @lexdistill/web build` 和 `bun install --frozen-lockfile --ignore-scripts` 通过。Web 仍有大分块警告。3 个实时新闻和 4 个桌面窗口测试跳过，未验证真实模型、安装包和存量学习库的升级。A1 中断回执问题尚未修改。
+
+### C2 验收 · 2026-12-15
+
+- 已移除仅由测试消费的 `turn-tools.ts` 转发模块与永远无法命中的 `short_explain_intent` 分支。测试直接核对工具名称和顺序，覆盖未知任务、对象原型同名键、意图和混合请求。保留本地课程快查与真实 ACP 路由。
+- 局部复测命令为 `bun test --timeout 20000 agent-router.test.ts tool-catalog.test.ts session-tools.test.ts turn-tools.test.ts encounters-tool.test.ts turn-fixed-task-runtime.test.ts module-boundaries.test.ts`。共 36 项通过。测试文件 `turn-tools.test.ts` 保留历史行为用例，已直接引用工具目录。
+- `bun run typecheck`、`git diff --check`、`bun --filter @lexdistill/web build`、`bun install --frozen-lockfile --ignore-scripts` 均通过。Web 仍报告大分块警告。全仓 `bun run test:all` 共 339 个文件，1,916 项通过、7 项跳过、0 项失败。跳过 3 项实时新闻和 4 项桌面窗口测试。
+- 未接入新 SDK、Pi 或外部遥测。未以真实账户调用模型，未做 Tauri 安装包或原音实测。A1 的受控测试建议从 `bun test --timeout 20000 agent-streaming.test.ts session-tool-bridge.test.ts` 开始，在该范围补拒绝、超时和迟到结果。
+
+## 1. 桌面版要完成的事
+
+打开应用就能开始练习。导师按用户目标主动组织活动，也能在任何学习步骤中接受提问。默认由 AI 选材和安排顺序，教材可以作为参考，也可以切换到按书逐课学习。相同的学习记录支持两种路径。用户可调整、跳过或暂停安排。
+
+首要目标是日常交流，同时重点支持英语 IELTS、日语 JLPT N2。英语与日语分别保存目标和证据。同一语言可以同时有交流目标和考试目标。保留已有语种和考试记录。本轮只交付 Tauri 桌面端。
+
+### 建议用这三段体验验收
+
+| 场景 | 打开应用 | 学习中 | 下次打开 |
+| --- | --- | --- | --- |
+| 日语日常交流兼 N2 | 看到带日期、来源和训练理由的新闻，另有到期复习和可直接作答的题 | 听读一段，做一道推断题，追问原文依据，再扮演同事复述新闻 | 能查看原文出处、自己答错的选项和反馈。系统用新语境复测同一个薄弱点 |
+| 英语交流兼 IELTS | 根据可用时间选择生活情景或专项训练，能看到目标与练习依据 | 用户口述回答，导师追问，区分表达建议、发音证据与考试练习反馈 | 记住用户确认的改进点。口语练习次数、专项练习结果和目标分分别呈现 |
+| 按教材学习 | 从上次阅读位置继续，或指定章节 | 所有讲解和练习可回到具体课文，临时提问后能回到原题 | 切回 AI 安排时保留章节进度、词汇、答题和复习记录 |
+
+验收时同时覆盖无教材、无历史、AI 不可用、新闻源不可用、用户取消和应用重启。没有历史时做短诊断或让用户选择起点。已有内容在模型不可用时仍可练，明确说明哪些步骤需联网或配置模型。打开应用不应静默启动昂贵的生成任务。
+
+## 2. 当前能力与缺口
+
+以下按产品职责归组。目录或测试存在只代表有实现依据，实际安装体验仍需验证。
+
+| 模块 | 现有实现与证据 | 下一项必须证明的能力 |
+| --- | --- | --- |
+| 目标与学习档案 | [协议](../packages/protocol/src/schemas/profile.ts)、[选项](../apps/web/src/config/learner-profile-options.ts)、[持久化](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 按语种保存单个 studyGoal。已有 JLPT N2，日常会话选项只挂日语，尚无 IELTS | 语言、用途、考试和当前水平能独立表达。切换语种不串档，不把目标等级当成现有水平 |
+| 每日学习与主动带练 | [每日计划](../packages/learner-core/src/daily-plan.ts)、[计划进度](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts) 已有模板、进度覆盖和练习计划插入 | 能解释为什么今天选某项，用户改时长后只调整未完成部分。活动能直接开始，避免仅生成建议文本 |
+| 导师、随问与工具 | [上下文](../packages/agent-runtime/src/contracts/context.ts)、[工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts)、[历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) 支持当前题目、课文、历史与工具分配。当前暂停向上游模型注入学习者画像 | 随问准确指向当前对象，返回时保留答案和位置。标注本地资料与模型输出，区分准备执行、已完成和失败 |
+| 教材和个人资料 | [资料库](../apps/gateway/src/modules/library) 已有导入、目录、章级提炼、阅读和批注。PDF 同步与后台入口本轮共用输入解析 | 不导入教材也能开始。指定教材时保证出处、章节范围和断点。重试只补失败内容，保留已学资产 |
+| 课程、新闻与阅读 | [新闻管线](../apps/gateway/src/modules/curriculum/application/generate-news-passage.ts) 保留真实 RSS 摘要与正文摘录。所有候选源失败时返回业务错误，不再生成离线新闻 | 区分原文、摘要、改写与模拟材料。提问能定位原句，无法取得真实新闻时不得冒充当日新闻 |
+| 词典、词汇与卡片制作 | [dictionary](../apps/gateway/src/modules/dictionary)、[vocabulary-learning](../apps/gateway/src/modules/vocabulary-learning)、[flashcards](../apps/gateway/src/modules/flashcards) 已有检索、相遇记录、收藏、草稿和卡片 | 多次在不同语境遇到同一词时保留出处，避免重复建卡。导师提议和用户确认的记录可区分 |
+| 复习与长期记忆 | [排程提交](../apps/gateway/src/modules/review/persistence/review-outcome.ts) 同事务更新卡片、排程事件和每日计数 | 同次提交丢失响应后再次提交只能计一次。目前事件标识依赖评估时间，需验证跨时间重试 |
+| 出题与情景设计 | [出题任务](../apps/gateway/src/modules/question-generation)、[题库契约](../packages/protocol/src/schemas/question-generation.ts)、[内容工具](../apps/gateway/src/modules/learning-content) 已有选择、填空、排序、简答、翻译、写作及听力材料 | 给每项活动明确目标、难度、素材、完成条件。情景对话按沟通任务判断，不能仅按轮数判断 |
+| 作答与批改 | [客观题](../apps/gateway/src/modules/practice/persistence/objective-answer.ts)、[教材批改](../apps/gateway/src/modules/practice/application/textbook-grading.ts)、[试卷批改](../apps/gateway/src/modules/practice/persistence/bank-grade.ts) 有不同快照和结算规则 | 普通题、教材题、试卷均由各自权威入口确认结果。失败保留答案，未评分不得计零分，迟到回执不得重复入账 |
+| 学情、错题与反馈 | [技能记录](../apps/gateway/src/modules/practice/domain/record-practice-attempt.ts)、[学习分析](../apps/gateway/src/modules/learning-progress/application/learning-analysis.ts) 已有技能、错题、分析快照和建议 | 明确每类练习会更新哪些指标。导师的印象、聊天记录、正式作答分开。新安排能引用上次真实练习的证据 |
+| 听说与发音 | [TTS](../apps/gateway/src/transport/http/tts-routes.ts)、[音高训练](../apps/web/src/components/pitch-coach/usePitchRecorder.ts) 已有朗读、录音和轮廓比较 | 依次验证原生音频、对话打断、发音反馈。转写准确率、音高匹配、专业发音评测分开验收 |
+| 桌面、任务与存储 | [Tauri](../apps/desktop/src-tauri/src/lib.rs)、[教材任务](../apps/gateway/src/modules/library/application/pipeline-job-runner.ts)、[出题管理](../apps/gateway/src/modules/question-generation/run-manager.ts)、[SQLite](../packages/storage-sqlite/src) 已有进程管理、后台任务、迁移与备份基础 | 区分在内存中运行的任务和已持久化的成果。安装、升级、取消、退出、重启、备份恢复均可验证 |
+
+## 3. 第一批清理与保留边界
+
+本轮完成以下整理。
+
+- 退役 `client.quiz.submit` 和未使用的客户端、协议、转发代码。现用普通客观题通过 HTTP 提交，后端依据题目判分。旧 WebSocket 请求返回 `E_UNSUPPORTED_EVENT`。题库仍校验正式提交来源。出题、主观题评估和教材练习入口保留。
+- 两个教材流水线入口共用一份请求校验、来源读取和配置装配。同步仍返回结果，后台仍返回 202 和任务标识。
+- 学习目标、语言和水平类型从现有协议派生。原有枚举值、学习数据和数据库结构保持不变。
+
+### C3 清理明细
+
+[网关装配入口](../apps/gateway/src/transport/tools/register-tools.ts) 在交接分支 C3 从 37 个减至 26 个，I0 合并后为 25 个。按 [会话工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) 与专用入口复核，常驻注册不意味着每轮开放全部工具。临时按任务注册的批改、组卷工具和独立教材 MCP 不计入常驻数量。
+
+| 场景 | 保留的常驻工具 | 消费方式 |
+| --- | --- | --- |
+| 学习与课程（6） | learning.content、learning.assess、learning.progress、learning.plan、learning.curriculum、learning.library | 会话基线，出题、批改、学情、计划、课程和资料查询 |
+| 词典和界面（3） | dictionary.lookup、ui.navigate、ui.present | 会话基线，查词、导航与展示 |
+| 错题和遇词（3） | mistakes.list、mistakes.resolve、learning.encounters | 按意图读取，标为掌握需明确请求 |
+| 词汇讲解（2） | vocabulary.learning.context、vocabulary.learning.submit | 固定任务与 dictionary.lookup 配合，普通回合显式请求后才提供提交工具 |
+| 卡片（5） | flashcards.due、flashcards.render、flashcards.collect、flashcards.anki_push、flashcards.apkg_analyze | 到期复习、卡面渲染、收藏、推送与导入检查 |
+| 草稿（4） | flashcards.draft_propose、flashcards.drafts_list、flashcards.draft_accept、flashcards.draft_dismiss | 按整理、列出、接受和丢弃意图选择 |
+| 专用入口（2） | learning.submit_grade、library.propose_toc | 主观题 HTTP 批改、教材与题库批改、PDF 目录草案，不默认交给通用会话 |
+
+**已退役的 11 个全局注册**
+
+- 移除 quiz.generateAdaptive。I0 将初始题库 GET 与显式出题 POST 收拢到同一[出题命令](../apps/gateway/src/modules/practice/application/generate-practice-quiz.ts)，按语种和讲义进度调用 learning.content。缺工具、未解锁、存储失败均返回错误。[内容收集](../apps/gateway/src/modules/learning-content/application/actions/shared.ts) 统一保存学习者、语种和难度，传输层不再二次更新题库。
+- 移除 learning.practice、library.import_document、library.save_knowledge_points、library.submit_toc。旧工具仅在旧注册及测试路径出现。前端继续走练习、资料导入与目录确认的业务接口，章节内容由任务授权。
+- 移除 library.knowledge、library.vocabulary、library.articles、library.sentences、library.exercises、library.material。课程提炼使用[独立 MCP 目录](../apps/gateway/src/modules/library/mcp/textbook-mcp-catalog.ts)与[章节作用域](../apps/gateway/src/modules/library/mcp/textbook-mcp-scope.ts)。事务、冲突重放、跨章引用、迟到写入和八种练习形态直接在现用路径测试。
+
+**其他代码和数据边界**
+
+- 移除 ResponsesAdapter 及其静态答复。I0 沿用主线直连 ACP 的行为，已移除旧快查路由。普通回合与队列统一消费 [TurnExecutionSummary](../packages/protocol/src/schemas/turn-summary.ts)。旧的 agentOutcome、codexOutcome、agentFailureMessage、codexFailureMessage 停止双发。存量记录的来源标识仍可读取。
+- 新闻正文获取失败可使用真实 RSS 摘要，所有订阅源失败时不保存模板题。旧 offline_template 仅用于读取存量记录。另有用户主动使用的非新闻阅读入口，当前以本地模板组织日英韩文章，仍有 AI 标签。L2 需要校正来源与文案，实测模型生成和引用后才能标为 AI 生成。
+- 删除无消费者的 PDF 分块读取、测试样本辅助代码、重复的查询 Hook 和无效的数据库同路径复制逻辑。移除 Web 对 @assistant-ui/react 和 @yitom/chat-session 的直接依赖，其中前者仍由 @yitom/chat-ui 引入，后者已从锁文件退出。卡片与声调图改为直接导入 @lexdistill/flashcards/render，移除 learner-core 转发层。
+- 保留现用 PDF 直读、运维与验收脚本、测试资料生成器、文库公共类型契约。codex-acp 由适配器池动态解析，fontkit 用于生成 PDF 测试样本。保留旧数据目录、环境变量、数据库迁移、历史题目和会话读取。清理不操作用户学习库。
+
+### C3 验收
+
+- 首轮运行时外观测试仍断言 6 个导出。改成逐一比对 3 个 ACP 导出后，16 个文件 120 项通过、3 项联网测试跳过。迁移章节测试后保留实际 MCP 事务覆盖。
+- 接口收拢时类型检查发现包边界测试正则转义和队列旧参数问题。新增出题测试最初被日语讲义锁拦截，两个传输层的跨模块类型引用也未通过边界检查。测试改为先完成讲义，用协议校验题目和难度，两个入口调用同一业务命令，未放宽门禁。运行 bun test --timeout 20000 quiz-generation-entrypoints.test.ts package-boundary.test.ts turn-summary.test.ts module-boundaries.test.ts gateway-websocket.test.ts，82 项通过。
+- 2026-12-16 用 bunx knip@6.56.0 --no-progress --reporter compact --no-exit-code 对照源码与装配结果复核。仍提示的 16 个文件为 2 个手动检查脚本、4 个 PDF 样本生成文件、1 个文库类型入口、4 个数据库运维脚本和 5 个假名语音脚本。dev 是 Bun 工作区的脚本名。两项依赖提示见上文。未引用的导出及类型提示含包公共接口、组件库导出及模块内部使用的声明，未作整批删除。
+- bun run typecheck、bun install --frozen-lockfile --ignore-scripts、bun --filter @lexdistill/web build、git diff --check 通过。Web 生产构建仍有大分块警告。内存网关实测 26 个常驻名称全部与上表对应。
+- 2026-12-16 最终执行 `bun run test:all`，共 338 个文件，1,905 项通过、7 项跳过、0 项失败。跳过 3 项实时新闻与 4 项桌面窗口测试。删除旧实现的专属测试后，计数与 C2 不同。未调用真实模型、安装 Tauri 产物、接入 Pi 或升级 ACP。
+
+## 4. ACP 和语音的实际边界
+
+整合后 Gateway 声明 `@yitom/acp-client@^0.3.0`，锁文件解析为 `0.3.0`。勾选 A2 前先重新测量与候选版本的差异。
+
+**历史对照，仅适用于交接分支。** 当时项目声明 `^0.1.12`，锁文件为 `0.1.13`。本机独立仓库清单为 `0.4.7`。此次核验的 [npm 正式发布包 0.4.8](https://registry.npmjs.org/@yitom%2facp-client/0.4.8) 对应提交 `ff14f3b`。以正式包随附的 [API 说明](https://github.com/yitom486/acp-client/blob/ff14f3bcb70fdb30159ea1f7740257bfd93e8c2d/docs/api-reference.md) 和类型声明为准。未更换产品依赖。
+
+在临时目录校验正式包完整性并安装，使用 TypeScript 的内存路径映射仅替换 Gateway 的 SDK 声明，保持其余工程引用不变。得到 19 条缺失导出诊断，涉及 5 个文件。这些诊断不能作为当前 0.3.0 的错误清单。
+
+| 文件 | 诊断数 | 迁移关切 |
+| --- | ---: | --- |
+| [acp-adapter-pool.ts](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) | 4 | 自定义供应商配置、环境与目录 |
+| [acp-pool-agent.ts](../apps/gateway/src/infrastructure/agentpools/acp-pool-agent.ts) | 9 | 运行时发现、启动参数、代理和批任务 |
+| [acp-conversation-ledger.ts](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 1 | 默认数据目录及历史可见性 |
+| [runtime-catalog.ts](../apps/gateway/src/runtime/router/runtime-catalog.ts) | 2 | 供应商状态和授权探测 |
+| [agent-routes.ts](../apps/gateway/src/transport/http/agent-routes.ts) | 3 | 配置读取、保存与清除 |
+
+升级工作先用公开 SDK 与插件接口验证一个交互会话和一个批任务。若稳定入口缺能力，回到原组件补齐并正式发布。避免使用开发机路径或把不稳定的 internal 入口扩散到业务层。迁移时检查旧历史目录、模型选择、代理、权限、成本和中断收尾，按通过验收的固定版本交付。
+
+**第一项运行风险是中断回执。** [Gateway 控制处理](../apps/gateway/src/runtime/handlers/control-handlers.ts) 停止本地流并调用 interrupt，未等待结果就返回 INTERRUPTED。[当前 ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 的 interrupt 已调用 handle.cancel()，steer 仍明确返回不支持。现有代码不能据此确认引擎停止。优先测取消后是否仍有工具调用、写入、音频播报或在途任务，再决定具体适配方式。
+
+| 能力 | 建设顺序与验收 |
+| --- | --- |
+| 原生语音输入 | 新 SDK 可通过 prompt 或 steer 的 blocks 传音频。按会话、换模型后重新读取 audioPromptSupport。supported 可发送，unknown 保留未知并单独验证，unsupported 与 transport-unavailable 明示原因。audioFallbackText 仅使用调用方提供的文本，SDK 不自动转写。发音评测不可用文字代替录音 |
+| 教学对话 | 先验证按键说话、接收语音、导师回答、朗读和追问。先停播再确认模型取消。测首段回复延迟、误打断、异常断开、麦克风释放和单次费用。双向持续对话单独验收，需要时再比较专用实时通道 |
+| 专业发音纠正 | 单独评估英语音素与重音、日语长短音、促音和音高。反馈要能定位音频片段、给出示范并支持重录对比。准备用教师标注的样本检验一致性和误报，噪声大或证据不足时不评分。明确录音发送对象、保留策略和删除入口 |
+
+## 5. 模块边界与教学决策
+
+继续采用模块化单体，保留本机 Gateway、SQLite 与桌面壳。在现有包中明确以下职责，不为每一行新建一个服务。
+
+| 职责 | 维护的事实 | 可以做的决策 | 不能代替的职责 |
+| --- | --- | --- | --- |
+| 学习目标与计划 | 用户目标、时间、教材偏好、排入的活动与中断点 | 校验导师方案，保留已完成项，安排下一项 | 不把考试目标当成已取得的成绩 |
+| 导师与教学编排 | 本次教学目的、上下文和建议 | 根据证据选材料、提问、解释、追问、调整未执行部分 | 不直接写分、改熟练度或绕过用户设置 |
+| 学习活动 | 任务说明、题目或情景快照、尝试、反馈及状态 | 校验回答、组织批改、限制重试、确认完成 | 不根据模型的一句“已完成”更新进度 |
+| 学习记录与复习 | 已确认的学习结果、错误、复测与排程 | 汇总趋势、挑选到期内容、给导师提供可追溯证据 | 不依赖聊天历史重建正式记录 |
+| 语言与考试 | 语种、词典、语法、语音特征、考试题型和评分规则 | 判断语言特有的约束，给出有依据的专项反馈 | 不把考试名称和语种写死在通用活动流程里 |
+| 资料和运行服务 | 新闻、教材、文件、运行时、模型会话、音频设备 | 处理来源、访问、调用、限额、取消和清理 | 不自行选择教学目标或授予模型写权限 |
+
+**一条活动的推荐执行顺序**
+
+1. 读取当前目标、可用时间、到期复习、薄弱项和已选资料。筛掉尚未授权的工具和不可用的模型能力。
+2. 导师提出少量有顺序的活动。每项包含目标、理由、预估时长、来源、操作类型、完成条件及所需能力。资料引用必须可以查证。
+3. 后端检查时间、出处、题型、可用能力和成本设置。保存本次安排和活动标识。用户可替换单项，保留已经完成的内容。按教材模式将章节范围作为明确约束。
+4. 打开活动后，导师基于当前题目或句子回答问题。随问默认不改变计划，不把提示后的跟读或复述算作独立达标。用户明确要求换练习时再调整安排。
+5. 由练习模块确认答案和评价依据。一次提交只写一次，模型超时保持待处理或可重试。对于纯对话，保存用户同意保留的练习结果，缺乏可靠评分依据时仅提供定性建议。
+6. 下一项训练根据本次结果变化。例如，答错新闻推断题后先定位原句，再用不同材料练相同推理。第二天的复测与当天在提示下答对分开统计。
+
+**扩展到其他学科的检验方法**：用一道代数题走查“目标、活动、尝试、反馈、复测”。该过程应能在不提供目标语言、假名、词条、音高或 JLPT 等级的情况下描述。表达式等价判断属于数学，词形和发音属于语言，提交、取消、重试与结果归属可复用。当前仅在新接口中守住边界，保留已有语言档案，不提前建设数学模块、插件市场或通用题目引擎。
+
+## 6. 按可验收成果排序
+
+| 顺序 | 交付内容 | 通过条件 |
+| --- | --- | --- |
+| 0 · 基线与清理 | 本次盘点、清掉旧判分入口、共享教材导入校验与目标类型 | 旧事件拒绝且无数据变化，现用入口测试通过。记录版本差异与未实测范围 |
+| 1 · P0 可靠的 Agent | 先验证停止、拒绝、重试与迟到回执，再判断是否需要继续升级 SDK。运行时配置、会话历史和批任务分别做回归 | 引擎未确认取消时不显示成功。用户模型和思考档位生效，历史仍可读，一个交互任务和一个批任务在正式依赖上实跑，退出无遗留进程 |
+| 2 · P0 目标与今日学习 | 在现有档案上设计日常交流与考试目标共存方案。优先日语交流兼 N2，英语交流兼 IELTS。首次打开有可开始的活动 | 旧档案可升级和恢复，未设置目标分或考试日期保持未知。无教材也可开始，支持调整时长、替换、暂停和继续，重启不重复生成 |
+| 3 · P0 完成一次真实教学 | 以一篇日语新闻串起来源、阅读、听力、推断题、随问、订正和下一次复测。并用一章教材验证同一流程 | 两种来源均可回溯。作答保存失败不记完成，重复提交不多计。学情能说明为什么下次安排某项训练 |
+| 4 · P1 语音与情景 | 在第 1 步做单轮原生录音验证。随后接入连续追问、跟读重录、打断和错误恢复 | 对比支持与不支持音频的运行时。实测用户中途打断、换模型、断网、拒绝麦克风权限、退出与重入。语音不可用时保留文字学习入口 |
+| 5 · P1 考试专项与专业纠音 | 在基础目标和活动可用后补充 IELTS 听说读写、N2 语言知识与阅读听力的专项任务、量表和复盘。发音评测独立校验 | 题目与目标技能可追溯，学习建议和模拟估分明确区分。验证不同口音、设备与噪声下的反馈，证据不足时允许不下结论 |
+| 6 · 发布验收 | 从第 1 步开始维护安装回归，最后用干净环境验收桌面产品 | 新装、旧库升级、备份恢复、无凭据启动、已有资源学习、真实模型、音频、异常退出与重启全部有记录 |
+
+语音试验逐次记录所选运行时、模型、输入方式与是否使用转写。测试不保存真实凭据或用户原始录音。
+
+## 7. 首轮验证基线（C1）
+
+- 原工作区部分依赖链接仍指向旧项目目录。首次 Web 构建因此解析到错误的 tslib 版本。按原锁文件强制重装后，Web 生产构建通过，仍有大分块警告。重装后复测相关 96 项通过，冻结安装无变更。未改动锁文件和产品依赖版本。
+- 相关测试两组分别通过 55 项和 41 项。类型检查通过。全仓 `bun run test:all` 覆盖 339 个测试文件，1,915 项通过、7 项跳过、0 项失败。两组相关测试已包含在全仓范围内。
+- 7 项跳过包括 3 项实时新闻源测试和 4 项桌面窗口相关测试。真实 Agent、原生语音、专业纠音以及安装包交付没有在本次受控测试中验证。

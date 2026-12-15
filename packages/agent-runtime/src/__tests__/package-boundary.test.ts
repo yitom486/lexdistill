@@ -288,7 +288,12 @@ describe('M1-1 package 依赖方向', () => {
     expect(integHits.filter((f) => !f.includes('__tests__'))).toEqual([]);
   });
 
-  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；只许走 @lexdistill/flashcards/render）', async () => {
+  it('learner-core 不再中转卡片渲染', async () => {
+    const hits = await filesWith(join(repoRoot(), 'packages', 'learner-core', 'src'), /@lexdistill\/flashcards/);
+    expect(hits).toEqual([]);
+  });
+
+  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；仅允许浏览器安全的 render 子入口）', async () => {
     const hits = await filesWith(
       join(repoRoot(), 'apps', 'web', 'src'),
       /from\s+['"]@lexdistill\/flashcards['"]/

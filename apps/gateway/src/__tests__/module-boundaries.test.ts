@@ -220,10 +220,10 @@ describe('gateway module boundaries (G5)', () => {
   });
 
   it('keeps learning WebSocket handlers in domain modules behind public APIs', () => {
-    expect(existsSync(join(SRC, 'modules', 'practice', 'websocket', 'quiz-handlers.ts'))).toBe(true);
+    expect(existsSync(join(SRC, 'modules', 'practice', 'websocket', 'quiz-handlers.ts'))).toBe(false);
     expect(existsSync(join(SRC, 'modules', 'learning-progress', 'websocket', 'learner-handlers.ts'))).toBe(true);
     expect(existsSync(join(SRC, 'runtime', 'handlers', 'learner-handlers.ts'))).toBe(false);
-    expect(typeof practicePublic.handleQuizSubmit).toBe('function');
+    expect(typeof practicePublic.submitPracticeAttempt).toBe('function');
     for (const key of [
       'handleProfileGet',
       'handleProfileUpdate',
@@ -239,7 +239,7 @@ describe('gateway module boundaries (G5)', () => {
       'runtime/context/context-builder.ts',
       'runtime/session/session-manager.ts',
       'runtime/router/tool-router.ts',
-      'runtime/router/turn-tools.ts',
+      'runtime/router/tool-catalog.ts',
       'runtime/router/README.md',
     ];
     const oldFiles = [
@@ -248,6 +248,7 @@ describe('gateway module boundaries (G5)', () => {
       'router/agent-router.ts',
       'router/tool-router.ts',
       'router/turn-tools.ts',
+      'runtime/router/turn-tools.ts',
       'router/README.md',
     ];
     for (const file of movedFiles) expect(existsSync(join(SRC, ...file.split('/')))).toBe(true);

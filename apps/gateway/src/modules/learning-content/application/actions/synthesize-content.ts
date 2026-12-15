@@ -6,7 +6,7 @@ import type { LearningContentInput, LearningContentOutput, LearningContentContex
  * P5-E7：练习计划块规格 → 既有生成路径的合成输入（模板驱动，不调 LLM）。
  * READING 返回 null：阅读套题走 generate_passage 篇目链路（无独立配题），v1 不在 run 内生成。
  */
-export function synthesizeContentInputForBlock(
+function synthesizeContentInputForBlock(
   block: PracticeBlockSpec,
   language: 'ja' | 'en' | 'ko'
 ): LearningContentInput | null {

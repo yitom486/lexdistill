@@ -5,7 +5,7 @@ import { deriveTelemetryDbPath } from '../infrastructure/telemetry/telemetry-sto
  * 网关启动配置（G2）：环境变量与稳定资源路径集中在此。
  * 注意 import.meta.dir 以本文件为准（src/bootstrap/），向上四级到仓库根。
  */
-export const isTestEnv = process.env.NODE_ENV === 'test' || process.env.BUN_ENV === 'test';
+const isTestEnv = process.env.NODE_ENV === 'test' || process.env.BUN_ENV === 'test';
 
 const repoRoot = path.resolve(import.meta.dir, '../../../..');
 const defaultDbPath = isTestEnv ? ':memory:' : path.resolve(repoRoot, 'lexdistill.db');

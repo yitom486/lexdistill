@@ -129,12 +129,3 @@ export function useGradeSubjectiveMutation() {
     },
   });
 }
-
-/** 连接态：模块只需指示灯时用这个，不必拉整套 agent API */
-export function useGatewayConnection() {
-  const isConnected = useGatewayStore((s) => s.isConnected);
-  const isConnecting = useGatewayStore((s) => s.isConnecting);
-  const latencyMs = useGatewayStore((s) => s.latencyMs);
-  const sessionId = useGatewayStore((s) => s.sessionId);
-  return { isConnected, isConnecting, latencyMs, sessionId };
-}

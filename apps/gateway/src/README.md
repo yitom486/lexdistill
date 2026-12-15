@@ -209,10 +209,9 @@ sequenceDiagram
 | runtime/handlers/turn-handlers.ts | 处理 Turn 发送与流式输出。 |
 | runtime/handlers/queue-handler.ts | 消费 Agent 队列并汇总队列 Turn。 |
 | runtime/handlers/control-handlers.ts | 处理审批、打断、引导与客户端工具回执。 |
-| `runtime/responses-lite-coach.ts` | 轻量 Coach 旁路，适合快速问答；学习闭环默认仍由 Agent 主通路处理。 |
 | `runtime/turn-summary-builder.ts` | 生成 Turn 摘要、最终结果和失败时的用户友好回退文案。 |
 
-这里应该放“Agent 如何运行”的通用逻辑，不应该放“助词题如何判定”或“FSRS 如何计算”这样的领域规则。学习类 WebSocket 消息由 `modules/practice/websocket/` 和 `modules/learning-progress/websocket/` 适配；`GatewayRuntime` 按事件类型分发，并只经对应模块的 `public.ts` 调用。
+这里应该放“Agent 如何运行”的通用逻辑，不应该放“助词题如何判定”或“FSRS 如何计算”这样的领域规则。学习类 WebSocket 消息由 `modules/learning-progress/websocket/` 适配，练习作答走 HTTP；`GatewayRuntime` 按事件类型分发，并只经对应模块的 `public.ts` 调用。
 
 ### `runtime/session/`：会话生命周期
 
@@ -259,7 +258,6 @@ getActiveTab()
 |---|---|
 | `runtime/router/runtime-catalog.ts` | 归一化并解析可用的 ACP 运行时；由 `GatewayServer` 与 `AcpAdapterPool` 统一调度，业务模块不直接选择厂商 SDK。 |
 | `runtime/router/tool-catalog.ts` | Gateway 工具中央目录：基线/意图/提示词表 + 固定任务显式集 + `resolveSessionTools` 单一解析入口（选型唯一 owner，实现仍在各域）。 |
-| `runtime/router/turn-tools.ts` | 薄包装（对外签名不变，转发 tool-catalog；历史测试入口保留）。 |
 | `runtime/router/tool-router.ts` | 根据 Tool Registry 的定义执行 Server/Client/External Tool，检查权限，并把结果回传给 Agent。 |
 
 推荐的数据流是：
@@ -301,7 +299,7 @@ modules/<domain>/
 - `persistence/`：练习计划、练习运行、题库、作答记录。
 - `tools/`：练习生成、练习批改、自适应出题、主观题批改等 Agent Tool。
 - `http/`：练习域 HTTP 入口。
-- `websocket/`：练习提交、自适应出题和主观题批改的 WS 协议适配；由 `public.ts` 对 Gateway Runtime 提供稳定入口。
+- 自适应出题、客观题作答和主观题批改均通过 HTTP 进入应用层。
 - `__tests__/`：装配、判题和练习闭环测试。
 
 客观题的确定性判断应优先在本地领域逻辑中完成；主观题的深度诊断可以交给 Agent，但最终结果和相关学习进度仍需写回领域层。
@@ -555,30 +553,7 @@ sequenceDiagram
 
 ### 10.2 用户提交答案并沉淀错题
 
-```mermaid
-sequenceDiagram
-    participant Client as Client
-    participant Transport as transport / runtime handler
-    participant Practice as practice application
-    participant Context as ContextBuilder
-    participant Adapter as AgentAdapter
-    participant Progress as learning-progress Tool
-    participant Repo as learning-progress persistence
-
-    Client->>Transport: client.quiz.submit
-    Transport->>Practice: 提交作答
-    Practice->>Practice: 客观题先做确定性判定
-    Practice-->>Transport: 作答结果和诊断输入
-    Transport->>Context: 组装作答快照
-    Context-->>Transport: ContextSnapshot
-    Transport->>Adapter: 主观诊断或错因分析
-    Adapter-->>Transport: learning-progress tool_call
-    Transport->>Progress: 执行学习进度 Tool
-    Progress->>Repo: 写入 mistakes / learning-records
-    Repo-->>Progress: 更新 skill metrics 和错题状态
-    Progress-->>Transport: ToolResult
-    Transport-->>Client: agent.turn.completed + learner.* 事件
-```
+普通客观题通过 POST /api/practice/answers/:userId 提交，由系统读取保存的题目判分，重试沿用 submissionId。教材与正式题库按独立的作答快照和任务归属校验。主观题预览通过 POST /api/practice/:userId/grade-subjective 获得反馈。旧 client.quiz.submit 不能再写成绩。
 
 Agent 负责解释和诊断；`learner-core` 与数据库负责长期事实记录。
 

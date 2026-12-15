@@ -1,7 +1,4 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { promises as fsp } from 'node:fs';
 import { isOk } from '@lexdistill/shared';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { decodeTextBytes } from '@lexdistill/content';
@@ -15,7 +12,6 @@ import {
   guessSourceKind,
   DOCUMENT_SOURCE_KINDS,
 } from '@lexdistill/content';
-import { LibraryImportTool } from '../modules/library/tools/library-import-tool.js';
 import { extractMobiText } from '@lexdistill/content';
 import {
   assertPublicWebUrl,
@@ -229,24 +225,6 @@ describe('document import service', () => {
     expect(isOk(bad)).toBe(false);
   });
 
-  it('library.import_document Tool（真实文件往返）', async () => {
-    const dir = await fsp.mkdtemp(join(tmpdir(), 'ss-doc-tool-'));
-    try {
-      const file = join(dir, 'n.txt');
-      await fsp.writeFile(file, '# T\n\nSome English learning text content for import testing here.');
-      const tool = new (await import('../modules/library/tools/library-import-tool.js')).LibraryImportTool(repo);
-      expect(tool.name).toBe('library.import_document');
-      const res = await tool.execute({ userId: 'u1', kind: 'text', filePath: file }, { userId: 'u1', sessionId: 's' });
-      expect(isOk(res)).toBe(true);
-      if (!isOk(res)) return;
-      expect(res.value.task.status).toBe('done');
-      expect(res.value.lessons).toBeGreaterThan(0);
-      const missing = await tool.execute({ userId: 'u1', filePath: join(dir, 'no.txt') }, { userId: 'u1', sessionId: 's' });
-      expect(isOk(missing)).toBe(false);
-    } finally {
-      await fsp.rm(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 describe('mobi reader', () => {  it('未压缩正文提取；标题取文件名', () => {

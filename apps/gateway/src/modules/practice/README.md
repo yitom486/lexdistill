@@ -10,9 +10,9 @@
 | `application/practice-summary.ts` | 运行复盘（只读 run + attempts，AI/local 双源），仅依赖 packages |
 | `persistence/` | practice-plan、practice、questions（题库读写与作答记录；G4 由 cards-questions 拆分而来） |
 | `__tests__/` | assembly / grading / phase-d 单模块测试；`practice-collect.test.ts` 仍在根 `__tests__`（测 HTTP，需 `app`） |
-| `tools/` | learning-practice、learning-assess、submit-exercise-grade（规则伪造工具 `generate-adaptive-quiz` / `grade-subjective-quiz` 已清理） |
+| `tools/` | learning-assess、submit-exercise-grade（规则伪造工具 `generate-adaptive-quiz` / `grade-subjective-quiz` 已清理） |
 | `http/` | 练习域路由（含 `POST /api/questions/:userId/generate` 与 `POST /api/practice/:userId/grade-subjective`） |
-| `websocket/` | `client.quiz.submit` 的 WS 协议适配；依赖经窄接口注入，并由 `public.ts` 暴露给 Gateway Runtime |
+| `application/generate-practice-quiz.ts` | 题库初次加载和显式出题复用同一命令。由 learning.content 的 collect 写入题目，HTTP 不重复保存 |
 
 依赖说明：`application/practice-assembly.ts` 经结构化 `ContentToolLike`
 消费内容生成能力，只从 `modules/learning-content/public.ts` type-only 导入契约，

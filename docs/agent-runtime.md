@@ -1,103 +1,27 @@
-# LexDistill - Agent 运行时架构规格说明书 (Agent Runtime Specification)
+# LexDistill Agent 运行时
 
-> **文档版本**：v1.0  
-> **所属包定义**：`packages/agent-runtime`（`src/contracts` 接口抽象 ＋ `src/adapters` Codex/Responses 适配器）
-> **核心原则**：核心领域与任何 AI SDK 物理隔离，Provider-Specific 代码 100% 封闭在 Adapter 内。
+本文记录当前调用路径和候选方案。任务状态和交接证据统一写入 [桌面版交接台账](desktop-learning-plan.md#交接台账)。旧版 CodexAdapter 草案可从 Git 历史查看。
 
----
+## 当前路径
 
-## 一、统一领域接口抽象 (`packages/agent-runtime/src/contracts`)
+| 入口 | 当前责任 | 需要保留的边界 |
+| --- | --- | --- |
+| [Gateway](../apps/gateway/src/runtime/gateway-runtime.ts) | 会话、消息分发、模型池及工具装配 | 学习领域依赖 [Agent 契约](../packages/agent-runtime/src/contracts)，由网关绑定具体运行时 |
+| [回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) | 结合 [学习快照](../apps/gateway/src/runtime/context/context-builder.ts)和用户选项处理一次请求 | 生产回合走 ACP，不恢复静态快查。沿用用户的模型配置 |
+| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本及图像送往引擎，规范化输出事件 | 启动细节在 [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts)。批量场景另查 [批处理接线](../apps/gateway/src/infrastructure/agentpools/acp-pool-agent.ts) |
+| [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 选择会话可见工具，固定任务优先。回合处理器还接收显式工具名，按注册表取实现 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
+| [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
+| [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
 
-业务层只认识系统内部的核心抽象，绝不直接调用任何具体大模型厂商的 API。
+主线适配器通过 handle.cancel() 发送取消请求。网关控制处理仍未等待该结果。A1 需分别验证请求、停止与收尾，见[桌面计划](desktop-learning-plan.md#4-acp-和语音的实际边界)。运行时配置包含 Antigravity。工具还可通过 [pi-codemode 接线](../apps/gateway/src/runtime/mcp/session-codemode.ts) 暴露。已有 [OpenTelemetry 设施](../apps/gateway/src/infrastructure/telemetry) 与教材导入时间线，O1 必须先验证增量价值。
 
-```typescript
-// 1. 统一 Adapter 契约
-export interface AgentAdapter {
-  readonly id: string;
-  readonly name: string;
+## 一、统一领域接口
 
-  createSession(params: CreateSessionParams): Promise<AgentSession>;
-  resumeSession(sessionId: string): Promise<AgentSession>;
-}
+以 [AgentAdapter](../packages/agent-runtime/src/contracts/adapter.ts) 和 [AgentSession](../packages/agent-runtime/src/contracts/session.ts) 为准。interrupt() 返回带成功或业务错误的 Result，网关需要检查引擎返回值。用户请求取消、停止界面输出、引擎完成和工具清理分别验证。
 
-export interface CreateSessionParams {
-  sessionId: string;
-  userId: string;
-  systemPrompt?: string;
-  dynamicTools?: ToolDefinition[];
-}
+## 二、事件流
 
-// 2. 统一 Session 契约
-export interface AgentSession {
-  readonly sessionId: string;
-
-  /**
-   * 发送消息并返回标准化事件流 (异步迭代器)
-   */
-  send(input: AgentInput): AsyncIterable<AgentEvent>;
-
-  /**
-   * 客户端或服务端工具执行完毕后，向 Agent 提交结果
-   */
-  submitToolResult(callId: string, result: unknown): Promise<void>;
-
-  /**
-   * 提交用户的授权审批决策
-   */
-  submitApproval(approvalId: string, approved: boolean): Promise<void>;
-
-  /**
-   * 打断当前生成轮次
-   */
-  interrupt(): Promise<void>;
-
-  /**
-   * 销毁并关闭会话
-   */
-  close(): Promise<void>;
-}
-
-// 3. 统一输入与不可变上下文快照
-export interface AgentInput {
-  message: string;
-  contextSnapshot?: ContextSnapshot;
-}
-
-export interface ContextSnapshot {
-  targetLanguage: 'ja' | 'en';
-  learnerLevel: string;
-  currentQuestion?: {
-    id: string;
-    content: string;
-    correctAnswer: string;
-    userAnswer?: string;
-  };
-  topWeaknesses?: string[];
-  selectedWord?: string;
-  metadata?: Record<string, unknown>;
-}
-```
-
----
-
-## 二、标准化事件流定义 (`AgentEvent`)
-
-外部 Provider 返回的各种异构流式协议，均由 Adapter 归一化为如下事件：
-
-```typescript
-export type AgentEvent =
-  | { type: 'TEXT_DELTA'; delta: string }
-  | { type: 'REASONING_STARTED' }
-  | { type: 'REASONING_DELTA'; delta: string }
-  | { type: 'REASONING_COMPLETED' }
-  | { type: 'TOOL_CALL_REQUESTED'; callId: string; toolName: string; input: Record<string, unknown> }
-  | { type: 'TOOL_CALL_COMPLETED'; callId: string; result: unknown }
-  | { type: 'APPROVAL_REQUESTED'; approvalId: string; action: string; description: string; riskLevel: string }
-  | { type: 'ERROR'; error: { code: string; message: string; details?: unknown } }
-  | { type: 'COMPLETED'; finalOutput?: string; tokenUsage?: { total: number } };
-```
-
----
+[AgentEvent](../packages/agent-runtime/src/contracts/event.ts) 定义适配器事件。普通回合与队列向桌面端发送统一的 [TurnExecutionSummary](../packages/protocol/src/schemas/turn-summary.ts)。结果取 outcome，失败信息取 failure.userMessage。旧别名不再双发。
 
 ## 三、ACP 多运行时原生对接机制 (`packages/agent-runtime/src/adapters/acp`)
 
@@ -138,9 +62,11 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 2. **`MockAdapter` / 测试桩**：
    - 仅用于集成测试中的受控回归验证，禁止用于生产旁路或伪造 AI 响应。
 
-### 工具通道优先级 (与 AGENTS.md 1.6 对齐)
-1. **最高优先**：引擎原生 dynamic tool / function call → Gateway `ToolRouter` → `tool-core` 注册工具。
-2. **最低优先 / 可选**：MCP，仅用于 Anki、Notion 等外部异构系统，不得成为学习域默认总线。
+### 工具通道
+
+会话 MCP 桥只提供本轮获准使用的工具，业务写入仍由网关领域模块校验。教材 MCP 的六个写工具按章节授权，结束后撤销作用域。
+
+## 工具注册与验证
 
 ### 新工具上线门禁（强制）
 任何新 Tool 在 `registerGatewayTools`（或各域 `registerXTools`）注册上线前，必须配齐以下测试，缺一不可：
@@ -160,3 +86,39 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 后续恢复与演进计划（待基础链路与可观测性就绪后实施，详见 [learner-model.md](learner-model.md)）：
 1. 通过按需 **Multi-Lens（多视角）画像视角** 替代单一大 JSON 上下文注入（例如仅在对应意图按需组装：能力轨迹视角、近期错因聚合视角、教材/当前单元掌握度视角、学习偏好与节奏视角）。
 2. 各 AI 能力仅声明其所需视角（最小权限与最少 Token 注入），由宿主校验轨道归属后再决定是否附带。
+
+## Pi 组件评估
+
+**以下是 2026-12-15 的选型记录。** 2026-12-16 整合后已使用 OpenTelemetry 和 pi-codemode，仍需单独验证 Pi Telemetry、Pi Durable 和 Chord。 本机 Pi 源码快照为 [356d346e4](https://github.com/earendil-works/pi/tree/356d346e48a8c88f59e92981b20ffe30245cc39f/packages)，三个官方包的本机清单均为 1.7.0。下表的 npm 版本来自本次独立查询，供复核。正式采用时仍需按通过验证的版本固定依赖。
+
+| 候选 | 可以解决什么 | LexDistill 的决定与验证入口 |
+| --- | --- | --- |
+| [Pi Durable](https://github.com/earendil-works/pi/blob/main/packages/durable/README.md) · [1.10.0 清单](https://registry.npmjs.org/@earendil-works%2fpi-durable/1.10.0) | 保存会话、模型轮次、任务和工具执行状态，支持重启后继续。上游标记为实验性 | **D1 先做单章提炼对照**。它依赖 pi-ai、Chord 和 pi-telemetry。先证明能否保留 ACP 执行权与用户配置。避免两个执行器同时重试同一外部调用 |
+| [Chord](https://github.com/earendil-works/pi/blob/main/packages/chord/README.md) · [1.10.0 清单](https://registry.npmjs.org/@earendil-works%2fchord/1.10.0) | 跨进程对象、事务文档、引用、任务、连接和插件生命周期 | **H1 暂不直接引入**。若采用 Durable，先限于其内部依赖。只有出现独立 worker 与宿主必须共享可恢复状态的实例才做对照。保留 Gateway 的 HTTP、WebSocket 和 SQLite 约定 |
+| [Pi Telemetry](https://github.com/earendil-works/pi/blob/main/packages/telemetry/README.md) · [1.10.0 清单](https://registry.npmjs.org/@earendil-works%2fpi-telemetry/1.10.0) | 上下文、追踪、指标契约及内存实现。导出需要另接适配器 | **O1 验证官方 `@earendil-works/pi-telemetry`**。先在 Gateway 验证本地追踪与现有日志的关联，不引入第三方宿主扩展或外部采集服务 |
+
+三个官方包的上述版本声明 Node ≥ 22.19.0。现产品使用 Bun 编译 Gateway Sidecar。先验证导入、编译、启动、存储驱动、安装体积、退出和无全局 Node 环境下的行为。引入额外运行时或迁移学习数据需要单独决策。试验在独立目录和临时数据库中运行，禁止引用开发机私有 checkout 作为产品依赖。
+
+### O1 · 先让一次失败可以被解释
+
+- 跟踪一次导师回合或单章提炼，从接收请求、等待模型、首次输出、工具执行、业务提交到取消或结束。只使用本地生成的关联号。重试另记尝试号，记录是否确认取消和资源是否释放。
+- 只允许操作名、经过枚举的结果与错误类别、耗时、重试次数、队列深度和运行时已报告的用量。缺失用量保留未知。日志不得采集用户身份、提示词、答案、原文、原始音频、文件路径、密钥、MCP 端点和工具实参。测意外异常文本的脱敏。
+- 先本机、默认无外发。设置队列容量、保留上限、退出等待上限及关闭开关。故障注入包括采集关闭、导出超时、队列满和应用退出。业务结果相同、资源释放、能关联失败位置才算通过。遥测不用于恢复或学习判分。
+
+### D1 · 一章教材的恢复对照
+
+以 [教材任务注册表](../apps/gateway/src/modules/library/application/pipeline-job-runner.ts)、[章级事务测试](../apps/gateway/src/modules/library/__tests__/lesson-content-transaction.integration.test.ts) 为现状基线。先用确定性适配器、独立进程和临时 SQLite 比较现有实现与候选实现。记录外部调用数、已提交章节数、恢复耗时、退出后进程和新增依赖。不能只测正向重启。
+
+| 故障注入点 | 必须观察到 |
+| --- | --- |
+| 请求发出前退出 | 恢复时复用原任务身份与用户选择。未取消且预算允许时才开始 |
+| 请求已发出、结果未知 | 先查询可用的回执或标为待确认。不能盲目重发可能收费的请求。无法确定是否已执行时保留不确定状态 |
+| 章节已提交、任务检查点尚未更新 | 先按任务、章节、输入版本和提交标识回读已提交事实，避免重复生成、写库或计数 |
+| 取消后迟到回执、重复启动或跨用户恢复 | 旧任务不得覆盖新结果。停止的任务不能因重启自动复活。其他用户不得读取或继续该任务 |
+| 持久层写失败、运行时升级或不可用 | 不报告成功，已提交学习内容仍可读。撤回试验后原有路径仍能读取原库 |
+
+重放只对可验证的幂等操作开放。模型调用、文件变更和学习记录写入的责任分别明确。业务写入只经现有领域命令；Pi 若被采用只保管执行进度，不复制完整学情。若现有机制能以更少依赖达到同一恢复标准，记录不采用的理由和数据即可关闭 D1。
+
+### H1 · 何时需要直接接入 Chord
+
+仅在 D1 出现确切跨进程需求时启动。先为一个任务指定唯一拥有者，比较独立 worker 中断、客户端断开重连、主机退出、版本不同、越权访问时的行为。若需要同时写两套业务状态、替换现有客户端协议或强制所有教学模块依赖 Chord，就暂停扩展并记录原因。

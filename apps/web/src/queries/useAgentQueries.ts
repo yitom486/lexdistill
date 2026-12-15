@@ -160,27 +160,6 @@ export function useArchiveAgentSessionMutation() {
   });
 }
 
-export function useRenameAgentSessionMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { sessionId: string; name: string }) => {
-      const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(input.sessionId)}/name`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: input.name }),
-        }
-      );
-      if (!res.ok) throw new Error('重命名失败');
-      return input;
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.SESSIONS });
-    },
-  });
-}
-
 export function useAgentQueueQuery(sessionId: string | null, enabled = true) {
   return useQuery<AgentQueuedSubmissionDto[]>({
     queryKey: [...AGENT_QUERY_KEYS.QUEUE, sessionId],

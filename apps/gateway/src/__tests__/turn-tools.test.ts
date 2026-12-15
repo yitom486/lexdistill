@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { selectTurnTools } from '../runtime/router/turn-tools.js';
+import { resolveSessionTools } from '../runtime/router/tool-catalog.js';
 
-describe('selectTurnTools', () => {
+describe('resolveSessionTools', () => {
   it('默认意图：基线 9 个 + 只读三件套，不开写', () => {
-    const tools = selectTurnTools({ userPrompt: '随便聊聊' });
+    const tools = resolveSessionTools({ userPrompt: '随便聊聊' });
     for (const base of [
       'learning.content',
       'learning.assess',
@@ -26,44 +26,44 @@ describe('selectTurnTools', () => {
   });
 
   it('GRADE 意图不带攻克词不开 resolve；带了才开', () => {
-    const plain = selectTurnTools({ intent: 'GRADE', userPrompt: '批改这道题' });
+    const plain = resolveSessionTools({ intent: 'GRADE', userPrompt: '批改这道题' });
     expect(plain.includes('mistakes.list')).toBe(true);
     expect(plain.includes('mistakes.resolve')).toBe(false);
-    const mastered = selectTurnTools({ intent: 'GRADE', userPrompt: '这题我会了，标为已会' });
+    const mastered = resolveSessionTools({ intent: 'GRADE', userPrompt: '这题我会了，标为已会' });
     expect(mastered.includes('mistakes.resolve')).toBe(true);
   });
 
   it('REVIEW_MISTAKES 给读不给写；收藏必须明示', () => {
-    const review = selectTurnTools({ intent: 'REVIEW_MISTAKES', userPrompt: '复习错题' });
+    const review = resolveSessionTools({ intent: 'REVIEW_MISTAKES', userPrompt: '复习错题' });
     expect(review.includes('mistakes.list')).toBe(true);
     expect(review.includes('flashcards.collect')).toBe(false);
-    const collect = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '帮我收藏这个生词' });
+    const collect = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '帮我收藏这个生词' });
     expect(collect.includes('flashcards.collect')).toBe(true);
   });
 
   it('Anki/模板/导入提示词开对应工具', () => {
-    const push = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '推送到Anki' });
+    const push = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '推送到Anki' });
     expect(push.includes('flashcards.anki_push')).toBe(true);
     expect(push.includes('flashcards.render')).toBe(true);
-    const tpl = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '卡片模板改一下正面' });
+    const tpl = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '卡片模板改一下正面' });
     expect(tpl.includes('flashcards.render')).toBe(true);
     expect(tpl.includes('flashcards.anki_push')).toBe(false);
-    const imp = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '导入我的Anki牌组' });
+    const imp = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '导入我的Anki牌组' });
     expect(imp.includes('flashcards.apkg_analyze')).toBe(true);
   });
 
   it('去重保序；未知意图回退教练基线', () => {
-    const tools = selectTurnTools({ intent: 'SOME_FUTURE_INTENT', userPrompt: '查词什麼意思' });
+    const tools = resolveSessionTools({ intent: 'SOME_FUTURE_INTENT', userPrompt: '查词什麼意思' });
     expect(new Set(tools).size).toBe(tools.length);
     expect(tools.includes('mistakes.list')).toBe(true);
     expect(tools.indexOf('learning.content') < tools.indexOf('mistakes.list')).toBe(true);
   });
 
   it('主聊默认给词汇读依据；写工具仍需明示', () => {
-    const generate = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '请为「学校」生成AI讲解并保存讲解' });
+    const generate = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '请为「学校」生成AI讲解并保存讲解' });
     expect(generate.includes('vocabulary.learning.context')).toBe(true);
     expect(generate.includes('vocabulary.learning.submit')).toBe(true);
-    const plain = selectTurnTools({ intent: 'FREE_COACH', userPrompt: '随便聊聊' });
+    const plain = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '随便聊聊' });
     expect(plain.includes('vocabulary.learning.context')).toBe(true);
     expect(plain.includes('vocabulary.learning.submit')).toBe(false);
   });
@@ -89,7 +89,7 @@ describe('P3.5 目录工具隔离：当前主 lane 不声明已下线目录工�
     ];
     for (const intent of intents) {
       for (const userPrompt of prompts) {
-        const tools = selectTurnTools({ intent, userPrompt });
+        const tools = resolveSessionTools({ intent, userPrompt });
         expect(tools.filter((name) => name.startsWith('toc_draft_'))).toEqual([]);
         for (const name of RETIRED_TOC_TOOL_NAMES) expect(tools.includes(name)).toBe(false);
       }

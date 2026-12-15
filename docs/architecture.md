@@ -1,12 +1,8 @@
-# LexDistill - 系统架构设计规格说明书 (System Architecture Specification)
+# LexDistill 桌面端系统架构
 
-> **文档版本**：v1.1（2026-09-23：明确桌面优先与 Android 伴随端运行边界）
-> **维护责任人**：首席系统架构师  
-> **核心架构原则**：单体模块化 (Modular Monolith)、强隔离适配层、学习者资产中心化、统一网关屏障
->
-> **Gateway 演进计划**：[领域模块化迁移计划](./gateway-domain-migration-plan.md)（提议，按阶段实施；包含模块命名、文件映射与兼容性验收）
+当前实现采用模块化单体。开发顺序与状态见 [交接台账](desktop-learning-plan.md#交接台账)，运行时协议和 Pi 组件评估见 [Agent 运行时](agent-runtime.md)。下文描述当前实现，第三节保留早期选型背景。
 
----
+学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用[请求校验](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主注入遥测与 MCP 依赖。
 
 ## 一、系统上下文架构 (C4 Context Diagram)
 
@@ -18,12 +14,12 @@ C4Context
 
     System(studyStudio, "LexDistill 系统", "提供自适应练习出题、FSRS 间隔复习调度、AI 智能批改诊断、能力画像与学习资产管理")
 
-    System_Ext(codexAppServer, "Codex App Server", "原生 Agent 执行引擎，提供 Thread/Turn 管理、流式生成、动态工具执行与沙箱审批")
+    System_Ext(acpRuntime, "ACP 运行时", "管理模型会话、流式生成、工具调用与审批")
     System_Ext(externalMcp, "外部 MCP 工具集", "Anki 同步、Notion 知识库导出等第三方工具集成")
     System_Ext(externalDict, "权威词典服务", "提供词汇词条、音标、例句等权威检索")
 
     Rel(learner, studyStudio, "通过 Web (HTTP/WS) 或桌面端交互", "WebSocket / JSON")
-    Rel(studyStudio, codexAppServer, "派发 Agent 任务与消费流式事件", "IPC / JSON-RPC / WS")
+    Rel(studyStudio, acpRuntime, "派发 Agent 任务与消费流式事件", "IPC / JSON-RPC / WS")
     Rel(studyStudio, externalMcp, "调度外部集成能力", "MCP 协议")
     Rel(studyStudio, externalDict, "查词与例句拓展", "REST API")
 ```
@@ -107,67 +103,13 @@ C4Container
 
 ---
 
-## 四、Agent Gateway 内部拓扑与流式做题/批改数据流
+## 四、学习数据流
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Learner as 学习者 (Web / Desktop)
-    participant GW as Agent Gateway (Session & Router)
-    participant CB as Context Builder
-    participant TR as Tool Router
-    participant LC as Learner Core Engine
-    participant CA as AcpAdapter
-    participant CAS as ACP Runtime
+1. 导师请求带入当前题目、课文或技能摘要。[回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) 通过 ACP 执行。当前暂停向模型传递上游学情画像。
+2. 普通客观题经 [HTTP 作答接口](../apps/gateway/src/modules/practice/http/answer-routes.ts) 提交，由服务端依据已保存题目判分。教材与题库入口按各自作答快照处理。
+3. [教材主观题批改](../apps/gateway/src/modules/practice/application/textbook-grading.ts) 绑定作答和评分任务，校验工具回执。无有效评分的失败任务保留未评分状态。
+4. 学习结果以提交成功为准。聊天文本、模型建议和运行时追踪不能直接替代正式作答。复习评分由服务端计算并在事务内写入排程和活动。
 
-    Note over Learner, CAS: 阶段 1: AI 靶向出题与对话流
-    Learner->>GW: POST /api/questions/:userId/generate 或 client.turn.send
-    GW->>CB: 抓取当前用户薄弱点 (TOP 3 错误标签)
-    CB->>LC: getWeaknesses(userId)
-    LC-->>CB: 返回 ['jp.particle.ni_vs_de', 'jp.tense.past']
-    CB-->>GW: 装配包含等级与弱项的 ContextSnapshot
-    GW->>CA: send(input, contextSnapshot)
-    CA->>CAS: 启动 Turn 并注入 Session MCP Tool Bridge
-    CAS-->>CA: 触发 ToolCall: learning.content(action='generate_quiz')
-    CA->>TR: executeServerTool('learning.content', args)
-    TR->>LC: 生成结构化题目并写入题库
-    LC-->>TR: 返回题目与参考解析 (Zod 校验通过)
-    TR-->>CA: 回传 ToolResult
-    CAS-->>CA: 流式输出试题说明 (TEXT_DELTA)
-    CA-->>GW: AgentEvent.TEXT_DELTA
-    GW-->>Learner: 下发题目数据 (HTTP / agent.turn.completed)
+## 五、工具执行边界
 
-    Note over Learner, CAS: 阶段 2: 答题与智能批改流
-    Learner->>GW: POST /api/practice/:userId/grade-subjective 或教材批改端点
-    alt 客观题 (单选/填空)
-        GW->>LC: 0ms 本地比对标准答案与容错变体
-        LC-->>GW: 即时比对成功 / 判定错误
-    end
-    GW->>CB: 装配包含作答与评分基准的独立上下文
-    GW->>CA: TextbookGrading 启动独立批改会话
-    CA->>CAS: 启动批改 Turn（只授权 learning.submit_grade）
-    CAS-->>CA: 提交结构化评分与修改建议
-    CA->>TR: executeServerTool('learning.submit_grade', grade)
-    TR->>LC: 写入批改结果与错题记录
-    LC-->>TR: 确认持久化完成
-    TR-->>CA: 回传结果
-    CAS-->>CA: Turn 结束
-    CA-->>GW: 批改结果落库
-    GW-->>Learner: 返回结构化评分，低于 80 分自动沉淀入错题本
-```
-
----
-
-## 五、Tool 体系与三层权限模型
-
-所有的工具必须向 `packages/tool-core` 注册，并声明以下属性：
-1. **Name & Description**：语义化名称与模型易读描述。
-2. **Location**：
-   - `CLIENT`：客户端工具，网关通过 WebSocket 下发给 Web 客户端执行（如 UI 标注、短句发音）；
-   - `SERVER`：服务端工具，网关本地直接执行（如词典查询、错题沉淀）；
-   - `EXTERNAL`：外部工具，通过 MCP 适配器代理（如 Anki 同步）。
-3. **Permission**：
-   - `READ`：只读无害（无条件放行）；
-   - `WRITE`：常规数据记录（默认自动允许，产生局部日志）；
-   - `DESTRUCTIVE`：高危破坏性操作（如清空错题本，必须经用户确认）；
-   - `SENSITIVE`：隐私与敏感权限（如麦克风长期监听，需客户端授权）。
+[工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) 选择可见工具，执行时还需核对会话归属、参数、权限与业务写入条件。[会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) 让 ACP 引擎调用已注册的会话工具。[ToolRouter](../apps/gateway/src/runtime/router/tool-router.ts) 的通用 EXTERNAL 分支目前返回 E_MCP_NOT_IMPLEMENTED，两条路径不可混同。工具注册与测试要求见 [运行时文档](agent-runtime.md#工具注册与验证)。

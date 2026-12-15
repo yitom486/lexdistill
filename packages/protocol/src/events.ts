@@ -5,7 +5,6 @@ export const WsEventTypes = {
   // Client -> Gateway
   CLIENT_SESSION_INIT: 'client.session.init',
   CLIENT_TURN_SEND: 'client.turn.send',
-  CLIENT_QUIZ_SUBMIT: 'client.quiz.submit',
   CLIENT_CARD_REVIEW: 'client.card.review',
   CLIENT_TOOL_RESULT: 'client.tool.result',
   CLIENT_APPROVAL_RESPOND: 'client.approval.respond',

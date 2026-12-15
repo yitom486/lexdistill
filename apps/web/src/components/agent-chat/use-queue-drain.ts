@@ -1,3 +1,4 @@
+import type { TurnCompletedPayload } from '../../lib/gateway-client.js';
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
@@ -20,20 +21,7 @@ export interface QueueDrainDeps {
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   setBusy: (v: boolean) => void;
   setAgentTurnHealth: (h: AgentTurnHealth) => void;
-  recordAgentTurnCompletion: (data: {
-    status?: 'COMPLETED' | 'INTERRUPTED' | 'FAILED';
-    source?: string;
-    agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
-    agentFailureMessage?: string;
-    outcome?: 'streamed' | 'fallback' | 'not_requested';
-    failure?: { code: string; userMessage: string; category: 'SESSION_CREATE' | 'STREAM' | 'QUEUE' | 'INTERRUPTED' | 'UNKNOWN'; retryable?: boolean };
-    fromQueue?: boolean;
-    contextUsage?: { used: number; size: number };
-    finalOutput?: string;
-    threadId?: string;
-    queueRemaining?: number;
-    toolWarnings?: string[];
-  }) => void;
+  recordAgentTurnCompletion: (data: TurnCompletedPayload) => void;
   setCoachThreadId: (v: string) => void;
   queryClient: QueryClient;
   coachApprovalPolicy: string;
@@ -101,20 +89,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
       const isCurrent = () => turnEpochRef.current === epoch;
       const stream = makeMessageStreamHandlers(aiId, setMessages, isCurrent);
 
-      const finish = (data: {
-        finalOutput?: string;
-        source?: string;
-        threadId?: string;
-        queueRemaining?: number;
-        toolWarnings?: string[];
-        contextUsage?: { used: number; size: number };
-        status?: 'COMPLETED' | 'INTERRUPTED' | 'FAILED';
-        outcome?: 'streamed' | 'fallback' | 'not_requested';
-        agentOutcome?: 'streamed' | 'fallback' | 'not_requested';
-        agentFailureMessage?: string;
-        failure?: { code: string; userMessage: string; category: 'SESSION_CREATE' | 'STREAM' | 'QUEUE' | 'INTERRUPTED' | 'UNKNOWN'; retryable?: boolean };
-        fromQueue?: boolean;
-      }) => {
+      const finish = (data: TurnCompletedPayload) => {
         if (!isCurrent()) return;
         const finishedEpoch = ++turnEpochRef.current;
         runningRef.current = false;
