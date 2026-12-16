@@ -8,7 +8,7 @@
 
 **V2 已验证双轮原音、录音清理和本地音高对照，教师标注对照待验证。E1 专项训练已完成。S1 桌面更新进行中。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
-**下一项。** 候选分支 `rc/desktop-beta` 已完成 UI1 和 S1d。UI2 的[工作台与阅读交互](desktop-interaction-design.md)通过本地门禁和 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49774794460)，待安装态的中断与返回验证。UI3 已完成写作与阅读草稿、回执和跟读提示，下一项为安装态校验重新打开、断线核对与录音权限。发布前在干净桌面验证 S1 的系统授权、退出安装、重启及学习库恢复。尚未合入远端 master 或发布新版。
+**下一项。** 候选分支 `rc/desktop-beta` 已完成 UI1 和 S1d。UI2 的[工作台与阅读交互](desktop-interaction-design.md)通过本地门禁和 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49774794460)，待安装态的中断与返回验证。UI3 代码 `0f937ae` 已通过 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49793559199) 和 GPT‑6 Luna 原生单次批改与重放验证。下一项为安装态校验重新打开、断线核对与录音权限。发布前在干净桌面验证 S1 的系统授权、退出安装、重启及学习库恢复。尚未合入远端 master 或发布新版。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -257,6 +257,8 @@
 | 2026-12-16 / Codex / UI3 | UI3e 声调练习改为按工作区宽度排布，录音前标明麦克风、用途和本地释放方式。设置、跟读、口语自评与助教复用设备枚举。权限失败在原位提示，未识别指定设备不改用其他麦克风。 | 原页面缺少设备提示，新增断言先失败。改后语音、发音、听力与模拟练习等 8 文件 23 项通过，覆盖迟到授权、取消、换词和设备释放。 | 模拟录音与设备测试，未采集真实声音。下一步浏览器走查和全仓门禁。 |
 | 2026-12-16 / Codex / UI3 | UI3f 首轮全仓 1801 通过、18 跳过、1 失败，G5 拦截跨模块导入。改由仓储装配注入错题写入函数，保留门禁。浏览器实测后修正阅读长选项换行与两道英文模板方向，已有库仅修正匹配旧内置内容的模板。 | 方向用例先复现英译中标签，修复后模板、G5 与批改 3 文件 11 项通过，含用户改写保留。独立 Gateway 与 Chrome 复查 1370×875 阅读、1280×810 写作和 880×740 深色写作。 | 浏览器模拟了 Tauri 窗口桥，生成实际本地题组，未发给真实模型。准备重跑全仓门禁。 |
 | 2026-12-16 / Codex / UI3 | UI3g 已更新交互设计与架构说明。候选代码通过本地门禁，独立预览服务已退出。 | 按序通过定向 21 文件 83 项、bunx tsc -b --force、git diff --check、bun run test:all（337 文件 1803 通过、18 跳过、0 失败）、Web 构建、冻结安装 762 项无变化和厂商扫描。 | 保留 Web 分块超过 500 kB 警告。待 Linux CI。后续安装态测真实模型断连与设备撤权，不将受控测试视为实机验收。 |
+| 2026-12-16 / Codex / UI3 | UI3h 候选代码 `0f937ae` 在独立 Gateway、临时文件库和已登录 ChatGPT 上以 codex-native 调用 gpt-6-luna low。只使用一份合成英语过去时答案。 | 原生 HTTP 200，19934 ms，返回 70 分并记录错题。关闭 Gateway 和数据库后重建两者，禁用模型调用，重放得到逐字段相同的 200 回执、错题共 1 条，重放模型调用数 0。另造中断待定记录返回 E_WRITING_UNCONFIRMED，同编号改答案返回 E_WRITING_CONFLICT。 | 仅验证这一份答案的端到端链路与持久化，未验证评分准确率。待 GitHub Actions、安装后 WebView 和真实音频设备验收。 |
+| 2026-12-16 / Codex / UI3 | UI3i 代码 `0f937ae` 已通过 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49793559199)。实测结束后隔离端口已释放，临时库、浏览器配置和探针已清理。 | 远端工作区 337 文件 1803 通过、18 跳过、0 失败。类型检查、厂商扫描、Web 构建、Gateway 编译与独立启动检查均通过，Tauri Rust 10 项通过。 | 此后仅回写台账。UI2、UI3 仍需在安装态实测，S1 继续验证三平台升级及资产恢复。未合并 master，未发布。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
