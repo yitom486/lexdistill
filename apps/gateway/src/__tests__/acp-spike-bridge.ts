@@ -53,7 +53,7 @@ export async function startSpikeToolBridge(
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
   await server.connect(transport);
   // StreamableHTTP 的 GET 事件流是长连接：Bun 默认 10s 空闲杀掉会掐断 Agent 订阅，spike 给足。
-  const http = Bun.serve({ port: 0, idleTimeout: 120, fetch: async (req) => {
+  const http = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 120, fetch: async (req) => {
     const body = req.method === 'POST' ? await req.clone().text().catch(() => '') : '';
     const method = body ? (JSON.parse(body) as { method?: unknown }).method ?? '?' : req.method;
     const res = await transport.handleRequest(req);
@@ -61,7 +61,7 @@ export async function startSpikeToolBridge(
     return res;
   } });
   return {
-    // codex-acp 的 new/load/resume 全接受 mcpServers；HTTP 形态必填 headers（缺失会被静默跳过，无错）。
+    // HTTP MCP 端点始终声明 headers。
     mcpServer: { name: 'lexdistill-spike', type: 'http', url: `http://127.0.0.1:${http.port}/mcp`, headers: [] as Array<{ name: string; value: string }> },
     close: async () => {
       http.stop(true);

@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../../config/agent-runtimes.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextbookPipelineSettingsSchema, type TocEntry } from '@lexdistill/document-model';
 import { toast } from 'sonner';
@@ -51,7 +52,7 @@ export function useTextbookImportFlow(source: TextbookImportSource) {
   const queryClient = useQueryClient();
   const pipelineRuntimeId = usePreferencesStore((s) => s.pipelineRuntimeId);
   const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
-  const effectivePipelineRuntimeId = pipelineRuntimeId || globalRuntimeId || 'codex-acp';
+  const effectivePipelineRuntimeId = pipelineRuntimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
   const runtimeModels = usePreferencesStore((s) => s.runtimeModels);
   const runtimeEfforts = usePreferencesStore((s) => s.runtimeEfforts);
   const rawPipelineModel = usePreferencesStore((s) => s.pipelineModel);
@@ -60,11 +61,11 @@ export function useTextbookImportFlow(source: TextbookImportSource) {
   const scopedPipelineModel = runtimeModels[effectivePipelineRuntimeId];
   const pipelineModel = scopedPipelineModel !== undefined
     ? scopedPipelineModel
-    : (effectivePipelineRuntimeId === 'codex-acp' ? rawPipelineModel : '');
+    : (effectivePipelineRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawPipelineModel : '');
   const scopedPipelineEffort = runtimeEfforts[effectivePipelineRuntimeId];
   const pipelineEffort = scopedPipelineEffort !== undefined
     ? scopedPipelineEffort
-    : (effectivePipelineRuntimeId === 'codex-acp' ? rawPipelineEffort : '');
+    : (effectivePipelineRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawPipelineEffort : '');
   const pipelinePoolSize = usePreferencesStore((s) => s.pipelinePoolSize);
   const pipelineSettings = usePreferencesStore((s) => s.pipelineSettings);
   const pipelineLanguage = usePreferencesStore((s) => s.pipelineLanguage);
@@ -146,7 +147,7 @@ export function useTextbookImportFlow(source: TextbookImportSource) {
       title: targetDocument?.title ?? filename.replace(/\.[^/.]+$/, ''),
       filePath: path, tocEntries, forceOverwrite, language: pipelineLanguage, ...config.data, ...(pipelineModel ? { model: pipelineModel } : {}),
       ...(pipelineEffort ? { effort: pipelineEffort } : {}),
-      ...(pipelineRuntimeId ? { runtimeId: pipelineRuntimeId } : {}),
+      runtimeId: effectivePipelineRuntimeId,
     }, {
       onSuccess: () => { setStep(3); toast.success('教材提炼已启动，已完成课次会保留'); },
       onError: (error) => source.setParseError(error.message),

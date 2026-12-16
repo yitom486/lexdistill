@@ -69,7 +69,7 @@ async function handleTurnSendInner(
       tools?: string[];
       /** 固定任务 id（命中中央目录 TASK_TOOL_PRESETS 直接采用；未知 id 回退 tools/提示词） */
       task?: string;
-      /** Agent 运行时 id（网关按 runtime 选池适配器；缺席走默认 codex-acp） */
+      /** Agent 运行时 id（网关按 runtime 选池适配器；缺席走默认 codex-native） */
       runtimeId?: string;
       /** coach=聊天；learning=出题/批改/题目导师 */
       lane?: string;
@@ -100,7 +100,7 @@ async function handleTurnSendInner(
     payload.agentOptions.runtimeId.trim()
       ? payload.agentOptions.runtimeId.trim()
       : undefined;
-  // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-acp。
+  // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-native。
   const runtimeId = resolveAgentRuntimeId(requestedRuntimeId);
   const wantedAdapter = 'acp' as const;
   const preferPersistent =
@@ -187,7 +187,7 @@ async function handleTurnSendInner(
   if (!reply && fixedTaskTools && fixedTaskTools.length > 0
     && !runtimeSupportsSessionTools(requestedRuntimeId)) {
     const shownRuntime = requestedRuntimeId || '默认';
-    reply = `当前 Agent 运行时（${shownRuntime}）暂不支持词汇 AI 讲解所需的工具调用（实测会在工具调用阶段超时无响应），请把 Agent 运行时切换为 ChatGPT（codex-acp）或 OpenCode 后，再点一次「生成讲解」。本次未发送模型请求。`;
+    reply = `当前运行时（${shownRuntime}）尚未通过词汇 AI 讲解所需的工具调用验证。可手动选择 OpenCode 后重试。本次未发送模型请求。`;
     agentFailureError = new BusinessError('E_RUNTIME_TOOLS_UNSUPPORTED', reply, 'AGENT_RUNTIME');
   }
   // ACP 模型/思考深度校验（网关唯一口径，见 model-effort-guard；变体档只对探针时刻模型背书）。
@@ -252,8 +252,8 @@ async function handleTurnSendInner(
     if (preferPersistent === true) sessionOpts.ephemeral = false;
     if (preferPersistent === false) sessionOpts.ephemeral = true;
 
-    // 具名运行时走池；缺席走默认适配器（产品为 codex-acp 池实例，测试可覆盖）。
-    // 池按 runtime 记忆单例，默认实例与 codex-acp 池实例为同一对象。
+    // 具名运行时走池；缺席走默认适配器（产品为 codex-native 池实例，测试可覆盖）。
+    // 池按 runtime 记忆单例，默认实例与 codex-native 池实例为同一对象。
     const adapter = requestedRuntimeId
       ? server.acpAdapterPool.get(requestedRuntimeId)
       : server.agentAdapter;

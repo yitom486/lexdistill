@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createMigratedStorage } from './store-storage.js';
 import { DEFAULT_TEXTBOOK_PIPELINE_SETTINGS, TextbookPipelineSettingsSchema, type TextbookPipelineSettings } from '@lexdistill/document-model';
-import { normalizeAgentRuntimeId } from '../config/agent-runtimes.js';
+import { DEFAULT_AGENT_RUNTIME_ID, normalizeAgentRuntimeId } from '../config/agent-runtimes.js';
 
 /**
  * 单一语种的聊天作用域。
@@ -58,6 +58,12 @@ export function coachScopeOf(
   });
 }
 
+function migrateRuntimeSlots(slots: Record<string, string>): Record<string, string> {
+  const { 'codex-acp': legacy, ...current } = slots;
+  if (typeof legacy === 'string') current[DEFAULT_AGENT_RUNTIME_ID] ??= legacy;
+  return current;
+}
+
 export interface PreferencesState {
   theme: 'light' | 'dark';
   furiganaEnabled: boolean;
@@ -90,7 +96,7 @@ export interface PreferencesState {
   completeOnboarding: () => void;
   /** Study Coach 选用的 Agent 模型 id；空=运行时默认 */
   coachModelId: string;
-  /** Agent 运行时 id（codex-acp 默认；与 acp-client 内置运行时对齐） */
+  /** Agent 运行时 id（codex-native 默认；与 acp-client 内置运行时对齐） */
   agentRuntimeId: string;
   /** 按运行时记忆的模型/思考深度（id 不跨运行时通用，切换时存取，互不串味） */
   runtimeModels: Record<string, string>;
@@ -280,7 +286,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       onboardingCompleted: false,
       completeOnboarding: () => set({ onboardingCompleted: true }),
       coachModelId: '',
-      agentRuntimeId: 'codex-acp',
+      agentRuntimeId: DEFAULT_AGENT_RUNTIME_ID,
       runtimeModels: {},
       runtimeEfforts: {},
       coachEffort: 'medium',
@@ -384,14 +390,14 @@ export const usePreferencesStore = create<PreferencesState>()(
         return { tocReviewRuntimeId, tocReviewModel: model, tocReviewEffort: effort };
       }),
       setTocReviewModel: (tocReviewModel: string) => set((state) => {
-        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp');
+        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID);
         return {
           tocReviewModel,
           runtimeModels: { ...state.runtimeModels, [currentRuntime]: tocReviewModel },
         };
       }),
       setTocReviewEffort: (tocReviewEffort: string) => set((state) => {
-        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || 'codex-acp');
+        const currentRuntime = normalizeAgentRuntimeId(state.tocReviewRuntimeId || state.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID);
         return {
           tocReviewEffort,
           runtimeEfforts: { ...state.runtimeEfforts, [currentRuntime]: tocReviewEffort },
@@ -404,14 +410,14 @@ export const usePreferencesStore = create<PreferencesState>()(
         return { pipelineRuntimeId, pipelineModel: model, pipelineEffort: effort };
       }),
       setPipelineModel: (pipelineModel: string) => set((state) => {
-        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp');
+        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID);
         return {
           pipelineModel,
           runtimeModels: { ...state.runtimeModels, [currentRuntime]: pipelineModel },
         };
       }),
       setPipelineEffort: (pipelineEffort: string) => set((state) => {
-        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || 'codex-acp');
+        const currentRuntime = normalizeAgentRuntimeId(state.pipelineRuntimeId || state.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID);
         return {
           pipelineEffort,
           runtimeEfforts: { ...state.runtimeEfforts, [currentRuntime]: pipelineEffort },
@@ -458,6 +464,8 @@ export const usePreferencesStore = create<PreferencesState>()(
           pipelineRuntimeId: typeof merged.pipelineRuntimeId === 'string' && merged.pipelineRuntimeId
             ? normalizeAgentRuntimeId(merged.pipelineRuntimeId)
             : merged.pipelineRuntimeId,
+          runtimeModels: migrateRuntimeSlots(merged.runtimeModels ?? {}),
+          runtimeEfforts: migrateRuntimeSlots(merged.runtimeEfforts ?? {}),
           coachScopes: normalizedScopes,
         };
       },

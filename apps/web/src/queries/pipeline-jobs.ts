@@ -24,6 +24,7 @@ export interface StartPipelineJobVars extends Partial<TextbookPipelineSettings> 
   language?: string;
   filePath?: string;
   pdfBase64?: string;
+  runtimeId?: string;
   model?: string;
   effort?: string;
   poolSize?: number;

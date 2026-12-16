@@ -22,7 +22,7 @@ export function useTextbookExerciseMutation(documentId: string, chapterId: strin
   return useMutation({
     mutationFn: async (input: SubmitTextbookExercise) => {
       try {
-        // 批改走所选运行时（缺席走默认 codex-acp）。
+        // 批改走所选运行时（缺席走默认 codex-native）。
         const runtimeId = usePreferencesStore.getState().agentRuntimeId;
         const response = await fetch(`${GATEWAY_BASE_URL}/api/textbook-practice/${encodeURIComponent(userId)}/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...(runtimeId ? { runtimeId } : {}) }) });
         return TextbookExerciseAttemptSchema.parse(await readResponse(response));

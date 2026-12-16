@@ -318,6 +318,7 @@ export interface AgentProviderStatusDto {
   baseUrl?: string;
   model?: string;
   hasApiKey: boolean;
+  wireApi?: 'chat' | 'responses';
 }
 
 export interface AgentProviderSaveInput {
@@ -325,7 +326,7 @@ export interface AgentProviderSaveInput {
   baseUrl: string;
   model: string;
   apiKey: string;
-  wireApi?: 'chat' | 'responses';
+  wireApi: 'responses';
 }
 
 async function readProviderResponse(res: Response): Promise<AgentProviderStatusDto> {

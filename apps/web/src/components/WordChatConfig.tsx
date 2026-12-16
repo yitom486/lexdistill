@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../config/agent-runtimes.js';
 import { useState } from 'react';
 import {
   Select,
@@ -21,7 +22,7 @@ export function WordChatConfig() {
   const setLearningThreadId = usePreferencesStore(state => state.setLearningThreadId);
   const agentRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
   const runtimeOptions = useAgentRuntimeOptionsQuery(
-    agentRuntimeId || 'codex-acp',
+    agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID,
     open && !!agentRuntimeId,
     coachModelId || undefined,
   );

@@ -7,7 +7,7 @@ import { ImportOptions } from './ImportOptions.js';
 import { TextbookModelSettings } from './TextbookModelSettings.js';
 import { TextbookRunSettings } from './TextbookRunSettings.js';
 
-import { agentRuntimeLabel } from '../../config/agent-runtimes.js';
+import { DEFAULT_AGENT_RUNTIME_ID, agentRuntimeLabel } from '../../config/agent-runtimes.js';
 
 interface Props {
   forceOverwrite: boolean;
@@ -20,7 +20,7 @@ export function TextbookExtractionSettings({ forceOverwrite, onForceOverwrite, p
   const runtimeId = usePreferencesStore(s => s.pipelineRuntimeId);
   const setRuntimeId = usePreferencesStore(s => s.setPipelineRuntimeId);
   const globalRuntimeId = usePreferencesStore(s => s.agentRuntimeId);
-  const effectiveRuntimeId = runtimeId || globalRuntimeId || 'codex-acp';
+  const effectiveRuntimeId = runtimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
   const runtimeModels = usePreferencesStore(s => s.runtimeModels);
   const runtimeEfforts = usePreferencesStore(s => s.runtimeEfforts);
   const rawModel = usePreferencesStore(s => s.pipelineModel);
@@ -31,11 +31,11 @@ export function TextbookExtractionSettings({ forceOverwrite, onForceOverwrite, p
   const scopedModel = runtimeModels[effectiveRuntimeId];
   const model = scopedModel !== undefined
     ? scopedModel
-    : (effectiveRuntimeId === 'codex-acp' ? rawModel : '');
+    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawModel : '');
   const scopedEffort = runtimeEfforts[effectiveRuntimeId];
   const effort = scopedEffort !== undefined
     ? scopedEffort
-    : (effectiveRuntimeId === 'codex-acp' ? rawEffort : '');
+    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawEffort : '');
   const poolSize = usePreferencesStore(s => s.pipelinePoolSize);
   const setPoolSize = usePreferencesStore(s => s.setPipelinePoolSize);
   const settings = usePreferencesStore(s => s.pipelineSettings);

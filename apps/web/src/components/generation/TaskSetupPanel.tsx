@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../../config/agent-runtimes.js';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/button.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
@@ -43,7 +44,7 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
   // 出题运行时：默认跟随全局选择；模型一律走该运行时的探针目录。
   const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
   const [runtimeId, setRuntimeId] = useState('');
-  const effectiveRuntimeId = runtimeId || globalRuntimeId || 'codex-acp';
+  const effectiveRuntimeId = runtimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
   const runtimeOptions = useAgentRuntimeOptionsQuery(effectiveRuntimeId, true);
   const models = useMemo(() => runtimeOptions.data?.models ?? [], [runtimeOptions.data]);
   const modelsLoading = runtimeOptions.isPending;

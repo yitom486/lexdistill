@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../../../config/agent-runtimes.js';
 import { useAgentRuntimeOptionsQuery } from '../../../queries/useAgentQueries.js';
 import { usePreferencesStore } from '../../../stores/usePreferencesStore.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select.js';
@@ -5,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 export function ExerciseModelSettings() {
   const preferences = usePreferencesStore();
   // 模型/档位一律走当前运行时的探针目录（旧 model/list 已退役）。
-  const runtimeOptions = useAgentRuntimeOptionsQuery(preferences.agentRuntimeId || 'codex-acp', true);
+  const runtimeOptions = useAgentRuntimeOptionsQuery(preferences.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID, true);
   const models = runtimeOptions.data?.models ?? [];
   const efforts = runtimeOptions.data?.efforts ?? [];
   return <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft p-4">

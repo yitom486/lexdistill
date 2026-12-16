@@ -4,7 +4,7 @@ import { isOk, BusinessError } from '@lexdistill/shared';
 import { clearAcpProvider, getAcpProviderStatus, saveAcpProvider } from '@yitom/acp-client/internal';
 import { formatBusinessErrorResponse } from '../../errors/http-error-handler.js';
 import type { GatewayDeps } from '../../composition/gateway-deps.js';
-import { listAgentRuntimes, customRuntimeStatus } from '../../runtime/router/runtime-catalog.js';
+import { listAgentRuntimes, customRuntimeStatus, PROVIDER_PROTOCOL_ERROR } from '../../runtime/router/runtime-catalog.js';
 
 /** Provider-neutral Agent management routes. */
 export function createAgentRoutes(deps: GatewayDeps) {
@@ -131,7 +131,7 @@ export function createAgentRoutes(deps: GatewayDeps) {
   })
   .get('/api/agent/runtimes/:id/options', async (c) => {
     // 运行时真实选项（模型/思考深度列表，10 分钟缓存；无凭证如实空＋error）。
-    // codex-acp 同样走 ACP 会话读表（与 setConfigOption 同一 id 口径，不再猜）。
+    // codex-native 同样走 ACP 会话读表（与 setConfigOption 同一 id 口径，不再猜）。
     // ?model= 按模型级联：部分 Agent 切模型后才动态下发 effort，探针先设再读。
     const id = c.req.param('id');
     if (!id) {
@@ -158,12 +158,20 @@ export function createAgentRoutes(deps: GatewayDeps) {
     const body = (await c.req.json().catch(() => ({}))) as {
       name?: string; baseUrl?: string; model?: string; apiKey?: string; wireApi?: string;
     };
+    if (body.wireApi !== 'responses') {
+      return formatBusinessErrorResponse(c,
+        new BusinessError('E_PROVIDER_PROTOCOL', PROVIDER_PROTOCOL_ERROR, 'VALIDATION'), 'AGENT_PROVIDER_SAVE');
+    }
+    if (typeof body.apiKey !== 'string' || !body.apiKey.trim()) {
+      return formatBusinessErrorResponse(c,
+        new BusinessError('E_INVALID_INPUT', '请提供该端点的 API Key。', 'VALIDATION'), 'AGENT_PROVIDER_SAVE');
+    }
     const saved = await saveAcpProvider({
       ...(typeof body.name === 'string' ? { name: body.name } : {}),
       baseUrl: String(body.baseUrl || ''),
       model: String(body.model || ''),
-      apiKey: String(body.apiKey || ''),
-      wireApi: body.wireApi === 'responses' ? 'responses' : 'chat',
+      apiKey: body.apiKey,
+      wireApi: 'responses',
     });
     if (!saved.ok) {
       return formatBusinessErrorResponse(c,

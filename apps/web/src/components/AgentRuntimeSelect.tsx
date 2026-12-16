@@ -8,7 +8,7 @@ import {
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useAgentContextUsageStore } from '../stores/useAgentContextUsageStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import { AGENT_RUNTIME_OPTIONS, agentRuntimeLabel, normalizeAgentRuntimeId } from '../config/agent-runtimes.js';
+import { DEFAULT_AGENT_RUNTIME_ID, AGENT_RUNTIME_OPTIONS, agentRuntimeLabel, normalizeAgentRuntimeId } from '../config/agent-runtimes.js';
 import { useAgentRuntimesQuery } from '../queries/useAgentQueries.js';
 import { chatMenuItem, compactSelect } from './agent-chat/chat-shared.js';
 
@@ -42,7 +42,7 @@ export function AgentRuntimeSelect({
   const goCustomApi = onCustomApi ?? (() => setActiveTab('SETTINGS'));
 
   const currentRuntimeId = normalizeAgentRuntimeId(
-    controlledValue !== undefined ? (controlledValue || 'codex-acp') : (agentRuntimeId || 'codex-acp')
+    controlledValue !== undefined ? (controlledValue || DEFAULT_AGENT_RUNTIME_ID) : (agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID)
   );
 
   // 选项以后端目录为准（源头是 acp-client 内置模板；加新 Agent 只改 acp-client 即同步）；

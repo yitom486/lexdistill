@@ -37,7 +37,7 @@ async function resolveSubjectiveLanguage(
 
 export function createTextbookPracticeRoutes(deps: GatewayDeps) {
   // 按运行时缓存批改服务（running 去重表随实例，跨运行时互不干扰）。
-  // 无 runtimeId 走 server 默认适配器（产品为 codex-acp 池实例；测试可注入）。
+  // 无 runtimeId 走 server 默认适配器（产品为 codex-native 池实例；测试可注入）。
   const gradingByRuntime = new Map<string, TextbookGrading>();
   const gradingFor = (runtimeId: string | undefined): TextbookGrading | undefined => {
     const key = runtimeId ?? '';

@@ -23,7 +23,7 @@ export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings>
   forceOverwrite?: boolean | undefined;
   model?: string | undefined;
   effort?: string | undefined;
-  /** ACP 运行时 id（缺席即 codex-acp 默认）。 */
+  /** ACP 运行时 id（缺席即 codex-native 默认）。 */
   runtimeId?: string | undefined;
   traceId?: string | undefined; jobId?: string | undefined;
   onProgress?: ((progress: BatchExtractionProgress) => void) | undefined; signal?: AbortSignal | undefined;

@@ -254,7 +254,7 @@ export function useGradeBankSubjectiveMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: { taskId: string; paperId: string; submissionId: string; model?: string }) => {
-      // 批改走所选运行时（缺席走默认 codex-acp）。
+      // 批改走所选运行时（缺席走默认 codex-native）。
       const runtimeId = usePreferencesStore.getState().agentRuntimeId;
       const res = await fetch(
         `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(input.taskId)}/papers/${encodeURIComponent(input.paperId)}/answers/subjective/${encodeURIComponent(input.submissionId)}/grade`,

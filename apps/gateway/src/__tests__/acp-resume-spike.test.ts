@@ -10,7 +10,7 @@ import { startSpikeToolBridge, type SpikeBridgeCall } from './acp-spike-bridge.j
 /**
  * Phase 0 spike：ACP 传输＋工具＋resume 带工具证明。
  *
- * 门禁：缺 LINGUA_ACP_SPIKE=1 直接跳过（不烧模型、不碰网）；实跑需 codex-acp
+ * 门禁：缺 LINGUA_ACP_SPIKE=1 直接跳过（不烧模型、不碰网）；实跑需 codex-native
  * 可用登录（~/.codex 或 OPENAI_API_KEY/CODEX_API_KEY）＋用户每次显式批准。
  * 断言只认 MCP 桥收到的真实调用记录，不认模型嘴上说的话。
  */
@@ -23,7 +23,7 @@ describe('ACP resume spike (manual, LINGUA_ACP_SPIKE=1)', () => {
     const tmp = await import('node:os').then(os => os.tmpdir());
     const adapter = new AcpAdapter({
       ...sessionConfig,
-      createClient: callbacks => createRuntimeClient('codex-acp', tmp, acpCallbacks(callbacks)),
+      createClient: callbacks => createRuntimeClient('codex-native', tmp, acpCallbacks(callbacks)),
       buildMcpServers: () => [bridge.mcpServer],
     });
     try {
@@ -39,12 +39,13 @@ describe('ACP resume spike (manual, LINGUA_ACP_SPIKE=1)', () => {
       const threadId = first.value.threadId;
       expect(typeof threadId === 'string' && threadId.length > 0).toBe(true);
 
-      await first.value.close();
+      expect((await first.value.close()).ok).toBe(true);
       const second = await adapter.createSession({
-        sessionId: 'spike-2', userId: 'spike', tools: toolDefs,
+        sessionId: 'spike-2', userId: 'spike', tools: toolDefs, model: 'gpt-6-luna', restorePolicy: 'restore-only',
         ...(threadId ? { resumeThreadId: threadId } : {}),
       });
       if (!second.ok) throw second.error;
+      expect(second.value.threadId).toBe(threadId);
       for await (const event of second.value.send({ message: 'Call the flashcards.due tool with {"userId":"spike","language":"ja"} then reply DONE in one sentence.' })) {
         if (event.type === 'ERROR') throw event.error;
         if (event.type === 'COMPLETED') break;
@@ -52,9 +53,11 @@ describe('ACP resume spike (manual, LINGUA_ACP_SPIKE=1)', () => {
       expect(calls.some(call => call.tool === 'flashcards.due')).toBe(true);
       expect(seen1.join('').length).toBeGreaterThan(0);
     } finally {
-      await adapter.shutdown();
-      await bridge.close();
-      repo.getRawDb().close();
+      try { await adapter.shutdown(); }
+      finally {
+        await bridge.close();
+        repo.getRawDb().close();
+      }
     }
   }, 600_000);
 });

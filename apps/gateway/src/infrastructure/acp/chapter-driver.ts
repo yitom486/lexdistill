@@ -4,6 +4,7 @@ import type {
   AgentPoolActivityEvent, AgentPoolAskResult, AgentPoolDriver, AgentPoolLease,
 } from '@lexdistill/agent-runtime';
 import { BusinessError } from '@lexdistill/shared';
+import { resolveAgentRuntimeId } from '../../runtime/router/runtime-catalog.js';
 import { createRuntimeClient, sessionConfig } from './client.js';
 
 interface ChapterConfig {
@@ -37,7 +38,7 @@ export class AcpChapterDriver implements AgentPoolDriver {
   private constructor(private readonly config: ChapterConfig, private readonly client: AcpClient) {}
 
   static async open(config: ChapterConfig, factory = createRuntimeClient): Promise<AcpChapterDriver> {
-    const client = await factory(config.runtimeId ?? 'codex-acp', config.cwd);
+    const client = await factory(resolveAgentRuntimeId(config.runtimeId), config.cwd);
     try {
       const connected = await client.connect();
       if (!connected.ok) throw failure('E_ACP_CONNECT', '教材提炼运行时连接失败。');

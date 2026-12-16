@@ -3,7 +3,7 @@
  * 后端 `GET /api/agent/runtimes` 上线后由其补充认证状态；选择只做持久化，
  * 经 agentOptions.runtimeId 下发，网关按 runtime 选适配器（Phase 1b）。
  */
-export const DEFAULT_AGENT_RUNTIME_ID = 'codex-acp';
+export const DEFAULT_AGENT_RUNTIME_ID = 'codex-native';
 
 export interface AgentRuntimeOption {
   id: string;
@@ -12,7 +12,7 @@ export interface AgentRuntimeOption {
 }
 
 export const AGENT_RUNTIME_OPTIONS: readonly AgentRuntimeOption[] = [
-  { id: 'codex-acp', label: 'ChatGPT', hint: '复用本机 Codex 登录' },
+  { id: DEFAULT_AGENT_RUNTIME_ID, label: 'ChatGPT', hint: '使用本机 Codex CLI 和 ChatGPT 登录' },
   { id: 'claude', label: 'Claude', hint: 'Claude Code 登录或 Key' },
   { id: 'gemini', label: 'Gemini', hint: 'OAuth 或 API Key' },
   { id: 'copilot', label: 'Copilot', hint: 'GitHub 登录' },
@@ -24,6 +24,7 @@ export const AGENT_RUNTIME_OPTIONS: readonly AgentRuntimeOption[] = [
 ] as const;
 
 export function normalizeAgentRuntimeId(id: string): string {
+  if (id === 'codex-acp') return DEFAULT_AGENT_RUNTIME_ID;
   if (id === 'agy' || id === 'antigravity-cli') return 'antigravity';
   return id;
 }

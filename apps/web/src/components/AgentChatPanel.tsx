@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../config/agent-runtimes.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/shallow';
 import { useAgentGateway } from '../hooks/useAgentGateway.js';
@@ -74,7 +75,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   const scopedRuntimeId = scope.runtimeId;
   const setScopedRuntimeId = (v: string) => setScope(track, { runtimeId: v });
   const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
-  const effectiveRuntimeId = scopedRuntimeId || globalRuntimeId || 'codex-acp';
+  const effectiveRuntimeId = scopedRuntimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
 
   const queryClient = useQueryClient();
 

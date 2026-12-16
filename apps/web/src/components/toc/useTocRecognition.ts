@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../../config/agent-runtimes.js';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useExtractTocWithLlmMutation } from '../../queries/textbook-pipeline.js';
@@ -46,7 +47,7 @@ export function useTocRecognition({
   const tocReviewRuntimeId = usePreferencesStore((s) => s.tocReviewRuntimeId);
   const setTocReviewRuntimeId = usePreferencesStore((s) => s.setTocReviewRuntimeId);
   const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
-  const effectiveRuntimeId = tocReviewRuntimeId || globalRuntimeId || 'codex-acp';
+  const effectiveRuntimeId = tocReviewRuntimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
   const runtimeModels = usePreferencesStore((s) => s.runtimeModels);
   const runtimeEfforts = usePreferencesStore((s) => s.runtimeEfforts);
   const rawTocReviewModel = usePreferencesStore((s) => s.tocReviewModel);
@@ -55,15 +56,15 @@ export function useTocRecognition({
   const setTocReviewEffort = usePreferencesStore((s) => s.setTocReviewEffort);
 
   // 跨运行时模型隔离：若当前运行时在 preferences 字典中有记录则以该记录为准；
-  // 若无记录且当前非 codex-acp，杜绝将历史残留的 codex-acp 模型（如 gpt-6.1-sol）跨运行时错误下发。
+  // 若无记录且当前非 codex-native，杜绝将历史残留的 codex-native 模型（如 gpt-6.1-sol）跨运行时错误下发。
   const scopedModel = runtimeModels[effectiveRuntimeId];
   const tocReviewModel = scopedModel !== undefined
     ? scopedModel
-    : (effectiveRuntimeId === 'codex-acp' ? rawTocReviewModel : '');
+    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawTocReviewModel : '');
   const scopedEffort = runtimeEfforts[effectiveRuntimeId];
   const tocReviewEffort = scopedEffort !== undefined
     ? scopedEffort
-    : (effectiveRuntimeId === 'codex-acp' ? rawTocReviewEffort : '');
+    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawTocReviewEffort : '');
 
   const effectiveTocReviewModel = tocReviewModel || '__default__';
   const effectiveTocReviewEffort = tocReviewEffort || '__default__';
@@ -134,7 +135,7 @@ export function useTocRecognition({
       ...(hasRange ? { startPage, endPage } : {}),
       ...(effectiveTocReviewModel !== '__default__' ? { model: effectiveTocReviewModel } : {}),
       ...(tocReviewEffort ? { effort: tocReviewEffort } : {}),
-      // 教材目录 lane 跟随所选运行时（缺席走默认 codex-acp）。
+      // 教材目录 lane 跟随所选运行时（缺席走默认 codex-native）。
       ...(effectiveRuntimeId ? { runtimeId: effectiveRuntimeId } : {}),
     };
 

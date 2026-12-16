@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'bun:test';
+import { afterEach, beforeEach, expect, it } from 'bun:test';
 import { coachScopeOf, usePreferencesStore } from '../usePreferencesStore.js';
 
 /** 旧版全局字段（升级前的单会话状态）。 */
@@ -10,6 +10,9 @@ const LEGACY = {
   coachApprovalPolicy: 'on-request',
   coachPersistThread: true,
 };
+
+const previous = usePreferencesStore.getState();
+afterEach(() => { usePreferencesStore.setState(previous); });
 
 beforeEach(() => {
   usePreferencesStore.setState({ ...LEGACY, coachScopes: {} });
@@ -53,4 +56,20 @@ it('ensureCoachScope 幂等：固化之后不再跟随全局字段变化', () =>
 
   usePreferencesStore.setState({ coachThreadId: 'changed-globally' });
   expect(coachScopeOf(usePreferencesStore.getState(), 'ko').threadId).toBe('legacy-thread');
+});
+
+it('loads bridge preferences into native slots without overwriting newer choices', () => {
+  const merge = usePreferencesStore.persist.getOptions().merge!;
+  const restored = merge({
+    ...LEGACY, tocReviewRuntimeId: 'codex-acp', pipelineRuntimeId: 'codex-acp',
+    coachScopes: { ja: { runtimeId: 'codex-acp', threadId: 'saved' } },
+    runtimeModels: { 'codex-acp': 'gpt-6-luna', claude: 'other' },
+    runtimeEfforts: { 'codex-acp': 'low', 'codex-native': 'high' },
+  }, usePreferencesStore.getState());
+  expect(restored.agentRuntimeId).toBe('codex-native');
+  expect(restored.tocReviewRuntimeId).toBe('codex-native');
+  expect(restored.pipelineRuntimeId).toBe('codex-native');
+  expect(restored.coachScopes.ja).toMatchObject({ runtimeId: 'codex-native', threadId: 'saved' });
+  expect(restored.runtimeModels).toEqual({ 'codex-native': 'gpt-6-luna', claude: 'other' });
+  expect(restored.runtimeEfforts).toEqual({ 'codex-native': 'high' });
 });

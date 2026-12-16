@@ -5,7 +5,7 @@ import { generateId } from '@lexdistill/shared';
 
 /**
  * 固定工具任务运行时门禁回归：vocabulary.explain 在未验证运行时（antigravity）上
- * 必须秒级 fail-fast（指引切 codex-acp），不得建会话、不得烧模型轮次、
+ * 必须秒级 fail-fast（指引切 OpenCode），不得建会话、不得烧模型轮次、
  * 更不得挂起至 session/prompt 超时。
  */
 describe('Fixed tool task runtime gate', () => {
@@ -93,7 +93,7 @@ describe('Fixed tool task runtime gate', () => {
     expect(payload['outcome']).toBe('not_requested');
     expect(payload['status']).toBe('FAILED');
     expect(payload['failure']).toMatchObject({ code: 'E_RUNTIME_TOOLS_UNSUPPORTED' });
-    expect(String(payload['finalOutput'] ?? '')).toContain('codex-acp');
+    expect(String(payload['finalOutput'] ?? '')).toContain('OpenCode');
     expect(String(payload['finalOutput'] ?? '')).toContain('本次未发送模型请求');
     ws.close();
   }, 60_000);

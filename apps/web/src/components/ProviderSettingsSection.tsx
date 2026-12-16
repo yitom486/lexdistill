@@ -23,7 +23,7 @@ export function ProviderSettingsSection() {
   const saveForm = () => {
     sound.playClick();
     save.mutate(
-      { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim(), wireApi: 'chat' },
+      { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim(), wireApi: 'responses' },
       {
         onSuccess: () => {
           setApiKey('');
@@ -56,12 +56,12 @@ export function ProviderSettingsSection() {
           </button>
         ) : statusKnown && status ? (
           <Badge variant="outline" className="border-line-amber-500o30 px-1.5 py-0 text-sm text-accent-ink max-w-48 truncate" title={status.configured && status.model ? status.model : undefined}>
-            {status.configured ? `已配置${status.model ? ` · ${status.model}` : ''}` : '未配置'}
+            {status.configured && status.wireApi === 'chat' ? '旧协议需更新' : status.configured ? `已配置${status.model ? ` · ${status.model}` : ''}` : '未配置'}
           </Badge>
         ) : null}
       </div>
       <p className="text-sm leading-relaxed text-ink-ghost">
-        自备 OpenAI 兼容端点（地址/模型/Key）。保存后在 Agent 运行时下拉选“自定义 API…”即走该供应商；Key 只存本机网关，查询接口不回传。
+        请确认端点支持 OpenAI Responses API 后再保存。旧版 Chat Completions 配置不会自动转换。密钥仅保存在本机网关。
       </p>
       <div className="grid gap-2">
         <label className="block">

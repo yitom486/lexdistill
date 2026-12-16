@@ -352,7 +352,7 @@ interface PdfRouteInput {
   effort?: string;
   /** 目标语种（空=服务端默认） */
   language?: string;
-  /** Agent 运行时 id（空=默认 codex-acp；指名即走该运行时池） */
+  /** Agent 运行时 id（空=默认 codex-native；指名即走该运行时池） */
   runtimeId?: string;
 }
 

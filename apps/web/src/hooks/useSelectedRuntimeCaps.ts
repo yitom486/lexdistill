@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../config/agent-runtimes.js';
 import { useAgentRuntimesQuery } from '../queries/useAgentQueries.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 
@@ -9,7 +10,7 @@ export function useSelectedRuntimeCaps(runtimeId?: string): {
   supportsHistory: boolean; supportsSessionTools: boolean;
 } {
   const agentRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
-  const targetId = runtimeId || agentRuntimeId || 'codex-acp';
+  const targetId = runtimeId || agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
   const { data: statuses = [] } = useAgentRuntimesQuery(true);
   const caps = statuses.find(entry => entry.id === targetId)?.capabilities;
   return {

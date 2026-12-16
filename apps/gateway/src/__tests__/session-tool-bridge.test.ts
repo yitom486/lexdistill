@@ -8,7 +8,7 @@ import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
 import { DictionaryLookupTool } from '../modules/dictionary/tools/dictionary-lookup-tool.js';
 
 /** 前端目录 id 契约（apps/web/src/config/agent-runtimes.ts）：后端 id 必须与之一致，改一处必改另一处。 */
-const FRONTEND_RUNTIME_IDS = ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity'];
+const FRONTEND_RUNTIME_IDS = ['codex-native', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity'];
 
 const repos: DrizzleLearnerRepository[] = [];
 
@@ -77,7 +77,7 @@ describe('GET /api/agent/runtimes', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { runtimes: Array<{ id: string; label: string; hint: string; configured: boolean | null }> };
       expect(body.runtimes.map(entry => entry.id)).toEqual([...FRONTEND_RUNTIME_IDS, 'custom']);
-      const codex = body.runtimes.find(entry => entry.id === 'codex-acp');
+      const codex = body.runtimes.find(entry => entry.id === 'codex-native');
       expect(typeof codex?.configured).toBe('boolean');
       expect(typeof codex?.label).toBe('string');
       const custom = body.runtimes.find(entry => entry.id === 'custom');
@@ -100,9 +100,15 @@ describe('GET /api/agent/runtimes', () => {
       expect(body.provider.hasApiKey).not.toBe(true);
       const bad = await app.request('/api/agent/provider', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ baseUrl: 'not-a-url', model: '', apiKey: '' }),
+        body: JSON.stringify({ baseUrl: 'not-a-url', model: '', apiKey: 'synthetic', wireApi: 'responses' }),
       });
       expect(bad.status).toBe(400);
+      const legacy = await app.request('/api/agent/provider', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wireApi: 'chat', baseUrl: 'http://127.0.0.1:1', model: 'local-test', apiKey: '' }),
+      });
+      expect(legacy.status).toBe(400);
+      expect(await legacy.text()).toContain('Responses API');
     } finally {
       repo.getRawDb().close();
     }

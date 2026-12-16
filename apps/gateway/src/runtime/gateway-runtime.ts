@@ -57,12 +57,12 @@ export class GatewayServer {
   public readonly toolRouter = new ToolRouter(this.toolRegistry);
   /** 统一 OpenTelemetry 运行时（Traces + SpanExporter + 日志 traceId 关联） */
   public readonly telemetry: TelemetryRuntime;
-  /** 默认 Agent 适配器（codex-acp 温复用池实例）。 */
+  /** 默认 Agent 适配器（codex-native 温复用池实例）。 */
   public readonly agentAdapter: AgentAdapter;
   /** 会话级工具 MCP 桥（ACP 多运行时底座；基址由启动层 listen 后绑定）。 */
   public readonly sessionToolBridge: SessionToolBridge;
   public mcpBaseUrl = 'http://127.0.0.1:8080';
-  /** ACP 适配器池（按 runtime 温复用；默认适配器即 codex-acp 池实例）。 */
+  /** ACP 适配器池（按 runtime 温复用；默认适配器即 codex-native 池实例）。 */
   public readonly acpAdapterPool: AcpAdapterPool;
   /** ACP 会话台账（历史/排队走 acp-client 的网关侧索引）。 */
   public readonly acpLedger: AcpConversationLedger;
@@ -70,7 +70,7 @@ export class GatewayServer {
   private readonly adapterOverride?: AgentAdapter | undefined;
 
   /**
-   * 通用运行时选型：id 归一后一律走温复用池（缺省使用 codex-acp，未知 id 拒绝；测试注入 mock adapter 优先）。
+   * 通用运行时选型：id 归一后一律走温复用池（缺省使用 codex-native，未知 id 拒绝；测试注入 mock adapter 优先）。
    */
   public resolveAgentAdapter(runtimeId?: string | undefined): AgentAdapter {
     if (this.adapterOverride) return this.adapterOverride;
@@ -134,7 +134,7 @@ export class GatewayServer {
 
   constructor(
     learnerRepo?: LearnerRepository,
-    /** @internal 测试注入 mock adapter；产品使用 codex-acp 池默认 */
+    /** @internal 测试注入 mock adapter；产品使用 codex-native 池默认 */
     adapterOverride?: AgentAdapter,
     /** 台账持久化后端（缺席走文件；单测注入内存后端） */
     ledgerBackend?: AcpLedgerBackend,
@@ -155,10 +155,10 @@ export class GatewayServer {
     const repository = this.learnerRepo;
     this.learningProgressWsDependencies = { learnerRepo: repository };
 
-    // 默认适配器即 codex-acp 温复用池实例；各入口按 runtimeId 经
+    // 默认适配器即 codex-native 温复用池实例；各入口按 runtimeId 经
     // resolveAgentAdapter/resolveBatchAdapter 取池。
     this.adapterOverride = adapterOverride;
-    this.agentAdapter = adapterOverride ?? this.acpAdapterPool.get('codex-acp');
+    this.agentAdapter = adapterOverride ?? this.acpAdapterPool.get(resolveAgentRuntimeId());
 
     registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
   }

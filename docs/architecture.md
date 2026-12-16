@@ -52,7 +52,7 @@ C4Container
     Container_Boundary_End()
 
     Container_Boundary(c_adapters, "Agent 适配器层 (Adapter Layer)")
-        Component(acp_adapter, "AcpAdapter (packages/agent-runtime/src/adapters/acp)", "TypeScript", "基于 @yitom/acp-client 对接 codex-acp / claude / opencode 等多运行时 ACP 会话与 MCP Tool Bridge")
+        Component(acp_adapter, "AcpAdapter (packages/agent-runtime/src/adapters/acp)", "TypeScript", "基于 @yitom/acp-client 对接 codex-native / claude / opencode 等多运行时 ACP 会话与 MCP Tool Bridge")
     Container_Boundary_End()
 
     ContainerDb(db, "持久化存储 (Database)", "SQLite", "存储用户档案、熟练度指标、答题记录、错题记录与卡片状态")

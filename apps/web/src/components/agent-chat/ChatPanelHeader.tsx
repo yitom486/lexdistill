@@ -10,7 +10,7 @@ import { AgentRuntimeSelect } from '../AgentRuntimeSelect.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { useAgentContextUsageStore } from '../../stores/useAgentContextUsageStore.js';
 import { useSelectedRuntimeCaps } from '../../hooks/useSelectedRuntimeCaps.js';
-import { agentRuntimeLabel } from '../../config/agent-runtimes.js';
+import { DEFAULT_AGENT_RUNTIME_ID, agentRuntimeLabel } from '../../config/agent-runtimes.js';
 import type {
   AgentStatusDto,
   AgentSessionDto,
@@ -111,7 +111,7 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
   // 两行封顶：标题行只放状态胶囊，说明行合并轨道与上下文用量
   const subtitleBase = showTurnMessage
     ? (agentTurnHealth.message ?? '')
-    : `${copy.headerHint}${agentRuntimeId && agentRuntimeId !== 'codex-acp' ? ` · ${agentRuntimeLabel(agentRuntimeId)}` : ''}${coachThreadId ? ' · 当前会话已保留' : ''}`;
+    : `${copy.headerHint}${agentRuntimeId && agentRuntimeId !== DEFAULT_AGENT_RUNTIME_ID ? ` · ${agentRuntimeLabel(agentRuntimeId)}` : ''}${coachThreadId ? ' · 当前会话已保留' : ''}`;
   const subtitle = usagePercent == null ? subtitleBase : `${subtitleBase} · 上下文 ${usagePercent}%`;
 
   return (

@@ -5,7 +5,8 @@ import {
   type AcpAgentQuota,
   type AcpClientCallbacks,
 } from '@yitom/acp-client';
-import { resolveAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
+import { BusinessError } from '@lexdistill/shared';
+import { DEFAULT_RUNTIME_ID, resolveAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
 import { AcpAdapter } from '@lexdistill/agent-runtime';
 import type { AcpAdapterOptions } from '@lexdistill/agent-runtime';
 import type { SessionToolBridge } from '../../runtime/mcp/session-tool-bridge.js';
@@ -43,7 +44,7 @@ export class AcpAdapterPool {
     const normalized = resolveAgentRuntimeId(runtimeId);
     const existing = this.adapters.get(normalized);
     if (existing) return existing;
-    const adapter = new AcpAdapter(this.baseOptions(callbacks =>
+    const adapter = new AcpAdapter(this.baseOptions(normalized, callbacks =>
       (this.deps.createClient ?? createRuntimeClient)(normalized, this.deps.workspaceRoot ?? process.cwd(), acpCallbacks(callbacks))));
     this.adapters.set(normalized, adapter);
     return adapter;
@@ -52,7 +53,7 @@ export class AcpAdapterPool {
   /**
    * 运行时真实选项（模型/思考深度列表，10 分钟缓存）。
    * 独立轻量探针客户端，用完即断，不占用池内温进程。
-   * custom 没有独立模板：经 codex-acp＋自定义 env 探针（与会话同链路），未配置直接回 error 不 spawn。
+   * custom 没有独立模板：经 codex-native＋自定义 env 探针（与会话同链路），未配置直接回 error 不 spawn。
    */
   public getRuntimeOptions(runtimeId: string, opts?: { model?: string }): Promise<AgentRuntimeOptions> {
     const normalized = resolveAgentRuntimeId(runtimeId);
@@ -75,6 +76,7 @@ export class AcpAdapterPool {
   }
 
   private baseOptions(
+    runtimeId: string,
     createClient: AcpAdapterOptions['createClient'],
   ): AcpAdapterOptions {
     return {
@@ -100,6 +102,18 @@ export class AcpAdapterPool {
         const token = this.specTokens.get(spec);
         return token ? this.deps.bridge.getHealth(token) : undefined;
       },
+      ...(runtimeId === DEFAULT_RUNTIME_ID || runtimeId === 'custom' ? {
+        waitForMcpDiscovery: async (spec: unknown) => {
+          const token = this.specTokens.get(spec);
+          const health = token && this.deps.bridge.getHealth(token);
+          if (!health) throw new BusinessError('E_MCP_MISSING', '会话工具端点已失效。', 'AGENT_RUNTIME');
+          try {
+            await health.waitForDiscovery(0, new AbortController().signal, 5_000);
+          } catch {
+            throw new BusinessError('E_MCP_DISCOVERY', '原生运行时未在时限内发现会话工具，本轮未发送。', 'AGENT_RUNTIME');
+          }
+        },
+      } : {}),
       revokeMcpServer: (token) => {
         this.specTokens.forEach((value, key) => { if (value === token) this.specTokens.delete(key); });
         return this.deps.bridge.revokeAndDrain(token);

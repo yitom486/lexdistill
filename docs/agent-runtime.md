@@ -17,7 +17,9 @@
 
 ### 模型接入边界
 
-Gateway 固定使用 `@yitom/acp-client@0.4.9`。产品目录仅展示 SDK 的 ACP 协议插件。缺省使用 `codex-acp`，未知 ID 直接拒绝。默认插件由 SDK 按清单调用 `bunx`，桥接版本保持 2.1.1。桌面运行环境需提供该启动器以及可用缓存或首次下载条件。其他运行时按各自插件检查前提。自定义供应商使用插件提供的隔离环境，配置失败时停止，不能切换到个人登录。
+Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
+
+原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。
 
 交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材每个任务使用独立 SDK 客户端，每个 Worker 使用独立会话，仅预授权该 Worker 端点声明的工具。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
 
@@ -31,7 +33,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。产品目录仅展示 SDK 的 A
 
 ## 三、ACP 多运行时原生对接机制 (`packages/agent-runtime/src/adapters/acp`)
 
-Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Agent Client Protocol (ACP) 的外部编码/推理运行时（`codex-acp`、`claude`、`opencode`、`custom` 等），并由网关 `AcpAdapterPool` 按运行时热复用会话、注入 Session MCP Tool Bridge：
+Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Agent Client Protocol (ACP) 的外部编码/推理运行时（`codex-native`、`claude`、`opencode`、`custom` 等），并由网关 `AcpAdapterPool` 按运行时热复用会话、注入 Session MCP Tool Bridge：
 
 ```
 ┌──────────────────────────────────────┐          ┌──────────────────────────────────────┐

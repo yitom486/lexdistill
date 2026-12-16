@@ -18,9 +18,9 @@ afterEach(() => {
 });
 
 it('运行时目录与默认：9 运行时候选，缺席回落 ChatGPT', () => {
-  expect(DEFAULT_AGENT_RUNTIME_ID).toBe('codex-acp');
+  expect(DEFAULT_AGENT_RUNTIME_ID).toBe('codex-native');
   expect(AGENT_RUNTIME_OPTIONS.map(option => option.id)).toEqual(
-    ['codex-acp', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity']);
+    ['codex-native', 'claude', 'gemini', 'copilot', 'opencode', 'opencode-v2', 'cursor-cli', 'deepseek', 'antigravity']);
   expect(agentRuntimeLabel('')).toBe('ChatGPT');
   expect(agentRuntimeLabel('deepseek')).toBe('DeepSeek');
   expect(agentRuntimeLabel('antigravity')).toBe('Antigravity');
@@ -49,7 +49,7 @@ it('下拉默认选中 ChatGPT；切换写偏好', async () => {
 
 it('非默认运行时：模型与思考深度禁用（能力开关驱动）', async () => {
   const runtimes = [
-    { id: 'codex-acp', label: 'ChatGPT', hint: '', configured: true,
+    { id: 'codex-native', label: 'ChatGPT', hint: '', configured: true,
       capabilities: { supportsHistory: true, supportsSessionTools: true } },
     { id: 'deepseek', label: 'DeepSeek', hint: '', configured: true,
       capabilities: { supportsHistory: true, supportsSessionTools: false } },
@@ -72,7 +72,7 @@ it('非默认运行时：模型与思考深度禁用（能力开关驱动）', a
 
 it('非默认运行时：模型标签显示运行时默认（不残留旧模型名）', async () => {
   globalThis.fetch = (async () => Response.json({ runtimes: [
-    { id: 'codex-acp', label: 'ChatGPT', hint: '', configured: true,
+    { id: 'codex-native', label: 'ChatGPT', hint: '', configured: true,
       capabilities: { supportsHistory: true, supportsSessionTools: true } },
     { id: 'opencode', label: 'OpenCode', hint: '', configured: true,
       capabilities: { supportsHistory: true, supportsSessionTools: true } },

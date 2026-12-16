@@ -95,7 +95,11 @@ async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[]) {
     expect(command).toBe('platform_pick_file'); picked++; return selectedPath;
   } } } });
   usePipelineJobStore.getState().clearActiveJob();
-  usePreferencesStore.setState({ pipelineModel: 'user-selected-model', pipelineEffort: 'low', pipelinePoolSize: '2' });
+  const merge = usePreferencesStore.persist.getOptions().merge!;
+  usePreferencesStore.setState(merge({
+    agentRuntimeId: 'codex-acp', pipelineRuntimeId: '', runtimeModels: {}, runtimeEfforts: {},
+    pipelineModel: 'user-selected-model', pipelineEffort: 'low', pipelinePoolSize: '2',
+  }, usePreferencesStore.getState()));
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.endsWith('/map-pdf') && tocEndPage !== undefined) { mapCalls++; return Response.json({
@@ -315,6 +319,7 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     const budgets = usePreferencesStore.getState().pipelineSettings;
     await click('开始整理教材');
     await tickUntil(() => Boolean(submitted));
+    expect(submitted?.runtimeId).toBe('codex-native');
     expect(submitted?.model).toBe('user-selected-model');
     expect(submitted?.effort).toBe('low');
     expect(submitted?.poolSize).toBe(5);
@@ -358,10 +363,17 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     });
     await click('确认页码对应并换算');
     expect(currentFlow?.entries?.map((e) => e.physicalPage)).toEqual([8, 10]);
+    await act(async () => {
+      usePreferencesStore.setState({
+        agentRuntimeId: 'opencode', runtimeModels: { opencode: 'user-selected-model' },
+        runtimeEfforts: { opencode: 'low' },
+      });
+    });
     await click('启动提取');
     await tickUntil(() => Boolean(submitted));
     expect(submitted?.filePath).toBe(selectedPath);
     expect(submitted?.documentId).toBe('stored-book');
+    expect(submitted?.runtimeId).toBe('opencode');
     expect(submitted?.model).toBe('user-selected-model');
     expect(submitted?.effort).toBe('low');
     expect(submitted?.poolSize).toBe(2);

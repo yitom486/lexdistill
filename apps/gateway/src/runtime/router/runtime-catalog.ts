@@ -2,15 +2,17 @@ import { BUILTIN_ACP_RUNTIMES, DEFAULT_RUNTIME_REGISTRY, type AcpRuntimeSupportT
 import { BusinessError } from '@lexdistill/shared';
 import { getAcpProviderStatus } from '@yitom/acp-client/internal';
 
+export const PROVIDER_PROTOCOL_ERROR = '原生运行时需要 Responses API。请确认自定义端点支持该协议后重新保存。';
+export const DEFAULT_RUNTIME_ID = 'codex-native';
 export const ANTIGRAVITY_RUNTIME_ID = 'antigravity';
 const UPSTREAM_ANTIGRAVITY_RUNTIME_ID = 'antigravity-cli';
 const LEGACY_AGY_RUNTIME_ID = 'agy';
 
 /**
- * 运行时 id 标准化（唯一口径）：将历史 `agy` 与上游 `antigravity-cli`
- * 统一映射为面向产品的 `antigravity`，其余 id 原样返回。
+ * 旧版 ChatGPT 入口迁到原生插件，Antigravity 的两个别名统一为产品 ID。
  */
 export function normalizeAgentRuntimeId(runtimeId: string): string {
+  if (runtimeId === 'codex-acp') return DEFAULT_RUNTIME_ID;
   if (runtimeId === LEGACY_AGY_RUNTIME_ID || runtimeId === UPSTREAM_ANTIGRAVITY_RUNTIME_ID) {
     return ANTIGRAVITY_RUNTIME_ID;
   }
@@ -26,7 +28,7 @@ export function toUpstreamAcpRuntimeId(runtimeId: string): string {
 
 /**
  * Agent 运行时目录（网关侧唯一 owner：可用性事实）。
- * id 与前端 `apps/web/src/config/agent-runtimes.ts` 对齐（codex-acp 默认）；
+ * id 与前端 `apps/web/src/config/agent-runtimes.ts` 对齐（codex-native 默认）；
  * 展示文案直接取 acp-client 内置模板，不另起一份映射。
  */
 export interface AgentRuntimeStatus {
@@ -65,14 +67,13 @@ const AGENT_DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
 
 /**
  * 会话 MCP 工具实测通过的运行时（网关唯一口径；固定工具任务门禁的事实源）：
- * - codex-acp：spike 建会话＋两轮工具＋resume 全绿，词汇讲解端到端可用；
+ * - codex-native：原生 RPC 直接回调已验证，模型主动调用和多轮恢复仍待验证；
  * - opencode：单工具＋先读后写两轮 MCP 调用实测通过；
  * - antigravity（agy acp 1.5.21）：实测连接模型与普通问答正常，但未能经 HTTP MCP 桥回调网关工具，暂不放行；
  * - 其余（含 custom）：未验证，按不支持处理（fail-fast 明示，不烧模型轮次）。
  */
-const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set(['codex-acp', 'opencode']);
+const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set(['opencode']);
 
-/** 能力集选型（唯一口径：codex-acp 走实测集，其余走默认集；custom 同默认）。 */
 function capabilitiesFor(runtimeId: string): AgentRuntimeCapabilities {
   return { ...AGENT_DEFAULT_CAPABILITIES, supportsSessionTools: SESSION_TOOLS_VERIFIED.has(runtimeId) };
 }
@@ -92,21 +93,24 @@ function envConfigured(requiredEnvKeys: readonly string[] | undefined): boolean 
   return requiredEnvKeys.some(key => Boolean(process.env[key]?.trim()));
 }
 
-// Only offer ACP protocol plugins. Native transports bundled with the SDK are outside this product.
+// ChatGPT uses the SDK native transport. Other vendors retain their existing ACP plugins.
 const runtimes = BUILTIN_ACP_RUNTIMES.filter(entry =>
-  entry.id !== LEGACY_AGY_RUNTIME_ID && !DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.transport);
+  entry.id === DEFAULT_RUNTIME_ID || (entry.id !== 'codex-acp' && entry.id !== LEGACY_AGY_RUNTIME_ID
+    && !DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.transport));
 
 export function listAgentRuntimes(): AgentRuntimeStatus[] {
   return runtimes
     .map(entry => {
       const id = normalizeAgentRuntimeId(entry.id);
-      const label = id === ANTIGRAVITY_RUNTIME_ID ? 'Antigravity' : entry.name;
-      const configured =
-        entry.id === 'codex-acp'
-          ? DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.auth?.probeAuth?.().looksLoggedIn ?? null
-          : entry.id === UPSTREAM_ANTIGRAVITY_RUNTIME_ID
-            ? isCliCommandAvailable(entry.id)
-            : envConfigured(entry.requiredEnvKeys);
+      const label = id === DEFAULT_RUNTIME_ID ? 'ChatGPT' : id === ANTIGRAVITY_RUNTIME_ID ? 'Antigravity' : entry.name;
+      let configured = envConfigured(entry.requiredEnvKeys);
+      if (id === DEFAULT_RUNTIME_ID) {
+        configured = isCliCommandAvailable(entry.id) === false
+          ? false
+          : DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.auth?.probeAuth?.().looksLoggedIn ?? null;
+      } else if (id === ANTIGRAVITY_RUNTIME_ID) {
+        configured = isCliCommandAvailable(entry.id);
+      }
       return {
         id,
         label,
@@ -122,11 +126,12 @@ export function listAgentRuntimes(): AgentRuntimeStatus[] {
 /** 自定义供应商伪条目（id 固定 'custom'，与前端 __custom__ 入口对应）。 */
 export async function customRuntimeStatus(): Promise<AgentRuntimeStatus> {
   const status = await getAcpProviderStatus();
+  const compatible = status.configured && status.wireApi === 'responses';
   return {
     id: 'custom',
     label: '自定义 API',
-    hint: status.configured ? `${status.name || '已配置'} · ${status.model || ''}`.trim() : '自备兼容端点（OpenAI 兼容）',
-    configured: status.configured,
+    hint: status.configured && !compatible ? PROVIDER_PROTOCOL_ERROR : status.configured ? `${status.name || '已配置'} · ${status.model || ''}`.trim() : '自备兼容端点（OpenAI 兼容）',
+    configured: compatible,
     capabilities: AGENT_DEFAULT_CAPABILITIES,
   };
 }
@@ -141,7 +146,7 @@ export function runtimeSupportsSessionTools(runtimeId?: string | undefined): boo
 }
 
 export function resolveAgentRuntimeId(runtimeId?: string | undefined): string {
-  const id = runtimeId?.trim() || 'codex-acp';
+  const id = runtimeId?.trim() || DEFAULT_RUNTIME_ID;
   if (id === 'custom') return id;
   const upstreamId = toUpstreamAcpRuntimeId(id);
   if (!runtimes.some(entry => entry.id === upstreamId)) {

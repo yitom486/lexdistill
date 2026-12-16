@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_RUNTIME_ID } from '../../config/agent-runtimes.js';
 import { useAgentRuntimeOptionsQuery } from '../../queries/useAgentQueries.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
@@ -26,7 +27,7 @@ export function TextbookModelSettings({
   purpose = '教材提取',
 }: TextbookModelSettingsProps) {
   const globalRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
-  const effectiveRuntimeId = runtimeId || globalRuntimeId || 'codex-acp';
+  const effectiveRuntimeId = runtimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
 
   // 模型/档位一律走运行时探针（旧 model/list 已退役）。
   const probe = useAgentRuntimeOptionsQuery(effectiveRuntimeId, true, model || undefined);

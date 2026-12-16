@@ -15,8 +15,10 @@ afterEach(() => {
 });
 
 it('自定义供应商：未配置显示入口；保存走 POST，Key 不回显', async () => {
+  let protocol: unknown;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (init?.method === 'POST') protocol = JSON.parse(String(init.body)).wireApi;
     calls.push({ url, method: String(init?.method || 'GET') });
     if (url.endsWith('/api/agent/provider') && (!init || !init.method || init.method === 'GET')) {
       return Response.json({ provider: { configured: false, hasApiKey: false } });
@@ -53,5 +55,7 @@ it('自定义供应商：未配置显示入口；保存走 POST，Key 不回显'
   expect(save?.disabled).toBe(false);
   await act(async () => save!.click());
   await waitFor(() => calls.some(call => call.method === 'POST'));
+  expect(protocol).toBe('responses');
+  expect(doc.body.textContent).toContain('Responses API');
   expect(calls.some(call => call.url.endsWith('/api/agent/provider') && call.method === 'POST')).toBe(true);
 });

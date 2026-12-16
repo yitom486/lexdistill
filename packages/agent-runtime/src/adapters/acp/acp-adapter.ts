@@ -130,6 +130,7 @@ export interface AcpAdapterOptions {
   resolveMcpToken?: ((spec: unknown) => string | undefined) | undefined;
   /** 由 spec 反查 MCP 连接健康监测器（0.3.0 长会话自愈）。 */
   resolveMcpHealth?: ((spec: unknown) => unknown) | undefined;
+  waitForMcpDiscovery?: (spec: unknown) => Promise<void>;
   revokeMcpServer?: ((token: string) => void | Promise<void>) | undefined;
   /**
    * 从会话 configOptions 发现真实 configId（各 Agent 命名不一：reasoning_effort /
@@ -780,6 +781,7 @@ export class AcpAdapter implements AgentAdapter {
       if (tools.length > 0 && handle.openReport?.mcpStatus === 'not_accepted') {
         setupWarnings.push('当前运行时未接受会话 MCP 工具挂载，工具调用可能不可用');
       }
+      if (mcpServers.length) await this.options.waitForMcpDiscovery?.(mcpServers[0]);
       await AcpAdapter.configureSession(handle, sessionOptions, this.options);
       this.checkOpen();
       const session = new AcpAgentSession(

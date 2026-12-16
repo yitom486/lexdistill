@@ -6,7 +6,7 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**下一项为 A2 真实交互、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2a、A2b 已统一使用 @yitom/acp-client 0.4.9，完成 0.3.0、0.4.8 与 0.4.9 的本地协议验证及默认桥接程序握手。真实调用需要单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**下一项为 A2 原生模型主动工具调用、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2a、A2b 已统一使用 @yitom/acp-client 0.4.9，A2c 将 ChatGPT 切至 SDK 内置 codex-native，旧桥仅保留配置 ID 迁移。gpt-6-luna 已完成一次真实回合，模型未调用随机码工具，原生 RPC 定向回调已通过。追加模型调用需单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -35,6 +35,7 @@
 | A2 | 待验证 | A1 | 核对 0.3.0 基线与 0.4.9 的会话、模型、代理和批任务。真实交互和批任务各验证一次，实测中断 |
 | A2a | 已完成 | A1 | 统一 SDK 创建、探针、自定义供应商和路由，移除应用直接启动依赖 |
 | A2b | 已完成 | A2a | 教材批处理复用 SDK，核对 Worker 隔离、终态与回收 |
+| A2c | 待验证 | A2b | 通过 SDK 原生插件接入 ChatGPT，验证 gpt-6-luna，保留自定义供应商隔离及旧偏好 |
 | O1 | 已完成 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
 | D1 | 待验证 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
 | H1 | 未触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
@@ -91,6 +92,17 @@
 | 2026-12-16 / Codex / A1b | 收紧 ACP 关闭结果检查后，修正 session-codemode.test.ts 中两个会话共用一个 ID 且缺少 close 的测试桩，增加两个独立释放回执断言 | 定向 228 通过、1 跳过，类型与 diff 通过。bun run test:all 首个失败为 SessionToolBridge Pi Code Mode 的协议层 off 用例，E_ACP_CLOSE。保留正式环境的失败判定 | 全仓结束后加入该测试复跑定向与完整门禁 |
 | 2026-12-16 / Codex / A1b | 确认两个 Code Mode 会话均取得独立释放回执 | 前一轮全仓 1747 通过、8 跳过、1 失败，仅上项。加入 session-codemode.test.ts 后 bun test --timeout 20000 定向 23 文件 233 通过、1 个手动测试跳过 | 复核完整门禁结果和进程 |
 | 2026-12-16 / Codex / A2 | 独立分支 work/agent-lifecycle 接续 0c67829。验证副本与工作树 42 项变更逐字节一致，随后只追加台账。两个目录无本轮残留进程 | 依次通过 bun test --timeout 20000（23 文件 233 通过、1 跳过）、bunx tsc -b --force、git diff --check、bun run test:all（315 文件 1748 通过、8 跳过、0 失败）、bun --filter @lexdistill/web build 和 bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过联网新闻 3、桌面窗口 4、需单次授权的真实 ACP 1。Web 大分块警告仍在。未验证真实代理、安装包或存量库升级 | 获本次真实调用授权后验证交互、批任务与中断。默认插件需 bunx 及缓存或下载条件。D1 保留外部调用未决对账，H1 未触发 |
+| 2026-12-16 / Codex / A2c | 按用户要求通过 acp-client 的 codex-native 测试 GPT-6 Luna，取代 ChatGPT 桥接路径 | 本机 CLI 0.177.4，SDK 0.4.9 原生 connect，account/read 为 chatgpt，model/list 共 16 项，包含精确 gpt-6-luna 和单独的自动路由项。未发消息，断开后 isConnected=false | 切换模型入口和旧偏好，使用精确 ID 做一次隔离真实测试 |
+| 2026-12-16 / Codex / A2c | 统一工厂和目录切换 codex-native。本机签入 ChatGPT，经生产 createRuntimeClient 与 SessionToolBridge 向精确 gpt-6-luna 发 1 条合成请求，临时会话、只读工作区 | 定向首测 10 失败，切换后 6 文件 27 通过。原生模型选项为 gpt-6-luna，7.412 秒 end_turn，输出以正确的 95 结尾。MCP accepted 但调用记录为 0，随机码校验未通过，不能认定工具可用。close 成功且断开，SDK 日志报告 HTTP DELETE 时端点已停 | 通过原生工具清单和定向回调定位，不自动重发模型请求 |
+| 2026-12-16 / Codex / A2c | 隔离原生会话的 MCP 发现与工具链路，用 SDK requestAgent 定向调用 luna_check，未再发模型请求 | 两次独立定向回调均收到一次随机码。复核 initialize、GET、tools/list、tools/call、DELETE 均 HTTP 200。先关闭会话和客户端再停测试端点，断开后 isConnected=false。工具发现可能晚于 createSession 返回 | 补齐旧偏好迁移，并核对原生首轮发前发现。模型自主工具调用仍待单次复测授权 |
+| 2026-12-16 / Codex / A2c | 前端模型与思考档位迁移旧槽位，已有原生偏好优先，保留会话 ID。原生交互有工具时等本次端点 tools/list，5 秒内未发现则失败，不发模型请求 | bun test --timeout 20000 runtime-routing.test.ts session-tool-bridge.test.ts chapter-driver.test.ts agent-runtime-select.dom.test.tsx chat-scope.test.ts turn-fixed-task-runtime.test.ts 首测缺少档位迁移和发现等待两项失败，修复后 29 通过 | 无提示词验证产品池选项、开关会话和关闭。复跑工程门禁 |
+| 2026-12-16 / Codex / A2c | 产品入口的原生选项实测包含精确 gpt-6-luna、low/medium/high/xhigh/max。使用空白测试会话观察到首次 tools/list 后才返回。原生工具多轮验证前不沿用旧桥的词汇讲解白名单。更新架构及原生恢复手动测试 | 固定任务能力测试先有 2 项不符，修复后定向 26 文件 246 通过、1 个真实多轮测试跳过。实测会话 close、关池均返回，快速停 HTTP 监听可出现 SDK 异步 DELETE 失败，未确认远端清理 | 验证编译入口、完整门禁及进程。补充多轮工具需单次授权 |
+| 2026-12-16 / Codex / A2c | 在 PATH 无 bunx 的临时工作区启动 Linux sidecar，真实登录只查询选项，学习库和台账独立 | bun run build:sidecar 首次下载 PDF 组件 E_RUNTIME_DOWNLOAD，复用同副本 test:prepare 已核验的固定版本 manifest、node_modules、pdfium 后经标准加载校验并构建通过。运行时首项 codex-native，目录不含旧桥。模型 16 项且 Luna 档位 5 项，旧 ID 读取相同选项，未配置 custom 明确拒绝，shutdown 退出 0 | 核对工程门禁，安装包与真实工具多轮仍待验收 |
+| 2026-12-16 / Codex / A2c | 复查教材导入时定位到旧会话测试污染全局偏好和教材正文未传递全局运行时两处问题。恢复测试前状态，导入测试通过真实偏好 merge 迁移，发请求时显式传生效的运行时 | 全仓首轮 1748 通过、8 跳过、2 失败。首个为教材导入保存失败重试后模型显示丢失，另一个为提交时模型缺失。补测 runtimeId 首次得到 undefined，修复后 chat-scope.test.ts 与 textbook-import-flow.dom.test.tsx 14 通过，覆盖旧 ID 迁移及全局 OpenCode 选择 | 重跑统一工程门禁 |
+| 2026-12-16 / Codex / A2c | 补齐 StartPipelineJobVars.runtimeId，和 Gateway 教材任务入参校验、真实 JSON 请求一致 | 定向 27 文件 255 通过、1 手动跳过。bunx tsc -b --force 首次暴露 TS2353，旧展开写法未检出 Web 请求类型缺失字段 | 修复后按顺序复测 |
+| 2026-12-16 / Codex / A2c | 独立 HOME、合成凭据、本机回环空端点，验证自定义供应商在 native 下的隔离配置 | Responses 模式会话中读回 local-test 并成功关闭。chat 模式 CLI 0.177.4 报 wire_api chat 不受支持，尝试默认配置，建会话 ACP_PROTOCOL_ERROR。未发模型请求 | 拒绝不兼容配置，不隐式切换协议或用户登录，保存界面说明 Responses API 要求 |
+| 2026-12-16 / Codex / A2c | 设置界面明确新端点须支持 Responses API。旧 chat 文件保留并标记待更新，启动前拒绝，保存接口拒绝隐式协议及空密钥 | 修复教材参数后六项门禁通过（全仓 1750 通过、8 跳过）。追加供应商校验首测 2 失败，修复后 provider-settings.dom、session-tool-bridge、runtime-options 共 15 通过。合成凭据测试确认 Responses 读回隔离模型并关闭，chat 在启动前返回 E_PROVIDER_PROTOCOL | 复跑包括供应商在内的门禁。未向外部供应商发送请求 |
+| 2026-12-16 / Codex / A2c | 最终验证 48 个改动文件与隔离副本逐字节一致，随后仅追加台账。无本轮目录下残留进程。Linux sidecar 再测 16 个模型、Luna 5 个档位，旧协议保存 HTTP 400 且未写入，退出 0 | 按序通过 bun test --timeout 20000（28 文件 256 通过、1 跳过）、bunx tsc -b --force、git diff --check、bun run test:all（315 文件 1750 通过、8 跳过、0 失败）、bun --filter @lexdistill/web build 及 bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过联网新闻 3、桌面窗口 4、手动 ACP 1。Web 大分块警告仍在。真实模型仅发 1 条，单轮工具校验未通过 | A2 待单次授权复测模型主动调用、多轮工具恢复、批处理和中断。复核快速退出时 HTTP DELETE 回收。未验收安装包和真实自定义端点。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收

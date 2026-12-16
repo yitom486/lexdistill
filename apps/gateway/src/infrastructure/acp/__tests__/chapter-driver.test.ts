@@ -76,10 +76,10 @@ describe('AcpClient model sessions', () => {
     });
     const pool = new AcpAdapterPool({ bridge, createClient: sdkFixture });
     try {
-      const options = await pool.getRuntimeOptions('codex-acp', { model: 'b' });
+      const options = await pool.getRuntimeOptions('codex-native', { model: 'b' });
       expect(options.models.map(model => model.value)).toEqual(['b']);
       expect(options.efforts).toEqual(['high']);
-      const session = await pool.get('codex-acp').createSession({
+      const session = await pool.get('codex-native').createSession({
         userId: 'test', sessionId: 'chat', model: 'b', effort: 'high',
       });
       if (!session.ok) throw session.error;
@@ -101,7 +101,7 @@ describe('AcpClient model sessions', () => {
     });
     const pool = new AcpAdapterPool({ bridge });
     const slow = Promise.withResolvers<void>();
-    pool.get('codex-acp').shutdown = async () => { throw new Error('disconnect'); };
+    pool.get('codex-native').shutdown = async () => { throw new Error('disconnect'); };
     pool.get('opencode').shutdown = () => slow.promise;
     let settled = false;
     const closing = pool.closeAll().finally(() => { settled = true; });
@@ -113,10 +113,41 @@ describe('AcpClient model sessions', () => {
     expect(premature).toBe(false);
   });
 
+  it('waits for the native client to discover the tools before returning a session', async () => {
+    const bridge = new SessionToolBridge({
+      execute: async () => ok(null), resolveBaseUrl: () => 'http://127.0.0.1:1',
+    });
+    const original = bridge.create.bind(bridge);
+    const ready = Promise.withResolvers<void>();
+    let waiting = false;
+    bridge.create = (...args) => {
+      const entry = original(...args);
+      entry.health.waitForDiscovery = async () => { waiting = true; await ready.promise; };
+      return entry;
+    };
+    const pool = new AcpAdapterPool({ bridge, createClient: sdkFixture });
+    try {
+      const opened = pool.get('codex-native').createSession({
+        userId: 'test', sessionId: 'native', model: 'b',
+        tools: [{ name: 'echo', description: 'test', schema: {} } as never],
+      });
+      const deadline = Date.now() + 1000;
+      while (!waiting && Date.now() < deadline) await Bun.sleep(5);
+      ready.resolve();
+      const result = await opened;
+      expect(result.ok).toBe(true);
+      expect(waiting).toBe(true);
+    } finally {
+      ready.resolve();
+      await pool.closeAll();
+    }
+  });
+
   it('uses the SDK plugin and refuses unregistered runtimes before connecting', async () => {
-    const client = await createRuntimeClient('codex-acp', process.cwd());
-    expect(client.runtimePlugin.id).toBe('codex-acp');
-    expect(client.runtimePlugin.manifest.args.join(' ')).not.toContain('@latest');
+    const client = await createRuntimeClient('codex-native', process.cwd());
+    expect(client.runtimePlugin.id).toBe('codex-native');
+    expect(client.runtimePlugin.transport).toBeDefined();
+    expect(client.runtimePlugin.manifest.command).not.toContain('bunx');
     await client.disconnect();
     await expect(createRuntimeClient('unknown', process.cwd())).rejects.toThrow('未注册');
   });

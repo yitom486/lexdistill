@@ -185,7 +185,7 @@ export interface ExtractTocWithLlmVars {
   language?: string;
   model?: string;
   effort?: string;
-  /** Agent 运行时 id（缺席走默认 codex-acp；指名即走该运行时池） */
+  /** Agent 运行时 id（缺席走默认 codex-native；指名即走该运行时池） */
   runtimeId?: string;
 }
 
