@@ -35,7 +35,7 @@ export async function startSpikeToolBridge(
   for (const tool of tools) {
     server.registerTool(
       tool.name,
-      { description: tool.description, inputSchema: zodShapeOf(tool) },
+      { description: tool.description, inputSchema: zodShapeOf(tool), annotations: { readOnlyHint: tool.permission === 'READ' } },
       async (args: Record<string, unknown>) => {
         onCall({ tool: tool.name, args });
         const parsed = tool.schema.safeParse(args);

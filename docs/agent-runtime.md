@@ -21,6 +21,10 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 
 原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。
 
+会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。对话只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入既有审批流程。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，30 秒内可确认匹配的迟到 DELETE。
+
+[单轮 Luna 验证](../apps/gateway/src/__tests__/native-luna-probe.test.ts) 需要已登录的 ChatGPT，每次单独授权后执行 `LEXDISTILL_LUNA_PROBE=1 bun test --timeout 130000 native-luna-probe.test.ts`。仅使用合成数据，核对两次网关执行、随机码、回执、回合终态和释放结果。
+
 交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材每个任务使用独立 SDK 客户端，每个 Worker 使用独立会话，仅预授权该 Worker 端点声明的工具。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
 
 ## 一、统一领域接口

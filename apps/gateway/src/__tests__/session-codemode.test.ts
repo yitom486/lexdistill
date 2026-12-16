@@ -83,6 +83,26 @@ describe('SessionToolBridge Pi Code Mode 阈值策略与沙盒', () => {
     expect(shouldEnableSessionCodemode(10, 'off')).toBe(false);
   });
 
+  it('only advertises read-only MCP calls when every reachable tool is READ', async () => {
+    const bridge = new SessionToolBridge({
+      execute: async () => ok(null), resolveBaseUrl: () => 'http://127.0.0.1:9',
+    });
+    const list = async (tools: ToolDefinition[], codeMode: 'on' | 'off') => {
+      const { token } = bridge.create('user', 'session', tools, { codeMode });
+      cleanups.push(() => bridge.revokeAndDrain(token));
+      const sid = await initSession(bridge, token);
+      const { payload } = await rpc(bridge, token, 'tools/list', {}, sid);
+      return payload.result.tools.map((item: { annotations?: { readOnlyHint?: boolean } }) =>
+        item.annotations?.readOnlyHint === true);
+    };
+    const read = makeMockTool('read', 'read');
+    const others = (['WRITE', 'SENSITIVE', 'DESTRUCTIVE'] as const).map(permission =>
+      ({ ...makeMockTool(permission.toLowerCase(), permission), permission }));
+    expect(await list([read, ...others], 'off')).toEqual([true, false, false, false]);
+    expect(await list([read], 'on')).toEqual([true]);
+    for (const tool of others) expect(await list([read, tool], 'on')).toEqual([false]);
+  });
+
   it('tools/list 按工具数自动切换直连工具 vs 单一 codemode 工具', async () => {
     const bridge = new SessionToolBridge({
       execute: async (name, args) => ok({ name, args }),

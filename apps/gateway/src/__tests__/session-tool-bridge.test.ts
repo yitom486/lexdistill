@@ -133,8 +133,15 @@ it('revokes immediately, drains admitted calls and never resurrects records', as
   const done = bridge.revokeAndDrain(token).then(() => { closed = true; });
   expect((await bridge.handleRequest(token, new Request('http://localhost'))).status).toBe(404);
   expect(closed).toBe(false);
+  const remove = (sessionId: string) => bridge.handleRequest(token, new Request('http://localhost', {
+    method: 'DELETE', headers: { 'mcp-session-id': sessionId },
+  }));
+  expect((await remove(init.sessionId!)).status).toBe(404);
   release.resolve();
   await Promise.all([call, done]);
+  expect((await remove('foreign')).status).toBe(404);
+  expect((await remove(init.sessionId!)).status).toBe(200);
+  expect((await bridge.handleRequest(token, new Request('http://localhost'))).status).toBe(404);
   expect(bridge.peekRecords(token)).toEqual([]);
   repo.getRawDb().close();
 });

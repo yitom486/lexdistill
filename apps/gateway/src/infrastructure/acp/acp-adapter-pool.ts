@@ -9,7 +9,8 @@ import { BusinessError } from '@lexdistill/shared';
 import { DEFAULT_RUNTIME_ID, resolveAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
 import { AcpAdapter } from '@lexdistill/agent-runtime';
 import type { AcpAdapterOptions } from '@lexdistill/agent-runtime';
-import type { SessionToolBridge } from '../../runtime/mcp/session-tool-bridge.js';
+import { nativeMcpCallbacks } from './native-mcp.js';
+import { SESSION_MCP_SERVER_NAME, type SessionToolBridge } from '../../runtime/mcp/session-tool-bridge.js';
 import { getAgentRuntimeOptions, type AgentRuntimeOptions } from '../../runtime/router/runtime-options.js';
 
 export interface AcpAdapterPoolDeps {
@@ -20,9 +21,16 @@ export interface AcpAdapterPoolDeps {
 
 type ClientCallbacks = Parameters<AcpAdapterOptions['createClient']>[0];
 
-export function acpCallbacks(callbacks: ClientCallbacks): AcpClientCallbacks {
+export function acpCallbacks(callbacks: ClientCallbacks, runtimeId?: string): AcpClientCallbacks {
   // SDK 同时会触发 onSessionEvent 与 onSessionUpdate；此处仅接结构化 onSessionEvent，避免流式文本重复吐出。
   return {
+    ...nativeMcpCallbacks(runtimeId ?? '', async (sessionId, server, tool, signal) => {
+      if (server !== SESSION_MCP_SERVER_NAME) return false;
+      const resolution = await callbacks.onPermissionRequest({
+        sessionId, signal, mcpToolName: tool, toolCall: { title: tool }, allowOptionId: 'allow_once',
+      });
+      return resolution.outcome === 'selected' && resolution.optionId === 'allow_once';
+    }),
     ...(callbacks.onSessionEvent
       ? { onSessionEvent: callbacks.onSessionEvent as NonNullable<AcpClientCallbacks['onSessionEvent']> }
       : {}),
@@ -45,7 +53,7 @@ export class AcpAdapterPool {
     const existing = this.adapters.get(normalized);
     if (existing) return existing;
     const adapter = new AcpAdapter(this.baseOptions(normalized, callbacks =>
-      (this.deps.createClient ?? createRuntimeClient)(normalized, this.deps.workspaceRoot ?? process.cwd(), acpCallbacks(callbacks))));
+      (this.deps.createClient ?? createRuntimeClient)(normalized, this.deps.workspaceRoot ?? process.cwd(), acpCallbacks(callbacks, normalized))));
     this.adapters.set(normalized, adapter);
     return adapter;
   }
@@ -97,6 +105,7 @@ export class AcpAdapterPool {
         const token = this.specTokens.get(spec);
         return token ? this.deps.bridge.isCodemodeEnabled(token) : false;
       },
+      canRequestMcpTool: (token, name) => this.deps.bridge.canRequestTool(token, name),
       resolveMcpToken: (spec) => this.specTokens.get(spec),
       resolveMcpHealth: (spec) => {
         const token = this.specTokens.get(spec);

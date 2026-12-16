@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { context as otelContext, ROOT_CONTEXT, SpanStatusCode, type Context } from '@opentelemetry/api';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -69,6 +69,8 @@ function clipRecordJson(value: unknown): string {
   }
 }
 
+export const SESSION_MCP_SERVER_NAME = 'lexdistill-session';
+
 export interface SessionMcpServerSpec {
   name: string;
   type: 'http';
@@ -84,7 +86,7 @@ interface BridgeEntry {
   codemodeEnabled: boolean;
   disposeCodemode?: (() => Promise<void>) | undefined;
   createdAt: number;
-  toolNames: string[];
+  approvalTools: Set<string>;
 }
 
 async function isToolsListRequest(req: Request): Promise<boolean> {
@@ -98,6 +100,11 @@ async function isToolsListRequest(req: Request): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// The CLI may send DELETE after local revocation. Never retain credentials or reopen the bridge.
+function releaseKey(token: string, sessionId: string): string {
+  return createHash('sha256').update(token).update('\0').update(sessionId).digest('hex');
 }
 
 const BRIDGE_TTL_MS = 30 * 60 * 1000;
@@ -117,6 +124,7 @@ function zodShapeOf(tool: ToolDefinition): Record<string, z.ZodTypeAny> {
 }
 
 export class SessionToolBridge {
+  private readonly released = new Map<string, number>();
   private readonly entries = new Map<string, BridgeEntry & SessionToolCallContext>();
   private readonly records = new Map<string, SessionToolCallRecord[]>();
 
@@ -202,6 +210,8 @@ export class SessionToolBridge {
       ?? normalizeSessionCodeMode(process.env['LEXDISTILL_CODEMODE'])
       ?? 'auto';
     const minTools = this.deps.codeModeMinTools ?? DEFAULT_CODEMODE_MIN_TOOLS;
+    const eligible = tools.filter(tool => tool.location === 'SERVER' &&
+      (tool.permission === 'READ' || tool.permission === 'WRITE'));
     const codemodeEnabled = shouldEnableSessionCodemode(tools.length, effectiveMode, minTools);
 
     let disposeCodemode: (() => Promise<void>) | undefined;
@@ -218,6 +228,7 @@ export class SessionToolBridge {
         'codemode',
         {
           description: runner.description,
+          annotations: { readOnlyHint: tools.every(tool => tool.permission === 'READ') },
           inputSchema: {
             code: z.string().min(1).describe('Async JavaScript body calling `await tools.<name>(args)`'),
           },
@@ -247,7 +258,11 @@ export class SessionToolBridge {
       for (const tool of tools) {
         server.registerTool(
           tool.name,
-          { description: tool.description, inputSchema: zodShapeOf(tool) },
+          {
+            description: tool.description,
+            inputSchema: zodShapeOf(tool),
+            annotations: { readOnlyHint: tool.permission === 'READ' },
+          },
           async (args: Record<string, unknown>) => {
             const res = await this.invokeTool(token, tool.name, args, context);
             if (!res.ok) {
@@ -271,7 +286,9 @@ export class SessionToolBridge {
       disposeCodemode,
       createdAt: Date.now(),
       pending: new Set(),
-      toolNames: tools.map(tool => tool.name),
+      approvalTools: new Set(codemodeEnabled
+        ? (eligible.length === tools.length ? ['codemode'] : [])
+        : eligible.map(tool => tool.name)),
       ...context,
     });
     return {
@@ -279,12 +296,17 @@ export class SessionToolBridge {
       health,
       codemodeEnabled,
       spec: {
-        name: 'lexdistill-session',
+        name: SESSION_MCP_SERVER_NAME,
         type: 'http',
         url: `${this.deps.resolveBaseUrl().replace(/\/$/, '')}/mcp/session/${token}`,
         headers: [],
       },
     };
+  }
+
+  public canRequestTool(token: string, name: string): boolean {
+    const entry = this.entries.get(token);
+    return !!entry?.health.hasDiscoveredClient && entry.approvalTools.has(name);
   }
 
   public isCodemodeEnabled(token: string): boolean {
@@ -298,6 +320,10 @@ export class SessionToolBridge {
   public async handleRequest(token: string, req: Request): Promise<Response> {
     const entry = this.entries.get(token);
     if (!entry) {
+      const sessionId = req.method === 'DELETE' && req.headers.get('mcp-session-id');
+      if (sessionId && (this.released.get(releaseKey(token, sessionId)) ?? 0) > Date.now()) {
+        return new Response(null, { status: 200 });
+      }
       return Response.json({ error: 'unknown session tool bridge' }, { status: 404 });
     }
     const checkDiscovery = await isToolsListRequest(req);
@@ -315,11 +341,20 @@ export class SessionToolBridge {
     if (!entry) return;
     this.entries.delete(token);
     this.records.delete(token);
+    const sessionId = entry.transport.sessionId;
     entry.health.closed(entry.transport);
     const results = await Promise.allSettled([entry.disposeCodemode?.(), ...entry.pending]);
     await entry.server.close();
     if (results.some(item => item.status === 'rejected')) {
       throw new BusinessError('E_MCP_CLEANUP', '工具执行或释放失败。', 'AGENT_RUNTIME');
+    }
+    if (sessionId) {
+      const now = Date.now();
+      for (const [key, expiry] of this.released) {
+        if (expiry > now && this.released.size < 64) break;
+        this.released.delete(key);
+      }
+      this.released.set(releaseKey(token, sessionId), now + 30_000);
     }
   }
 

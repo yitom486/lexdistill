@@ -81,6 +81,7 @@ export interface AcpSessionHandleLike {
 }
 
 export interface AcpPermissionPayload {
+  mcpToolName?: string;
   sessionId?: string;
   toolCall?: { id?: string; title?: string; kind?: string };
   allowOptionId: string | null;
@@ -127,6 +128,7 @@ export interface AcpAdapterOptions {
   /** 判别该 MCP spec 是否已在网关桥侧启用 Pi Code Mode（避免与 Agent 侧 PTC 重复套壳）。 */
   isGatewayCodemodeActive?: ((spec: unknown) => boolean) | undefined;
   /** 由 spec 反查桥 token（网关侧维护映射；会话 close 即 revoke）。 */
+  canRequestMcpTool?: (token: string, name: string) => boolean;
   resolveMcpToken?: ((spec: unknown) => string | undefined) | undefined;
   /** 由 spec 反查 MCP 连接健康监测器（0.3.0 长会话自愈）。 */
   resolveMcpHealth?: ((spec: unknown) => unknown) | undefined;
@@ -507,9 +509,10 @@ export class AcpAgentSession implements AgentSession {
       }
       let resolved: AgentEvent | undefined;
       if (this.stopping) return;
-      while ((resolved = this.resolvedEvents.shift())) {
+      while (!this.stopping && (resolved = this.resolvedEvents.shift())) {
         yield resolved;
       }
+      if (this.stopping) return;
       // prompt 完成后必须排空残留更新再退出，否则尾部增量丢失。
       if (this.promptDone && this.updates.length === 0 && this.approvals.length === 0 && this.resolvedEvents.length === 0) break;
     }
@@ -701,6 +704,10 @@ export class AcpAdapter implements AgentAdapter {
     const session = payload.sessionId ? this.sessions.get(payload.sessionId) : undefined;
     if (!session) {
       // 会话尚未登记（竞态）：保守拒绝，不静默放行。
+      return Promise.resolve({ outcome: 'cancelled' });
+    }
+    const name = payload.mcpToolName;
+    if (name !== undefined && !session.listMcpTokens().some(token => this.options.canRequestMcpTool?.(token, name))) {
       return Promise.resolve({ outcome: 'cancelled' });
     }
     return session.requestPermission(payload);

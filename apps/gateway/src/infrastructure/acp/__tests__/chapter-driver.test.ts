@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { ok } from '@lexdistill/shared';
 import { AcpAdapterPool } from '../acp-adapter-pool.js';
 import { SessionToolBridge } from '../../../runtime/mcp/session-tool-bridge.js';
@@ -197,4 +198,108 @@ describe('AcpClient model sessions', () => {
       expect((await driver.close()).closeErrors).toEqual([]);
     }
   });
+});
+
+function nativeApproval(sessionId: string, serverName: string, tool: string) {
+  return {
+    sessionId, mode: 'form', message: 'approve', signal: new AbortController().signal,
+    params: {
+      threadId: sessionId, turnId: 'active', serverName, mode: 'form',
+      _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: tool },
+      requestedSchema: { type: 'object', properties: {} },
+    },
+  };
+}
+
+function beginTurn(callbacks: AcpClientCallbacks, sessionId: string) {
+  callbacks.onNativeNotification!({
+    sessionId, method: 'turn/started', params: { threadId: sessionId, turn: { id: 'active' } },
+  });
+}
+
+it('limits native chapter approval to the active worker and exact tool, then revokes it', async () => {
+  let callbacks: AcpClientCallbacks = {};
+  const driver = await AcpChapterDriver.open(config, async (id, cwd, hooks) => {
+    callbacks = hooks!;
+    return sdkFixture(id, cwd, hooks);
+  });
+  try {
+    const lease = await driver.acquire();
+    const other = await driver.acquire();
+    const request = nativeApproval('s1', 'worker-0', 'submit');
+    const ask = callbacks.onElicitationRequest!;
+    expect(ask).toBeFunction();
+    beginTurn(callbacks, 's1');
+    expect((await ask(request)).action).toBe('cancel');
+    const reply = driver.ask(lease, 'wait');
+    const otherReply = driver.ask(other, 'wait');
+    beginTurn(callbacks, 's2');
+    expect((await ask(request)).action).toBe('accept');
+    expect((await ask(nativeApproval('s1', 'worker-1', 'submit'))).action).toBe('cancel');
+    expect((await ask(nativeApproval('s1', 'worker-0', 'unexpected'))).action).toBe('cancel');
+    expect((await ask({ ...request, signal: AbortSignal.abort() })).action).toBe('cancel');
+    expect((await ask({ ...request, params: { ...request.params, turnId: 'old' } })).action).toBe('cancel');
+    expect((await ask({ ...request, params: { ...request.params, requestedSchema: { type: 'object', properties: { password: {} } } } })).action).toBe('cancel');
+    driver.cancel(lease);
+    expect((await ask(request)).action).toBe('cancel');
+    expect((await ask(nativeApproval('s2', 'worker-1', 'submit'))).action).toBe('accept');
+    driver.cancel(other);
+    await Promise.all([reply, otherReply]);
+  } finally {
+    await driver.close();
+  }
+});
+
+it('routes native MCP approvals through the live session and its approval policy', async () => {
+  let callbacks: AcpClientCallbacks = {};
+  const bridge = new SessionToolBridge({
+    execute: async () => ok(null), resolveBaseUrl: () => 'http://127.0.0.1:1',
+  });
+  const create = bridge.create.bind(bridge);
+  bridge.create = (...args) => {
+    const endpoint = create(...args);
+    endpoint.health.discovered({});
+    return endpoint;
+  };
+  const pool = new AcpAdapterPool({ bridge, createClient: async (id, cwd, hooks) => {
+    callbacks = hooks!;
+    return sdkFixture(id, cwd, hooks);
+  } });
+  try {
+    for (const [id, policy] of [['s1', 'never'], ['s2', 'on-request']] as const) {
+      const tool = {
+        name: 'submit', description: 'submit', location: 'SERVER', permission: 'WRITE',
+        schema: z.object({}), execute: async () => ok(null),
+      } as const;
+      const session = await pool.get('codex-native').createSession({
+        userId: 'test', sessionId: id, model: 'b', approvalPolicy: policy, codeMode: 'off',
+        tools: [tool, { ...tool, name: 'secret', permission: 'SENSITIVE' }],
+      });
+      if (!session.ok) throw session.error;
+      const stream = session.value.send({ message: 'wait' })[Symbol.asyncIterator]();
+      expect((await stream.next()).value).toMatchObject({ type: 'TEXT_DELTA' });
+      beginTurn(callbacks, id);
+      const ask = callbacks.onElicitationRequest!;
+      const request = nativeApproval(id, 'lexdistill-session', 'submit');
+      expect((await ask(nativeApproval(id, 'foreign', 'submit'))).action).toBe('cancel');
+      expect((await ask(nativeApproval(id, 'lexdistill-session', 'secret'))).action).toBe('cancel');
+      expect((await ask(nativeApproval(id, 'lexdistill-session', 'unknown'))).action).toBe('cancel');
+      const approval = ask(request);
+      if (policy === 'on-request') {
+        const event = (await stream.next()).value;
+        if (event?.type !== 'APPROVAL_REQUESTED') throw new Error('Missing approval');
+        await session.value.submitApproval(event.approvalId, 'decline');
+        expect((await approval).action).toBe('cancel');
+        expect((await stream.next()).value).toMatchObject({ type: 'APPROVAL_RESOLVED' });
+      } else {
+        expect((await approval).action).toBe('accept');
+      }
+      expect((await session.value.interrupt()).ok).toBe(true);
+      expect((await stream.next()).done).toBe(true);
+      expect((await ask(request)).action).toBe('cancel');
+      await session.value.close();
+    }
+  } finally {
+    await pool.closeAll();
+  }
 });

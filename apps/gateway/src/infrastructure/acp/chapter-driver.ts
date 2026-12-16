@@ -5,6 +5,7 @@ import type {
 } from '@lexdistill/agent-runtime';
 import { BusinessError } from '@lexdistill/shared';
 import { resolveAgentRuntimeId } from '../../runtime/router/runtime-catalog.js';
+import { nativeMcpCallbacks } from './native-mcp.js';
 import { createRuntimeClient, sessionConfig } from './client.js';
 
 interface ChapterConfig {
@@ -18,6 +19,7 @@ interface ChapterConfig {
 
 interface Worker {
   handle: AcpSessionHandle;
+  trusted: { serverName: string; tools: string[] }[];
   started?: boolean;
   activity?: AgentPoolActivityEvent | undefined;
   pending?: Promise<AgentPoolAskResult> | undefined;
@@ -38,15 +40,29 @@ export class AcpChapterDriver implements AgentPoolDriver {
   private constructor(private readonly config: ChapterConfig, private readonly client: AcpClient) {}
 
   static async open(config: ChapterConfig, factory = createRuntimeClient): Promise<AcpChapterDriver> {
-    const client = await factory(resolveAgentRuntimeId(config.runtimeId), config.cwd);
+    const runtime = resolveAgentRuntimeId(config.runtimeId);
+    let owner: AcpChapterDriver | undefined;
+    const client = await factory(runtime, config.cwd, nativeMcpCallbacks(runtime, (session, server, tool) =>
+      owner?.allowsTool(session, server, tool) ?? false));
     try {
       const connected = await client.connect();
       if (!connected.ok) throw failure('E_ACP_CONNECT', '教材提炼运行时连接失败。');
-      return new AcpChapterDriver(config, client);
+      owner = new AcpChapterDriver(config, client);
+      return owner;
     } catch (cause) {
       await client.disconnect('chapter connect failed');
       throw cause;
     }
+  }
+
+  private allowsTool(session: string, server: string, tool: string): boolean {
+    if (this.closing) return false;
+    for (const worker of this.workers.values()) {
+      if (worker.handle.sessionId !== session) continue;
+      return !!worker.pending && !worker.cancellation &&
+        worker.trusted.some(rule => rule.serverName === server && rule.tools.includes(tool));
+    }
+    return false;
   }
 
   async acquire(): Promise<AgentPoolLease> {
@@ -56,13 +72,14 @@ export class AcpChapterDriver implements AgentPoolDriver {
     const lease = { agentIndex: this.next++ };
     const mcpServers = this.config.mcpServersForWorker(lease.agentIndex);
     if (!mcpServers.length) throw failure('E_MCP_MISSING', '缺少本章工具端点。');
+    const trusted = mcpServers.map(server => ({ serverName: server.name, tools: Object.keys(server.tools) }));
     const opened = await this.client.createSession({
       mcpServers, codeMode: 'off',
-      trustedMcpTools: mcpServers.map(server => ({ serverName: server.name, tools: Object.keys(server.tools) })),
+      trustedMcpTools: trusted,
     });
     if (!opened.ok) throw failure('E_ACP_SESSION', '教材提炼会话建立失败。');
     const handle = opened.value;
-    this.workers.set(lease, { handle });
+    this.workers.set(lease, { handle, trusted });
     try {
       if (handle.openReport.mcpStatus === 'not_accepted') {
         throw failure('E_MCP_REJECTED', '运行时未接受教材工具。');
