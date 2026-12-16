@@ -20,6 +20,8 @@ interface Options {
 
 /** A capture owns its microphone, final chunks and decoder until analysis or cancellation finishes. */
 export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKey = '', durationMs = 2800 }: Options) {
+  const [error, setError] = useState<string | null>(null);
+  const reportError = (message: string) => { setError(message); toast.error(message); };
   const [phase, setPhase] = useState<'idle' | 'requesting' | 'recording' | 'analyzing'>('idle');
   const [recordingProgress, setRecordingProgress] = useState(0);
   const [evalResult, setEvalResult] = useState<PitchEvalResult | null>(null);
@@ -55,6 +57,7 @@ export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKe
   useEffect(() => {
     cancelRecording();
     clearEvalResult();
+    setError(null);
     const hide = () => { if (document.hidden) cancelRecording(); };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', cancelRecording);
@@ -69,6 +72,7 @@ export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKe
 
   const startRecording = async () => {
     if (active.current) return;
+    setError(null);
     const capture: PitchCapture = { stream: null, context: null, recorder: null, frame: null, finishStop: null, chunks: [] };
     active.current = capture;
     const requestKey = key;
@@ -77,7 +81,7 @@ export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKe
     const abort = (message: string) => {
       if (!isCurrent()) return;
       cancelRecording();
-      toast.error(message);
+      reportError(message);
     };
     speechStudio.stop();
     sound.playClick();
@@ -130,7 +134,7 @@ export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKe
           setEvalResult({ segments, ...(previous ? { previous } : {}) });
           setPrevious(segments);
         } catch (cause) {
-          if (isCurrent()) toast.error(cause instanceof Error ? cause.message : '录音分析失败，请重新录音。');
+          if (isCurrent()) reportError(cause instanceof Error ? cause.message : '录音分析失败，请重新录音。');
         } finally {
           releaseCapture(capture);
           if (active.current === capture) { active.current = null; if (mounted.current) setPhase('idle'); }
@@ -148,10 +152,10 @@ export function usePitchRecorder({ canvasRef, pitchPattern, pitchType, contextKe
       };
       capture.frame = requestAnimationFrame(tick);
     } catch (cause) {
-      if (isCurrent()) toast.error(describeMicError(cause));
+      if (isCurrent()) reportError(describeMicError(cause));
       releaseCapture(capture);
       if (active.current === capture) { active.current = null; if (mounted.current) setPhase('idle'); }
     }
   };
-  return { phase, isRecording: phase !== 'idle', recordingProgress, evalResult, startRecording, cancelRecording, clearEvalResult, hasMeasurement: previous !== null };
+  return { phase, error, isRecording: phase !== 'idle', recordingProgress, evalResult, startRecording, cancelRecording, clearEvalResult, hasMeasurement: previous !== null };
 }

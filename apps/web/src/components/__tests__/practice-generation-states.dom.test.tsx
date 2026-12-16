@@ -180,6 +180,7 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
     await waitFor(() => toasts.some((t) => t.includes('回答正确')));
     const clickText = async (text: string) => act(async () => { ([...panel.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement).click(); });
     await clickText('上一题');
+    expect(doc.querySelector('[aria-label="选择答案"] [aria-pressed="true"]')?.textContent).toContain('誤答');
     await act(async () => { ([...panel.querySelectorAll('button')].find((b) => b.textContent?.includes('誤答')) as HTMLButtonElement).click(); });
     await clickText('提交本题');
     await clickText('下一题');
@@ -194,6 +195,13 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
     saveRelease();
     await waitFor(() => [...doc.querySelectorAll('[role="alert"]')].some((node) => node.textContent?.includes('答案已保留')));
     expect(doc.body.textContent).toContain('本篇已答对 1 题');
+    expect(doc.body.textContent).toContain('成绩未确认');
+    expect([...doc.querySelectorAll('button')].find(b => b.textContent?.trim() === '上一题')?.disabled).toBe(true);
+    await act(async () => dom!.root.render(null));
+    await act(async () => dom!.root.render(<QueryClientProvider client={client}><ReadingComprehensionWorkbench /></QueryClientProvider>));
+    await waitFor(() => !!doc.body.textContent?.includes('第二問'));
+    expect(doc.body.textContent).toContain('成绩未确认');
+    expect(calls.filter(c => c.url.includes('/api/reading/practice/'))).toHaveLength(1);
     saveFailed = false;
     const complete = [...panel.querySelectorAll('button')].find((b) => b.textContent?.includes('完成本篇')) as HTMLButtonElement;
     await act(async () => { complete.click(); complete.click(); });
@@ -362,14 +370,18 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
   const doc = dom!.dom.window.document;
   const originalFetch = globalThis.fetch;
   try {
-    let genMode: 'fail' | 'ok' = 'fail';
+    let genMode: 'fail' | 'empty' | 'ok' = 'fail';
     let gradeHeld = false;
     let gradeFail = false;
     let gradeCalls = 0;
+    const attempts: string[] = [];
+    const tracks: string[] = [];
+    let mismatched = false;
     let releaseGrade!: (v: Response) => void;
     const { fetchFn } = makeFetch(async (url, init) => {
       if (url.includes('/api/learning/content/') && init?.method === 'POST') {
         if (genMode === 'fail') return new Response('boom', { status: 500 });
+        if (genMode === 'empty') return Response.json({ writingPrompts: [] });
         return Response.json({ writingPrompts: [
           { id: 'w1', category: '翻译', chinesePrompt: '我是学生。', contextHint: '判断句', testedSkillId: 's1', standardAnswer: '私は学生です。', grammarFocus: 'です' },
           { id: 'w2', category: '翻译', chinesePrompt: '他吃饭。', contextHint: '动词', testedSkillId: 's2', standardAnswer: '彼はご飯を食べます。', grammarFocus: 'を' },
@@ -377,6 +389,9 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
       }
       if (url.includes('/api/practice/') && url.includes('/grade-subjective') && init?.method === 'POST') {
         gradeCalls += 1;
+        const request = JSON.parse(String(init.body));
+        attempts.push(request.requestId);
+        tracks.push(request.language);
         if (gradeFail) {
           return Response.json({ success: false, error: { userMessage: '受控批改失败' } }, { status: 502 });
         }
@@ -384,6 +399,7 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
           return new Promise<Response>((resolve) => { releaseGrade = resolve; });
         }
         return Response.json({
+          requestId: mismatched ? 'wrong' : request.requestId,
           questionId: 'w2',
           isCorrect: true,
           score: 90,
@@ -403,6 +419,10 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成新题干') as HTMLButtonElement).click(); });
     await waitFor(() => toasts.some((t) => t.includes('生成写作题干失败') || t.includes('暂时无法生成')));
     expect(doc.body.textContent).toContain('暂无写作题干');
+    genMode = 'empty';
+    await act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent === '生成新题干')!.click(); });
+    await waitFor(() => toasts.some(message => message.includes('没有可用的写作题干')));
+    expect(toasts.some(message => message.includes('写入练习队列'))).toBe(false);
     // 生成成功后作答并批改：迟到回执隔离（切题后释放旧回执，不覆盖新题）
     genMode = 'ok';
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成新题干') as HTMLButtonElement).click(); });
@@ -420,7 +440,7 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '题目 2') as HTMLButtonElement).click(); });
     expect((doc.querySelector('#subjective-answer') as HTMLTextAreaElement).value).toBe('');
     releaseGrade(Response.json({
-      questionId: 'w1',
+      requestId: attempts[0], questionId: 'w1',
       isCorrect: true,
       score: 90,
       correctAnswer: '私は学生です。',
@@ -433,6 +453,14 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     expect(doc.body.textContent).not.toContain('综合评分');
     expect(gradeCalls).toBe(1);
     await waitFor(() => !doc.body.textContent?.includes('批改中'));
+    const switchTo = async (i: number) => act(async () => {
+      [...doc.querySelectorAll('button')].find(b => b.textContent === '题目 ' + i)!.click();
+    });
+    await switchTo(1);
+    expect((doc.querySelector('#subjective-answer') as HTMLTextAreaElement).value).toBe('私は学生です。');
+    expect(doc.body.textContent).toContain('综合评分 90');
+    await switchTo(2);
+    expect(doc.body.textContent).not.toContain('综合评分');
     gradeHeld = false;
     gradeFail = true;
     const nextArea = doc.querySelector('#subjective-answer') as HTMLTextAreaElement;
@@ -445,10 +473,46 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     await waitFor(() => toasts.includes('受控批改失败'));
     expect(gradeCalls).toBe(2);
     expect(nextArea.value).toBe('彼はご飯を食べます。');
+    expect(doc.body.textContent).toContain('结果未确认');
+    expect(attempts[0]).not.toBe(attempts[1]);
+    expect(attempts[1]).toBeTruthy();
+    await act(async () => dom!.root.render(null));
+    await act(async () => dom!.root.render(<QueryClientProvider client={client}><SubjectiveWritingWorkbench /></QueryClientProvider>));
+    const current = () => doc.querySelector<HTMLTextAreaElement>('#subjective-answer');
+    expect(current()?.value).toBe('彼はご飯を食べます。');
+    expect(doc.body.textContent).toContain('结果未确认');
+    const retry = () => act(async () => {
+      [...doc.querySelectorAll('button')].find(b => b.textContent === '核对并重试')!.click();
+    });
     gradeFail = false;
-    await act(async () => { grade.click(); });
+    mismatched = true;
+    await retry();
+    await waitFor(() => !!doc.body.textContent?.includes('回执不匹配'));
+    expect(doc.body.textContent).not.toContain('综合评分');
+    mismatched = false;
+    await retry();
     await waitFor(() => !!doc.body.textContent?.includes('综合评分'));
-    expect(gradeCalls).toBe(3);
+    expect(gradeCalls).toBe(4);
+    expect(tracks).toEqual(['en', 'en', 'en', 'en']);
+    expect(attempts.slice(1)).toEqual([attempts[1]!, attempts[1]!, attempts[1]!]);
+    expect(doc.body.textContent).not.toContain('已录入错题本');
+    const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
+    const profile = users.getState().profile;
+    await act(async () => users.setState({ profile: { ...profile, targetLanguage: 'ko' } }));
+    expect(current()).toBeNull();
+    await act(async () => users.setState({ profile: { ...profile, userId: 'other-user' } }));
+    expect(current()).toBeNull();
+    await act(async () => users.setState({ profile }));
+    expect(current()?.value).toBe('彼はご飯を食べます。');
+    const field = current()!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, 'new draft');
+      field.dispatchEvent(new dom!.dom.window.Event('input', { bubbles: true }));
+    });
+    expect(doc.body.textContent).not.toContain('综合评分');
+    await act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent === '生成新题干')!.click(); });
+    expect(doc.body.textContent).toContain('保留当前题组');
+    expect(current()?.value).toBe('new draft');
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;

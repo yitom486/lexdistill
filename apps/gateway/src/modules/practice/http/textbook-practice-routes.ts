@@ -9,6 +9,7 @@ import { TextbookGrading } from '../application/textbook-grading.js';
 import { SubmitExerciseGradeTool } from '../tools/submit-exercise-grade.js';
 
 const GradeSubjectiveRequestSchema = z.object({
+  requestId: z.string().uuid().optional(),
   questionId: z.string().min(1),
   prompt: z.string().trim().min(1),
   standardAnswer: z.string().default(''),
@@ -73,6 +74,24 @@ export function createTextbookPracticeRoutes(deps: GatewayDeps) {
         if (!parsed.success) {
           return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '提交内容或题干信息不完整', 'VALIDATION'));
         }
+        const language = await resolveSubjectiveLanguage(
+          deps,
+          userId,
+          parsed.data.language,
+          parsed.data.testedSkillId
+        );
+        const trimmedStd = parsed.data.standardAnswer.trim();
+        const trimmedUser = parsed.data.userSubmission.trim();
+        const requestId = parsed.data.requestId ?? crypto.randomUUID();
+        const receipt = deps.repo.writingReceipts.forSubmission(userId, requestId, language, parsed.data);
+        const recover = () => receipt.recover(result => createMistakeEntry(userId, {
+          id: result.questionId, type: 'TRANSLATION', prompt: parsed.data.prompt,
+          content: parsed.data.contextSentence ?? parsed.data.prompt, correctAnswer: result.correctAnswer,
+          explanation: result.explanation, testedSkillId: parsed.data.testedSkillId, difficultyTier: 3,
+        }, result.userSubmission, result));
+        const saved = recover();
+        if (saved) return c.json({ ...saved, requestId });
+
         const grading = gradingFor(parsed.data.runtimeId);
         if (!grading) {
           return formatBusinessErrorResponse(c, new BusinessError('E_GRADING_UNAVAILABLE', '批改服务尚未就绪，请稍后重试', 'AGENT_RUNTIME', true));
@@ -90,14 +109,7 @@ export function createTextbookPracticeRoutes(deps: GatewayDeps) {
           );
         }
 
-        const language = await resolveSubjectiveLanguage(
-          deps,
-          userId,
-          parsed.data.language,
-          parsed.data.testedSkillId
-        );
-        const trimmedStd = parsed.data.standardAnswer.trim();
-        const trimmedUser = parsed.data.userSubmission.trim();
+        receipt.claim();
         const attemptResult = await grading.submit(userId, {
           requestId: crypto.randomUUID(),
           answer: trimmedUser,
@@ -122,10 +134,14 @@ export function createTextbookPracticeRoutes(deps: GatewayDeps) {
             },
           },
         });
-        if (!attemptResult.ok) return formatBusinessErrorResponse(c, attemptResult.error);
+        if (!attemptResult.ok) {
+          receipt.releaseFailed();
+          return formatBusinessErrorResponse(c, attemptResult.error);
+        }
 
         const grade = attemptResult.value.grading;
         if (!grade) {
+          receipt.releaseFailed();
           return formatBusinessErrorResponse(
             c,
             new BusinessError('E_GRADING_RESULT_MISSING', '模型没有返回有效批改结果，答案已保留', 'AGENT_RUNTIME', true)
@@ -149,27 +165,10 @@ export function createTextbookPracticeRoutes(deps: GatewayDeps) {
           mistakeRecorded,
         });
 
-        if (mistakeRecorded) {
-          const mistake = createMistakeEntry(
-            userId,
-            {
-              id: parsed.data.questionId,
-              type: 'TRANSLATION',
-              prompt: parsed.data.prompt,
-              content: parsed.data.contextSentence ?? parsed.data.prompt,
-              correctAnswer: trimmedStd || (grade.revisedAnswer ?? ''),
-              explanation: grade.feedback,
-              testedSkillId: parsed.data.testedSkillId,
-              difficultyTier: 3,
-            },
-            trimmedUser,
-            mapped
-          );
-          const saveRes = await deps.repo.saveMistake(mistake);
-          if (!saveRes.ok) return formatBusinessErrorResponse(c, saveRes.error);
-        }
-
-        return c.json(mapped);
+        receipt.stage(mapped);
+        const confirmed = recover();
+        if (!confirmed) throw new BusinessError('E_WRITING_RECEIPT_MISSING', '批改结果未确认，请核对。', 'DATABASE');
+        return c.json({ ...confirmed, requestId });
       } catch (cause) { return formatBusinessErrorResponse(c, cause, 'gradeSubjectivePractice'); }
     })
     .get('/api/textbook-practice/:userId/history', async c => {

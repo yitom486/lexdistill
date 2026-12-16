@@ -1,3 +1,4 @@
+import { InputDeviceLabel } from './audio/InputDeviceLabel.js';
 import React, { useRef, useState } from 'react';
 import { Mic, Volume2, Bot, AlertCircle } from 'lucide-react';
 import { sound, speechStudio } from '../utils/audio.js';
@@ -41,7 +42,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
   if (!currentWord) {
     return (
       <div className="surface-card rounded-2xl p-10 text-center space-y-3">
-        <AlertCircle className="w-8 h-8 mx-auto text-gold-warm" />
+        <AlertCircle className="w-8 h-8 mx-auto text-selection-ink" />
         <p className="text-sm text-ink-faint">
           {pitchQuery.isError
             ? '声调基准词表加载失败，请重试。'
@@ -73,22 +74,11 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="surface-card rounded-2xl p-5">
-        <div className="flex items-center gap-2">
-          <Badge variant="gold">声调练习 · Pitch Accent</Badge>
-          <span className="text-xs text-ink-ghost">
-            日语特有高低重音可视化评测
-          </span>
-        </div>
-        <h2 className="text-xl sm:text-2xl font-serif font-bold text-ink mt-1 tracking-tight">
-          听辨日语声调，跟读对照音高
-        </h2>
-      </div>
-
-      <p className="text-xs text-ink-muted">
-        整词参考读音由语音合成生成，同假名词可能听起来相同。目标高低请看词条标注。
-      </p>
+    <div className="space-y-5">
+      <header className="space-y-2">
+        <h1 className="text-2xl font-bold tracking-tight text-ink">日语声调练习</h1>
+        <p className="text-sm text-ink-mute">先听参考读音，再跟读并对照音高。整词由语音合成，同假名词的读音可能相同，请以词条标注为准。</p>
+      </header>
       <PitchWordPicker
         words={words}
         selectedWordIndex={safeIndex}
@@ -98,16 +88,16 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
         }}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 @min-[54rem]/work:grid-cols-12 gap-6">
         {/* 左侧：音高走势与对比卡片 */}
-        <div className="lg:col-span-7">
-          <div className="surface-card rounded-2xl p-6 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-4 border-b border-line-hairline">
-              <div className="flex items-baseline gap-3">
+        <div className="@min-[54rem]/work:col-span-7">
+          <div className="rounded-2xl border border-line-hairline bg-surface p-5 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-line-hairline">
+              <div className="flex flex-wrap items-baseline gap-3">
                 <span className="text-4xl font-serif font-bold text-ink">
                   {currentWord.kanji}
                 </span>
-                <span className="text-xl text-gold-warm font-mono font-semibold">
+                <span className="text-xl text-selection-ink font-mono font-semibold">
                   {currentWord.kana}
                 </span>
                 <span className="text-sm text-ink-stone-500 font-serif">
@@ -156,7 +146,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
                         <span
                           className={`text-xs px-2 py-0.5 rounded-md font-mono font-bold transition-all ${
                             isHigh
-                              ? 'bg-gold-warm text-tone-stone-950 shadow-inner-hi-strong scale-110'
+                              ? 'bg-action text-on-action shadow-inner-hi-strong scale-110'
                               : 'bg-line-soft text-ink-faint-soft'
                           }`}
                         >
@@ -166,7 +156,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
                         <div
                           className={`w-12 rounded-xl transition-all flex items-center justify-center font-bold text-sm ${
                             isHigh
-                              ? 'h-24 bg-gold-warm text-tone-stone-950 shadow-inner-hi-strong'
+                              ? 'h-24 bg-action text-on-action shadow-inner-hi-strong'
                               : 'h-12 bg-tone-stone-300 dark:bg-tone-stone-800 text-ink-mute'
                           }`}
                         >
@@ -225,14 +215,15 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
         </div>
 
         {/* 右侧：本地录音跟读对照 */}
-        <div className="lg:col-span-5">
-          <div className="surface-card rounded-2xl p-6 space-y-5">
+        <div className="@min-[54rem]/work:col-span-5">
+          <div className="rounded-2xl border border-line-hairline bg-surface p-5 space-y-5">
             <div>
               <h3 className="text-base font-bold text-ink flex items-center gap-2">
-                <Mic className="w-4 h-4 text-gold-warm" />
+                <Mic className="w-4 h-4 text-selection-ink" />
                 本地跟读对照
               </h3>
-              <p className="text-xs text-ink-ghost mt-1">
+              <InputDeviceLabel />
+              <p className="mt-2 text-sm leading-6 text-ink-mute">
                 朗读「{currentWord.kanji}」。录音仅在本机分析，分析后释放。换词会清除对照数据。
               </p>
             </div>
@@ -247,7 +238,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
               {recorder.isRecording ? (
                 <div className="space-y-2">
                   {recorder.phase === 'recording' && <Progress value={recorder.recordingProgress} />}
-                  <p className="text-xs text-center text-gold-warm font-semibold">
+                  <p className="text-xs text-center text-selection-ink font-semibold">
                     {recorder.phase === 'requesting' ? '正在等待麦克风权限…' : recorder.phase === 'analyzing' ? '正在分析录音…' : `正在录音，请朗读：${currentWord.kana}`}
                   </p>
                   <Button size="sm" variant="outline" onClick={recorder.cancelRecording}>取消本次录音</Button>
@@ -263,6 +254,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
               )}
             </div>
 
+            {recorder.error && <p role="alert" className="text-sm text-ink-rose-600">{recorder.error}</p>}
             {recorder.evalResult && (
               <PitchEvalScorecard result={recorder.evalResult} />
             )}

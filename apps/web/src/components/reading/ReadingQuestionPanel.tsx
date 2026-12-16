@@ -61,12 +61,12 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
                       sound.playClick();
                       session.setSelected(opt.key);
                     }}
-                    className={`h-auto w-full justify-start px-3 py-3 text-left font-normal transition-colors ${ showOk ? 'border-tone-emerald-500 bg-wash-emerald-500o10 text-ink-emerald-950 dark:text-tint-emerald-100' : showBad ? 'border-tone-rose-500 bg-wash-rose-500o10 text-ink-rose-950 dark:text-tint-rose-100' : isSel ? 'border-tone-amber-500 bg-wash-amber-500o10 font-medium' : '' }`}
+                    className={`h-auto w-full min-w-0 justify-start whitespace-normal px-3 py-3 text-left font-normal leading-6 transition-colors disabled:opacity-100 ${ showOk ? 'border-tone-emerald-500 bg-wash-emerald-500o10 text-ink-emerald-950 dark:text-tint-emerald-100' : showBad ? 'border-tone-rose-500 bg-wash-rose-500o10 text-ink-rose-950 dark:text-tint-rose-100' : isSel ? 'border-action bg-selection font-medium text-selection-ink' : '' }`}
                   >
                     <Badge variant="secondary" className="mr-2 font-mono shrink-0">
                       {opt.key}
                     </Badge>
-                    <span className="text-sm">{opt.text}</span>
+                    <span className="min-w-0 break-words text-sm leading-6">{opt.text}</span>
                     {showOk && (
                       <CheckCircle2 className="w-4 h-4 ml-auto text-tone-emerald-600 shrink-0" />
                     )}
@@ -84,7 +84,9 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
               >
                 <p className="flex items-start gap-1.5">
                   <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-px" />
-                  <span>{question.explanation}</span>
+                  <span><strong>{selected === question.correctAnswer ? '回答正确' : '正确选项为 ' + question.correctAnswer}</strong>
+                    {question.explanation && <span className="mt-1 block">{question.explanation}</span>}
+                  </span>
                 </p>
               </motion.div>
             )}
@@ -100,13 +102,13 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
         <Button
           variant="ghost"
           size="sm"
-          disabled={stepIndex === 0 || session.completionPending}
+          disabled={stepIndex === 0 || session.awaiting}
           onClick={session.handlePrevQuestion}
         >
           <ChevronLeft className="w-4 h-4" /> 上一题
         </Button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onOpenTutor && submitted && question && (
             <Button
               variant="amber"
@@ -134,14 +136,17 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
               提交本题
             </Button>
           ) : (
-            <Button size="sm" disabled={session.completionPending} onClick={session.handleNextQuestion}>
-              {session.completionPending ? '保存成绩中…' : stepIndex < totalQuestions - 1 ? '下一题' : '完成本篇'}
+            <Button size="sm" disabled={session.completionPending || session.savingOtherPassage} onClick={session.handleNextQuestion}>
+              {session.savingOtherPassage ? '正在保存其他篇目…' : session.completionPending ? '保存成绩中…' : stepIndex < totalQuestions - 1 ? '下一题' : session.awaiting ? '核对并完成本篇' : '完成本篇'}
               <ChevronRight className="w-4 h-4" />
             </Button>
           )}
         </div>
       </div>
-      {session.completionError && <p role="alert" className="px-4 pb-3 text-xs text-ink-rose-600">{session.completionError}；答案已保留，可再次完成本篇。</p>}
+      {session.writeError && <p role="alert" className="px-4 pb-3 text-sm">无法保存本机草稿，请留在此页完成本篇。</p>}
+      {session.completionError && <p role="alert" className="px-4 pb-3 text-sm text-ink-rose-600">
+        成绩未确认。答案已保留，重试会核对同一轮作答。{session.completionError !== '成绩未确认' && session.completionError}
+      </p>}
     </div>
   );
 }

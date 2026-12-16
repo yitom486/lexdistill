@@ -17,7 +17,7 @@ export function SubjectiveFeedbackCard({ grading }: FeedbackCardProps) {
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      className="space-y-3"
+      className="space-y-3" aria-live="polite"
     >
       <div
         className={`p-4 rounded-2xl border transition-colors ${ result.isCorrect ? 'bg-wash-emerald-50o80 border-line-emerald-500o30 dark:bg-wash-emerald-950o20' : 'bg-wash-rose-50o80 border-line-rose-500o30 dark:bg-wash-rose-950o20' }`}
@@ -34,11 +34,13 @@ export function SubjectiveFeedbackCard({ grading }: FeedbackCardProps) {
           <Badge variant="secondary" className="text-xs">
             {result.isCorrect ? '通过' : '需巩固'}
           </Badge>
+          {result.mistakeRecorded && <span className="text-xs text-ink-mute">已录入错题本</span>}
         </div>
         <p className="text-sm text-ink-mute">
           {result.explanation}
         </p>
-        {result.refinementSuggestion && (
+        {result.correctAnswer && <p className="mt-3 whitespace-pre-wrap break-words text-sm text-ink">参考表达 · {result.correctAnswer}</p>}
+        {result.refinementSuggestion && result.refinementSuggestion !== result.correctAnswer && (
           <p className="text-xs mt-2 text-ink-stone-500 flex items-start gap-1.5">
             <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             范例：{result.refinementSuggestion}
@@ -51,7 +53,7 @@ export function SubjectiveFeedbackCard({ grading }: FeedbackCardProps) {
         onClick={grading.resetAnswer}
       >
         <RotateCcw className="w-3.5 h-3.5" />
-        再练一题
+        重写本题
       </Button>
     </motion.div>
   );

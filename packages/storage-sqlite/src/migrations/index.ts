@@ -1,3 +1,4 @@
+import { writingReceiptsMigration } from './v007-writing-receipts.js';
 import { examAttemptsMigration } from './v006-exam-attempts.js';
 import { readingAttemptsMigration } from './v005-reading-attempts.js';
 import type { SchemaMigration } from './types.js';
@@ -14,4 +15,4 @@ export type { SchemaMigration };
  * created directly by `initSchema()` in `ddl.ts`. Forward-only schema upgrades
  * added after v1 start cleanly at `v002` (`version = 2`).
  */
-export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [chapterRequestsMigration, languageGoalsMigration, dailyWarmupMigration, readingAttemptsMigration, examAttemptsMigration];
+export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [chapterRequestsMigration, languageGoalsMigration, dailyWarmupMigration, readingAttemptsMigration, examAttemptsMigration, writingReceiptsMigration];

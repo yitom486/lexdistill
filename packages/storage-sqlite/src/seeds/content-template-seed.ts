@@ -536,7 +536,7 @@ export const LEARNING_CONTENT_TEMPLATE_SEEDS: ContentTemplateSeed[] = [
     payload: {
       kind: 'writing',
       prompt: {
-        category: '英译中 · 虚拟语气',
+        category: '中译英 · 虚拟语气',
         chinesePrompt: '请用英语写出：委员会要求立刻实施新的安全规章。',
         contextHint: '考查 insist / require that + (should) + 原形',
         testedSkillId: 'en.grammar.subjunctive',
@@ -558,7 +558,7 @@ export const LEARNING_CONTENT_TEMPLATE_SEEDS: ContentTemplateSeed[] = [
     payload: {
       kind: 'writing',
       prompt: {
-        category: '英译中 · 部分倒装',
+        category: '中译英 · 部分倒装',
         chinesePrompt: '请用 Not only 开头改写：他通过了考试，还拿到了全省最高分。',
         contextHint: '考查 Not only 句首倒装',
         testedSkillId: 'en.grammar.inversion',

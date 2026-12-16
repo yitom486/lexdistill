@@ -8,8 +8,8 @@ import { sound, speechStudio } from '../../utils/audio.js';
 import { openLookupPopup } from '../../lib/lookup-popup-bus.js';
 import { normalizeSelectionText, type LookupLanguage } from '../../lib/selection-text.js';
 import { toPlainReadingText } from '../../utils/plain-text.js';
-import { fireSuccessConfetti } from '../magicui/index.js';
-import { useReadingSetsQuery, useGenerateReadingSetMutation, useSubmitReadingPracticeMutation } from '../../queries/reading-news-queries.js';
+import { useReadingRound } from './useReadingRound.js';
+import { useReadingSetsQuery, useGenerateReadingSetMutation } from '../../queries/reading-news-queries.js';
 import { useAddAnnotationMutation } from '../../queries/textbook-annotations.js';
 import { useAddCardsMutation } from '../../queries/cards-mistakes-questions.js';
 
@@ -34,22 +34,12 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
   const userId = useUserProfileStore(s => s.profile.userId) || DEFAULT_USER_ID;
   const setsQuery = useReadingSetsQuery(origin, readingLanguage, userId);
   const generateMutation = useGenerateReadingSetMutation(userId);
-  const submitPracticeMutation = useSubmitReadingPracticeMutation(userId);
   const addAnnotationMutation = useAddAnnotationMutation();
   const addCardsMutation = useAddCardsMutation();
 
   const combinedSets: ReadingPassageSet[] = useMemo(() => setsQuery.data ?? [], [setsQuery.data]);
 
   const [activeSetId, setActiveSetId] = useState<string>('');
-  const [stepIndex, setStepIndex] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
-  const round = useRef<number | undefined>(undefined);
-  const answerLocked = useRef(false);
-  const completionLocked = useRef(false);
-  const [completionPending, setCompletionPending] = useState(false);
-  const [completionError, setCompletionError] = useState<string | null>(null);
   const mounted = useRef(false);
   const liveSetKey = useRef('');
   const annotationLocked = useRef(false);
@@ -73,14 +63,12 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     speechStudio.stop();
     setIsPlayingAudio(false);
     setSelectionRange(null);
-    resetAnswer();
   }, [origin, readingLanguage, userId]);
 
   // A refetch for the same passage must not advance an in-flight round.
   useEffect(() => {
     if (combinedSets.some(set => set.id === activeSetId)) return;
     setActiveSetId(combinedSets[0]?.id ?? '');
-    resetAnswer();
   }, [combinedSets, activeSetId]);
 
   const activeSet: ReadingPassageSet | undefined =
@@ -96,20 +84,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     return () => useStudySessionStore.getState().clearReadingQuote();
   }, [userId, readingLanguage, origin, activeSet?.id]);
 
-  const question = activeSet?.questions[stepIndex] ?? activeSet?.questions[0];
-  const score = activeSet?.questions.filter((q, index) => answers[index] === q.correctAnswer).length ?? 0;
-  const totalQuestions = activeSet?.questions?.length ?? 0;
-  const progressPct = totalQuestions ? ((stepIndex + (submitted ? 1 : 0)) / totalQuestions) * 100 : 0;
-
-  const resetAnswer = () => {
-    setStepIndex(0);
-    setSelected(null);
-    setSubmitted(false);
-    setAnswers({});
-    answerLocked.current = false;
-    round.current = undefined;
-    setCompletionError(null);
-  };
+  const round = useReadingRound(activeSet, userId, JSON.stringify([userId, origin, readingLanguage, activeSet?.id]));
 
   // 朗读文章
   const handleTogglePlayAudio = () => {
@@ -258,87 +233,11 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     // 保存失败保留选区，允许原地重试。
   };
 
-  // 提交单题作答（本地判定即时反馈；成绩回写只在完成整篇时做）
-  const handleSubmitAnswer = () => {
-    if (!selected || answerLocked.current || submitted || !question) return;
-    answerLocked.current = true;
-    sound.playClick();
-    const ok = selected === question.correctAnswer;
-    setSubmitted(true);
-    round.current ??= (activeSet?.lastAttempt?.round ?? 0) + 1;
-    setAnswers((previous) => ({ ...previous, [stepIndex]: selected }));
-    if (ok) {
-      sound.playCorrect();
-      toast.success('回答正确！+1');
-    } else {
-      sound.playMistake();
-      toast.error(`回答有误，正确答案为: ${question.correctAnswer}`);
-    }
-  };
-
-  // 进入下一题或完成整篇
-  const handleNextQuestion = () => {
-    if (!activeSet || !submitted || completionLocked.current) return;
-    sound.playClick();
-    if (stepIndex < totalQuestions - 1) {
-      setStepIndex((i) => i + 1);
-      setSelected(null);
-      setSubmitted(false);
-      answerLocked.current = false;
-    } else {
-      if (!round.current) return;
-      completionLocked.current = true;
-      setCompletionPending(true);
-      setCompletionError(null);
-      const key = liveSetKey.current;
-      const epoch = generateEpoch.current;
-      const isCurrent = () => mounted.current && key === liveSetKey.current && epoch === generateEpoch.current;
-      submitPracticeMutation.mutate(
-        {
-          setId: activeSet.id,
-          round: round.current,
-          answers: activeSet.questions.map((_, index) => answers[index]!),
-        },
-        {
-          onSuccess: ({ score: finalScore }) => {
-            if (!isCurrent()) return;
-            if (finalScore >= Math.ceil(totalQuestions * 0.8)) {
-              fireSuccessConfetti();
-              sound.playSuccess();
-            }
-            toast.success(`本篇成绩已保存：${finalScore}/${totalQuestions} 题正确。`);
-            resetAnswer();
-          },
-          onError: (e) => {
-            if (!isCurrent()) return;
-            const message = e instanceof Error ? e.message : '成绩保存失败，请重试。';
-            setCompletionError(message);
-            toast.error(message);
-          },
-          onSettled: () => {
-            completionLocked.current = false;
-            if (mounted.current) setCompletionPending(false);
-          },
-        }
-      );
-    }
-  };
-
-  const handlePrevQuestion = () => {
-    if (completionLocked.current || stepIndex === 0) return;
-    sound.playClick();
-    setStepIndex((i) => Math.max(0, i - 1));
-    setSelected(null);
-    setSubmitted(false);
-    answerLocked.current = false;
-  };
-
   const switchToSet = (id: string) => {
     generateEpoch.current += 1;
     sound.playClick();
     stopAudio();
     setActiveSetId(id);
-    resetAnswer();
     clearSelection();
   };
 
@@ -347,7 +246,6 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     stopAudio();
     clearSelection();
     setActiveSetId(id);
-    resetAnswer();
   };
 
   return {
@@ -356,16 +254,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     combinedSets,
     activeSet,
     plainBody,
-    question,
-    totalQuestions,
-    progressPct,
-    stepIndex,
-    selected,
-    setSelected,
-    submitted,
-    score,
-    completionPending,
-    completionError,
+    ...round,
     isPlayingAudio,
     selectionRange,
     annotationPending: addAnnotationMutation.isPending,
@@ -373,7 +262,6 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     generateMutation,
     generateEpoch,
     isMounted: () => mounted.current,
-    resetAnswer,
     handleTogglePlayAudio,
     stopAudio,
     handleMouseUpPassage,
@@ -381,9 +269,6 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     handleMarkKeyPoint,
     handleLookupSelection,
     handleConvertToFlashcard,
-    handleSubmitAnswer,
-    handleNextQuestion,
-    handlePrevQuestion,
     switchToSet,
     applyGeneratedSet,
   };

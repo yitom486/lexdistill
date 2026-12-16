@@ -2,6 +2,7 @@ import { examBoard, examReview, submitExam } from '../modules/learning-progress/
 import type { ExamCommand, ExamGoal, WarmupCommand } from '@lexdistill/protocol';
 import { updateDailyWarmup } from '../modules/learning-progress/persistence/daily-warmup.js';
 import { Database } from 'bun:sqlite';
+import { WritingReceipts } from '../modules/practice/persistence/writing-receipts.js';
 import { submitObjectiveAnswer } from '../modules/practice/persistence/objective-answer.js';
 import { submitBankObjectiveAnswer } from '../modules/practice/persistence/bank-answer.js';
 import { submitBankSubjectiveAnswer } from '../modules/practice/persistence/bank-subjective-answer.js';
@@ -236,6 +237,7 @@ import {
   type PersistableQuestion,
 } from '../modules/practice/persistence/questions.js';
 import {
+  insertMistake,
   saveMistake as saveMistakeDomain,
   getMistakes as getMistakesDomain,
   resolveMistake as resolveMistakeDomain,
@@ -368,11 +370,13 @@ export class DrizzleLearnerRepository
   private readonly sqlite: Database;
   /** 建库路径（':memory:' 或外部传入 Database 时为标记值；备份导出需真实文件路径）。 */
   private readonly dbPath: string;
+  public readonly writingReceipts: WritingReceipts;
 
   constructor(dbOrPath: Database | string = ':memory:') {
     const instance = createDrizzleDb(dbOrPath);
     this.db = instance.db;
     this.sqlite = instance.sqlite;
+    this.writingReceipts = new WritingReceipts(this.sqlite, (mistake, language) => insertMistake(this.deps, mistake, language));
     this.dbPath = typeof dbOrPath === 'string' ? dbOrPath : ':memory:';
   }
 

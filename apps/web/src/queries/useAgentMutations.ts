@@ -12,6 +12,7 @@ import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { QUERY_KEYS } from './query-keys.js';
 
 export interface SubjectiveGradePayload {
+  requestId: string;
   questionId: string;
   prompt: string;
   standardAnswer: string;
@@ -97,6 +98,7 @@ export function useGradeSubjectiveMutation() {
   const userId = useUserProfileStore(s => s.profile.userId);
 
   return useMutation({
+    retry: false,
     mutationFn: async (payload: SubjectiveGradePayload): Promise<QuizGradingResult> => {
       const prefs = usePreferencesStore.getState();
       const runtimeId = prefs.agentRuntimeId;
@@ -118,7 +120,13 @@ export function useGradeSubjectiveMutation() {
       if (!response.ok) {
         throw new Error(await readErrorMessage(response, '批改服务暂时不可用，请稍后重试。'));
       }
-      return QuizGradingResultSchema.parse(await response.json());
+      const data: unknown = await response.json();
+      const parsed = QuizGradingResultSchema.safeParse(data);
+      if (!parsed.success || (data as { requestId?: unknown }).requestId !== payload.requestId ||
+          parsed.data.questionId !== payload.questionId || parsed.data.userSubmission !== payload.userSubmission.trim()) {
+        throw new Error('批改回执不匹配，请核对原答案。');
+      }
+      return parsed.data;
     },
     onSuccess: (result) => {
       if (result.mistakeRecorded) {

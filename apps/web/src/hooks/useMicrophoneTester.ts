@@ -1,3 +1,4 @@
+import { useInputDevices } from './useInputDevices.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAudioInputStore } from '../stores/useAudioInputStore.js';
 
@@ -20,16 +21,13 @@ export interface UseMicrophoneTesterResult {
 export function useMicrophoneTester(): UseMicrophoneTesterResult {
   const selectedDeviceId = useAudioInputStore((s) => s.preferredDeviceId);
   const setSelectedDeviceId = useAudioInputStore((s) => s.setPreferredDeviceId);
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [devicesReady, setDevicesReady] = useState(false);
-  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const { devices, devicesReady, devicesError, refreshDevices } = useInputDevices();
   const [permissionState, setPermissionState] = useState<MicPermissionState>('idle');
   const [isTesting, setIsTesting] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const mounted = useRef(true);
   const requestEpoch = useRef(0);
-  const enumerationEpoch = useRef(0);
   const requesting = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -50,31 +48,6 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
       setIsTesting(false);
       setInputLevel(0);
       setPermissionState((state) => state === 'requesting' ? 'idle' : state);
-    }
-  }, []);
-
-  const refreshDevices = useCallback(async () => {
-    const epoch = ++enumerationEpoch.current;
-    const current = () => mounted.current && epoch === enumerationEpoch.current;
-    if (!navigator.mediaDevices?.enumerateDevices) {
-      if (current()) {
-        setPermissionState('unsupported');
-        setDevicesReady(true);
-        setDevicesError('当前环境不支持设备枚举。');
-      }
-      return;
-    }
-    if (current()) setDevicesReady(false);
-    try {
-      const all = await navigator.mediaDevices.enumerateDevices();
-      if (current()) {
-        setDevices(all.filter((d) => d.kind === 'audioinput'));
-        setDevicesError(null);
-      }
-    } catch {
-      if (current()) setDevicesError('设备枚举失败，请点击“刷新设备”重试。');
-    } finally {
-      if (current()) setDevicesReady(true);
     }
   }, []);
 
@@ -144,17 +117,12 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
 
   useEffect(() => {
     mounted.current = true;
-    void refreshDevices();
-    const media = navigator.mediaDevices;
-    const handleChange = () => void refreshDevices();
-    media?.addEventListener?.('devicechange', handleChange);
+    if (!navigator.mediaDevices?.enumerateDevices) setPermissionState('unsupported');
     return () => {
       mounted.current = false;
-      enumerationEpoch.current++;
-      media?.removeEventListener?.('devicechange', handleChange);
       stopTest();
     };
-  }, [refreshDevices, stopTest]);
+  }, [stopTest]);
 
   return { devices, devicesReady, devicesError, selectedDeviceId, setSelectedDeviceId,
     permissionState, isTesting, inputLevel, errorMessage, startTest, stopTest, refreshDevices };

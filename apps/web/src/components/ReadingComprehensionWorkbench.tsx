@@ -46,7 +46,6 @@ export function ReadingComprehensionWorkbench({
     sound.playClick();
     session.stopAudio();
     setOrigin(next);
-    session.resetAnswer();
   };
 
   const setsQuery = session.setsQuery;

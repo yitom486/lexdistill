@@ -1,5 +1,7 @@
-import { PenTool, Send, Loader2, Lightbulb } from 'lucide-react';
-import { ShimmerButton } from '../magicui/index.js';
+import { Send, Loader2, Lightbulb } from 'lucide-react';
+import { useLearningShell } from '../../hooks/useLearningShell.js';
+import { Textarea } from '../ui/textarea.js';
+import { Button } from '../ui/button.js';
 import type { SubjectiveExercise } from '../../models/practice.js';
 import type { SubjectiveGrading } from './useSubjectiveGrading.js';
 
@@ -10,55 +12,34 @@ interface PromptCardProps {
 
 /** 题干作答卡（纯展示）：中文题干、作答输入、提交批改（批改期禁用）。 */
 export function SubjectivePromptCard({ exercise, grading }: PromptCardProps) {
+  const { trackName } = useLearningShell();
   return (
-    <div className="space-y-3">
-      <div className="p-4 rounded-2xl bg-wash-amber-50o60-stone-900o60 border border-line-accent space-y-2">
-        <span className="text-xs font-bold text-ink-amber-900-amber-300 uppercase tracking-wider">
-          中文题干 (请翻译为地道日文)：
-        </span>
-        <p className="text-xl font-bold font-serif text-ink">
-          {exercise.chinesePrompt}
-        </p>
-        <p className="text-xs text-ink-ghost flex items-start gap-1.5">
-          <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-px" />
-          <span>考点提示：{exercise.contextHint}</span>
-        </p>
+    <div className="space-y-5">
+      <div className="space-y-3 rounded-xl bg-surface-dim p-5">
+        <p className="whitespace-pre-wrap break-words text-lg font-semibold leading-relaxed text-ink">{exercise.chinesePrompt}</p>
+        {exercise.contextHint && <p className="flex gap-2 text-sm leading-6 text-ink-mute">
+          <Lightbulb className="mt-1 size-4 shrink-0 text-ember" />{exercise.contextHint}
+        </p>}
       </div>
-
       <div className="space-y-2">
-        <label className="text-xs font-semibold text-ink-faint-soft flex items-center gap-1.5" htmlFor="subjective-answer">
-          <PenTool className="w-3.5 h-3.5 text-accent-ink" />
-          在此键入你的日文长句作答：
-        </label>
-        <textarea
-          id="subjective-answer"
-          rows={3}
-          value={grading.inputSubmission}
-          onChange={(e) => grading.setInputSubmission(e.target.value)}
-          disabled={grading.isGrading}
-          placeholder="例如：昨日、友達とカフェで日本語の本を読みました。"
-          className="w-full p-4 rounded-2xl bg-surface text-ink border border-line-stone-300-stone-700 outline-none focus-visible:border-tone-amber-500 focus-visible:ring-2 focus-visible:ring-focus-ring text-base leading-relaxed resize-none transition-all shadow-xs"
-        />
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="subjective-answer" className="font-semibold text-ink">用{trackName}作答</label>
+          <span className="text-xs tabular-nums text-ink-ghost">{grading.inputSubmission.length} / 20000</span>
+        </div>
+        <Textarea id="subjective-answer" rows={6} maxLength={20000} value={grading.inputSubmission}
+          onChange={e => grading.setInputSubmission(e.target.value)} disabled={grading.currentPending}
+          placeholder={'在这里写下你的' + trackName + '答案…'} className="border-line bg-surface text-base leading-8" />
       </div>
-
-      <div className="flex justify-end pt-1">
-        <ShimmerButton
-          onClick={grading.handleGradeSubmit}
-          disabled={!grading.inputSubmission.trim() || grading.isGrading}
-          className="px-6 py-2.5 text-xs font-bold flex items-center gap-2 shadow-md"
-        >
-          {grading.isGrading ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              批改中…
-            </>
-          ) : (
-            <>
-              <Send className="w-3.5 h-3.5" />
-              提交批改
-            </>
-          )}
-        </ShimmerButton>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p role="status" className="text-sm text-ink-mute">
+          {grading.currentPending ? '正在等待批改回执' : grading.unconfirmed ? '结果未确认。' + (grading.error ?? '可核对原提交。')
+            : grading.gradingResult ? '批改完成' : grading.isGrading ? '另一题正在批改' :
+              grading.inputSubmission && !grading.storageError ? '草稿已保存在本机' : '提交后由 AI 批改'}
+        </p>
+        {!grading.gradingResult && <Button onClick={grading.handleGradeSubmit} disabled={!grading.inputSubmission.trim() || grading.isGrading}>
+          {grading.currentPending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+          {grading.currentPending ? '批改中…' : grading.unconfirmed ? '核对并重试' : '提交批改'}
+        </Button>}
       </div>
     </div>
   );

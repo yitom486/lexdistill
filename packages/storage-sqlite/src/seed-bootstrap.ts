@@ -454,7 +454,16 @@ export function seedInitialData(sqlite: Database): void {
           (id, language, action, format, skill_id, difficulty, topic, genre, sort_order, payload, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      // 仅修正仍与旧版内置内容逐字节相同的两个模板，保留用户改写。
+      const correctTranslation = sqlite.prepare(`
+        UPDATE learning_content_templates SET payload=?
+        WHERE id=? AND language='en' AND action='generate_writing_prompt' AND genre='translation' AND payload=?
+      `);
       for (const t of LEARNING_CONTENT_TEMPLATE_SEEDS) {
+        const payload = JSON.stringify(t.payload);
+        if (t.id === 'tpl_en_write_subjunctive' || t.id === 'tpl_en_write_inversion') {
+          correctTranslation.run(payload, t.id, payload.replace('中译英 · ', '英译中 · '));
+        }
         insertTpl.run(
           t.id,
           t.language,
@@ -465,7 +474,7 @@ export function seedInitialData(sqlite: Database): void {
           t.topic ?? null,
           t.genre ?? null,
           t.sortOrder,
-          JSON.stringify(t.payload),
+          payload,
           now
         );
       }

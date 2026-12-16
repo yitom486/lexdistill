@@ -14,6 +14,23 @@ import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.
 import { normalizeTrackLanguage, inferLanguageFromSkillId } from '@lexdistill/shared';
 import { resolveActiveLanguage } from '@lexdistill/storage-sqlite';
 
+export function insertMistake(deps: RepoDeps, mistake: MistakeEntry, language: string) {
+  deps.db.insert(mistakes).values({
+    id: mistake.id,
+    userId: mistake.userId,
+    language,
+    questionId: mistake.questionId,
+    question: JSON.stringify(mistake.question),
+    lastUserSubmission: mistake.lastUserSubmission,
+    lastGrading: JSON.stringify(mistake.lastGrading),
+    recordedAt: mistake.recordedAt,
+    lastRetriedAt: mistake.lastRetriedAt ?? null,
+    retryCount: mistake.retryCount,
+    consecutiveCorrect: mistake.consecutiveCorrect,
+    isResolved: mistake.isResolved,
+  }).run();
+}
+
 /**
  * 错题域（由 DrizzleLearnerRepository 搬迁而来，行为不变）。
  * 跨域调用一律走 `deps.repo`（接口方法）；同域互调直接调模块函数。
@@ -62,20 +79,7 @@ export async function saveMistake(
         })
         .where(eq(mistakes.id, mistake.id));
     } else {
-      await deps.db.insert(mistakes).values({
-        id: mistake.id,
-        userId: mistake.userId,
-        language,
-        questionId: mistake.questionId,
-        question: JSON.stringify(mistake.question),
-        lastUserSubmission: mistake.lastUserSubmission,
-        lastGrading: JSON.stringify(mistake.lastGrading),
-        recordedAt: mistake.recordedAt,
-        lastRetriedAt: mistake.lastRetriedAt ?? null,
-        retryCount: mistake.retryCount,
-        consecutiveCorrect: mistake.consecutiveCorrect,
-        isResolved: mistake.isResolved,
-      });
+      insertMistake(deps, mistake, language);
     }
 
     return ok(undefined);

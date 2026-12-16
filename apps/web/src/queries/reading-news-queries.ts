@@ -148,15 +148,14 @@ export function useReadingReviewMutation(userId: string) {
   });
 }
 
-export type WritingPromptItem = {
-  id: string;
-  category: string;
-  chinesePrompt: string;
-  contextHint: string;
-  testedSkillId: string;
-  standardAnswer: string;
-  grammarFocus: string;
-};
+export type WritingPromptItem = import('../models/practice.js').SubjectiveExercise;
+
+export function isWritingPrompt(value: unknown): value is WritingPromptItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<WritingPromptItem>;
+  return [item.id, item.chinesePrompt, item.testedSkillId].every(field => typeof field === 'string' && field.trim())
+    && [item.category, item.contextHint, item.standardAnswer, item.grammarFocus].every(field => typeof field === 'string');
+}
 
 export type DictationChallengeItem = {
   id: string;
@@ -174,7 +173,7 @@ export type DictationChallengeItem = {
 };
 
 /** 调用 Gateway learning.content 生成写作题干 */
-export function useGenerateWritingPromptsMutation(userId = DEFAULT_USER_ID) {
+export function useGenerateWritingPromptsMutation(userId: string) {
   const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
   return useMutation({
     mutationFn: async (payload: {
@@ -209,8 +208,7 @@ export function useGenerateWritingPromptsMutation(userId = DEFAULT_USER_ID) {
         }>;
         collectionId?: string;
       };
-      if (data.writingPrompts?.length) return data.writingPrompts;
-      return (data.questions ?? []).map((q) => ({
+      const prompts = data.writingPrompts ?? (data.questions ?? []).map((q) => ({
         id: q.id,
         category: 'AI 写作题干',
         chinesePrompt: q.prompt || q.content,
@@ -219,6 +217,11 @@ export function useGenerateWritingPromptsMutation(userId = DEFAULT_USER_ID) {
         standardAnswer: q.correctAnswer,
         grammarFocus: q.explanation,
       }));
+      if (!Array.isArray(prompts) || !prompts.length || !prompts.every(isWritingPrompt)
+        || new Set(prompts.map(p => p.id)).size !== prompts.length) {
+        throw new Error('没有可用的写作题干，请检查题库后重试。');
+      }
+      return { prompts, collected: typeof data.collectionId === 'string' && !!data.collectionId.trim() };
     },
   });
 }

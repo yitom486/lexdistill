@@ -247,6 +247,7 @@ it('写作父入口：体裁/难度显示可读名与明确标签，生成走通
     await act(async () => { dom!.root.render(<QueryClientProvider client={client}><WritingStudioWorkbench /></QueryClientProvider>); });
     await waitFor(() => !!doc.body.textContent?.includes('写作与翻译工作室'));
     // 体裁/难度显示可读名，不再是 raw value；触发器有明确标签
+    expect([...doc.querySelectorAll('button')].filter(b => /生成.*题干/.test(b.textContent ?? ''))).toHaveLength(1);
     expect(doc.querySelector('[aria-label="体裁"]')?.textContent).toContain('翻译');
     expect(doc.querySelector('[aria-label="体裁"]')?.textContent).not.toContain('translation');
     expect(doc.body.textContent).not.toContain('learning.content');
@@ -254,7 +255,9 @@ it('写作父入口：体裁/难度显示可读名与明确标签，生成走通
     expect(doc.querySelector('[aria-label="难度"]')).toBeTruthy();
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成题干') as HTMLButtonElement).click(); });
     await waitFor(() => !!doc.body.textContent?.includes('我是学生'));
-    expect(toasts.some((t) => t.includes('题干已生成并写入练习队列'))).toBe(true);
+    expect(toasts.some((t) => t.includes('写入练习队列'))).toBe(false);
+    expect(doc.body.textContent).not.toContain('日文');
+    expect(doc.querySelector('label[for="subjective-answer"]')?.textContent).toContain('英语');
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;
@@ -290,11 +293,19 @@ it('发音：词表失败可重试；麦克风拒绝诚实说明且不卡录音�
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '重新加载') as HTMLButtonElement).click(); });
     await waitFor(() => calls.filter((c) => c.url.includes('/api/curriculum/pitch')).length > before);
     await waitFor(() => !!doc.body.textContent?.includes('开始跟读录音'));
+    expect(doc.body.textContent).toContain('系统默认麦克风');
+    const { useAudioInputStore } = await import('../../stores/useAudioInputStore.js');
+    await act(async () => useAudioInputStore.getState().setPreferredDeviceId('missing-input'));
+    expect(doc.body.textContent).toContain('指定麦克风');
+    expect(doc.body.textContent).not.toContain('missing-input');
+    expect(doc.body.textContent).not.toContain('系统默认麦克风');
+    await act(async () => useAudioInputStore.getState().setPreferredDeviceId(''));
     // jsdom 无麦克风：拒绝给出明确说明，不进入假录音
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent?.includes('开始跟读录音')) as HTMLButtonElement).click(); });
     await waitFor(() => toasts.some((t) => t.includes('麦克风')));
     expect(doc.body.textContent).toContain('开始跟读录音');
     expect(doc.body.textContent).not.toContain('正在录音分析中');
+    expect(doc.querySelector('[role="alert"]')?.textContent).toContain('麦克风');
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;

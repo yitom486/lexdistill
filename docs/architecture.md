@@ -30,6 +30,12 @@
 
 [隔日复测](../apps/gateway/src/modules/learning-progress/domain/reading-review.ts)针对日语新闻的证据推断题。最近一次答错的选择与复测题独立保存，原题订正不抹去它。沿用 UTC 学习日，次日用本地新情境复测。答题记录与整篇练习分开，复测不重复增加篇数。教材保留章节题目快照，修改通过 previousAttemptId 关联原记录，新题独立作答。题内随问复用导师面板，用户可返回正在练习的题目。
 
+### 写作练习回执
+
+[写作接口](../apps/gateway/src/modules/practice/http/textbook-practice-routes.ts)沿用教材预览批改。桌面端为每份提交生成 UUID，核对返回的请求号、题号与答案。相同请求的[本地回执](../apps/gateway/src/modules/practice/persistence/writing-receipts.ts)由 SQLite v007 的 `writing_receipts` 保存。主键由学员和请求号组成，输入指纹约束题目、语种、答案和本次传入的模型设置。旧调用者省略请求号时由服务端生成，无法靠重复发送无编号请求去重。
+
+批改前先占用请求号。明确失败可释放占用，执行中断且结果未知时继续保留。模型返回后先存评分，再用短事务写错题和完成标记，事务失败后可只补写本地事实。已完成的请求返回原结果，不重复调用模型或覆盖用户之后的错题复习进度。与正式教材作答、阅读交卷和考试专项各自独立。
+
 ## 一、系统上下文架构 (C4 Context Diagram)
 
 ```mermaid

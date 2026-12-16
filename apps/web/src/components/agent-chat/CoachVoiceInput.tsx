@@ -1,3 +1,4 @@
+import { InputDeviceLabel } from '../audio/InputDeviceLabel.js';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture.js';
 import { type VoiceClip, VOICE_SECONDS } from '@lexdistill/shared';
 import { useAudioInputStore } from '../../stores/useAudioInputStore.js';
@@ -17,6 +18,7 @@ function Recording({ destination, onSend, deviceId }: Props & { deviceId: string
   const { state, discard, start, finish, take } = useVoiceCapture(deviceId);
   const active = state.phase !== 'idle' && state.phase !== 'error';
   return <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+    <InputDeviceLabel />
     {!active && <Button type="button" variant="outline" size="sm" onClick={start}>开始录音</Button>}
     {state.phase === 'recording' &&
       <Button type="button" size="sm" onClick={finish}>结束录音</Button>}

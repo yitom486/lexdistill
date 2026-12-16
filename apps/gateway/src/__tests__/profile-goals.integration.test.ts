@@ -34,6 +34,7 @@ it('restores a main-only profile and keeps each language, score, date and eviden
     if (['conversation_goal','exam_target_score','exam_date'].includes(name)) db.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + name);
   }
   db.run('ALTER TABLE daily_study_plans DROP COLUMN warmup_json');
+  db.run('DROP TABLE writing_receipts');
   db.run('DROP TABLE exam_attempts');
   db.run('DROP TABLE reading_attempts');
   db.run('DELETE FROM schema_migrations WHERE version > 2');

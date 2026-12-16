@@ -104,6 +104,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         { version: 4, name: 'daily-warmup' },
         { version: 5, name: 'reading-attempts' },
         { version: 6, name: 'exam-attempts' },
+        { version: 7, name: 'writing-receipts' },
       ]);
     } finally {
       fresh.close();
@@ -138,6 +139,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
       initSchema(old);
       old.run('PRAGMA journal_mode = WAL');
       old.run('PRAGMA wal_autocheckpoint = 0');
+      old.run('DROP TABLE writing_receipts');
       old.run('DROP TABLE exam_attempts');
       old.run('DROP TABLE reading_attempts');
       old.run('DROP TABLE textbook_chapter_requests');

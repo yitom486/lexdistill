@@ -121,8 +121,10 @@ describe('HTTP practice generation & subjective grading (Wave 3)', () => {
   it('POST /api/practice/:userId/grade-subjective routes via TextbookGrading preview and records mistakes below 80', async () => {
     const repo = new DrizzleLearnerRepository(':memory:');
     repos.push(repo);
+    let calls = 0;
     let scoreToReturn = 62;
     const adapter = createMockGrader(async function* (options) {
+      calls++;
       const tool = options.tools![0]!;
       const saved = await tool.execute(
         {
@@ -139,29 +141,52 @@ describe('HTTP practice generation & subjective grading (Wave 3)', () => {
     const server = new GatewayServer(repo, adapter);
     const app = createTextbookPracticeRoutes({ repo, server, port: 0 });
 
-    const lowRes = await app.request('/api/practice/u_subj_http/grade-subjective', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        questionId: 'w_low',
-        prompt: '翻译：在图书馆学习。',
-        standardAnswer: '図書館で勉強します。',
-        userSubmission: '図書館勉強します。',
-        testedSkillId: 'jp.particle.ni_vs_de',
-        model: 'chosen-test-model',
-      }),
+    const input = {
+      requestId: crypto.randomUUID(), language: 'ja', questionId: 'w_low', prompt: '翻译：在图书馆学习。',
+      standardAnswer: '図書館で勉強します。', userSubmission: '図書館勉強します。',
+      testedSkillId: 'jp.particle.ni_vs_de', model: 'chosen-test-model',
+    };
+    const send = (api: typeof app, extra = {}) => api.request('/api/practice/u_subj_http/grade-subjective', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...extra }),
     });
+    const lowRes = await send(app);
     expect(lowRes.status).toBe(200);
     const lowBody = QuizGradingResultSchema.parse(await lowRes.json());
     expect(lowBody.isCorrect).toBe(false);
     expect(lowBody.score).toBe(62);
     expect(lowBody.mistakeRecorded).toBe(true);
 
-    const mistakesRes = await repo.getMistakes('u_subj_http');
+    const reopened = createTextbookPracticeRoutes({ repo, server, port: 0 });
+    expect(await (await send(reopened)).json()).toEqual(await (await send(app)).json());
+    expect(calls).toBe(1);
+    expect((await send(app, { userSubmission: 'changed' })).status).toBe(400);
+    expect((await send(app, { language: 'ko' })).status).toBe(400);
+    expect(calls).toBe(1);
+    const mistakesRes = await repo.getMistakes('u_subj_http', { language: 'ja' });
     expect(mistakesRes.ok).toBe(true);
     if (mistakesRes.ok) {
-      expect(mistakesRes.value.some((m) => m.questionId === 'w_low')).toBe(true);
+      expect(mistakesRes.value.filter((m) => m.questionId === 'w_low')).toHaveLength(1);
     }
+
+    const other = await repo.getMistakes('u_subj_http', { language: 'en' });
+    expect(other.ok && other.value).toEqual([]);
+
+    // 模拟错题事务失败，回执留在本地，重新请求只补写错题。
+    const db = repo.getRawDb();
+    db.exec("CREATE TEMP TRIGGER block_writing BEFORE INSERT ON mistakes BEGIN SELECT RAISE(ABORT,'test'); END");
+    const retry = { requestId: crypto.randomUUID(), questionId: 'w_recovery' };
+    expect((await send(app, retry)).ok).toBe(false);
+    expect(calls).toBe(2);
+    db.exec('DROP TRIGGER block_writing');
+    const recovered = await send(reopened, retry);
+    expect(recovered.ok).toBe(true);
+    expect(await recovered.json()).toMatchObject({ requestId: retry.requestId, mistakeRecorded: true });
+    expect(calls).toBe(2);
+    const replay = { requestId: crypto.randomUUID(), questionId: 'concurrent' };
+    const results = await Promise.all([send(app, replay), send(reopened, replay)]);
+    expect(results.some(response => response.ok)).toBe(true);
+    expect(calls).toBe(3);
+    expect(db.query("SELECT COUNT(*) AS n FROM mistakes WHERE question_id='concurrent'").get()).toEqual({ n: 1 });
 
     scoreToReturn = 92;
     const highRes = await app.request('/api/practice/u_subj_http/grade-subjective', {

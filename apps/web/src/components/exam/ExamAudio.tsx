@@ -1,3 +1,4 @@
+import { InputDeviceLabel } from '../audio/InputDeviceLabel.js';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useVoiceCapture } from '../../hooks/useVoiceCapture.js';
 import { useAudioInputStore } from '../../stores/useAudioInputStore.js';
@@ -75,6 +76,7 @@ function LocalReplay({ deviceId, children }: { deviceId: string; children: React
   const { state, discard, start, finish } = useVoiceCapture(deviceId);
   const { status, play, stop } = usePlayback();
   return <>
+    <InputDeviceLabel />
     <p className="text-xs text-ink-muted">录音仅在本机回听，最长 30 秒。回听后填写自评，只保存文字。离开本题会丢弃录音。</p>
     <div className="flex flex-wrap gap-2">
       {(state.phase === 'idle' || state.phase === 'error') && <Button onClick={start}>开始录音</Button>}
