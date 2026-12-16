@@ -8,15 +8,15 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-gold-warm text-tone-stone-950 font-bold shadow-inner-hi-strong hover:shadow-[0_0_18px_0_var(--line-glow-hover)]',
+          'bg-action text-on-action font-semibold hover:bg-action-hover',
         destructive:
           'bg-tone-rose-500 text-tone-white shadow-xs hover:bg-ink-rose-600',
         outline:
-          'border border-line-hairline bg-transparent text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60 shadow-inner-hi',
+          'border border-line bg-surface text-ink-soft hover:bg-selection hover:text-selection-ink',
         secondary:
           'bg-tone-stone-200o80-stone-800 text-ink-soft hover:bg-line-stone-300o80-stone-700 shadow-inner-hi',
         ghost:
-          'text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60',
+          'text-ink-faint-soft hover:text-ink hover:bg-surface-dim',
         link:
           'text-accent-ink-warm underline-offset-4 hover:underline',
         amber:

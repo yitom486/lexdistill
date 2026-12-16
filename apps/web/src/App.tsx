@@ -1,9 +1,9 @@
+import { useQuestionTutorContext } from './hooks/useQuestionTutorContext.js';
 import React, { useState, useRef } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { readCssDurationSeconds } from './lib/css-tokens.js';
 import { useMotionPreference } from './hooks/useMotionPreference.js';
 import { Toaster } from 'sonner';
-import { DotPattern } from './components/magicui/index.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { AiTutorDrawer } from './components/AiTutorDrawer.js';
 import { useTutorPanelFocus } from './components/ai-tutor/useTutorPanelFocus.js';
@@ -35,8 +35,6 @@ export function App() {
   usePipelineJobSubscription();
   const coachPanelOpen = usePreferencesStore((s) => s.coachPanelOpen);
   const coachThreadId = usePreferencesStore((s) => s.coachThreadId);
-  const tutorDrawerOpen = usePreferencesStore((s) => s.tutorDrawerOpen);
-  const tutorContextSnapshot = usePreferencesStore((s) => s.tutorContextSnapshot);
   const shell = useLearningShell();
   const activeTab = useStudySessionStore((s) => s.activeTab);
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
@@ -44,7 +42,7 @@ export function App() {
   const setIsCommandOpen = useStudySessionStore((s) => s.setIsCommandOpen);
   const isTutorOpen = useStudySessionStore((s) => s.isTutorOpen);
   const tutorSurface = useStudySessionStore((s) => s.tutorSurface);
-  const tutorContext = useStudySessionStore((s) => s.tutorContext);
+  const tutorContext = useQuestionTutorContext();
   const closeTutor = useStudySessionStore((s) => s.closeTutor);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -74,12 +72,8 @@ export function App() {
 
   const questionTutorVisible =
     isTutorOpen && tutorSurface === 'question' && Boolean(tutorContext);
-  const questionTutorContext = tutorContext ?? tutorContextSnapshot;
-  const questionTutorMounted =
-    questionTutorVisible ||
-    tutorDrawerOpen ||
-    Boolean(tutorContext) ||
-    Boolean(tutorContextSnapshot);
+  const dockWidth = freeCoachVisible ? panel.coach.width : questionTutorVisible ? panel.tutor.width : 0;
+
 
   return (
     // R10：跟随系统“减少动态效果”设置；全部 framer 位移/弹簧动效在 reduce 下
@@ -91,30 +85,18 @@ export function App() {
       <Toaster position="top-center" richColors />
       <DesktopWindowChrome />
       <SelectionLookupPopup />
-      <DotPattern
-        width={26}
-        height={26}
-        cx={1.5}
-        cy={1.5}
-        cr={1}
-        className="opacity-45 dark:opacity-15"
-      />
 
       <CommandPalette
         isOpen={isCommandOpen}
         onClose={() => setIsCommandOpen(false)}
         actions={commandActions}
       />
-      <AiTutorDrawer
+      {tutorContext && <AiTutorDrawer
         isOpen={questionTutorVisible}
-        mounted={questionTutorMounted}
         onClose={closeTutor}
-        context={questionTutorContext}
-        widthPx={panel.tutorPanelWidthPx}
-        onResizePointerDown={panel.onTutorResizePointerDown}
-        onResizePointerMove={panel.onTutorResizePointerMove}
-        onResizePointerUp={panel.onTutorResizePointerUp}
-      />
+        context={tutorContext}
+        resize={panel.tutor}
+      />}
 
       {/* 自由教练：关闭=隐藏不卸载；宽度可拖；Gateway 不断连 */}
       {freeCoachMounted ? (
@@ -125,12 +107,12 @@ export function App() {
           tabIndex={-1}
           inert={!freeCoachVisible}
           className={cn(
-            'fixed top-16 sm:top-17 bottom-3 right-3 z-50 flex shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+            'fixed inset-y-0 right-0 top-14 z-40 flex max-w-full bg-surface shadow-xl outline-none sm:top-15 lg:shadow-none',
             !freeCoachVisible && 'invisible pointer-events-none'
           )}
           style={{
             display: freeCoachVisible ? 'flex' : 'none',
-            width: `min(100vw - 1.5rem, ${panel.coachPanelWidthPx}px)`,
+            width: panel.coach.width,
           }}
           aria-hidden={!freeCoachVisible}
         >
@@ -139,22 +121,10 @@ export function App() {
             aria-orientation="vertical"
             aria-label="调整导师面板宽度"
             tabIndex={freeCoachVisible ? 0 : -1}
-            className="w-1.5 shrink-0 cursor-ew-resize rounded-l-xl bg-veil-stone-800o40 hover:bg-tone-sky-500o40 active:bg-wash-sky-500o60"
-            onPointerDown={panel.onCoachResizePointerDown}
-            onPointerMove={panel.onCoachResizePointerMove}
-            onPointerUp={panel.onCoachResizePointerUp}
-            onPointerCancel={panel.onCoachResizePointerUp}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') {
-                e.preventDefault();
-                panel.setCoachPanelWidthPx(panel.coachPanelWidthPx + 24);
-              } else if (e.key === 'ArrowRight') {
-                e.preventDefault();
-                panel.setCoachPanelWidthPx(panel.coachPanelWidthPx - 24);
-              }
-            }}
+            {...panel.coach.handle}
+            className="absolute inset-y-0 left-0 z-10 w-1.5 touch-none cursor-ew-resize border-l border-line hover:bg-selection focus-visible:bg-action"
           />
-          <div className="min-w-0 flex-1 overflow-hidden rounded-r-xl">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <AgentChatPanel className="h-full" visible={freeCoachVisible} onClose={closeTutor} />
           </div>
         </div>
@@ -168,16 +138,19 @@ export function App() {
       <div className="flex-1 min-w-0 min-h-0 flex flex-col relative z-10">
         <AppHeader onOpenMobileNav={() => setMobileNavOpen(true)} />
 
-        <AppWorkbench
-          activeTab={activeTab}
-          shell={shell}
-          profileUserId={profileUserId}
-          cardsQuery={cardsQuery}
-          mistakesQuery={mistakesQuery}
-          metricsQuery={metricsQuery}
-          addCards={addCards}
-          startLessonQuiz={startLessonQuiz}
-        />
+        <div className="flex min-h-0 flex-1 flex-col lg:pr-[var(--tutor-dock)]"
+          style={{ '--tutor-dock': dockWidth + 'px' } as React.CSSProperties}>
+          <AppWorkbench
+            activeTab={activeTab}
+            shell={shell}
+            profileUserId={profileUserId}
+            cardsQuery={cardsQuery}
+            mistakesQuery={mistakesQuery}
+            metricsQuery={metricsQuery}
+            addCards={addCards}
+            startLessonQuiz={startLessonQuiz}
+          />
+        </div>
         <OnboardingDialog />
         <LessonDialog />
         <GlobalPipelineTaskWidget />

@@ -101,10 +101,10 @@ export function SubjectiveWritingWorkbench({
 
   if (!currentExercise) {
     return (
-      <div className="bg-paper-soft rounded-3xl p-10 border border-line-accent shadow-sm text-center space-y-4">
-        <Sparkles className="w-8 h-8 mx-auto text-tone-amber-500" />
+      <div className="rounded-2xl border border-line-hairline bg-surface px-5 py-14 text-center space-y-4">
+        <Sparkles className="size-12 mx-auto rounded-xl bg-selection p-3 text-selection-ink" />
         <p className="text-sm text-ink-faint">
-          暂无写作题干。选择体裁和难度后，可生成新题干。
+          暂无写作题干。生成一道题目，开始写作或翻译练习。
         </p>
         <Button
           variant="outline"
@@ -123,13 +123,13 @@ export function SubjectiveWritingWorkbench({
   }
 
   return (
-    <div className="bg-paper-soft rounded-3xl p-6 sm:p-8 border border-line-accent shadow-sm space-y-6">
+    <div className="rounded-2xl p-5 sm:p-6 border border-line-hairline bg-surface space-y-6">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-line-soft">
         <div>
           <div className="flex items-center gap-2">
             <Badge variant="amber">主观题批改</Badge>
             <span className="text-xs text-ink-ghost">
-              网关出题 · AI 批改
+              写作与翻译 · AI 批改
             </span>
           </div>
           <h3 className="text-lg font-bold text-ink mt-1 font-serif">
@@ -158,7 +158,7 @@ export function SubjectiveWritingWorkbench({
               handleSwitchExercise(Number(val));
             }}
           >
-            <TabsList className="bg-veil-stone-200o60-stone-900">
+            <TabsList aria-label="写作题目">
               <TabsIndicator />
               {exercises.map((ex, idx) => (
                 <TabsTrigger key={ex.id} value={String(idx)} className="px-3 py-1.5 text-xs">

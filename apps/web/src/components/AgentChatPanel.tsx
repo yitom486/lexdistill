@@ -20,6 +20,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { ChatPanelHeader } from './agent-chat/ChatPanelHeader.js';
 import { ChatMessageList } from './agent-chat/ChatMessageList.js';
+import { ReadingQuote } from './agent-chat/ReadingQuote.js';
 import { ChatComposer } from './agent-chat/ChatComposer.js';
 import { useChatTurn } from './agent-chat/use-chat-turn.js';
 import { useCoachBootMessages } from './agent-chat/use-coach-boot.js';
@@ -201,7 +202,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   return (
     <div
       onKeyDown={dismiss.onKeyDown}
-      className={`flex flex-col h-full min-h-[420px] rounded-xl border border-line bg-paper-soft text-ink overflow-hidden shadow-xl ${className}`}
+      className={`flex h-full min-h-0 flex-col overflow-hidden bg-surface text-ink ${className}`}
     >
         <ChatPanelHeader
           connected={connected}
@@ -242,6 +243,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
           track={track}
         />
 
+        {visible && activeTab === 'READING' && <ReadingQuote setInput={setInput} />}
         <ChatComposer
           input={input}
           setInput={setInput}

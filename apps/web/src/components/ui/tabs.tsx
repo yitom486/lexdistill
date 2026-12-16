@@ -11,7 +11,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      'inline-flex items-center justify-center rounded-2xl bg-veil-sand-clay p-1 text-ink-stone-500 relative border border-tone-stone-200o80-stone-800',
+      'relative inline-flex max-w-full items-center justify-start overflow-x-auto rounded-xl border border-line-hairline bg-surface p-1 text-ink-ghost',
       className
     )}
     {...props}
@@ -26,7 +26,7 @@ const TabsIndicator = React.forwardRef<
   <TabsPrimitive.Indicator
     ref={ref}
     className={cn(
-      'absolute rounded-xl bg-surface-espresso shadow-xs transition-all z-0 pointer-events-none',
+      'absolute rounded-lg bg-selection transition-all z-0 pointer-events-none',
       className
     )}
     {...props}
@@ -41,7 +41,7 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Tab
     ref={ref}
     className={cn(
-      'inline-flex items-center justify-center whitespace-nowrap rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-50 text-ink-faint-soft hover:text-tone-stone-900 dark:hover:text-ink-stone-200 aria-selected:text-ink-amber-950 dark:aria-selected:text-ink-amber-300 aria-selected:font-semibold cursor-pointer relative z-10 gap-2 shrink-0 select-none',
+      'inline-flex items-center justify-center whitespace-nowrap rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-50 text-ink-faint-soft hover:text-ink aria-selected:bg-selection aria-selected:text-selection-ink aria-selected:font-semibold cursor-pointer relative z-10 gap-2 shrink-0 select-none',
       className
     )}
     {...props}

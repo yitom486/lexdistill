@@ -32,15 +32,15 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
   return (
     <section aria-label="长期学程里程碑" className={cn('border-t border-line-hairline pt-4 space-y-2.5', className)}>
       <div className="flex items-center gap-2.5">
-        <div className="surface-elevated w-8 h-8 rounded-lg flex items-center justify-center shrink-0">
-          <Footprints className="w-4 h-4 text-gold-warm" />
+        <div className="bg-selection size-8 rounded-lg flex items-center justify-center shrink-0">
+          <Footprints className="w-4 h-4 text-selection-ink" />
         </div>
         <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
           <h2 className="font-semibold text-ink">课程路线</h2>
-          <span className="font-mono text-[10px] px-1.5 py-px rounded border border-line-hairline bg-surface/80 text-ink-faint-soft shrink-0">
+          <span className="font-mono text-xs px-1.5 py-px rounded border border-line-hairline bg-surface/80 text-ink-faint-soft shrink-0">
             {courseStageName(stage)}
           </span>
-          <span className="font-mono text-[11px] text-ink-faint-soft shrink-0">
+          <span className="font-mono text-xs text-ink-faint-soft shrink-0">
             已掌握 {mastered}/{route.units.length} 单元
           </span>
         </div>
@@ -57,12 +57,12 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
       <Progress
         aria-label="课程单元掌握进度"
         value={Math.round((mastered / Math.max(route.units.length, 1)) * 100)}
-        className="h-1"
-        indicatorClassName="bg-tone-emerald-500"
+        className="h-1.5 bg-line"
+        indicatorClassName="bg-action"
       />
       {reviewList.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gold-warm/20 bg-gold-warm/10 px-2.5 py-2">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gold-warm">
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-selection-ink">
             <RotateCcw className="w-3 h-3" />
             建议复习：
           </span>
@@ -71,7 +71,7 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
               key={u.unit.id}
               type="button"
               onClick={() => goUnit(u)}
-              className="rounded-full border border-gold-warm/30 px-2 py-0.5 text-[11px] text-ink hover:bg-gold-warm/10 transition-colors cursor-pointer"
+              className="rounded-full border border-gold-warm/30 px-2 py-0.5 text-xs text-ink hover:bg-gold-warm/10 transition-colors cursor-pointer"
               title="近期有错误，回去练两道"
             >
               {u.unit.title}
@@ -85,7 +85,7 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
           sound.playClick();
           setExpanded((v) => !v);
         }}
-        className="inline-flex items-center gap-1 text-[11px] text-ink-faint-soft hover:text-ink transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1 text-xs text-ink-faint-soft hover:text-ink transition-colors cursor-pointer"
       >
         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         {expanded ? '收起完整路线' : '展开完整路线'}
@@ -98,15 +98,15 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
                 <p className="text-xs font-bold text-ink-mute-deep">
                   {courseStageName(g.stage)}
                 </p>
-                <span className="font-mono text-[10px] text-ink-faint-soft">
+                <span className="font-mono text-xs text-ink-faint-soft">
                   {g.mastered}/{g.total}
                 </span>
               </div>
               <Progress
                 aria-label={courseStageName(g.stage)}
                 value={Math.round((g.mastered / Math.max(g.total, 1)) * 100)}
-                className="h-1"
-                indicatorClassName="bg-tone-emerald-500"
+                className="h-1.5 bg-line"
+                indicatorClassName="bg-action"
               />
               <ul className="space-y-1">
                 {g.units.map((u) => (
@@ -140,18 +140,18 @@ export function CourseRouteBanner({ className, featuredUnitId }: {
                         </span>
                       )}
                       {u.status === 'mastered' && u.needsReview && (
-                        <Badge variant="amber" className="text-[10px] shrink-0">
+                        <Badge variant="amber" className="text-xs shrink-0">
                           需复习
                         </Badge>
                       )}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-ink-faint-soft">{u.progress}</span>
+                    <span className="shrink-0 font-mono text-xs text-ink-faint-soft">{u.progress}</span>
                   </li>
                 ))}
               </ul>
             </div>
           ))}
-          <p className="text-[10px] text-ink-faint-soft">
+          <p className="text-xs text-ink-faint-soft">
             后续单元按前置自动解锁；已掌握永不收回，近期错误只提示复习。
           </p>
         </div>

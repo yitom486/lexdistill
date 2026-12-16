@@ -101,8 +101,9 @@ export function LearnerRadarDashboard({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="space-y-6 max-w-4xl"
+      className="w-full space-y-5"
     >
+      <h1 className="text-2xl font-bold tracking-tight text-ink">我的学情</h1>
       {/* 档位状态机：当前档 + 升级提示 + 定级考 */}
       <LevelCard />
 

@@ -1,3 +1,4 @@
+import type { TutorSnapshot } from './tutor-context.js';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createMigratedStorage } from './store-storage.js';
@@ -71,6 +72,8 @@ export interface PreferencesState {
   furiganaEnabled: boolean;
   maskTextEnabled: boolean;
   sidebarCollapsed: boolean;
+  sidebarGroups: Record<string, boolean>;
+  toggleSidebarGroup: (id: string) => void;
   /** 阅读双栏左侧（文章）宽度占比 0.28–0.72 */
   readingSplitRatio: number;
   /** 自由教练面板宽度（px），可拖拽 */
@@ -80,13 +83,7 @@ export interface PreferencesState {
   /** 题目导师抽屉是否打开（关闭保留上下文快照） */
   tutorDrawerOpen: boolean;
   /** 题目导师上下文快照（刷新 / 关抽屉后可 resume） */
-  tutorContextSnapshot: {
-    questionText: string;
-    userAnswer?: string;
-    correctAnswer: string;
-    skillTag: string;
-    explanation: string;
-  } | null;
+  tutorContextSnapshot: TutorSnapshot | null;
   /** 题目导师抽屉宽度（px） */
   tutorPanelWidthPx: number;
   /**
@@ -281,6 +278,10 @@ export const usePreferencesStore = create<PreferencesState>()(
       furiganaEnabled: true,
       maskTextEnabled: false,
       sidebarCollapsed: false,
+      sidebarGroups: {},
+      toggleSidebarGroup: id => set(state => ({
+        sidebarGroups: { ...state.sidebarGroups, [id]: state.sidebarGroups[id] === false },
+      })),
       readingSplitRatio: 0.58,
       coachPanelWidthPx: 420,
       coachPanelOpen: false,

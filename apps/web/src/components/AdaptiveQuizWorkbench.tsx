@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { toast } from 'sonner';
-import { Sparkles, Loader2 } from 'lucide-react';
+import { Sparkles, Loader2, BookOpenCheck } from 'lucide-react';
 import { inferLanguageFromSkillId } from '@lexdistill/shared';
 import { GeneratedQuestionSchema } from '@lexdistill/protocol';
 import { Button } from './ui/button.js';
@@ -43,25 +43,45 @@ export function AdaptiveQuizWorkbench({ onOpenTutor }: { onOpenTutor: (context: 
     }
   };
 
+  const prepare = (
+    <Button onClick={() => void generateQuestions()} disabled={generate.isPending} className="rounded-lg px-5">
+      {generate.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+      {generate.isPending ? '正在准备题目…' : planIntent?.skillId ? `练习${planIntent.skillName ?? '当前考点'}` : '针对弱项练习'}
+    </Button>
+  );
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
+    <div className="flex w-full flex-col gap-5">
+      <h1 className="text-2xl font-bold tracking-tight text-ink">自适应做题</h1>
       <PlanIntentBanner />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={mode} onValueChange={value => value && setMode(value)}>
           <TabsList><TabsIndicator /><TabsTrigger value="OBJECTIVE">语法与词汇练习</TabsTrigger><TabsTrigger value="SUBJECTIVE">写作与翻译</TabsTrigger></TabsList>
         </Tabs>
-        <Button variant="outline" onClick={() => void generateQuestions()} disabled={generate.isPending}>
-          {generate.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-          {planIntent?.skillId ? `练习${planIntent.skillName ?? '当前考点'}` : '针对弱项练习'}
-        </Button>
+        {mode === 'OBJECTIVE' && questions.length > 0 && prepare}
       </div>
       {mode === 'SUBJECTIVE' ? <SubjectiveWritingWorkbench /> : questions.length ? (
         <QuizRound key={`${shell.track}:${round}:${questions.map(question => question.id).join(',')}`} questions={questions} language={shell.track} onOpenTutor={onOpenTutor} />
       ) : (
-        <div className="space-y-3 py-8 text-center">
-          <p className="text-sm text-ink-ghost">{query.isLoading ? '正在读取题库…' : query.isError ? '题库读取失败，请重试。' : planIntent?.skillId ? '当前考点暂无题目，请先查看讲义或点击上方按钮准备专项练习。' : shell.copy.quizEmptyHint}</p>
-          {query.isError && <Button variant="outline" onClick={() => void query.refetch()}>重试</Button>}
-        </div>
+        <section className="flex min-h-72 flex-col items-center justify-center gap-4 rounded-2xl border border-line-hairline bg-surface px-6 py-12 text-center">
+          {query.isLoading ? <p role="status">正在读取题库…</p> : query.isError ? (
+            <>
+              <p role="alert">题库读取失败，请重试。</p>
+              <Button variant="outline" onClick={() => void query.refetch()}>重试</Button>
+            </>
+          ) : (
+            <>
+              <span className="grid size-14 place-items-center rounded-2xl bg-selection text-selection-ink">
+                <BookOpenCheck className="size-7" />
+              </span>
+              <h2 className="text-xl font-semibold">{planIntent?.skillId ? '当前考点暂无题目' : shell.trackName + '题库暂无练习'}</h2>
+              <p className="max-w-md text-sm leading-relaxed text-ink-mute">
+                {planIntent?.skillId ? '可以针对当前考点准备一组练习，或返回今日学习。' : '准备一组语法与词汇题。提交作答后，可以查看解析，复习错题。'}
+              </p>
+              {prepare}
+              {generate.isError && <p role="alert" className="text-sm text-ink-rose-700-rose-400">练习未能生成，请重试。</p>}
+            </>
+          )}
+        </section>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { CalendarDays } from 'lucide-react';
 import { toast } from 'sonner';
 import type { DailyPlanStep } from '@lexdistill/learner-core';
 import { PlanStep } from './today-plan/PlanStep.js';
@@ -60,12 +60,12 @@ export function TodayPlanWorkbench() {
   const actions = { onStart: startStep, onMark: markDone, pending: completeStep.isPending };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-5xl space-y-5">
-      <header className="surface-card space-y-5 rounded-2xl p-5 sm:p-6">
+    <div className="w-full space-y-5">
+      <header className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="text-xl font-semibold text-ink">今日学习</h1>
-            <span className="text-sm text-ink-ghost">{shell.trackName} {plan?.planDate}</span>
+            <h1 className="text-[26px] font-bold tracking-tight text-ink">今日学习</h1>
+            <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-ghost"><CalendarDays className="size-4" />{plan?.planDate} · {shell.trackName}</span>
           </div>
           {hasPlan && !emptyPlan ? (
             <div className="flex min-w-44 flex-col gap-2 text-xs text-ink-mute">
@@ -73,7 +73,7 @@ export function TodayPlanWorkbench() {
                 <span><NumberTicker value={completed} /> / {total} 步已达成</span>
                 <span>{percent}%</span>
               </div>
-              <Progress aria-label="今日学习计划完成进度" value={percent} />
+              <Progress className="h-1.5 bg-line" indicatorClassName="bg-action" aria-label="今日学习计划完成进度" value={percent} />
             </div>
           ) : (
             <span className="text-sm text-ink-ghost">{emptyPlan ? '今日暂无安排' : '计划暂未读取'}</span>
@@ -90,17 +90,23 @@ export function TodayPlanWorkbench() {
           </div>
         )}
       </header>
-      {plan?.warmup && <DailyWarmupCard key={plan.id} plan={plan} />}
-      {otherSteps.length > 0 && (
-        <section className="surface-card rounded-2xl px-5 pt-4 sm:px-6">
-          <h2 className="mb-3 font-semibold text-ink">{nextStep ? '其他任务' : '今日任务'}</h2>
-          <ol>
-            {otherSteps.map(step => <li key={step.id}><PlanStep step={step} {...actions} /></li>)}
-          </ol>
-        </section>
-      )}
-      <CourseRouteBanner featuredUnitId={nextStep?.courseUnitId} className="surface-card rounded-2xl p-5 sm:p-6" />
+      <div className={plan?.warmup ? 'grid items-start gap-5 @min-[52rem]/work:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : 'space-y-5'}>
+        {plan?.warmup && <DailyWarmupCard key={plan.id} plan={plan} />}
+        <div className="min-w-0 space-y-5">
+          {otherSteps.length > 0 && (
+            <section className="space-y-4 rounded-2xl border border-line-hairline bg-surface p-5">
+              <h2 className="font-semibold text-ink">{nextStep ? '其他任务' : '今日任务'}</h2>
+              <ol className="divide-y divide-line-hairline">
+                {otherSteps.map(step => (
+                  <li key={step.id} className="py-4 first:pt-0 last:pb-0"><PlanStep step={step} {...actions} /></li>
+                ))}
+              </ol>
+            </section>
+          )}
+          <CourseRouteBanner featuredUnitId={nextStep?.courseUnitId} className="rounded-2xl border border-line-hairline bg-surface p-5" />
+        </div>
+      </div>
       <ExamPracticeCard userId={profile.userId} goal={profile.studyGoal} />
-    </motion.div>
+    </div>
   );
 }

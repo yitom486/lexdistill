@@ -2,7 +2,6 @@ import { useId, useRef } from 'react';
 import { Newspaper, Sparkles, SlidersHorizontal, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/button.js';
-import { Badge } from '../ui/badge.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from '../ui/tabs.js';
 import {
   Select,
@@ -103,35 +102,21 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
 
   return (
     <>
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 rounded-2xl border border-line-accent bg-paper-soft shadow-xs">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-wash-amber-500o15 border border-line-amber-500o30 text-ink-amber-900-amber-300 flex items-center justify-center">
-            <Newspaper className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-bold font-serif text-ink">
-                阅读理解工作室 (Reading Studio)
-              </h2>
-              <Badge variant="amber" className="text-xs">
-                双栏拖拽可调宽
-              </Badge>
-            </div>
-            <p className="text-xs text-ink-ghost mt-0.5">
-              {props.subtitle}
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink">阅读理解</h1>
+          <p className="mt-1 text-[13px] text-ink-ghost">{props.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* 篇目来源切换 */}
           <Tabs value={props.origin} onValueChange={(v) => v && props.onSwitchOrigin(v as 'ai' | 'news')}>
-            <TabsList className="bg-veil-stone-200o60-stone-800">
+            <TabsList aria-label="篇目来源" className="rounded-xl bg-surface">
               <TabsIndicator />
-              <TabsTrigger value="ai" className="text-xs gap-1">
+              <TabsTrigger value="ai" className="gap-1 rounded-lg text-xs aria-selected:bg-selection aria-selected:text-selection-ink">
                 <Sparkles className="w-3.5 h-3.5" /> 本地练习
               </TabsTrigger>
-              <TabsTrigger value="news" className="text-xs gap-1">
+              <TabsTrigger value="news" className="gap-1 rounded-lg text-xs aria-selected:bg-selection aria-selected:text-selection-ink">
                 <Newspaper className="w-3.5 h-3.5" /> 今日新闻
               </TabsTrigger>
             </TabsList>
@@ -166,11 +151,11 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
           )}
 
           <Button
-            variant="outline"
+            variant="default"
             size="sm"
             disabled={generateMutation.isPending}
             onClick={handleGenerateNewPassage}
-            className="text-xs gap-1"
+            className="gap-1 rounded-lg text-xs aria-selected:bg-selection aria-selected:text-selection-ink"
           >
             {generateMutation.isPending ? (
               <>
@@ -179,7 +164,7 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
               </>
             ) : (
               <>
-                <SlidersHorizontal className="w-3.5 h-3.5 text-tone-amber-600" />
+                <SlidersHorizontal className="w-3.5 h-3.5" />
                 {props.origin === 'ai' ? '创建练习' : '抓取新闻'}
               </>
             )}
@@ -187,15 +172,7 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
         </div>
       </div>
 
-      <p className="text-xs text-ink-stone-400 hidden md:block px-1">
-        拖拽中间分隔条，或按 <kbd className="px-1 rounded bg-tone-stone-200o80-stone-800 font-mono">[</kbd>
-        {' / '}
-        <kbd className="px-1 rounded bg-tone-stone-200o80-stone-800 font-mono">]</kbd>
-        微调双栏宽度（Shift 加大步进；偏好已本地持久化）。
-      </p>
-      <p className="text-xs text-ink-stone-400 md:hidden px-1">
-        手机端为上下布局；桌面端可拖拽中间分隔条调整宽度（分栏偏好已自动本地持久化）。
-      </p>
+      <p className="sr-only">在双栏布局下拖动分隔条，或按 [ 和 ] 调整文章宽度。</p>
     </>
   );
 }

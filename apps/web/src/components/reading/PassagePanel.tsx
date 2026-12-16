@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Newspaper,
+  Sparkles,
   Volume2,
   Square,
   Highlighter,
@@ -91,10 +92,12 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
   return (
     <div
       ref={passageRef}
+      tabIndex={-1}
+      aria-label="阅读原文"
       onMouseUp={session.handleMouseUpPassage}
       onKeyUp={session.handleMouseUpPassage}
       data-manual-lookup="true"
-      className="h-full rounded-2xl border border-line-accent bg-paper-soft shadow-xs flex flex-col overflow-hidden relative"
+      className="h-full rounded-2xl border border-line-hairline bg-surface flex flex-col overflow-hidden relative focus-visible:outline-focus-ring"
     >
       {/* 划词悬浮快捷栏 */}
       <AnimatePresence>
@@ -104,7 +107,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
       </AnimatePresence>
 
       {/* 顶部篇目信息栏与操作 */}
-      <div className="px-4 py-3 border-b border-line-accent flex flex-wrap items-center gap-2 justify-between bg-wash-amber-500o5">
+      <div className="px-4 py-3 border-b border-line-hairline flex flex-wrap items-center gap-2 justify-between bg-surface">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant={activeSet.origin === 'ai' ? 'amber' : 'emerald'}>
@@ -117,9 +120,9 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
             <Badge variant="outline" className="text-xs">
               {activeSet.language === 'JA' ? '日文' : activeSet.language === 'KO' ? '韩文' : '英文'}
             </Badge>
-            <span className="text-xs text-ink-stone-500 truncate">{activeSet.sourceLabel}</span>
+            <span className="text-xs text-ink-ghost break-words">{activeSet.sourceLabel}</span>
           </div>
-          <h3 className="text-sm sm:text-base font-bold font-serif text-ink truncate">
+          <h3 className="text-xl leading-snug font-semibold tracking-tight text-ink">
             {activeSet.title}
           </h3>
           {(activeSet.sourceKind === 'rss_summary' || activeSet.sourceKind === 'full_text') && activeSet.language === 'JA' && (
@@ -205,7 +208,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
 
       {/* 正文呈现区 */}
       <div className="flex-1 overflow-y-auto p-5 sm:p-6 select-text">
-        <p className="text-[15px] sm:text-base leading-8 whitespace-pre-wrap font-serif text-ink-soft selection:bg-tone-amber-500o25 selection:text-ink-amber-900-amber-100">
+        <p className="text-[15px] sm:text-base leading-8 whitespace-pre-wrap font-serif text-ink-soft selection:bg-selection selection:text-selection-ink">
           {plainBody}
         </p>
       </div>
@@ -216,7 +219,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
           选中文字可朗读、保存重点或制作记忆卡
           {activeSet.sourceUrl ? ' · 右上角可打开媒体原文核对' : ''}
         </span>
-        <span className="shrink-0">共 {plainBody.length} 字/词</span>
+        <span className="shrink-0">共 {plainBody.length} 字符</span>
       </div>
     </div>
   );
@@ -229,37 +232,34 @@ function SelectionToolbar({ selection, session }: { selection: SelectionAnchor; 
     sound.playClick();
     speechStudio.speak(selection.text, { lang: activeSet.language });
   };
-  const itemClass =
-    'flex items-center gap-1 px-2.5 py-1.5 hover:bg-tone-stone-800 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50';
+  const itemClass = 'h-8 gap-1 rounded-lg px-2 text-xs';
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.92, y: 4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.92, y: 4 }}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}
       style={{ left: selection.x, top: selection.y }}
-      className="absolute z-30 flex items-center gap-1 p-1 bg-tone-stone-900 text-tone-white rounded-xl shadow-xl text-xs"
+      className="absolute z-30 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center rounded-xl border border-line bg-surface p-1 shadow-lg"
       role="toolbar"
       aria-label="划词工具"
+      onMouseUp={event => event.stopPropagation()}
+      onKeyUp={event => event.stopPropagation()}
     >
-      <button onClick={speak} className={itemClass}>
-        <Volume2 className="w-3.5 h-3.5 text-ink-amber-400" />
-        朗读
-      </button>
-      <div className="w-[1px] h-3.5 bg-tone-stone-700" />
-      <button disabled={session.annotationPending} onClick={session.handleMarkKeyPoint} className={itemClass}>
-        <Highlighter className="w-3.5 h-3.5 text-ink-amber-400" />
-        标重点
-      </button>
-      <div className="w-[1px] h-3.5 bg-tone-stone-700" />
-      <button onClick={session.handleLookupSelection} className={itemClass}>
-        <Languages className="w-3.5 h-3.5 text-tone-sky-400" />
-        查词
-      </button>
-      <div className="w-[1px] h-3.5 bg-tone-stone-700" />
-      <button disabled={session.cardPending} onClick={session.handleConvertToFlashcard} className={itemClass}>
-        <CreditCard className="w-3.5 h-3.5 text-ink-emerald-400" />
-        转闪卡
-      </button>
+      <Button size="sm" onClick={session.askAboutSelection} className={itemClass}>
+        <Sparkles className="size-3.5" />问助教
+      </Button>
+      <Button variant="ghost" onClick={speak} className={itemClass}>
+        <Volume2 className="size-3.5" />朗读
+      </Button>
+      <Button variant="ghost" onClick={session.handleLookupSelection} className={itemClass}>
+        <Languages className="size-3.5" />查词
+      </Button>
+      <Button variant="ghost" disabled={session.annotationPending} onClick={session.handleMarkKeyPoint} className={itemClass}>
+        <Highlighter className="size-3.5" />标重点
+      </Button>
+      <Button variant="ghost" disabled={session.cardPending} onClick={session.handleConvertToFlashcard} className={itemClass}>
+        <CreditCard className="size-3.5" />转闪卡
+      </Button>
     </motion.div>
   );
 }

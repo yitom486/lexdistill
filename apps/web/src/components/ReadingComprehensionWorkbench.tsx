@@ -1,5 +1,4 @@
 import React, { useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 import { Button } from './ui/button.js';
 import { ResizableSplitPane } from './ui/resizable-split-pane.js';
 import { sound } from '../utils/audio.js';
@@ -53,14 +52,10 @@ export function ReadingComprehensionWorkbench({
   const setsQuery = session.setsQuery;
   const subtitle = shell.featureFlags.koreanInterim
     ? '韩语新闻取自公开 RSS，无法获取时可继续学习已保存的篇目。'
-    : '阅读文章、完成配题；选中文字可查词或制作记忆卡。';
+    : '选中文字可查词、做闪卡或向助教提问。';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col gap-4 w-full max-w-6xl"
-    >
+    <div className="flex w-full min-w-0 flex-col gap-4">
       <PlanIntentBanner />
       <ReadingToolbar
         session={session}
@@ -106,6 +101,6 @@ export function ReadingComprehensionWorkbench({
         />
         </>
       )}
-    </motion.div>
+    </div>
   );
 }

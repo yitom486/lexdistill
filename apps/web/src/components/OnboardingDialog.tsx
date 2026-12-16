@@ -84,8 +84,8 @@ function StartingPoint({ language, level }: { language: TargetLanguageCode; leve
           <div className="grid grid-cols-3 gap-2">
             {STUDY_GOAL_TRACK_GROUPS.map(t => (
               <Button key={t.lang} aria-pressed={track === t.lang}
-                variant={track === t.lang ? 'amber' : 'outline'}
-                className="h-11 text-sm" onClick={() => {
+                variant="outline"
+                className="h-11 text-sm aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink" onClick={() => {
                   if (t.lang === track || busy) return;
                   save.reset();
                   change.mutate(t.lang);
@@ -101,9 +101,9 @@ function StartingPoint({ language, level }: { language: TargetLanguageCode; leve
           <div className="grid gap-2">
             {LEARNER_LEVELS.map(l => (
               <Button key={l.id} aria-pressed={selectedLevel === l.id}
-                variant={selectedLevel === l.id ? 'amber' : 'outline'}
+                variant="outline"
                 onClick={() => setLevel(l.id)}
-                className="h-auto justify-start whitespace-normal py-3 text-left text-sm">
+                className="aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink h-auto justify-start whitespace-normal py-3 text-left text-sm">
                 <span className="w-14 shrink-0">{l.label}</span>
                 <span className="flex-1 font-normal text-ink-soft">{l.sub}</span>
                 {selectedLevel === l.id && <Check aria-hidden className="size-4" />}

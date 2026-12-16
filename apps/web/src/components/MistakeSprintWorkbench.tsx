@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Flame } from 'lucide-react';
+import { Flame } from 'lucide-react';
 import { sound } from '../utils/audio.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { useMistakesQuery } from '../queries/cards-mistakes-questions.js';
-import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import { ShimmerButton } from './magicui/index.js';
 import { PlanIntentBanner } from './PlanIntentBanner.js';
@@ -34,35 +33,17 @@ export const MistakeSprintWorkbench: React.FC<MistakeSprintWorkbenchProps> = ({
   const sprint = useMistakeSprint(unresolvedMistakes);
 
   return (
-    <div className="flex flex-col gap-6 max-w-4xl mx-auto w-full">
+    <div className="flex flex-col gap-5 w-full">
       <PlanIntentBanner />
-      {/* 顶部总览与冲刺卡片 */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-paper-soft p-5 rounded-2xl border border-line-accent shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-wash-amber-500o15 border border-line-amber-500o30 text-ink-amber-900-amber-300 flex items-center justify-center font-bold">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold font-serif text-ink">
-                错题归因与专项攻克
-              </h2>
-              <Badge variant="amber" className="text-xs border-tone-amber-500o20">
-                两连对出库标准
-              </Badge>
-            </div>
-            <p className="text-xs text-ink-ghost">
-              {mistakesQuery.isPending ? (
-                '正在读取错题本…'
-              ) : mistakesQuery.isError ? (
-                '错题本读取失败'
-              ) : (
-                <>待攻克: {unresolvedMistakes.length} 题 · 已攻克: {resolvedMistakes.length} 题</>
-              )}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">错题本</h1>
+          {!mistakesQuery.isPending && !mistakesQuery.isError && (
+            <p className="text-sm text-ink-ghost">
+              待攻克: {unresolvedMistakes.length} 题 · 已攻克: {resolvedMistakes.length} 题 · 连续答对两次后移出复习列表
             </p>
-          </div>
+          )}
         </div>
-
         {/* 快速发起冲刺大按钮 */}
         {!sprint.isSprintActive && unresolvedMistakes.length > 0 && (
           <ShimmerButton onClick={sprint.handleStartSprint} className="px-5 py-2.5 text-xs font-bold">

@@ -484,12 +484,14 @@ it('自适应：空/失败重试分离，HTTP出题失败诚实提示', async ()
     mode = 'error';
     release();
     await waitFor(() => !!doc.body.textContent?.includes('题库读取失败'));
+    expect(doc.body.textContent).not.toContain('针对弱项练习');
     const before = calls.filter((c) => c.url.includes('/api/questions/')).length;
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '重试') as HTMLButtonElement).click(); });
     await waitFor(() => calls.filter((c) => c.url.includes('/api/questions/')).length > before);
     mode = 'empty';
     await act(async () => { await client.invalidateQueries({ queryKey: ['learner', 'questions'] }); });
-    await waitFor(() => !!doc.body.textContent && !doc.body.textContent.includes('正在读取题库'));
+    await waitFor(() => !!doc.body.textContent?.includes('题库暂无练习'));
+    expect(doc.body.textContent).not.toContain('题库读取失败');
     // HTTP 出题接口失败：诚实提示，不伪造题目（精确匹配出题按钮，不误点 Tab）
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '针对弱项练习') as HTMLButtonElement).click(); });
     await waitFor(() => toasts.some((t) => t.includes('准备题目失败')));

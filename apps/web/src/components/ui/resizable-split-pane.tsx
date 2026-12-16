@@ -17,7 +17,7 @@ export interface ResizableSplitPaneProps {
 /**
  * 左右可拖拽分栏（阅读：文章 | 题目）。
  * 键盘：聚焦分隔条后 ArrowLeft/Right、[ / ] 微调；Home / End 到边界。
- * md 以下改为上下堆叠，分隔条隐藏。
+ * 按内容区宽度切换布局，保留同一份文章与答题组件。
  */
 export function ResizableSplitPane({
   left,
@@ -100,7 +100,7 @@ export function ResizableSplitPane({
   React.useEffect(() => {
     if (!enableBracketShortcuts) return;
     const onWindowKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t) {
         const tag = t.tagName;
@@ -124,22 +124,13 @@ export function ResizableSplitPane({
   const leftPct = `${(ratio * 100).toFixed(2)}%`;
 
   return (
-    <div className={cn('w-full', className)}>
-      {/* 移动端：上下堆叠 */}
-      <div className="flex flex-col gap-4 md:hidden">
-        <div className="min-h-[16rem]">{left}</div>
-        <div className="min-h-[14rem]">{right}</div>
-      </div>
-
-      {/* 桌面：左右可调 */}
+    <div className={cn('@container/reader w-full', className)}>
       <div
         ref={containerRef}
-        className="hidden md:flex w-full min-h-[32rem] items-stretch"
+        className="flex min-h-[32rem] w-full flex-col items-stretch gap-4 @min-[46rem]/reader:flex-row @min-[46rem]/reader:gap-0"
+        style={{ '--reader-left': leftPct } as React.CSSProperties}
       >
-        <div
-          className="min-w-0 overflow-hidden flex flex-col"
-          style={{ flex: `0 0 ${leftPct}`, width: leftPct, maxWidth: leftPct }}
-        >
+        <div className="flex min-h-64 min-w-0 flex-col overflow-hidden @min-[46rem]/reader:flex-[0_0_var(--reader-left)]">
           {left}
         </div>
 
@@ -157,7 +148,7 @@ export function ResizableSplitPane({
           onPointerUp={(e) => endDrag(e.currentTarget, e.pointerId)}
           onPointerCancel={(e) => endDrag(e.currentTarget, e.pointerId)}
           className={cn(
-            'w-3 shrink-0 cursor-col-resize flex items-stretch justify-center group touch-none select-none',
+            'hidden w-3 shrink-0 cursor-col-resize @min-[46rem]/reader:flex items-stretch justify-center group touch-none select-none',
             'outline-none focus-visible:ring-2 focus-visible:ring-tone-amber-500o40 rounded-sm'
           )}
         >
@@ -171,7 +162,7 @@ export function ResizableSplitPane({
           />
         </div>
 
-        <div className="min-w-0 flex-1 overflow-hidden flex flex-col">{right}</div>
+        <div className="min-h-56 min-w-0 @min-[46rem]/reader:flex-1 overflow-hidden flex flex-col">{right}</div>
       </div>
     </div>
   );

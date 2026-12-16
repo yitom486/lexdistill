@@ -16,7 +16,14 @@
  * 在 theme 层定义后，工具类即携带正确字体栈，不再需要 !important。
  */
 @theme {
-  --font-sans: 'Geist', 'Noto Sans JP', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-on-action: var(--on-action);
+  --color-selection: var(--selection);
+  --color-selection-ink: var(--selection-ink);
+  --color-ember: var(--ember);
+  --color-land-sky: var(--land-sky);
+  --font-sans: 'Geist', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans JP', 'Noto Sans KR', sans-serif;
   --font-serif: 'Newsreader', Georgia, 'Songti SC', 'Source Han Serif SC', serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -28,6 +35,23 @@
  * animation APIs read those tokens through lib/css-tokens.ts.
  */
 :root {
+  --action: #176653;
+  --action-hover: #0d5142;
+  --on-action: #ffffff;
+  --selection: #e0f1e9;
+  --selection-ink: #115a49;
+  --ember: #b25227;
+  --land-sky: #e0efe6;
+  --land-haze: #fbf5df;
+  --land-sun: #f49c5a;
+  --land-far: #b5d4c6;
+  --land-mid: #78ae98;
+  --land-near: #408670;
+  --land-pine: #1b604f;
+  --land-shadow: #0e463d;
+  --land-water: #add5c9;
+  --land-light: #fff9df;
+  --land-roof: #b64f32;
   color-scheme: light;
   --theme-transition-duration: 200ms;
   --theme-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
@@ -66,7 +90,7 @@
 
   /* UI-R01 基础排印与表面 token（亮色值；暗色见 .dark 同名） */
   --leading-body: 1.75;
-  --focus-ring: oklch(55.5% 0.163 48.998);
+  --focus-ring: #218574;
   --shadow-card: 0 1px 2px 0 rgba(28, 25, 23, 0.1);
   --shadow-pop: 0 8px 24px -8px rgba(28, 25, 23, 0.16);
   --shadow-modal: 0 24px 64px -12px rgba(28, 25, 23, 0.28), 0 4px 16px 0 rgba(28, 25, 23, 0.12);
@@ -157,6 +181,23 @@
 }
 
 .dark {
+  --action: #91dfc0;
+  --action-hover: #b3efd9;
+  --on-action: #102c24;
+  --selection: #244a3e;
+  --selection-ink: #a5ecd0;
+  --ember: #ffb888;
+  --land-sky: #193830;
+  --land-haze: #406057;
+  --land-sun: #ffbc73;
+  --land-far: #376257;
+  --land-mid: #285549;
+  --land-near: #1b473b;
+  --land-pine: #123a32;
+  --land-shadow: #0a2a26;
+  --land-water: #36675f;
+  --land-light: #acc9b6;
+  --land-roof: #c67045;
   color-scheme: dark;
   /* Phase 1: Refined Amber Gold — 古籍金/矿物金，降饱和 (chroma <= 0.12)。 */
   --visual-agent-beam-from: #e0a96d;
@@ -193,7 +234,7 @@
   --toc-remove-border: #7f1d1d;
   --toc-review-fg: #c4b5fd;
   /* UI-R01 基础排印与表面 token（暗色值；surface-* 类经由 var 消费，亮暗自适应） */
-  --focus-ring: #e0a96d;
+  --focus-ring: #8bd6bf;
   --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --shadow-pop: 0 4px 16px 0 rgba(0, 0, 0, 0.45), 0 0 24px 0 var(--line-glow-hover);
   --shadow-modal: 0 24px 64px -12px rgba(0, 0, 0, 0.55), 0 4px 16px 0 rgba(0, 0, 0, 0.4);
@@ -398,7 +439,7 @@
   }
 
   body {
-    font-family: 'Geist', 'Noto Sans JP', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Geist', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans JP', 'Noto Sans KR', sans-serif;
     line-height: var(--leading-body);
     letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;
@@ -447,19 +488,19 @@
    同值对（无 dark: 侧）两边相同；dark-only 用法只在 .dark 下求值。 */
 :root {
   /* paper（7 token，hits 52） */
-  --paper-soft: #faf9f6;
+  --paper-soft: #f9fbfa;
   --paper-cream-deep: oklch(98.5% 0.001 106.423);
   --paper-bright: #fdfcfb;
   --paper-clean: #fcfbf8;
   --paper-mint: #f6faf7;
   --paper-cream-night: oklch(98.5% 0.001 106.423);
-  --paper: #fbfaf8;
+  --paper: #f6f8f6;
 
   /* surface（28 token，hits 55） */
-  --surface: #fff;
-  --surface-dim: #fff;
-  --surface-warm: #fff;
-  --surface-coal: #fff;
+  --surface: #ffffff;
+  --surface-dim: #f1f5f2;
+  --surface-warm: #ffffff;
+  --surface-coal: #ffffff;
   --surface-abyss: #fff;
   --surface-stone-900-amber-600: oklch(21.6% 0.006 56.043);
   --surface-h1a1917o95: color-mix(in oklab, #1a1917 95%, transparent);
@@ -548,22 +589,22 @@
   --veil-whiteo65: color-mix(in oklab, #fff 65%, transparent);
 
   /* ink（99 token，hits 767） */
-  --ink-ghost: oklch(55.3% 0.013 58.071);
+  --ink-ghost: #61736d;
   /* UI-R01: 亮色弱化文字对比度 2.59:1 → 约 4.7:1（70.9% → 55% 明度），字号不动（R02 范畴） */
   --ink-stone-400: oklch(55% 0.01 56.259);
-  --ink: oklch(21.6% 0.006 56.043);
+  --ink: #182f2b;
   --ink-stone-500: oklch(55.3% 0.013 58.071);
   --ink-faint: oklch(44.4% 0.011 73.639);
-  --ink-mute: oklch(37.4% 0.01 67.558);
+  --ink-mute: #455d56;
   --ink-mute-deep: oklch(37.4% 0.01 67.558);
-  --ink-soft: oklch(26.8% 0.007 34.298);
+  --ink-soft: #293f39;
   --ink-slate-500: oklch(55.4% 0.046 257.417);
   --ink-rose-600-rose-400: oklch(58.6% 0.253 17.585);
   /* UI-R01: 同 --ink-stone-400，亮色弱化文字对比度达标 */
   --ink-hint: oklch(55% 0.01 56.259);
   --ink-rose-600: oklch(58.6% 0.253 17.585);
-  --ink-deep: oklch(26.8% 0.007 34.298);
-  --ink-faint-soft: oklch(44.4% 0.011 73.639);
+  --ink-deep: #112e29;
+  --ink-faint-soft: #526962;
   --ink-amber-900-amber-300: oklch(41.4% 0.112 45.904);
   --ink-emerald-700-emerald-400: oklch(50.8% 0.118 165.612);
   --ink-amber-400: oklch(82.8% 0.189 84.429);
@@ -682,7 +723,7 @@
 
   /* line（68 token，hits 259） */
   --line-accent: color-mix(in oklab, oklch(41.4% 0.112 45.904) 10%, transparent);
-  --line-hairline: color-mix(in oklab, oklch(21.6% 0.006 56.043) 8%, transparent);
+  --line-hairline: #e1e8e4;
   --line-hairline-strong: color-mix(in oklab, oklch(21.6% 0.006 56.043) 12%, transparent);
   --line-glow-hover: rgba(224, 169, 109, 0.2);
   /* Phase 2: 精制古籍金（Refined Amber Gold），TSX 经 bg-/text-/border-gold-warm 消费，禁止字面量 */
@@ -691,7 +732,7 @@
   --shadow-inner-hi: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   --shadow-inner-hi-strong: inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
   --line-amber-500o30: color-mix(in oklab, oklch(76.9% 0.188 70.08) 30%, transparent);
-  --line: oklch(92.3% 0.003 48.717);
+  --line: #d8e2dc;
   --line-soft: oklch(92.3% 0.003 48.717);
   --line-amber-900o10-amber-500o10: color-mix(in oklab, oklch(41.4% 0.112 45.904) 10%, transparent);
   --line-stone-300-stone-700: oklch(86.9% 0.005 56.366);
@@ -759,9 +800,9 @@
   --line-stone-300o80: color-mix(in oklab, oklch(86.9% 0.005 56.366) 80%, transparent);
 
   /* accent（3 token，hits 106） */
-  --accent-ink: oklch(66.6% 0.179 58.318);
+  --accent-ink: #136554;
   --accent-ink-strong: oklch(55.5% 0.163 48.998);
-  --accent-ink-warm: oklch(55.5% 0.163 48.998);
+  --accent-ink-warm: #156451;
 
   /* tint（17 token，hits 29） */
   --tint-violet-300: oklch(81.1% 0.111 293.571);
@@ -909,19 +950,19 @@
 }
 .dark {
   /* paper — Phase 1 Surface Elevation Scale: Canvas #141312 / Surface #1e1c1a */
-  --paper-soft: #1e1c1a;
+  --paper-soft: #17221f;
   --paper-cream-deep: #201d19;
   --paper-bright: #181615;
   --paper-clean: #141312;
   --paper-mint: #151a16;
   --paper-cream-night: #1e1c19;
-  --paper: #141312;
+  --paper: #101917;
 
   /* surface — Canvas #121110 / Panel #171614 / Surface #211f1d / Raised #282623 */
-  --surface: #282623;
-  --surface-dim: #211f1d;
-  --surface-warm: #211f1d;
-  --surface-coal: #171614;
+  --surface: #1c2a26;
+  --surface-dim: #22352f;
+  --surface-warm: #1a2723;
+  --surface-coal: #15201d;
   --surface-abyss: #121110;
   --surface-stone-900-amber-600: oklch(66.6% 0.179 58.318);
   --surface-h1a1917o95: color-mix(in oklab, #1a1917 95%, transparent);
@@ -1010,20 +1051,20 @@
   --veil-whiteo65: color-mix(in oklab, #fff 65%, transparent);
 
   /* ink */
-  --ink-ghost: oklch(70.9% 0.01 56.259);
+  --ink-ghost: #a7bdb4;
   --ink-stone-400: oklch(70.9% 0.01 56.259);
-  --ink: oklch(97% 0.001 106.424);
+  --ink: #eff6f2;
   --ink-stone-500: oklch(55.3% 0.013 58.071);
   --ink-faint: oklch(86.9% 0.005 56.366);
-  --ink-mute: oklch(86.9% 0.005 56.366);
+  --ink-mute: #c6d8d1;
   --ink-mute-deep: oklch(92.3% 0.003 48.717);
-  --ink-soft: oklch(92.3% 0.003 48.717);
+  --ink-soft: #dcece6;
   --ink-slate-500: oklch(55.4% 0.046 257.417);
   --ink-rose-600-rose-400: oklch(71.2% 0.194 13.428);
   --ink-hint: oklch(55.3% 0.013 58.071);
   --ink-rose-600: oklch(58.6% 0.253 17.585);
-  --ink-deep: oklch(97% 0.001 106.424);
-  --ink-faint-soft: oklch(70.9% 0.01 56.259);
+  --ink-deep: #f4faf6;
+  --ink-faint-soft: #b4c8bf;
   --ink-amber-900-amber-300: oklch(87.9% 0.169 91.605);
   --ink-emerald-700-emerald-400: oklch(76.5% 0.177 163.223);
   --ink-amber-400: oklch(82.8% 0.189 84.429);
@@ -1143,7 +1184,7 @@
   /* line — Phase 1 Hairline: 黑底禁用高饱和黄实线框，统一微透明白发丝线；
      hover 提亮只允许 rgba(224, 169, 109, 0.2) 级漫射。 */
   --line-accent: color-mix(in oklab, #ffffff 8%, transparent);
-  --line-hairline: color-mix(in oklab, #ffffff 8%, transparent);
+  --line-hairline: #30423d;
   --line-hairline-strong: color-mix(in oklab, #ffffff 12%, transparent);
   --line-glow-hover: rgba(224, 169, 109, 0.2);
   /* Phase 2: 精制古籍金（Refined Amber Gold），TSX 经 bg-/text-/border-gold-warm 消费，禁止字面量 */
@@ -1152,7 +1193,7 @@
   --shadow-inner-hi: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   --shadow-inner-hi-strong: inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
   --line-amber-500o30: color-mix(in oklab, oklch(76.9% 0.188 70.08) 30%, transparent);
-  --line: oklch(37.4% 0.01 67.558);
+  --line: #3b5049;
   --line-soft: oklch(26.8% 0.007 34.298);
   --line-amber-900o10-amber-500o10: color-mix(in oklab, oklch(76.9% 0.188 70.08) 10%, transparent);
   --line-stone-300-stone-700: oklch(37.4% 0.01 67.558);
@@ -1220,9 +1261,9 @@
   --line-stone-300o80: color-mix(in oklab, oklch(86.9% 0.005 56.366) 80%, transparent);
 
   /* accent */
-  --accent-ink: oklch(82.8% 0.189 84.429);
+  --accent-ink: #86d9bd;
   --accent-ink-strong: oklch(87.9% 0.169 91.605);
-  --accent-ink-warm: oklch(82.8% 0.189 84.429);
+  --accent-ink-warm: #8bdfc3;
 
   /* tint */
   --tint-violet-300: oklch(81.1% 0.111 293.571);

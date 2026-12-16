@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Button } from '../ui/button.js';
 import { toast } from 'sonner';
 import { cn } from '../../lib/utils.js';
 import { sound } from '../../utils/audio.js';
@@ -45,26 +46,19 @@ export function SidebarGroups({
   return (
     <>
       {groups.map((group) => {
-        const expanded = openGroups[group.id] !== false;
+        const expanded = openGroups[group.id] !== false || group.items.some(item => item.id === activeTab);
         return (
           <div key={group.id}>
             {!collapsed && (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => {
-                  sound.playClick();
-                  onToggleGroup(group.id);
-                }}
-                className="w-full flex items-center gap-1 px-2 py-1.5 text-xs text-ink-faint-soft font-semibold tracking-wide hover:text-ink cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-lg"
+              <Button variant="ghost" size="sm" aria-expanded={expanded}
+                disabled={group.items.some(item => item.id === activeTab)}
+                onClick={() => { sound.playClick(); onToggleGroup(group.id); }}
+                className="group h-7 w-full justify-between px-3 text-xs font-medium text-ink-ghost disabled:opacity-100"
               >
-                {expanded ? (
-                  <ChevronDown className="w-3 h-3 shrink-0" />
-                ) : (
-                  <ChevronRight className="w-3 h-3 shrink-0" />
-                )}
                 {group.label}
-              </button>
+                {expanded ? <ChevronDown aria-hidden className="size-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
+                  : <ChevronRight aria-hidden className="size-3" />}
+              </Button>
             )}
             {(collapsed || expanded) && (
               <div className="space-y-0.5 mt-0.5">
@@ -94,7 +88,7 @@ export function SidebarGroups({
             {comingSoon.map((mod) => {
               const Icon: LucideIcon = SIDEBAR_ICONS[mod.icon];
               return (
-                <button
+                <Button variant="ghost"
                   key={mod.tab}
                   type="button"
                   title={mod.hint}
@@ -120,7 +114,7 @@ export function SidebarGroups({
                       </span>
                     </>
                   )}
-                </button>
+                </Button>
               );
             })}
           </div>

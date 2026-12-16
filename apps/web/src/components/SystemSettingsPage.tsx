@@ -58,7 +58,7 @@ export function SystemSettingsPage() {
         <TabsList aria-label="设置分类" className="max-w-full justify-start overflow-x-auto">
           <TabsIndicator />
           {sections.map(([key, name]) => (
-            <TabsTrigger key={key} value={key} className="aria-selected:bg-surface aria-selected:shadow-sm">
+            <TabsTrigger key={key} value={key} className="px-4">
               {name}
             </TabsTrigger>
           ))}
@@ -71,7 +71,7 @@ export function SystemSettingsPage() {
           <AudioInputSettings />
         </TabsContent>
         <TabsContent value="resources" className="mt-5">
-          <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+          <div className="grid gap-6 @min-[50rem]/work:grid-cols-2 @min-[50rem]/work:items-start">
             <SettingsDictionarySection isConnected={isConnected} active={section === 'resources'} />
             <SettingsAnkiSection isConnected={isConnected} active={section === 'resources'} />
           </div>

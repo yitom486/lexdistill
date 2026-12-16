@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { GeneratedQuestion } from '@lexdistill/protocol';
 import type { DailyPlanStepKind, DailyPlanStepTemplate, DailyPlanNavigateTarget } from '@lexdistill/learner-core';
-import type { AiTutorContext } from './tutor-context.js';
+import { useUserProfileStore } from './useUserProfileStore.js';
+import type { AiTutorContext, TutorSnapshot } from './tutor-context.js';
 import { usePreferencesStore } from './usePreferencesStore.js';
 
 export type NavigationTab =
@@ -56,7 +57,9 @@ export interface StudySessionState {
   isTutorOpen: boolean;
   /** free=自由教练；question=题目追问抽屉 */
   tutorSurface: TutorSurface;
-  tutorContext: AiTutorContext | null;
+  tutorContext: TutorSnapshot | null;
+  readingQuote: { userId: string; language: string; title: string; text: string } | null;
+  clearReadingQuote: () => void;
   /** Agent ui.present 灌入的临时题包（优先于静态/RPC 队列展示） */
   presentedQuiz: PresentedQuizPackage | null;
   /** 从今日计划点入某个模块时的引导意图 */
@@ -99,8 +102,10 @@ const TAB_SET = new Set<string>([
   'SETTINGS',
 ]);
 
-function snapshotTutorContext(ctx: AiTutorContext) {
+function snapshotTutorContext(ctx: AiTutorContext): TutorSnapshot {
+  const { userId, targetLanguage } = useUserProfileStore.getState().profile;
   return {
+    scope: { userId, language: targetLanguage },
     questionText: ctx.questionText,
     ...(ctx.userAnswer !== undefined ? { userAnswer: ctx.userAnswer } : {}),
     correctAnswer: ctx.correctAnswer,
@@ -122,6 +127,8 @@ export const useStudySessionStore = create<StudySessionState>()(
   isTutorOpen: false,
   tutorSurface: 'free',
   tutorContext: null,
+  readingQuote: null,
+  clearReadingQuote: () => { if (get().readingQuote) set({ readingQuote: null }); },
   presentedQuiz: null,
   planIntent: null,
 
@@ -139,10 +146,10 @@ export const useStudySessionStore = create<StudySessionState>()(
   resetReviewCardState: () => set({ reviewCardIndex: 0, reviewCardFlipped: false }),
   openTutor: (tutorContext = null) => {
     const prefs = usePreferencesStore.getState();
-    const ctx = tutorContext ?? null;
+    const ctx = tutorContext && snapshotTutorContext(tutorContext);
     if (ctx) {
-      set({ isTutorOpen: true, tutorSurface: 'question', tutorContext: ctx });
-      prefs.setTutorContextSnapshot(snapshotTutorContext(ctx));
+      set({ isTutorOpen: true, tutorSurface: 'question', tutorContext: ctx, readingQuote: null });
+      prefs.setTutorContextSnapshot(ctx);
       prefs.setTutorDrawerOpen(true);
       prefs.setCoachPanelOpen(false);
       return;
@@ -153,14 +160,11 @@ export const useStudySessionStore = create<StudySessionState>()(
     prefs.setTutorDrawerOpen(false);
   },
   closeTutor: () => {
-    const { tutorSurface, tutorContext } = get();
+    const { tutorSurface } = get();
     const prefs = usePreferencesStore.getState();
     // 只关显隐，保留 tutorContext，避免卸载丢气泡
-    set({ isTutorOpen: false });
+    set({ isTutorOpen: false, readingQuote: null });
     if (tutorSurface === 'question') {
-      if (tutorContext) {
-        prefs.setTutorContextSnapshot(snapshotTutorContext(tutorContext));
-      }
       prefs.setTutorDrawerOpen(false);
     } else {
       prefs.setCoachPanelOpen(false);

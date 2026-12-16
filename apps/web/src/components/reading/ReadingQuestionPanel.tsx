@@ -24,8 +24,8 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
     );
   }
   return (
-    <div className="h-full rounded-2xl border border-line-accent bg-paper-soft shadow-xs flex flex-col overflow-hidden">
-      <div className="px-4 py-3 border-b border-line-accent space-y-2">
+    <div className="h-full rounded-2xl border border-line-hairline bg-surface flex flex-col overflow-hidden">
+      <div className="px-4 py-3 border-b border-line-hairline space-y-2">
         <div className="flex items-center justify-between text-xs text-ink-stone-500">
           <span className="font-mono">
             第 {stepIndex + 1} / {totalQuestions} 题
@@ -96,7 +96,7 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
         )}
       </div>
 
-      <div className="p-3 border-t border-line-accent flex flex-wrap items-center gap-2 justify-between">
+      <div className="p-3 border-t border-line-hairline flex flex-wrap items-center gap-2 justify-between">
         <Button
           variant="ghost"
           size="sm"

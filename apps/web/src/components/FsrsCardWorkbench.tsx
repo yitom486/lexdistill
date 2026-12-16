@@ -129,7 +129,8 @@ export function FsrsCardWorkbench() {
   });
 
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      <h1 className="text-2xl font-bold tracking-tight text-ink">生词闪卡</h1>
       <PlanIntentBanner />
 
       <Tabs

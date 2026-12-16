@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeft } from 'lucide-react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { PanelLeftClose, PanelLeft, BookOpen, Settings2 } from 'lucide-react';
 import { Button } from './ui/button.js';
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet.js';
 import { cn } from '../lib/utils.js';
@@ -21,7 +21,7 @@ import { useDailyPlanQuery } from '../queries/profile-plan-analysis.js';
 import { SIDEBAR_ICONS } from './app-sidebar/sidebar-icons.js';
 import { LearnerMonogram } from './app-sidebar/LearnerMonogram.js';
 import { SidebarGroups, type SidebarGroup } from './app-sidebar/SidebarGroups.js';
-import type { NavItem } from './app-sidebar/NavButton.js';
+import { NavButton, type NavItem } from './app-sidebar/NavButton.js';
 
 export interface AppSidebarProps {
   /** 可选覆盖；缺省由 TanStack Query 实时计算 */
@@ -76,7 +76,9 @@ function SidebarBody({
   const dailyTask = useUserProfileStore((s) => s.dailyTask);
   const setOpenProfileModal = useUserProfileStore((s) => s.setProfileModalOpen);
 
-  const [openGroups, setOpenGroups] = useState(buildSidebarOpenState);
+  const savedGroups = usePreferencesStore(s => s.sidebarGroups);
+  const toggleGroup = usePreferencesStore(s => s.toggleSidebarGroup);
+  const openGroups = { ...buildSidebarOpenState(), ...savedGroups };
 
   const runtime = useMemo<SidebarRuntimeCounts>(
     () => ({ quizProgress, cardCount, unresolvedMistakeCount, planProgress }),
@@ -107,10 +109,46 @@ function SidebarBody({
     <aside
       className={cn(
         'flex flex-col min-h-0 border-r border-line-hairline bg-surface-coal h-full',
-        collapsed ? 'w-[4.25rem]' : 'w-[16.5rem]',
+        collapsed ? 'w-[4.5rem]' : 'w-[14.5rem]',
         'transition-[width,background-color,border-color,color]'
       )}
     >
+      <div data-tauri-drag-region className="flex h-14 shrink-0 items-center justify-between px-3 sm:h-15">
+        {(!collapsed || !showDesktopCollapse) && (
+          <Button variant="ghost" aria-label="回到今日学习" onClick={() => onNavigate('TODAY')}
+            className="gap-2.5 px-1.5 text-xl font-bold tracking-tight text-ink">
+            <span className="grid size-8 place-items-center rounded-[10px] bg-action text-on-action">
+              <BookOpen className="size-5" strokeWidth={2.2} />
+            </span>
+            LexDistill
+          </Button>
+        )}
+        {showDesktopCollapse && (
+          <Button variant="ghost" size="icon" title={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+            aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+            className="mx-auto last:mr-0 only:mr-auto"
+            onClick={() => { sound.playClick(); setSidebarCollapsed(!collapsed); }}>
+            {collapsed ? <PanelLeft className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </Button>
+        )}
+      </div>
+
+      <nav aria-label="学习导航" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 [@media(max-height:800px)]:space-y-1 [@media(max-height:800px)]:py-1">
+        <SidebarGroups
+          groups={groups}
+          collapsed={collapsed}
+          activeTab={activeTab}
+          openGroups={openGroups}
+          comingSoon={shell.comingSoonModules}
+          trackName={shell.trackName}
+          onToggleGroup={toggleGroup}
+          onSelect={onNavigate}
+        />
+      </nav>
+      <div className="p-3">
+        <NavButton collapsed={collapsed} active={activeTab === 'SETTINGS'} onSelect={() => onNavigate('SETTINGS')}
+          item={{ id: 'SETTINGS', label: '设置', icon: Settings2 }} />
+      </div>
       <LearnerMonogram
         collapsed={collapsed}
         displayName={userProfile.displayName || '学习者'}
@@ -122,46 +160,6 @@ function SidebarBody({
         onGoToday={() => onNavigate('TODAY')}
       />
 
-      <div className="flex-1 overflow-y-auto p-2 space-y-3">
-        <SidebarGroups
-          groups={groups}
-          collapsed={collapsed}
-          activeTab={activeTab}
-          openGroups={openGroups}
-          comingSoon={shell.comingSoonModules}
-          trackName={shell.trackName}
-          onToggleGroup={(id) => setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }))}
-          onSelect={onNavigate}
-        />
-      </div>
-
-      {showDesktopCollapse && (
-        <div className="p-2 border-t border-line-hairline">
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn(
-              'w-full text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60',
-              collapsed && 'px-0'
-            )}
-            onClick={() => {
-              sound.playClick();
-              setSidebarCollapsed(!collapsed);
-            }}
-            title={collapsed ? '展开侧边栏' : '折叠侧边栏'}
-            aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
-          >
-            {collapsed ? (
-              <PanelLeft className="w-4 h-4" />
-            ) : (
-              <>
-                <PanelLeftClose className="w-4 h-4" />
-                <span>折叠侧栏</span>
-              </>
-            )}
-          </Button>
-        </div>
-      )}
     </aside>
   );
 }
@@ -170,6 +168,7 @@ export function AppSidebar({
   quizProgress: quizProgressProp,
   cardCount: cardCountProp,
   unresolvedMistakeCount: mistakeCountProp,
+  planProgress: planProgressProp,
   mobileOpen = false,
   onMobileOpenChange,
 }: AppSidebarProps) {
@@ -190,9 +189,9 @@ export function AppSidebar({
     quizProgressProp ??
     (questions ? `${Math.min(questionIndex + 1, questions.length)}/${questions.length}` : undefined);
   const cardCount = cardCountProp ?? dueCardCount;
-  const planProgress = dailyPlan
+  const planProgress = planProgressProp ?? (dailyPlan
     ? `${dailyPlan.completedCount}/${dailyPlan.totalCount}`
-    : undefined;
+    : undefined);
 
   const navigate = (tab: NavigationTab) => {
     useStudySessionStore.getState().setActiveTab(tab);
@@ -228,7 +227,7 @@ export function AppSidebar({
         <SheetContent
           side="left"
           showClose={false}
-          className="w-[16.5rem] max-w-[85vw] p-0 gap-0 border-0 bg-surface-coal dark:bg-surface-coal"
+          className="w-[14.5rem] max-w-[85vw] p-0 gap-0 border-0 bg-surface-coal dark:bg-surface-coal"
           aria-label="导航菜单"
         >
           <SheetTitle className="sr-only">导航菜单</SheetTitle>

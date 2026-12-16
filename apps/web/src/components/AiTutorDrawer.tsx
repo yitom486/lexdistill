@@ -1,3 +1,4 @@
+import type { PanelResize } from '../hooks/useAppPanelResize.js';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { sound } from '../utils/audio.js';
@@ -31,10 +32,7 @@ interface AiTutorDrawerProps {
   mounted?: boolean;
   onClose: () => void;
   context: AiTutorContext | null;
-  widthPx?: number;
-  onResizePointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onResizePointerMove?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onResizePointerUp?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  resize?: PanelResize;
 }
 
 export function AiTutorDrawer({
@@ -42,11 +40,9 @@ export function AiTutorDrawer({
   mounted = true,
   onClose,
   context,
-  widthPx = 448,
-  onResizePointerDown,
-  onResizePointerMove,
-  onResizePointerUp,
+  resize,
 }: AiTutorDrawerProps) {
+  const widthPx = resize?.width ?? 448;
   const gateway = useAgentGateway();
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -235,19 +231,17 @@ export function AiTutorDrawer({
       aria-label="题目导师"
       aria-hidden={!isOpen}
       inert={!isOpen}
-      className="fixed z-50 flex flex-col rounded-2xl border border-line-amber-900o15-amber-500o20 bg-paper-soft shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-      style={{ right, top: Math.max(top, 64), width: panelWidth, height: 'calc(100dvh - 5.5rem)', display: isOpen ? 'flex' : 'none' }}
+      className="fixed right-0 top-14 z-40 flex max-w-full flex-col border-l border-line bg-surface shadow-xl outline-none sm:top-15 lg:shadow-none"
+      style={{ ...(panelPos ? { right, top: Math.max(top, 64), height: 'calc(100dvh - 5.5rem)' } : { bottom: 0 }),
+        width: widthPx, display: isOpen ? 'flex' : 'none' }}
     >
         <div
           role="separator"
           aria-orientation="vertical"
           aria-label="调整题目导师宽度"
           tabIndex={isOpen ? 0 : -1}
-          className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-ew-resize bg-transparent hover:bg-tone-amber-500o35 active:bg-tone-amber-500o50"
-          onPointerDown={onResizePointerDown}
-          onPointerMove={onResizePointerMove}
-          onPointerUp={onResizePointerUp}
-          onPointerCancel={onResizePointerUp}
+          className="absolute inset-y-0 left-0 z-20 w-1.5 touch-none cursor-ew-resize hover:bg-selection focus-visible:bg-action"
+          {...resize?.handle}
         />
         <TutorDrawerHeader
           trackName={tutorCopy.trackName}

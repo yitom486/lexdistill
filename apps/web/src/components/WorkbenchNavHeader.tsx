@@ -42,14 +42,14 @@ export function WorkbenchNavHeader({
   isExporting,
 }: WorkbenchNavHeaderProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-amber-900o10 pb-3">
-      <TabsList className="bg-veil-stone-200o60-stone-900">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline pb-3">
+      <TabsList aria-label="生词与复习">
         <TabsIndicator />
-        <TabsTrigger value="study" className="gap-1.5 px-3 py-1.5 text-xs aria-selected:bg-paper aria-selected:shadow-xs">
+        <TabsTrigger value="study" className="gap-1.5 px-3 py-1.5 text-xs">
           <Sparkles className="h-3.5 w-3.5 text-accent-ink-warm" />
           <span>今日学词</span>
         </TabsTrigger>
-        <TabsTrigger value="review" className="gap-1.5 px-3 py-1.5 text-xs aria-selected:bg-paper aria-selected:shadow-xs">
+        <TabsTrigger value="review" className="gap-1.5 px-3 py-1.5 text-xs">
           <Layers className="h-3.5 w-3.5" />
           <span>闪卡复习</span>
           {cardsCount > 0 && (
@@ -58,15 +58,15 @@ export function WorkbenchNavHeader({
             </Badge>
           )}
         </TabsTrigger>
-        <TabsTrigger value="library" className="gap-1.5 px-3 py-1.5 text-xs aria-selected:bg-paper aria-selected:shadow-xs">
+        <TabsTrigger value="library" className="gap-1.5 px-3 py-1.5 text-xs">
           <BookOpen className="h-3.5 w-3.5" />
           <span>词汇总库</span>
         </TabsTrigger>
-        <TabsTrigger value="dictionary" className="gap-1.5 px-3 py-1.5 text-xs aria-selected:bg-paper aria-selected:shadow-xs">
+        <TabsTrigger value="dictionary" className="gap-1.5 px-3 py-1.5 text-xs">
           <Search className="h-3.5 w-3.5" />
           <span>词典查词</span>
         </TabsTrigger>
-        <TabsTrigger value="queue" className="gap-1.5 px-3 py-1.5 text-xs aria-selected:bg-paper aria-selected:shadow-xs">
+        <TabsTrigger value="queue" className="gap-1.5 px-3 py-1.5 text-xs">
           <Inbox className="h-3.5 w-3.5" />
           <span>练习队列</span>
           {practiceCollectionsCount > 0 && (
@@ -78,7 +78,7 @@ export function WorkbenchNavHeader({
       </TabsList>
 
       {workbenchTab === 'review' && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"

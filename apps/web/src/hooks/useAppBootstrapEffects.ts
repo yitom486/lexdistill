@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useStudySessionStore, type NavigationTab } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { resolveGuardTab, type TrackLanguage } from '../learning/learning-shell.js';
@@ -10,25 +9,6 @@ export function useAppBootstrapEffects(
   activeTab: NavigationTab,
   setActiveTab: (tab: NavigationTab) => void
 ): void {
-  // 偏好水合后：恢复自由教练 / 题目导师显隐
-  useEffect(() => {
-    const restore = () => {
-      const prefs = usePreferencesStore.getState();
-      if (prefs.tutorDrawerOpen && prefs.tutorContextSnapshot) {
-        useStudySessionStore.getState().openTutor(prefs.tutorContextSnapshot);
-        return;
-      }
-      if (prefs.coachPanelOpen) {
-        useStudySessionStore.getState().openTutor(null);
-      }
-    };
-    if (usePreferencesStore.persist.hasHydrated()) {
-      restore();
-      return;
-    }
-    return usePreferencesStore.persist.onFinishHydration(restore);
-  }, []);
-
   // Tab 路由守卫：目标语种切换后当前活跃 Tab 若不合法，按模块语境降级（KANA/HANGUL→QUIZ、WRITING→READING 等）
   useEffect(() => {
     const guarded = resolveGuardTab(track, activeTab);

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { toast } from 'sonner';
@@ -91,6 +92,10 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     [activeSet]
   );
 
+  useEffect(() => {
+    return () => useStudySessionStore.getState().clearReadingQuote();
+  }, [userId, readingLanguage, origin, activeSet?.id]);
+
   const question = activeSet?.questions[stepIndex] ?? activeSet?.questions[0];
   const score = activeSet?.questions.filter((q, index) => answers[index] === q.correctAnswer).length ?? 0;
   const totalQuestions = activeSet?.questions?.length ?? 0;
@@ -136,27 +141,40 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
       return;
     }
     const text = sel.toString().trim();
-    if (text.length > 1) {
-      const range = sel.getRangeAt(0);
-      if (!passageRef.current?.contains(range.startContainer) || !passageRef.current.contains(range.endContainer)) {
-        setSelectionRange(null);
-        return;
-      }
-      const rect = range.getBoundingClientRect();
-      const parentRect = passageRef.current?.getBoundingClientRect();
-      if (parentRect) {
-        setSelectionRange({
-          text,
-          x: Math.max(10, rect.left - parentRect.left + rect.width / 2 - 100),
-          y: Math.max(10, rect.top - parentRect.top - 44),
-        });
-      }
+    if (text.length <= 1 || !sel.rangeCount) {
+      setSelectionRange(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!passageRef.current?.contains(range.startContainer) || !passageRef.current.contains(range.endContainer)) {
+      setSelectionRange(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const parentRect = passageRef.current?.getBoundingClientRect();
+    if (parentRect) {
+      setSelectionRange({
+        text,
+        x: Math.max(6, Math.min(parentRect.width - 366, rect.left - parentRect.left + rect.width / 2 - 180)),
+        y: Math.max(10, rect.top - parentRect.top - 44),
+      });
     }
   };
 
   const clearSelection = () => {
     setSelectionRange(null);
     window.getSelection()?.removeAllRanges();
+  };
+
+  const askAboutSelection = () => {
+    if (!activeSet || !selectionRange || activeSet.language !== readingLanguage) return;
+    const session = useStudySessionStore.getState();
+    useStudySessionStore.setState({ readingQuote: {
+      userId, language: readingLanguage, title: activeSet.title, text: selectionRange.text,
+    } });
+    clearSelection();
+    passageRef.current?.focus({ preventScroll: true });
+    session.openTutor(null);
   };
 
   // 划词标记重点：以服务端回执为准，不预告成功
@@ -359,6 +377,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     handleTogglePlayAudio,
     stopAudio,
     handleMouseUpPassage,
+    askAboutSelection,
     handleMarkKeyPoint,
     handleLookupSelection,
     handleConvertToFlashcard,

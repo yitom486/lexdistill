@@ -1,17 +1,9 @@
-import React from 'react';
-import { motion } from 'framer-motion';
+import { Moon, Sun, PanelLeft, RefreshCw, Search, Sparkles, Languages } from 'lucide-react';
 import { UpdateAvailableDot } from './app-header/UpdateAvailableDot.js';
 import { useAppUpdateSignal } from './app-header/useAppUpdateSignal.js';
-import {
-  BookOpen,
-  Search,
-  Compass,
-  Moon,
-  Sun,
-  PanelLeft,
-  RefreshCw,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { Button } from './ui/button.js';
+import { useLearningShell } from '../hooks/useLearningShell.js';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { sound } from '../utils/audio.js';
 import { cn } from '../lib/utils.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
@@ -24,222 +16,63 @@ interface AppHeaderProps {
   onOpenMobileNav?: () => void;
 }
 
-function GhostIconButton({
-  label,
-  title,
-  active,
-  onClick,
-  dot,
-  children,
-}: {
-  label: string;
-  title?: string | undefined;
-  active?: boolean | undefined;
-  onClick: () => void;
-  dot?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={title ?? label}
-      onClick={() => {
-        sound.playClick();
-        onClick();
-      }}
-      className={cn(
-        'relative h-8 w-8 sm:h-9 sm:w-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer select-none active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-        active
-          ? 'text-ink bg-surface-warm/60'
-          : 'text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60'
-      )}
-    >
-      {children}
-      {dot}
-    </button>
-  );
-}
-
 export function AppHeader({ onOpenMobileNav }: AppHeaderProps) {
-  const theme = usePreferencesStore((s) => s.theme);
-  const toggleTheme = usePreferencesStore((s) => s.toggleTheme);
-  const setIsCommandOpen = useStudySessionStore((s) => s.setIsCommandOpen);
-  const openTutor = useStudySessionStore((s) => s.openTutor);
-  const activeTab = useStudySessionStore((s) => s.activeTab);
-  const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
-  const isConnected = useGatewayStore((s) => s.isConnected);
-  const latencyMs = useGatewayStore((s) => s.latencyMs);
-  const isDesktop = React.useMemo(() => {
-    try {
-      return getPlatform().isDesktop();
-    } catch {
-      return false;
-    }
-  }, []);
-  // 快捷键绑定同时支持 ⌘K（macOS）与 Ctrl+K（Windows/Linux），显示必须与平台一致。
-  const isMacLike = React.useMemo(() => {
-    try {
-      return /mac/i.test(getPlatform().getUserAgent());
-    } catch {
-      return false;
-    }
-  }, []);
+  const theme = usePreferencesStore(s => s.theme);
+  const toggleTheme = usePreferencesStore(s => s.toggleTheme);
+  const openSearch = useStudySessionStore(s => s.setIsCommandOpen);
+  const openTutor = useStudySessionStore(s => s.openTutor);
+  const closeTutor = useStudySessionStore(s => s.closeTutor);
+  const coachVisible = useStudySessionStore(s => s.isTutorOpen && s.tutorSurface === 'free');
+  const connected = useGatewayStore(s => s.isConnected);
+  const latency = useGatewayStore(s => s.latencyMs);
+  const profile = useUserProfileStore(s => s.setProfileModalOpen);
+  const shell = useLearningShell();
+  const isDesktop = getPlatform().isDesktop();
+  const shortcut = /mac/i.test(getPlatform().getUserAgent()) ? '⌘K' : 'Ctrl+K';
   const { updateChecking, updateAvailable, handleCheckForUpdate } = useAppUpdateSignal(isDesktop);
+  const status = connected ? '学习服务已连接' : '学习服务未连接';
 
   return (
-    <header data-tauri-drag-region className="shrink-0 border-b border-line-hairline bg-surface-coal/85 backdrop-blur-md sticky top-0 z-40 transition-colors select-none">
-      <div data-tauri-drag-region className="px-4 sm:px-6 h-14 sm:h-15 flex items-center justify-between gap-3">
-        {/* 左侧：移动端汉堡菜单 + 品牌标志 + 网关微指示灯 */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <button
-            type="button"
-            className="md:hidden shrink-0 h-8 w-8 flex items-center justify-center rounded-lg text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            aria-label="打开导航"
-            onClick={() => {
-              sound.playClick();
-              onOpenMobileNav?.();
-            }}
-          >
-            <PanelLeft className="w-4 h-4" />
-          </button>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.96 }}
-              onClick={() => {
-                sound.playClick();
-                setActiveTab('TODAY');
-              }}
-              aria-label="回到今日学习"
-              title="回到今日学习"
-              className="w-8 h-8 rounded-lg border border-line-hairline bg-surface-coal text-gold-warm flex items-center justify-center shadow-xs cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring overflow-hidden p-1"
-            >
-              <img src="/lexdistill-mark.svg" alt="LexDistill" className="w-full h-full object-contain rounded-xs" />
-            </motion.button>
-
-            <div className="flex items-baseline gap-2">
-              <span className="font-serif font-semibold text-base sm:text-lg text-ink tracking-tight truncate">
-                LexDistill
-              </span>
-            </div>
-
-            {/* 网关连通微光点 */}
-            <span
-              className={cn(
-                'w-1.5 h-1.5 rounded-full shrink-0 transition-colors',
-                isConnected
-                  ? 'bg-tone-emerald-500 shadow-xs shadow-line-emerald-500o50'
-                  : 'bg-ink-amber-400'
-              )}
-              title={
-                isConnected
-                  ? `网关已联通${latencyMs ? ` (${latencyMs}ms)` : ''}`
-                  : '离线模式'
-              }
-            />
-          </div>
+    <header data-tauri-drag-region className="@container/bar z-40 shrink-0 select-none border-b border-line-hairline bg-surface-coal">
+      <div data-tauri-drag-region className="flex h-14 items-center gap-1 px-2 sm:h-15 sm:px-4 lg:px-6">
+        <Button className="md:hidden" variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileNav}>
+          <PanelLeft className="size-5" />
+        </Button>
+        <Button variant="ghost" className="gap-2 px-2 text-sm text-ink-soft" aria-label="修改学习语言"
+          title="修改语言与学习目标" onClick={() => profile(true)}>
+          <Languages className="size-[18px]" />
+          <span className="hidden @min-[29rem]/bar:inline">{shell.trackName}</span>
+        </Button>
+        <span role="status" aria-label={status} title={connected && latency ? status + ' · ' + latency + ' ms' : status}
+          className={cn('mr-2 size-1.5 shrink-0 rounded-full', connected ? 'bg-action' : 'bg-ember')} />
+        <div data-tauri-drag-region className="flex flex-1 justify-center">
+          <Button variant="ghost" aria-label="快捷搜索" onClick={() => { sound.playClick(); openSearch(true); }}
+            className="size-9 px-0 font-normal text-ink-ghost @min-[37rem]/bar:w-full @min-[37rem]/bar:max-w-[22rem] @min-[37rem]/bar:justify-start @min-[37rem]/bar:rounded-lg @min-[37rem]/bar:bg-surface-dim @min-[37rem]/bar:px-3">
+            <Search className="size-4 shrink-0" />
+            <span className="hidden flex-1 truncate text-left text-[13px] @min-[37rem]/bar:block">搜索课文、题目或指令</span>
+            <kbd className="hidden rounded border border-line bg-surface px-1.5 font-mono text-[11px] @min-[43rem]/bar:block">{shortcut}</kbd>
+          </Button>
         </div>
-
-        {/* 中间：Raycast 式指令胶囊 */}
-        <div className="hidden sm:flex flex-1 max-w-sm mx-4 justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              sound.playClick();
-              setIsCommandOpen(true);
-            }}
-            className="w-full flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl bg-surface-coal/80 border border-line-hairline shadow-2xs hover:border-gold-warm/30 text-ink-faint-soft text-xs transition-all cursor-pointer active:scale-[0.99] group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Search className="w-3.5 h-3.5 text-ink-stone-400 group-hover:text-gold-warm transition-colors shrink-0" />
-              <span className="truncate">搜索题库、课文、指令...</span>
-            </span>
-            <kbd className="text-xs font-mono px-1.5 py-px rounded bg-surface-dim border border-line-hairline text-ink-faint-soft shrink-0">
-              {isMacLike ? '⌘K' : 'Ctrl+K'}
-            </kbd>
-          </button>
-        </div>
-
-        {/* 右侧：Action Pill + 幽灵图标组 + 窗体控件 */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* 移动端快捷搜索图标 */}
-          <button
-            type="button"
-            className="sm:hidden h-8 w-8 flex items-center justify-center rounded-lg text-ink-faint-soft hover:text-ink hover:bg-surface-warm/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            aria-label="快捷搜索"
-            onClick={() => {
-              sound.playClick();
-              setIsCommandOpen(true);
-            }}
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          {/* 语言助教：唯一高对比度操作位 */}
-          <button
-            type="button"
-            onClick={() => {
-              sound.playClick();
-              openTutor(null);
-            }}
-            className="surface-elevated flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 text-xs font-medium text-ink rounded-xl transition-all cursor-pointer select-none active:scale-[0.98] hover:shadow-[0_0_16px_0_var(--line-glow-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            title="唤起语言助教"
-          >
-            <Compass className="w-3.5 h-3.5 text-gold-warm shrink-0" />
-            <span className="hidden sm:inline">语言助教</span>
-          </button>
-
-          <span aria-hidden className="hidden sm:block h-4 w-px bg-line-hairline mx-0.5" />
-
-          <GhostIconButton
-            label="打开设置页面"
-            active={activeTab === 'SETTINGS'}
-            onClick={() => setActiveTab('SETTINGS')}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </GhostIconButton>
-
-          {isDesktop && (
-            <GhostIconButton
-              label="检查应用更新"
-              title="检查应用更新"
-              onClick={() => void handleCheckForUpdate()}
-              dot={
-                updateAvailable && !updateChecking ? (
-                  <UpdateAvailableDot />
-                ) : undefined
-              }
-            >
-              <RefreshCw
-                className={updateChecking ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
-              />
-            </GhostIconButton>
-          )}
-
-          <GhostIconButton
-            label="切换明暗主题"
-            title={theme === 'light' ? '切换到深色模式' : '切换到暖亮模式'}
-            onClick={() => toggleTheme()}
-          >
-            {theme === 'light' ? (
-              <Moon className="w-4 h-4" />
-            ) : (
-              <Sun className="w-4 h-4" />
-            )}
-          </GhostIconButton>
-          {/* 桌面端右侧窗体控制位占位：实际控制按钮由全局置顶的 DesktopWindowChrome 渲染 */}
-          {isDesktop && (
-            <div
-              aria-hidden="true"
-              className="w-[101px] sm:w-[113px] shrink-0 pointer-events-none select-none"
-            />
-          )}
-        </div>
+        <Button variant="ghost" aria-label="语言助教" title={coachVisible ? '收起语言助教' : '打开语言助教'}
+          aria-pressed={coachVisible} onClick={() => { sound.playClick(); coachVisible ? closeTutor() : openTutor(null); }}
+          className={cn('rounded-lg px-2 text-[13px] @min-[33rem]/bar:px-3',
+            coachVisible ? 'bg-action text-on-action hover:bg-action-hover hover:text-on-action' : 'bg-selection text-selection-ink')}>
+          <Sparkles className="size-4" />
+          <span className="hidden @min-[33rem]/bar:inline">语言助教</span>
+        </Button>
+        {isDesktop && (
+          <Button variant="ghost" size="icon" className="relative" aria-label="检查应用更新" title="检查应用更新"
+            disabled={updateChecking} onClick={() => void handleCheckForUpdate()}>
+            <RefreshCw className={cn('size-4', updateChecking && 'animate-spin')} />
+            {updateAvailable && !updateChecking && <UpdateAvailableDot />}
+          </Button>
+        )}
+        <Button variant="ghost" size="icon" aria-label="切换明暗主题"
+          title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'} onClick={toggleTheme}>
+          {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
+        </Button>
+        {isDesktop && <div aria-hidden className="pointer-events-none w-[101px] shrink-0 sm:w-[113px]" />}
       </div>
-
       <UserProfileModal />
     </header>
   );
