@@ -1,8 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useVoiceCapture } from '../../hooks/useVoiceCapture.js';
 import { type VoiceClip, VOICE_SECONDS } from '@lexdistill/shared';
-import { captureVoice, type CaptureState } from '../../lib/coach-recorder.js';
 import { useAudioInputStore } from '../../stores/useAudioInputStore.js';
-import { speechStudio } from '../../utils/audio.js';
 import { Button } from '../ui/button.js';
 
 interface Props {
@@ -16,39 +14,16 @@ export function CoachVoiceInput(props: Props) {
 }
 
 function Recording({ destination, onSend, deviceId }: Props & { deviceId: string }) {
-  const [state, setState] = useState<CaptureState>({ phase: 'idle' });
-  const capture = useRef<ReturnType<typeof captureVoice> | null>(null);
-  const discard = useCallback(() => {
-    capture.current?.cancel();
-    capture.current = null;
-    setState({ phase: 'idle' });
-  }, []);
-  useLayoutEffect(() => {
-    const hide = () => { if (document.hidden) discard(); };
-    document.addEventListener('visibilitychange', hide);
-    window.addEventListener('pagehide', discard);
-    return () => {
-      document.removeEventListener('visibilitychange', hide);
-      window.removeEventListener('pagehide', discard);
-      capture.current?.cancel();
-      capture.current = null;
-    };
-  }, [discard]);
-  const start = () => {
-    if (capture.current) return;
-    speechStudio.stop();
-    capture.current = captureVoice(deviceId, setState);
-  };
+  const { state, discard, start, finish, take } = useVoiceCapture(deviceId);
   const active = state.phase !== 'idle' && state.phase !== 'error';
   return <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-    {!active && <Button type="button" variant="outline" size="sm" onClick={() => { discard(); start(); }}>开始录音</Button>}
+    {!active && <Button type="button" variant="outline" size="sm" onClick={start}>开始录音</Button>}
     {state.phase === 'recording' &&
-      <Button type="button" size="sm" onClick={() => capture.current?.finish()}>结束录音</Button>}
+      <Button type="button" size="sm" onClick={finish}>结束录音</Button>}
     {state.phase === 'ready' &&
       <Button type="button" size="sm" onClick={() => {
-        if (!capture.current) return;
-        discard();
-        onSend(state.clip);
+        const clip = take();
+        if (clip) onSend(clip);
       }}>发送原音</Button>}
     {active && <Button type="button" size="sm" variant="ghost" onClick={discard}>丢弃录音</Button>}
     {state.phase === 'error' ? <span role="alert">{state.message}</span> : <span role="status">

@@ -831,3 +831,11 @@ export const readingAttempts = sqliteTable('reading_attempts', {
   receiptJson: text('receipt_json').notNull(),
   reviewJson: text('review_json'),
 }, table => [primaryKey({ columns: [table.userId, table.setId, table.round] })]);
+
+export const examAttempts = sqliteTable('exam_attempts', {
+  userId: text('user_id').notNull(),
+  goal: text('goal').notNull(),
+  itemId: text('item_id').notNull(),
+  round: integer('round').notNull(),
+  receiptJson: text('receipt_json').notNull(),
+}, table => [primaryKey({ columns: [table.userId, table.goal, table.itemId, table.round] })]);

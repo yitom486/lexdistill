@@ -12,6 +12,16 @@
 
 题目来自本地原创材料。交流与备考同时启用时交替安排情境回应和阅读理解。交流题考察情境选择，不能据此判定口语能力。阅读题不提供考试估分。短练习结果独立保存，不修改课程掌握度、教材位置和正式考试记录。
 
+### 考试专项与复盘
+
+今日页按当前语种档案提供 IELTS 或 JLPT N2 [专项入口](../apps/web/src/components/exam/ExamPracticeCard.tsx)。专项与每日短练习各自计数。目标分来自档案，未设时保持为空。首版每类一道本地原创微任务，同题重练沿用相同题面。练习不改变目标分、掌握度、正式考试记录或当日打卡。
+
+- IELTS 听力练习识别更正信息，阅读区分原文矛盾和信息缺失。写作用 Task 2 论证段练习，口语用 Part 1 问答。两者按 [IELTS 评估维度](https://ielts.org/take-a-test/your-results/ielts-scoring-in-detail)设计自查问题，由本人确认一个改进点。只保存自评，不推算 Band 分数。
+- JLPT N2 提供近义替换、句子填空、通知信息检索与听力课题理解。题型参考 [JLPT N2 题目目的](https://www.jlpt.jp/e/guideline/pdf/n2_e.pdf)。[官方计分说明](https://ns.jlpt.jp/e/guideline/results.html)区分语言知识、阅读、听力，单题正误不能推算考试得分或合格结论。
+- 听力材料通过当前 TTS 设置朗读，播放结束后开放选项。网关只判定选项，不认证实际听音过程。口语使用本机麦克风，回听后填写笔记，换题、隐藏页面或离开时清除原音。专项不上传录音，不调用模型打分。换题或关闭前需保存文字，未提交的草稿不会跨页面或重启保留。
+
+[原创题库](../apps/gateway/src/modules/learning-progress/domain/exam-practice.ts)维护版本化题号、目标技能、题干、标准答案与判定依据。题面、量表或答案变更时使用新题号。网关按语种档案复核目标，严格校验提交。客观题的答案和解析只随交卷回执返回。SQLite v006 的 exam_attempts 以用户、考试、题号、轮次为联合主键，立即事务中原样重放返回已有回执，异答或跳轮拒绝。[历史读取](../apps/gateway/src/modules/learning-progress/persistence/exam-practice.ts)按原快照展示各轮题面、作答、依据和时间，不用新题重判旧练习。重选原目标后仍能复盘。
+
 ### 阅读与教材复测
 
 [阅读来源](../apps/gateway/src/modules/curriculum/persistence/curriculum-content.ts)按用户隔离。默认账号只共享内置示例。历史分类键 ai 仍供路由使用，本地练习标为 local_template。抓取新闻后仅保存公开摘要、日期、出处和配题。只有本次抓取确实显示更长正文时才标记原文摘录。外部新闻源全部失败时不生成篇目。

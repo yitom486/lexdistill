@@ -25,6 +25,7 @@ export const QUERY_KEYS = {
   PRACTICE_COLLECTIONS: ['learner', 'practiceCollections'] as const,
   PRACTICE_ITEMS: ['learner', 'practiceItems'] as const,
   DAILY_TASK: ['learner', 'dailyTask'] as const,
+  EXAM_PRACTICE: ['learner', 'examPractice'] as const,
   DAILY_PLAN: ['learner', 'dailyPlan'] as const,
   LEARNING_ANALYSIS: ['learner', 'analysis'] as const,
   ACTIVITY_HISTORY: ['learner', 'activityHistory'] as const,
@@ -53,5 +54,6 @@ export async function invalidateAllLearningQueries(queryClient: ReturnType<typeo
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.EXAM_PRACTICE }),
   ]);
 }

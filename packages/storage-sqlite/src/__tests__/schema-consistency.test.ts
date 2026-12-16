@@ -103,6 +103,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         { version: 3, name: 'language-goals' },
         { version: 4, name: 'daily-warmup' },
         { version: 5, name: 'reading-attempts' },
+        { version: 6, name: 'exam-attempts' },
       ]);
     } finally {
       fresh.close();
@@ -123,7 +124,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
     cleanupDbs.push(sqlite);
     expect(
       sqlite.query('SELECT version, name FROM schema_migrations').all()
-    ).toEqual([{ version: 1, name: 'v1-clean-baseline' }, { version: 2, name: 'chapter-requests' }, { version: 3, name: 'language-goals' }, { version: 4, name: 'daily-warmup' }, { version: 5, name: 'reading-attempts' }]);
+    ).toEqual([{ version: 1, name: 'v1-clean-baseline' }, { version: 2, name: 'chapter-requests' }, { version: 3, name: 'language-goals' }, { version: 4, name: 'daily-warmup' }, { version: 5, name: 'reading-attempts' }, { version: 6, name: 'exam-attempts' }]);
     expect(
       sqlite.query("SELECT name FROM sqlite_master WHERE name = 'document_structure'").get()
     ).toBeNull();

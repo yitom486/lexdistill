@@ -2,11 +2,17 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError } from '@lexdistill/shared';
-import { WarmupCommandSchema, UpdateLearnerProfileSchema, TargetLanguageSchema, type LearnerProfile } from '@lexdistill/protocol';
+import { ExamCommandSchema, ExamGoalSchema, ExamItemIdSchema, WarmupCommandSchema, UpdateLearnerProfileSchema, TargetLanguageSchema, type LearnerProfile } from '@lexdistill/protocol';
 import type { MistakeEntry } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { runLearningAnalysis, buildAnalysisSnapshot } from '../application/learning-analysis.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+
+const examParams = z.object({ userId: z.string().trim().min(1), goal: ExamGoalSchema });
+const reviewParams = examParams.extend({
+  itemId: ExamItemIdSchema, round: z.coerce.number().int().positive().max(1_000_000),
+});
+const invalidExam = () => new BusinessError('E_EXAM_REQUEST', '专项练习参数不正确。', 'VALIDATION');
 
 /** 学习进度域路由：画像、每日任务/计划、学习分析、错题（G2 迁移，行为不变）。 */
 export function createLearningProgressRoutes(deps: GatewayDeps) {
@@ -94,6 +100,29 @@ export function createLearningProgressRoutes(deps: GatewayDeps) {
     } catch (e: unknown) {
       return formatBusinessErrorResponse(c, e, 'getDailyStudyPlan');
     }
+  })
+  .get('/api/learning/exam/:userId/:goal', c => {
+    const params = examParams.safeParse(c.req.param());
+    if (!params.success) return formatBusinessErrorResponse(c, invalidExam());
+    try {
+      return c.json(deps.repo.examBoard(params.data.userId, params.data.goal));
+    } catch (error) { return formatBusinessErrorResponse(c, error, 'examBoard'); }
+  })
+  .get('/api/learning/exam/:userId/:goal/:itemId/:round', c => {
+    const params = reviewParams.safeParse(c.req.param());
+    if (!params.success) return formatBusinessErrorResponse(c, invalidExam());
+    const { userId, goal, itemId, round } = params.data;
+    try {
+      return c.json(deps.repo.examReview(userId, goal, itemId, round));
+    } catch (error) { return formatBusinessErrorResponse(c, error, 'examReview'); }
+  })
+  .post('/api/learning/exam/:userId/:goal', async c => {
+    const params = examParams.safeParse(c.req.param());
+    const input = ExamCommandSchema.safeParse(await c.req.json().catch(() => null));
+    if (!params.success || !input.success) return formatBusinessErrorResponse(c, invalidExam());
+    try {
+      return c.json(deps.repo.submitExam(params.data.userId, params.data.goal, input.data));
+    } catch (error) { return formatBusinessErrorResponse(c, error, 'submitExam'); }
   })
   .post('/api/learning/plan/:userId/warmup', async c => {
     const parsed = WarmupCommandSchema.safeParse(await c.req.json().catch(() => null));

@@ -1,4 +1,5 @@
-import type { WarmupCommand } from '@lexdistill/protocol';
+import { examBoard, examReview, submitExam } from '../modules/learning-progress/persistence/exam-practice.js';
+import type { ExamCommand, ExamGoal, WarmupCommand } from '@lexdistill/protocol';
 import { updateDailyWarmup } from '../modules/learning-progress/persistence/daily-warmup.js';
 import { Database } from 'bun:sqlite';
 import { submitObjectiveAnswer } from '../modules/practice/persistence/objective-answer.js';
@@ -1095,6 +1096,18 @@ export class DrizzleLearnerRepository
   /**
    * 实现已下沉 domains/activity-plan.ts，此处仅委托。
    */
+  public examBoard(userId: string, goal: ExamGoal) {
+    return examBoard(this.deps, userId, goal);
+  }
+
+  public examReview(userId: string, goal: ExamGoal, itemId: string, round: number) {
+    return examReview(this.deps, userId, goal, itemId, round);
+  }
+
+  public submitExam(userId: string, goal: ExamGoal, input: ExamCommand) {
+    return submitExam(this.deps, userId, goal, input);
+  }
+
   public updateDailyWarmup(userId: string, command: WarmupCommand) {
     return updateDailyWarmup(this.deps, userId, command);
   }

@@ -17,6 +17,8 @@ import {
 import type { DailyPlanStep, DailyPlanStepKind } from '@lexdistill/learner-core';
 import { NumberTicker } from './magicui/index.js';
 import { CourseRouteBanner } from './CourseRouteBanner.js';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
+import { ExamPracticeCard } from './exam/ExamPracticeCard.js';
 import { DailyWarmupCard } from './today-plan/DailyWarmupCard.js';
 import { PlanSyncNote } from './today-plan/PlanSyncNote.js';
 import { Badge } from './ui/badge.js';
@@ -57,6 +59,7 @@ const STEP_KIND_LABEL: Record<DailyPlanStepKind, string> = {
  */
 export function TodayPlanWorkbench() {
   const shell = useLearningShell();
+  const profile = useUserProfileStore(state => state.profile);
   const { data: plan, isLoading, isError, isFetching, refetch } = useDailyPlanQuery();
   // 同 queryKey 命中 TanStack 缓存，无额外请求；仅决定 Hero 单/双栏
   const { data: route } = useCourseRouteQuery();
@@ -161,6 +164,7 @@ export function TodayPlanWorkbench() {
         </div>
       </div>
 
+      <ExamPracticeCard userId={profile.userId} goal={profile.studyGoal} />
       {plan?.warmup && <DailyWarmupCard key={plan.id} plan={plan} />}
       {firstLoading && (
         <p className="text-xs text-ink-stone-500">正在生成今日计划…</p>
