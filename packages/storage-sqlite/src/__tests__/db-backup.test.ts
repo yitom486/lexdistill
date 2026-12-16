@@ -82,7 +82,7 @@ describe('exportDatabaseSnapshot (P5-1)', () => {
     expect(integ).toEqual([{ integrity_check: 'ok' }]);
     // 同目录无 tmp 残留。
     const names = await readdir(dir);
-    expect(names.filter((n) => n.endsWith('.tmp')).length).toBe(0);
+    expect(names.filter((n) => n.includes('.tmp')).length).toBe(0);
     expect(names).toContain('backup.db');
   });
 
@@ -110,7 +110,7 @@ describe('exportDatabaseSnapshot (P5-1)', () => {
     expect(isOk(res)).toBe(false);
     const names = await readdir(dir);
     expect(names).not.toContain('out.db');
-    expect(names.filter((n) => n.endsWith('.tmp')).length).toBe(0);
+    expect(names.filter((n) => n.includes('.tmp')).length).toBe(0);
   });
 
   it('非法路径零副作用：空目标／缺失父目录／同路径／缺失源', async () => {

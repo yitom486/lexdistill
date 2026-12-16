@@ -1,38 +1,35 @@
-import { logger } from '@lexdistill/shared';
+import { z } from 'zod';
 import { detectTauri } from './capabilities.js';
+import { tauriInvoke } from './tauri-capabilities.js';
 
-export interface AvailableAppUpdate {
-  version: string;
-  notes: string;
-  install: () => Promise<void>;
-}
+const offer = z.object({
+  version: z.string().min(1),
+  notes: z.string(),
+  kind: z.enum(['delta', 'full', 'cached']),
+  bytes: z.number().int().nonnegative().nullable(),
+  fullBytes: z.number().int().positive().nullable(),
+});
 
-/**
- * Check GitHub Releases through the Tauri updater plugin.
- *
- * The dynamic import keeps the browser build usable: a normal web session has
- * no Tauri updater IPC and simply skips this path.
- */
+export type AvailableAppUpdate = z.infer<typeof offer>;
+let checking: Promise<AvailableAppUpdate | null> | undefined;
+
 export async function checkForAppUpdate(): Promise<AvailableAppUpdate | null> {
   if (!detectTauri()) return null;
-
-  const { check } = await import('@tauri-apps/plugin-updater');
-  const update = await check({ timeout: 8_000 });
-  if (!update) return null;
-
-  return {
-    version: update.version,
-    notes: update.body ?? '',
-    install: async () => {
-      await update.downloadAndInstall();
-      // Windows exits through the installer; macOS/Linux need an explicit relaunch.
-      const { relaunch } = await import('@tauri-apps/plugin-process');
-      await relaunch();
-    },
-  };
+  return checking ??= tauriInvoke('check_app_update')
+    .then(value => offer.nullable().parse(value))
+    .finally(() => { checking = undefined; });
 }
 
-/** Startup checks are best-effort and must never interrupt an offline study session. */
-export function logUpdaterFailure(error: unknown): void {
-  logger.debug('[app-updater] update check/install skipped', error);
+export async function prepareAppUpdate(version: string, full = false): Promise<AvailableAppUpdate> {
+  const ready = offer.parse(await tauriInvoke('prepare_app_update', { version, full }));
+  if (ready.version !== version || ready.kind !== 'cached') throw new Error('更新包尚未就绪');
+  return ready;
+}
+
+export function installAppUpdate(version: string) {
+  return tauriInvoke('install_app_update', { version });
+}
+
+export function setInstallOnClose(enabled: boolean) {
+  return tauriInvoke('set_install_on_close', { enabled });
 }

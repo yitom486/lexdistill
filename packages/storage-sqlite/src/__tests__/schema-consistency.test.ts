@@ -110,7 +110,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
     }
   });
 
-  it('createDrizzleDb backs up pre-v1 on-disk database and resets to clean v1 baseline', async () => {
+  it('createDrizzleDb leaves an unrecognized legacy database untouched', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lexdistill-pre-v1-'));
     cleanupDirs.push(dir);
     const dbPath = join(dir, 'legacy.db');
@@ -120,16 +120,107 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
     legacy.run('CREATE TABLE document_structure (document_id TEXT PRIMARY KEY)');
     legacy.close();
 
-    const { sqlite } = createDrizzleDb(dbPath);
-    cleanupDbs.push(sqlite);
-    expect(
-      sqlite.query('SELECT version, name FROM schema_migrations').all()
-    ).toEqual([{ version: 1, name: 'v1-clean-baseline' }, { version: 2, name: 'chapter-requests' }, { version: 3, name: 'language-goals' }, { version: 4, name: 'daily-warmup' }, { version: 5, name: 'reading-attempts' }, { version: 6, name: 'exam-attempts' }]);
-    expect(
-      sqlite.query("SELECT name FROM sqlite_master WHERE name = 'document_structure'").get()
-    ).toBeNull();
-
-    const files = readdirSync(dir);
-    expect(files.some((f) => f.startsWith('legacy.db.pre-v1-') && f.endsWith('.bak'))).toBe(true);
+    expect(() => createDrizzleDb(dbPath)).toThrow('无法识别');
+    const unchanged = new Database(dbPath, { readonly: true });
+    cleanupDbs.push(unchanged);
+    expect(unchanged.query('SELECT name FROM schema_migrations').get()).toEqual({ name: 'legacy-baseline' });
+    expect(unchanged.query("SELECT name FROM sqlite_master WHERE name = 'document_structure'").get()).toBeTruthy();
+    expect(readdirSync(dir)).toEqual(['legacy.db']);
   });
+
+  for (const broken of [false, true]) {
+    it(broken ? 'rolls back the entire published upgrade on a migration conflict'
+      : 'upgrades the published v48 database in place with a recoverable snapshot', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'lexdistill-v48-'));
+      cleanupDirs.push(dir);
+      const file = join(dir, 'student.db');
+      const old = new Database(file, { create: true });
+      initSchema(old);
+      old.run('PRAGMA journal_mode = WAL');
+      old.run('DROP TABLE exam_attempts');
+      old.run('DROP TABLE reading_attempts');
+      old.run('DROP TABLE textbook_chapter_requests');
+      if (!broken) old.run('ALTER TABLE daily_study_plans DROP COLUMN warmup_json');
+      for (const col of ['conversation_goal', 'exam_target_score', 'exam_date']) {
+        old.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + col);
+      }
+      old.run('DELETE FROM schema_migrations');
+      const names = [
+        "legacy-baseline",
+        "encountered-terms",
+        "card-drafts-reading-positions",
+        "activity-alphabet-counts",
+        "kana-learning-guides",
+        "placement-exams",
+        "flashcards-studied-at",
+        "kana-practice-states",
+        "card-drafts-kind",
+        "term-examples",
+        "curriculum-lessons",
+        "unit-progress",
+        "placement-blueprint",
+        "textbook-shred",
+        "document-structure",
+        "textbook-exercises-grammar-examples",
+        "lesson-sort-order",
+        "seed-materialization-state",
+        "toc-import-sessions",
+        "toc-import-session-document",
+        "toc-import-session-ast-fp",
+        "review-schedule-events",
+        "content-segments",
+        "content-sources",
+        "selection-contexts",
+        "term-occurrence-segments",
+        "encountered-term-counts",
+        "ai-artifact-runs",
+        "artifact-user",
+        "knowledge-points",
+        "textbook-slots-and-prune",
+        "drop-toc-import-sessions",
+        "textbook-lesson-pedagogy",
+        "textbook-structured-content",
+        "textbook-import-events",
+        "textbook-vocab-ai-explanation",
+        "textbook-learning-tables",
+        "exercise-difficulty",
+        "exercise-attempt-history",
+        "vocabulary-flashcards",
+        "textbook-vocabulary-learning-fields",
+        "vocabulary-learning-content-fields",
+        "daily-new-words-config",
+        "question-generation-bank",
+        "generation-audio-budget-and-legacy-types",
+        "generation-task-blueprint-and-limits",
+        "bank-answer-submissions",
+        "bank-answer-context"
+      ];
+      names.forEach((name, index) => old.run("INSERT INTO schema_migrations VALUES (?, ?, 't')", [index + 1, name]));
+      old.run(`INSERT INTO documents(id,user_id,title,language,source_kind,content,created_at,updated_at)
+          VALUES('doc','owner','book','ja','user_import','original','t','t')`);
+      cleanupDbs.push(old);
+      const content = (db: Database) => db.query("SELECT content FROM documents WHERE id='doc'").get();
+      if (broken) {
+        expect(() => createDrizzleDb(file)).toThrow();
+        expect(old.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 48 });
+        expect(old.query("SELECT name FROM sqlite_master WHERE name='textbook_chapter_requests'").get()).toBeNull();
+      } else {
+        const { sqlite } = createDrizzleDb(file);
+        cleanupDbs.push(sqlite);
+        expect(content(sqlite)).toEqual({ content: 'original' });
+        expect(sqlite.query('SELECT COUNT(*) AS n FROM schema_migrations_v48').get()).toEqual({ n: 48 });
+        expect(runMigrations(sqlite).applied).toEqual([]);
+        const reopened = createDrizzleDb(file);
+        cleanupDbs.push(reopened.sqlite);
+        expect(content(reopened.sqlite)).toEqual({ content: 'original' });
+      }
+      expect(readdirSync(dir).filter(name => name.includes('.tmp'))).toEqual([]);
+      const backups = readdirSync(dir).filter(name => name.endsWith('.bak'));
+      expect(backups).toHaveLength(1);
+      const backup = new Database(join(dir, backups[0]!), { readonly: true });
+      cleanupDbs.push(backup);
+      expect(content(backup)).toEqual({ content: 'original' });
+      expect(backup.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 48 });
+    });
+  }
 });

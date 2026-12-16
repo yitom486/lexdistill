@@ -168,8 +168,13 @@ async function createInlineCodemodePlugin() {
 const inlineCodemodePlugin = await createInlineCodemodePlugin();
 
 const result = await Bun.build({
-  entrypoints: [Bun.fileURLToPath(new URL('../src/sidecar.ts', import.meta.url))],
+  entrypoints: [
+    Bun.fileURLToPath(new URL('../src/sidecar.ts', import.meta.url)),
+    createRequire(import.meta.url).resolve('jsdom/lib/jsdom/living/xhr/xhr-sync-worker.js'),
+  ],
   plugins: [inlineCssTreePatchPlugin, inlineCodemodePlugin],
+  // jsdom resolves ./xhr-sync-worker.js relative to the compiled entry point.
+  naming: { entry: '[name].[ext]' },
   compile: { outfile },
   minify: false,
 });

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { copyFile, rename, stat, unlink } from 'node:fs/promises';
-import type { Stats } from 'node:fs';
+import { rmSync, type Stats } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import {
   ok,
@@ -95,8 +95,9 @@ export async function exportDatabaseSnapshot(
       translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshotCopy' })
     );
   }
+  let tables: number;
   try {
-    validateSnapshotFile(tmpPath);
+    tables = validateTemporarySnapshot(tmpPath);
   } catch (error) {
     await unlink(tmpPath).catch(() => {});
     return err(
@@ -117,7 +118,7 @@ export async function exportDatabaseSnapshot(
       sourcePath,
       targetPath,
       bytes: out.size,
-      tables: countTables(targetPath),
+      tables,
     });
   } catch (error) {
     return err(
@@ -126,40 +127,20 @@ export async function exportDatabaseSnapshot(
   }
 }
 
-function validateSnapshotFile(path: string): void {
-  let db: Database | null = null;
+// Only for a private, checkpointed copy. Never remove WAL files from a live source or destination.
+export function validateTemporarySnapshot(path: string): number {
+  if (!path.endsWith('.tmp')) throw new Error('只允许校验临时快照');
+  const db = new Database(path, { readonly: true, create: false });
   try {
-    db = new Database(path, { readonly: true, create: false });
-    const rows = db
-      .query('PRAGMA integrity_check')
-      .all() as Array<{ integrity_check: string }>;
-    if (rows.length !== 1 || rows[0]!.integrity_check !== 'ok') {
+    const rows = db.query<{ integrity_check: string }, []>('PRAGMA integrity_check').all();
+    if (rows.length !== 1 || rows[0]?.integrity_check !== 'ok') {
       throw new BusinessError('E_DB_CORRUPT', '备份校验失败：完整性检查未通过。', 'DATABASE');
     }
     db.query('SELECT COUNT(*) AS n FROM schema_migrations').get();
+    return db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get()!.n;
   } finally {
-    try {
-      db?.close();
-    } catch {
-      /* ignore */
-    }
+    db.close();
+    // SQLite may create both when opening a WAL-mode copy, even in read-only mode.
+    for (const suffix of ['-wal', '-shm']) rmSync(path + suffix, { force: true });
   }
 }
-
-function countTables(path: string): number {
-  let db: Database | null = null;
-  try {
-    db = new Database(path, { readonly: true, create: false });
-    const row = db
-      .query("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'")
-      .get() as { n: number };
-    return row.n;
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-

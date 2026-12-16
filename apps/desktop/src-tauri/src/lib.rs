@@ -1,3 +1,5 @@
+mod updates;
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -560,16 +562,20 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                if let Some(sidecar) = window.app_handle().try_state::<GatewaySidecar>() {
-                    sidecar.shutdown();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    updates::handle_close(window.app_handle(), api);
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::check_app_update,
+            updates::prepare_app_update,
+            updates::install_app_update,
+            updates::set_install_on_close,
             platform_open_external_url,
             platform_clipboard_write_text,
             platform_save_text_file,

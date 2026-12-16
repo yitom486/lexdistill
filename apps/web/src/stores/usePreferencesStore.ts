@@ -65,6 +65,8 @@ function migrateRuntimeSlots(slots: Record<string, string>): Record<string, stri
 }
 
 export interface PreferencesState {
+  autoUpdate: boolean;
+  setAutoUpdate: (enabled: boolean) => void;
   theme: 'light' | 'dark';
   furiganaEnabled: boolean;
   maskTextEnabled: boolean;
@@ -273,6 +275,8 @@ export const runThemeTransition = (update: () => void) => {
 export const usePreferencesStore = create<PreferencesState>()(
   persist(
     (set, get) => ({
+      autoUpdate: true,
+      setAutoUpdate: (autoUpdate) => set({ autoUpdate }),
       theme: 'light',
       furiganaEnabled: true,
       maskTextEnabled: false,
@@ -455,6 +459,7 @@ export const usePreferencesStore = create<PreferencesState>()(
         }
         return {
           ...merged,
+          autoUpdate: merged.autoUpdate === true,
           agentRuntimeId: typeof merged.agentRuntimeId === 'string' && merged.agentRuntimeId
             ? normalizeAgentRuntimeId(merged.agentRuntimeId)
             : merged.agentRuntimeId,

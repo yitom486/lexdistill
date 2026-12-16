@@ -1,10 +1,9 @@
 import { useEffect } from 'react';
-import { toast } from 'sonner';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useStudySessionStore, type NavigationTab } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { resolveGuardTab, type TrackLanguage } from '../learning/learning-shell.js';
-import { checkForAppUpdate, logUpdaterFailure } from '../platform/app-updater.js';
+import { useAutomaticUpdates } from './useAppUpdates.js';
 
 export function useAppBootstrapEffects(
   track: TrackLanguage,
@@ -59,27 +58,5 @@ export function useAppBootstrapEffects(
     return useUserProfileStore.persist.onFinishHydration(run);
   }, [fetchProfile]);
 
-  // 桌面端启动时静默检查 GitHub Releases；仅提示用户确认，不自动打断学习。
-  // updater 只替换应用包，不会覆盖学习库与 Zustand 本地配置。
-  useEffect(() => {
-    let active = true;
-    void checkForAppUpdate()
-      .then((update) => {
-        if (!active || !update) return;
-        toast(`LexDistill ${update.version} 已可用`, {
-          description: update.notes || '包含稳定性改进与学习体验优化。',
-          duration: 12_000,
-          action: {
-            label: '立即更新',
-            onClick: () => {
-              void update.install().catch(logUpdaterFailure);
-            },
-          },
-        });
-      })
-      .catch(logUpdaterFailure);
-    return () => {
-      active = false;
-    };
-  }, []);
+  useAutomaticUpdates();
 }

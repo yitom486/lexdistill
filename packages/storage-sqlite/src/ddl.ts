@@ -1052,8 +1052,7 @@ export function runMigrations(sqlite: Database): { applied: number[] } {
 
   for (const m of SCHEMA_MIGRATIONS) {
     if (applied.has(m.version)) continue;
-    sqlite.run('BEGIN');
-    try {
+    sqlite.transaction(() => {
       if (m.statements?.length) {
         for (const stmt of m.statements) {
           sqlite.run(stmt);
@@ -1064,16 +1063,8 @@ export function runMigrations(sqlite: Database): { applied: number[] } {
       sqlite
         .query('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
         .run(m.version, m.name, new Date().toISOString());
-      sqlite.run('COMMIT');
-      done.push(m.version);
-    } catch (e) {
-      try {
-        sqlite.run('ROLLBACK');
-      } catch {
-        /* ignore */
-      }
-      throw e;
-    }
+    })();
+    done.push(m.version);
   }
   return { applied: done };
 }

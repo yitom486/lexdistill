@@ -9,12 +9,35 @@ on:
 permissions:
   contents: write
 
+concurrency: lexdistill-release
+
 jobs:
+  validate-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Protect published versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "The git tag must match the desktop version" >&2
+            exit 1
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name' > published-tags
+          if grep -Fxq "$tag" published-tags; then
+            echo "Refusing to modify an existing public release" >&2
+            exit 1
+          fi
+
   publish-tauri:
+    needs: validate-release
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - name: Windows x64
@@ -42,7 +65,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.4.4
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -57,6 +80,13 @@ jobs:
 
       - name: Build Gateway sidecar
         run: bun run build:sidecar
+
+      - name: Test the Linux sidecar without the build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          mv node_modules node_modules.build
+          trap 'mv node_modules.build node_modules' EXIT
+          bun scripts/check-sidecar.ts
 
       - name: Read release notes
         id: release-notes
@@ -80,8 +110,23 @@ jobs:
           tagName: v__VERSION__
           releaseName: LexDistill v__VERSION__
           releaseBody: ${{ steps.release-notes.outputs.body }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: true
           args: ${{ matrix.args }}
+
+  finalize:
+    needs: publish-tauri
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install package verification tools
+        run: sudo apt-get update && sudo apt-get install -y zstd minisign
+      - name: Verify signatures, build deltas and publish the complete draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun scripts/updater-release.ts

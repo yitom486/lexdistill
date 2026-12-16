@@ -1,60 +1,33 @@
-import React from 'react';
 import { toast } from 'sonner';
 import { sound } from '../../utils/audio.js';
-import { checkForAppUpdate, logUpdaterFailure } from '../../platform/app-updater.js';
+import { describeUpdate, useAppUpdates } from '../../hooks/useAppUpdates.js';
 
-/** 应用更新信号：桌面端挂载时静默预检一次，有新版只点亮金色微标。 */
 export function useAppUpdateSignal(isDesktop: boolean) {
-  const [updateChecking, setUpdateChecking] = React.useState(false);
-  const [updateAvailable, setUpdateAvailable] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!isDesktop) return;
-    let active = true;
-    void checkForAppUpdate()
-      .then((update) => {
-        if (active && update) setUpdateAvailable(true);
-      })
-      .catch((error) => {
-        logUpdaterFailure(error);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isDesktop]);
+  const { check, busy, update, mutate, automatic } = useAppUpdates();
+  const updateChecking = check.isFetching || Boolean(busy);
 
   const handleCheckForUpdate = async () => {
-    if (updateChecking) return;
+    if (!isDesktop || updateChecking) return;
     sound.playClick();
-    setUpdateChecking(true);
-    try {
-      const update = await checkForAppUpdate();
-      if (!update) {
-        setUpdateAvailable(false);
-        toast.success('当前已是最新版本');
-        return;
-      }
-      setUpdateAvailable(true);
-      toast(`LexDistill ${update.version} 已可用`, {
-        description: update.notes || '包含稳定性改进与学习体验优化。',
-        duration: 12_000,
-        action: {
-          label: '立即更新',
-          onClick: () => {
-            void update.install().catch((error) => {
-              logUpdaterFailure(error);
-              toast.error('更新安装失败，当前版本仍可继续使用。');
-            });
-          },
-        },
-      });
-    } catch (error) {
-      logUpdaterFailure(error);
-      toast.error('暂时无法检查更新，请稍后再试。');
-    } finally {
-      setUpdateChecking(false);
+    const result = await check.refetch({ cancelRefetch: false });
+    if (result.isError) {
+      toast.error('检查更新失败', { description: String(result.error) });
+      return;
     }
+    const offer = result.data;
+    if (!offer) {
+      toast.success('当前已是最新版本');
+      return;
+    }
+    const cached = offer.kind === 'cached';
+    toast(`LexDistill ${offer.version} 已可用`, {
+      description: describeUpdate(offer),
+      action: automatic && !cached ? undefined : {
+        label: cached ? '安装并重启' : '下载更新',
+        onClick: () => mutate({ version: offer.version, action: cached ? 'install' : 'prepare' }),
+      },
+    });
   };
 
-  return { updateChecking, updateAvailable, handleCheckForUpdate };
+  return { updateChecking, updateAvailable: Boolean(update), handleCheckForUpdate };
 }
