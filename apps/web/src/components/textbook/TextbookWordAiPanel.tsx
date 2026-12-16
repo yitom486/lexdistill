@@ -6,11 +6,6 @@ import { QUERY_KEYS } from '../../queries/query-keys.js';
 
 type TextbookWordRow = LessonContent['vocabularies'][number];
 
-/** 教材行生成讲解指令：行 ID 进提示词，模型经 textbookVocabularyId 绑定到该课行（后端强制校验归属）。 */
-function buildTextbookGeneratePrompt(row: TextbookWordRow): string {
-  return `请讲透教材生词「${row.surface}」（${row.reading || '无读音'}，教材行ID ${row.id}）并保存讲解：先调用 vocabulary.learning.context（textbookVocabularyId 填 ${row.id}）读取本课依据与任务，再生成讲解并调用 vocabulary.learning.submit 提交保存。`;
-}
-
 /** 教材行内嵌 AI 面板：长在生词行下；保存后刷新词汇库与教材词表查询即时呈现。 */
 export function TextbookWordAiPanel({ row }: { row: TextbookWordRow }) {
   const client = useQueryClient();
@@ -26,7 +21,8 @@ export function TextbookWordAiPanel({ row }: { row: TextbookWordRow }) {
   }, [client]);
   return <WordTutorPanel
     target={target}
-    generatePrompt={buildTextbookGeneratePrompt(row)}
+    vocabularyTarget={{ textbookVocabularyId: row.id }}
+    generatePrompt={`请结合本课用法讲解「${row.surface}」（${row.reading || '无读音'}）并保存讲解。`}
     showGenerate
     ariaLabel={`AI 讲透：${row.surface}`}
     inputPlaceholder={`继续追问「${row.surface}」…`}

@@ -53,6 +53,7 @@ import {
 export class GatewayServer {
   public readonly sessionManager = new SessionManager();
   public readonly contextBuilder = new ContextBuilder();
+  public readonly vocabularyTurns: ReturnType<typeof registerGatewayTools>;
   public readonly toolRegistry = new ToolRegistry();
   public readonly toolRouter = new ToolRouter(this.toolRegistry);
   /** 统一 OpenTelemetry 运行时（Traces + SpanExporter + 日志 traceId 关联） */
@@ -160,7 +161,7 @@ export class GatewayServer {
     this.adapterOverride = adapterOverride;
     this.agentAdapter = adapterOverride ?? this.acpAdapterPool.get(resolveAgentRuntimeId());
 
-    registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
+    this.vocabularyTurns = registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
   }
 
   /** Provider-neutral runtime status for the public Agent API. */

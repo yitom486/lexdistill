@@ -43,7 +43,7 @@ describe('listAgentRuntimes', () => {
   it('能力开关：模型/思考深度一律走 ACP 探针（与会话同口径）', () => {
     const runtimes = listAgentRuntimes();
     expect(runtimes.find(entry => entry.id === 'codex-native')?.capabilities)
-      .toEqual({ supportsHistory: true, supportsSessionTools: false });
+      .toEqual({ supportsHistory: true, supportsSessionTools: true });
     expect(runtimes.find(entry => entry.id === 'opencode')?.capabilities)
       .toEqual({ supportsHistory: true, supportsSessionTools: true });
     for (const entry of runtimes.filter(item => item.id !== 'codex-native' && item.id !== 'opencode')) {
@@ -51,8 +51,9 @@ describe('listAgentRuntimes', () => {
     }
   });
 
-  it('固定工具任务门禁：仅验证过的 opencode 放行；antigravity/未知/custom/缺席一律拦截', () => {
-    expect(runtimeSupportsSessionTools('codex-native')).toBe(false);
+  it('固定工具任务门禁：已验证的原生 ChatGPT 和 opencode 放行；antigravity/未知/custom/缺席一律拦截', () => {
+    expect(runtimeSupportsSessionTools('codex-native')).toBe(true);
+    expect(runtimeSupportsSessionTools('codex-acp')).toBe(true);
     expect(runtimeSupportsSessionTools('opencode')).toBe(true);
     expect(runtimeSupportsSessionTools('antigravity')).toBe(false);
     expect(runtimeSupportsSessionTools('agy')).toBe(false);

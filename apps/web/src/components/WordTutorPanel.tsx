@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import type { VocabularyExplanationTarget } from '@lexdistill/protocol';
 import { Button } from './ui/button.js';
 import { useWordTutor } from '../hooks/useWordTutor.js';
 import { WordChatConfig } from './WordChatConfig.js';
@@ -14,6 +15,7 @@ export interface WordTutorTarget {
 interface WordTutorPanelProps {
   target: WordTutorTarget;
   generatePrompt: string;
+  vocabularyTarget: VocabularyExplanationTarget;
   showGenerate: boolean;
   ariaLabel: string;
   inputPlaceholder: string;
@@ -25,7 +27,7 @@ interface WordTutorPanelProps {
 
 /** 单词 AI 会话容器（全局词/教材行共用）：target 按字段 memo，send 身份稳定；纯展示归 WordChatThread。 */
 export function WordTutorPanel({
-  target, generatePrompt, showGenerate, ariaLabel, inputPlaceholder, presets = [], requiredTools, onComplete,
+  target, generatePrompt, vocabularyTarget, showGenerate, ariaLabel, inputPlaceholder, presets = [], requiredTools, onComplete,
 }: WordTutorPanelProps) {
   const stableTarget = useMemo(
     () => ({ word: target.word, reading: target.reading, meaning: target.meaning, usage: target.usage }),
@@ -36,7 +38,7 @@ export function WordTutorPanel({
   const [draft, setDraft] = useState('');
   const guarded = (fn: () => void) => { void ensureTaskTools(requiredTools).then(ok => { if (ok) fn(); }); };
   const submit = () => { const text = draft; guarded(() => { if (send(text)) setDraft(''); }); };
-  const generate = () => { guarded(() => { send(generatePrompt); }); };
+  const generate = () => { guarded(() => { send(generatePrompt, vocabularyTarget); }); };
   return <div className="mt-3 rounded-xl border border-line bg-paper-soft p-3" aria-label={ariaLabel}>
     <WordChatConfig />
     <WordChatThread messages={messages} isTyping={isTyping} connected={connected}

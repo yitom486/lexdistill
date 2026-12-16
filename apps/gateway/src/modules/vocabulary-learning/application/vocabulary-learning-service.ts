@@ -6,7 +6,7 @@ import { createLearningTask, getLearningTask, consumeLearningTask, TASK_TTL_MS }
 
 /** 服务依赖的最小仓储面（DrizzleLearnerRepository 结构满足，不引入实现循环）。 */
 export interface VocabularyLearningRepo {
-  listVocabulary(userId: string, language: string): Promise<Result<VocabularyEntry[], BusinessError>>;
+  resolveTextbookWord(userId: string, rowId: string): Promise<Result<{ vocabularyId: string; language: string } | undefined, BusinessError>>;
   getVocabularyById(userId: string, language: string, vocabularyId: string): Promise<Result<VocabularyEntry | undefined, BusinessError>>;
   saveVocabularyLearning(
     userId: string,
@@ -34,6 +34,7 @@ export async function getVocabularyLearningContext(
   repo: VocabularyLearningRepo,
   userId: string,
   input: VocabularyLearningContextInput,
+  sessionId: string,
 ): Promise<Result<VocabularyLearningContextOutput, BusinessError>> {
   const found = await repo.getVocabularyById(userId, input.language, input.vocabularyId);
   if (!found.ok) return err(found.error);
@@ -45,7 +46,7 @@ export async function getVocabularyLearningContext(
     if (!anchored) return err(new BusinessError('E_TASK_TARGET_INVALID', '该教材词汇行不属于当前词，请用本词自己的 context 任务', 'VALIDATION'));
     target = { kind: 'textbook', textbookVocabularyId: input.textbookVocabularyId };
   }
-  const task = createLearningTask(userId, target, word.id);
+  const task = createLearningTask(userId, sessionId, target, word.id);
   return ok({
     word,
     task: {
@@ -61,18 +62,23 @@ export async function getVocabularyLearningContext(
 export async function submitVocabularyLearning(
   repo: VocabularyLearningRepo,
   userId: string,
-  sessionId: string | undefined,
+  sessionId: string,
   input: VocabularyLearningSubmitInput,
 ): Promise<Result<VocabularyLearningSubmitOutput, BusinessError>> {
   const task = getLearningTask(input.taskId);
-  if (!task) {
+  if (!task || task.saving) {
     return err(new BusinessError('E_TASK_INVALID', '任务不存在、已过期或已使用，请重新调用 vocabulary.learning.context 建立任务', 'VALIDATION', true));
   }
-  if (task.userId !== userId) {
-    return err(new BusinessError('E_TASK_MISMATCH', '任务不属于当前用户，不能提交', 'VALIDATION'));
+  if (task.userId !== userId || task.sessionId !== sessionId) {
+    return err(new BusinessError('E_TASK_MISMATCH', '任务不属于当前用户或会话，不能提交', 'VALIDATION'));
   }
-  const saved = await repo.saveVocabularyLearning(userId, { target: task.target, content: input.content, sessionId });
-  if (!saved.ok) return err(saved.error);
-  consumeLearningTask(input.taskId);
-  return ok({ version: saved.value.version, updatedAt: nowIso(), vocabularyId: task.vocabularyId });
+  task.saving = true;
+  try {
+    const saved = await repo.saveVocabularyLearning(userId, { target: task.target, content: input.content, sessionId });
+    if (!saved.ok) return err(saved.error);
+    consumeLearningTask(input.taskId);
+    return ok({ version: saved.value.version, updatedAt: nowIso(), vocabularyId: task.vocabularyId });
+  } finally {
+    task.saving = false;
+  }
 }

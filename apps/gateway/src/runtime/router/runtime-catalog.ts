@@ -67,12 +67,12 @@ const AGENT_DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
 
 /**
  * 会话 MCP 工具实测通过的运行时（网关唯一口径；固定工具任务门禁的事实源）：
- * - codex-native：原生 RPC 直接回调已验证，模型主动调用和多轮恢复仍待验证；
+ * - codex-native：gpt-6-luna 实测两步工具调用、严格恢复后换端点写入及教材提交；
  * - opencode：单工具＋先读后写两轮 MCP 调用实测通过；
  * - antigravity（agy acp 1.5.21）：实测连接模型与普通问答正常，但未能经 HTTP MCP 桥回调网关工具，暂不放行；
  * - 其余（含 custom）：未验证，按不支持处理（fail-fast 明示，不烧模型轮次）。
  */
-const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set(['opencode']);
+const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set([DEFAULT_RUNTIME_ID, 'opencode']);
 
 function capabilitiesFor(runtimeId: string): AgentRuntimeCapabilities {
   return { ...AGENT_DEFAULT_CAPABILITIES, supportsSessionTools: SESSION_TOOLS_VERIFIED.has(runtimeId) };

@@ -27,7 +27,7 @@ export function registerGatewayTools(
   learnerRepo: LearnerRepository,
   /** P6-3：模型适配器（AgentAdapter 接口）；缺省时 learning.assess 的 ai 模式自动回退规则 */
   adapter?: AgentAdapter | undefined
-): void {
+): ReturnType<typeof registerVocabularyLearningTools> {
   const drizzle =
     learnerRepo instanceof DrizzleLearnerRepository
       ? learnerRepo
@@ -40,8 +40,9 @@ export function registerGatewayTools(
   registerCurriculumTools(registry, drizzle);
   registerLibraryTools(registry, drizzle);
   registerDictionaryTools(registry, drizzle);
-  registerVocabularyLearningTools(registry, drizzle);
+  const vocabularyTurns = registerVocabularyLearningTools(registry, drizzle);
   registerFlashcardsTools(registry, drizzle);
   registry.register(new UiNavigateTool());
   registry.register(new UiPresentTool());
+  return vocabularyTurns;
 }

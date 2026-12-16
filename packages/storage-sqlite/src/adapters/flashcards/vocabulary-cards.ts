@@ -207,6 +207,15 @@ export function listVocabulary(db: DrizzleDb, userId: string, language: string, 
 }
 
 /** 按 id 直查单条（context 热路径；全表扫描只留给列表页）。 */
+export function resolveTextbookWord(db: DrizzleDb, userId: string, rowId: string) {
+  return db.select({ vocabularyId: globalVocabulary.id, language: globalVocabulary.language })
+    .from(textbookVocabulary)
+    .innerJoin(documents, eq(documents.id, textbookVocabulary.documentId))
+    .innerJoin(globalVocabulary, eq(globalVocabulary.id, textbookVocabulary.vocabularyId))
+    .where(and(eq(textbookVocabulary.id, rowId), eq(documents.userId, userId),
+      eq(globalVocabulary.userId, userId), eq(documents.language, globalVocabulary.language))).get();
+}
+
 export function getVocabularyEntry(db: DrizzleDb, userId: string, language: string, vocabularyId: string): VocabularyEntry | undefined {
   return db.transaction(tx => {
     const word = tx.select().from(globalVocabulary)

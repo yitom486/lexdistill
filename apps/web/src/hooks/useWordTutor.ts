@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import type { VocabularyExplanationTarget } from '@lexdistill/protocol';
 import { useAgentGateway } from './useAgentGateway.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -50,7 +51,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
   const [isTyping, setIsTyping] = useState(false);
   const idRef = useRef(0);
 
-  const send = useCallback((input: string) => {
+  const send = useCallback((input: string, vocabularyTarget?: VocabularyExplanationTarget) => {
     const text = input.trim();
     if (!text || !gateway.isConnected) return false;
     const userMsg: WordTutorMessage = { id: `wtu-${++idRef.current}`, sender: 'user', text };
@@ -88,6 +89,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
         ...(coachEffort ? { effort: coachEffort } : {}),
         // 固定任务 id（网关按中央目录解析）；tools 字面量保留作旧网关兼容。
         task: 'vocabulary.explain',
+        ...(vocabularyTarget ? { vocabularyTarget } : {}),
         tools: ['vocabulary.learning.context', 'vocabulary.learning.submit', 'dictionary.lookup'],
         ...(prefs.agentRuntimeId ? { runtimeId: prefs.agentRuntimeId } : {}),
       },

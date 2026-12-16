@@ -69,6 +69,7 @@ async function handleTurnSendInner(
       tools?: string[];
       /** 固定任务 id（命中中央目录 TASK_TOOL_PRESETS 直接采用；未知 id 回退 tools/提示词） */
       task?: string;
+      vocabularyTarget?: unknown;
       /** Agent 运行时 id（网关按 runtime 选池适配器；缺席走默认 codex-native） */
       runtimeId?: string;
       /** coach=聊天；learning=出题/批改/题目导师 */
@@ -188,9 +189,9 @@ async function handleTurnSendInner(
   // 未验证的运行时（如 agy）实测无视 MCP、空转内置工具至 session/prompt 超时。
   // 直接 fail-fast 明示切换，不探针、不建会话、不烧模型轮次。
   if (!reply && fixedTaskTools && fixedTaskTools.length > 0
-    && !runtimeSupportsSessionTools(requestedRuntimeId)) {
+    && !runtimeSupportsSessionTools(runtimeId)) {
     const shownRuntime = requestedRuntimeId || '默认';
-    reply = `当前运行时（${shownRuntime}）尚未通过词汇 AI 讲解所需的工具调用验证。可手动选择 OpenCode 后重试。本次未发送模型请求。`;
+    reply = `当前运行时（${shownRuntime}）尚未通过词汇 AI 讲解所需的工具调用验证。可手动选择 ChatGPT 或 OpenCode 后重试。本次未发送模型请求。`;
     agentFailureError = new BusinessError('E_RUNTIME_TOOLS_UNSUPPORTED', reply, 'AGENT_RUNTIME');
   }
   // ACP 模型/思考深度校验（网关唯一口径，见 model-effort-guard；变体档只对探针时刻模型背书）。
@@ -317,8 +318,19 @@ async function handleTurnSendInner(
     const sendMessage = needsIdentity
       ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n\n${userPrompt}`
       : userPrompt;
-    const output = await streamAgent(server, turn, envelope.sessionId, agentSession,
-      { message: sendMessage, contextSnapshot: snapshot }, emit);
+    const target = fixedTaskId === 'vocabulary.explain' ? payload.agentOptions?.vocabularyTarget : undefined;
+    const send = (instructions?: string) => streamAgent(server, turn, envelope.sessionId, agentSession,
+      { message: instructions ? sendMessage + '\n' + instructions : sendMessage, contextSnapshot: snapshot },
+      target === undefined ? emit : event => {
+        if (event.type !== WsEventTypes.AGENT_TEXT_DELTA) emit?.(event);
+      });
+    const output = target === undefined ? await send() : await server.vocabularyTurns.generate(
+      { userId, sessionId: agentSession.sessionId }, target, send);
+    if (target !== undefined && output.ok) {
+      emit?.({ version: '1.0', id: generateId('delta'), sessionId: envelope.sessionId,
+        type: WsEventTypes.AGENT_TEXT_DELTA, timestamp: Date.now(),
+        payload: { delta: output.value, textDelta: output.value, source: 'agent', lane: agentLane } });
+    }
     turn.check();
     if (output.ok) {
       reply = output.value;

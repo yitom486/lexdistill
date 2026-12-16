@@ -4,6 +4,7 @@ import {
   VocabularyLearningContextTool,
   VocabularyLearningSubmitTool,
 } from '../tools/vocabulary-learning-tools.js';
+import { VocabularyTurns } from '../application/vocabulary-turns.js';
 import { clearLearningTasksForTest } from '../application/learning-tasks.js';
 
 const repos: DrizzleLearnerRepository[] = [];
@@ -33,9 +34,10 @@ async function seed() {
 }
 
 function tools(repo: DrizzleLearnerRepository) {
+  const turns = new VocabularyTurns(repo);
   return {
-    context: new VocabularyLearningContextTool(repo),
-    submit: new VocabularyLearningSubmitTool(repo),
+    context: new VocabularyLearningContextTool(turns),
+    submit: new VocabularyLearningSubmitTool(turns),
   };
 }
 
@@ -92,6 +94,8 @@ describe('vocabulary.learning context/submit', () => {
     if (!ctx2.ok) throw ctx2.error;
     const foreign = await submit.execute({ taskId: ctx2.value.task.taskId, content: CONTENT }, { userId: 'intruder', sessionId: 'session-1' });
     expect(foreign.ok ? '' : foreign.error.code).toBe('E_TASK_MISMATCH');
+    const otherLane = await submit.execute({ taskId: ctx2.value.task.taskId, content: CONTENT }, { ...CTX, sessionId: 'other' });
+    expect(otherLane.ok ? '' : otherLane.error.code).toBe('E_TASK_MISMATCH');
     const okSubmit = await submit.execute({ taskId: ctx2.value.task.taskId, content: CONTENT }, CTX);
     expect(okSubmit.ok).toBe(true);
     const db = repo.getRawDb();
@@ -120,4 +124,42 @@ describe('vocabulary.learning context/submit', () => {
     expect(db.query('SELECT learning_version FROM global_vocabulary WHERE id=?').get(schoolId)).toEqual({ learning_version: 0 });
     expect(db.query('SELECT fsrs FROM flashcards').get()).toEqual(before);
   });
+});
+
+it('binds one save to the requested row, even under concurrent or wrong-target submissions', async () => {
+  const { repo } = await seed();
+  const { GatewayServer } = await import('../../../runtime/gateway-runtime.js');
+  const { memoryAcpLedgerBackend } = await import('../../../runtime/acp-history/acp-conversation-ledger.js');
+  const gateway = new GatewayServer(repo, undefined, memoryAcpLedgerBackend());
+  const id = await wordId(repo, '学校');
+  const wrong = await wordId(repo, '猫');
+  const row = repo.getRawDb().query('SELECT id FROM textbook_vocabulary WHERE vocabulary_id=?').get(id) as { id: string };
+  const turns = gateway.vocabularyTurns;
+  try {
+    const outcome = await turns.generate(CTX, { textbookVocabularyId: row.id }, async prompt => {
+      expect(prompt).toContain(id);
+      const read = (vocabularyId: string) => gateway.toolRegistry.execute('vocabulary.learning.context',
+        { vocabularyId, language: 'ja', textbookVocabularyId: row.id }, CTX);
+      expect((await read(wrong)).ok).toBe(false);
+      const result = await read(id);
+      if (!result.ok) throw result.error;
+      const taskId = (result.value as { task: { taskId: string } }).task.taskId;
+      const save = (taskId: string) => gateway.toolRegistry.execute('vocabulary.learning.submit', { taskId, content: CONTENT }, CTX);
+      expect((await save('other')).ok).toBe(false);
+      const writes = await Promise.all([save(taskId), save(taskId)]);
+      expect(writes.filter(x => x.ok)).toHaveLength(1);
+      return { ok: true, value: 'saved' };
+    });
+    expect(outcome.ok).toBe(true);
+    expect(repo.getRawDb().query('SELECT learning_version AS version FROM textbook_vocabulary WHERE id=?').get(row.id))
+      .toEqual({ version: 1 });
+    const unverified = await turns.generate(CTX, { vocabularyId: id, language: 'ja' },
+      async () => ({ ok: true, value: 'saved' }));
+    expect(unverified).toMatchObject({ ok: false, error: { code: 'E_VOCABULARY_NOT_SAVED' } });
+    const foreign = await turns.generate({ ...CTX, userId: 'other' }, { textbookVocabularyId: row.id },
+      async () => { throw new Error('must not prompt'); });
+    expect(foreign.ok).toBe(false);
+  } finally {
+    await gateway.telemetry.shutdown();
+  }
 });

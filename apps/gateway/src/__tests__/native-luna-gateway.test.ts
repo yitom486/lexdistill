@@ -1,0 +1,121 @@
+import { expect, it } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { WsEventTypes, type WsEnvelope } from '@lexdistill/protocol';
+import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
+import { GatewayServer } from '../runtime/gateway-runtime.js';
+import { memoryAcpLedgerBackend } from '../runtime/acp-history/acp-conversation-ledger.js';
+
+const mode = process.env['LEXDISTILL_LUNA_PROBE'];
+const userId = 'synthetic';
+const agentOptions = { runtimeId: 'codex-native', model: 'gpt-6-luna', effort: 'low', ephemeral: true };
+
+async function withGateway(run: (gateway: GatewayServer, repo: DrizzleLearnerRepository, sessionId: string) => Promise<void>) {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'lexdistill-turn-'));
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const gateway = new GatewayServer(repo, undefined, memoryAcpLedgerBackend(), undefined, { totalMs: 120_000 });
+  const http = Bun.serve({
+    hostname: '127.0.0.1', port: 0, idleTimeout: 150,
+    fetch(req) {
+      const token = /^\/mcp\/session\/([^/]+)$/.exec(new URL(req.url).pathname)?.[1];
+      return token ? gateway.sessionToolBridge.handleRequest(token, req) : new Response(null, { status: 404 });
+    },
+  });
+  gateway.mcpBaseUrl = http.url.origin;
+  try {
+    process.chdir(dir);
+    const session = gateway.sessionManager.createSession(userId, 'ja', 'N5');
+    if (!session.ok) throw session.error;
+    await run(gateway, repo, session.value.id);
+  } finally {
+    process.chdir(cwd);
+    try {
+      await gateway.activeTurns.shutdown();
+      await gateway.acpAdapterPool.closeAll();
+    } finally {
+      await http.stop(true);
+      await gateway.telemetry.shutdown();
+      repo.getRawDb().close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+function envelope(sessionId: string, type: WsEnvelope['type'], payload: unknown): WsEnvelope {
+  return { id: crypto.randomUUID(), sessionId, type, payload, version: '1.0', timestamp: Date.now() };
+}
+
+it.skipIf(mode !== 'cancel')('interrupts a real native turn after its first text and releases the lane', () =>
+  withGateway(async (gateway, _repo, sessionId) => {
+    const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, agentOptions: { ...agentOptions, lane: 'coach' },
+      input: '请按编号逐行写出 60 个日语 N5 例句及简短中文翻译。不要使用任何工具。',
+    });
+    let stop: ReturnType<GatewayServer['handleClientMessage']> | undefined;
+    let started = 0, deltas = 0, terminal = 0;
+    const response = await gateway.handleClientMessage(request, event => {
+      if (event.type === WsEventTypes.AGENT_TURN_COMPLETED) terminal++;
+      if (event.type === WsEventTypes.AGENT_TEXT_DELTA && ++deltas === 1) {
+        started = Date.now();
+        stop = gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_INTERRUPT,
+          { lane: 'coach', turnId: request.id }));
+      }
+    });
+    const ack = await stop;
+    const state = response.ok ? (response.value.payload as { status?: string }).status : response.error.code;
+    console.info('live interrupt', { state, ack: ack?.ok ? ack.value.type : ack?.error.code,
+      deltas, terminal, ms: started && Date.now() - started });
+    expect(ack).toMatchObject({ ok: true, value: { payload: { status: 'INTERRUPT_ACK' } } });
+    expect(state).toBe('INTERRUPTED');
+    expect(terminal).toBe(1);
+    expect(deltas).toBe(1);
+    expect(gateway.sessionManager.getAgentSession(sessionId, 'coach')).toBeFalsy();
+    for (const entry of gateway.acpLedger.listConversations()) {
+      expect(gateway.acpLedger.getTranscriptItems(entry.id)).toHaveLength(0);
+    }
+  }), 160_000);
+
+it.skipIf(mode !== 'vocabulary' && mode !== 'row')('saves one explanation via native Luna and the gateway fixed task', () =>
+  withGateway(async (gateway, repo, sessionId) => {
+    const scope = { userId, documentId: 'synthetic', chapterId: 'lesson' };
+    const seed = await repo.seedTextbookTocSkeleton({ userId, documentId: scope.documentId, title: '测试', language: 'ja',
+      entries: [{ id: scope.chapterId, title: '第一课', level: 'lesson', startPage: 1 }] });
+    if (!seed.ok) throw seed.error;
+    const words = await repo.writeTextbookContent(scope, 'vocabulary', { items: [
+      { word: '学校', reading: 'がっこう', meaning: '学校', level: 'N5' },
+      { word: '猫', reading: 'ねこ', meaning: '猫', level: 'N5' },
+    ] });
+    if (!words.ok) throw words.error;
+    const list = await repo.listVocabulary(userId, 'ja');
+    if (!list.ok) throw list.error;
+    const word = list.value.find(item => item.word === '学校')!;
+    const db = repo.getRawDb();
+    const cards = () => db.query('SELECT * FROM flashcards ORDER BY id').all();
+    const before = cards();
+    const row = mode === 'row';
+    const vocabularyTarget = row ? { textbookVocabularyId: word.sources[0]!.textbookVocabularyId! }
+      : { vocabularyId: word.id, language: word.language };
+    const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'EXPLAIN',
+      agentOptions: { ...agentOptions, lane: 'learning', task: 'vocabulary.explain', vocabularyTarget },
+      input: '请为「学校」（がっこう）生成简短的中文讲解并保存。',
+    });
+    const response = await gateway.handleClientMessage(request, () => {});
+    const summary = response.ok ? response.value.payload as { status?: string; failure?: { code?: string } } : undefined;
+    const versions = db.query('SELECT learning_version AS version FROM global_vocabulary ORDER BY word').all();
+    const updated = await repo.getVocabularyById(userId, 'ja', word.id);
+    const stored = db.query('SELECT learning_json AS content FROM textbook_vocabulary WHERE id=?')
+      .get(word.sources[0]!.textbookVocabularyId!) as { content?: string };
+    const learning = row ? stored.content && JSON.parse(stored.content) : updated.ok && updated.value?.learning;
+    console.info('live vocabulary', { status: summary?.status, failure: response.ok ? summary?.failure?.code : response.error.code,
+      versions, hasExplanation: !!(learning && learning.explanation) });
+    expect(summary?.status).toBe('COMPLETED');
+    expect(learning && learning.source).toBe('AI');
+    expect(!!(learning && learning.explanation)).toBe(true);
+    expect(db.query('SELECT learning_version AS version FROM global_vocabulary WHERE id=?').get(word.id)).toEqual({ version: row ? 0 : 1 });
+    expect(db.query('SELECT SUM(learning_version) AS n FROM global_vocabulary').get()).toEqual({ n: row ? 0 : 1 });
+    expect(db.query('SELECT SUM(learning_version) AS n FROM textbook_vocabulary').get()).toEqual({ n: row ? 1 : 0 });
+    expect(cards()).toEqual(before);
+  }), 160_000);

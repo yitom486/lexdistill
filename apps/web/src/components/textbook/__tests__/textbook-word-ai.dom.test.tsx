@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from 'bun:test';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { gatewayClient, type StreamTurnOptions } from '../../../lib/gateway-client.js';
+import { WordAiPanel } from '../../WordAiPanel.js';
 import { StructuredVocabularyList } from '../StructuredVocabularyList.js';
 import { act, setupDom, type DomHandle } from '../../toc/__tests__/dom-setup.js';
 import { useGatewayStore } from '../../../stores/useGatewayStore.js';
@@ -52,6 +54,40 @@ it('教材行默认无 AI 入口；enableAi 开启后可展开讲透面板', asy
   await act(async () => toggle!.click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(doc.querySelector('[aria-label="AI 讲透：学校"]')).toBeNull();
+});
+
+it('生成讲解分别传递教材行或全局词 ID，不把内部 ID 写进聊天正文', async () => {
+  const sent: StreamTurnOptions[] = [];
+  const original = gatewayClient.sendTurnStream;
+  gatewayClient.sendTurnStream = options => { sent.push(options); return true; };
+  globalThis.fetch = Object.assign(async () => { throw new Error('offline fixture'); }, {
+    preconnect: originalFetch.preconnect,
+  });
+  useGatewayStore.setState({ isConnected: true });
+  try {
+    const doc = await renderList(true);
+    const click = async (label: string) => {
+      const button = [...doc.querySelectorAll('button')].find(item => item.textContent === label);
+      expect(button).toBeTruthy();
+      await act(async () => { button!.click(); });
+    };
+    await click('AI 讲透');
+    await click('生成讲解');
+    await act(async () => dom!.root.render(
+      <QueryClientProvider client={client!}>
+        <WordAiPanel word={{ id: 'global-1', word: '学校', reading: 'がっこう', language: 'ja',
+          meaning: '学校', sources: [], collected: false, level: 'N5' }} />
+      </QueryClientProvider>,
+    ));
+    await click('生成讲解');
+    expect(sent.map(item => item.agentOptions?.vocabularyTarget)).toEqual([
+      { textbookVocabularyId: ROW.id }, { vocabularyId: 'global-1', language: 'ja' },
+    ]);
+    expect(sent[0]?.input).not.toContain(ROW.id);
+    expect(sent[1]?.input).not.toContain('global-1');
+  } finally {
+    gatewayClient.sendTurnStream = original;
+  }
 });
 
 it('网关缺任务工具时就地拦截：提示重启网关，不发送回合', async () => {

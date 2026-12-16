@@ -23,7 +23,19 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 
 会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。对话只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入既有审批流程。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，30 秒内可确认匹配的迟到 DELETE。
 
-[单轮 Luna 验证](../apps/gateway/src/__tests__/native-luna-probe.test.ts) 需要已登录的 ChatGPT，每次单独授权后执行 `LEXDISTILL_LUNA_PROBE=1 bun test --timeout 130000 native-luna-probe.test.ts`。仅使用合成数据，核对两次网关执行、随机码、回执、回合终态和释放结果。需验证跨会话传码时，单独授权一次最多两条请求的测试，使用 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。该模式会建立可恢复的 CLI 线程，仅在首轮通过后按原线程 ID 严格恢复，换用新端点，将上一轮回执提交到一次性内存工具。若要避免保留 CLI 历史，使用临时线程的单轮模式。
+真实验证使用已登录 ChatGPT 的额度。仅在用户授权范围内显式运行，常规门禁不自动发模型请求。验证使用合成数据、临时目录及独立台账，不向模型提供用户学习库。恢复模式会留下可恢复的 CLI 会话历史。
+
+| LEXDISTILL_LUNA_PROBE | 手动验证文件 | 核对证据 |
+| --- | --- | --- |
+| 1 | [native-luna-probe](../apps/gateway/src/__tests__/native-luna-probe.test.ts) | 临时只读会话取随机码、传码和回执 |
+| resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
+| cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
+| vocabulary 或 row | 同上 | 固定词汇讲解只写所选全局词或教材行，读回版本、讲解及完整闪卡 |
+| chapter | [native-luna-chapter](../apps/gateway/src/modules/library/__tests__/native-luna-chapter.test.ts) | 单章事务、端点回收及重复打开不重发 |
+
+例如 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。使用其他模式时同时替换模式与测试文件名。
+
+固定词汇讲解对已验证的原生 ChatGPT 和 OpenCode 开放。桌面生成按钮通过 `vocabularyTarget` 指定全局词及语种，或仅指定教材行。网关验证用户与目标，绑定上下文任务和会话。只有所选目标的提交成功才确认生成完成，普通追问无需写入。原生实测覆盖 gpt-6-luna low，未逐一验证其他模型。
 
 恢复历史线程前，网关按当前连接的用户、实际通道及规范化运行时核对会话台账。选定续接时使用 restore-only，要求 SDK 确认恢复且返回原线程 ID。若新建时引擎返回已归属其他用户、通道或运行时的线程，网关撤权、解除绑定，保留原线程与学习记录。
 

@@ -5,7 +5,8 @@ import {
   ToolPermissions,
   ToolLocations,
 } from '@lexdistill/tool-core';
-import { err, ok, type Result, type BusinessError } from '@lexdistill/shared';
+import { VocabularyTurns } from '../application/vocabulary-turns.js';
+import type { Result, BusinessError } from '@lexdistill/shared';
 import {
   VocabularyLearningContextInputSchema,
   type VocabularyLearningContextInput,
@@ -14,8 +15,6 @@ import {
   type VocabularyLearningSubmitOutput,
 } from '../contracts.js';
 import {
-  getVocabularyLearningContext,
-  submitVocabularyLearning,
   type VocabularyLearningContextOutput,
   type VocabularyLearningRepo,
 } from '../application/vocabulary-learning-service.js';
@@ -34,13 +33,13 @@ export class VocabularyLearningContextTool
   public readonly permission = ToolPermissions.READ;
   public readonly schema = VocabularyLearningContextInputSchema;
 
-  constructor(private readonly repo: VocabularyLearningRepo) {}
+  constructor(private readonly turns: VocabularyTurns) {}
 
   public async execute(
     input: VocabularyLearningContextInput,
     context: ToolExecutionContext
   ): Promise<Result<VocabularyLearningContextOutput, BusinessError>> {
-    return getVocabularyLearningContext(this.repo, context.userId, input);
+    return this.turns.read(input, context);
   }
 }
 
@@ -58,20 +57,20 @@ export class VocabularyLearningSubmitTool
   public readonly permission = ToolPermissions.WRITE;
   public readonly schema = VocabularyLearningSubmitInputSchema;
 
-  constructor(private readonly repo: VocabularyLearningRepo) {}
+  constructor(private readonly turns: VocabularyTurns) {}
 
   public async execute(
     input: VocabularyLearningSubmitInput,
     context: ToolExecutionContext
   ): Promise<Result<VocabularyLearningSubmitOutput, BusinessError>> {
-    const result = await submitVocabularyLearning(this.repo, context.userId, context.sessionId, input);
-    if (!result.ok) return err(result.error);
-    return ok(result.value);
+    return this.turns.submit(input, context);
   }
 }
 
 /** 词汇学习域工具注册（纯组装）。 */
-export function registerVocabularyLearningTools(registry: ToolRegistry, repo: VocabularyLearningRepo): void {
-  registry.register(new VocabularyLearningContextTool(repo));
-  registry.register(new VocabularyLearningSubmitTool(repo));
+export function registerVocabularyLearningTools(registry: ToolRegistry, repo: VocabularyLearningRepo): VocabularyTurns {
+  const turns = new VocabularyTurns(repo);
+  registry.register(new VocabularyLearningContextTool(turns));
+  registry.register(new VocabularyLearningSubmitTool(turns));
+  return turns;
 }

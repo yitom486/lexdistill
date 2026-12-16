@@ -9,6 +9,12 @@ export const VocabularyScopeSchema = z.object({
 }).refine(value => !value.chapterId || !!value.documentId, '指定章节时必须同时指定教材');
 export type VocabularyScope = z.infer<typeof VocabularyScopeSchema>;
 
+export const VocabularyExplanationTargetSchema = z.union([
+  z.object({ vocabularyId: z.string().min(1), language: z.enum(['ja', 'en', 'ko']) }).strict(),
+  z.object({ textbookVocabularyId: z.string().min(1) }).strict(),
+]);
+export type VocabularyExplanationTarget = z.infer<typeof VocabularyExplanationTargetSchema>;
+
 const ExampleSchema = z.object({ text: z.string(), translation: z.string().optional() });
 export const VocabularyEntrySchema = z.object({
   id: z.string(), word: z.string(), reading: z.string(), language: z.enum(['ja', 'en', 'ko']),
