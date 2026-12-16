@@ -1,3 +1,4 @@
+import { getDailyWarmup } from './daily-warmup.js';
 import { eq, and, desc, gte, lte, inArray, like } from 'drizzle-orm';
 import {
   ok,
@@ -717,8 +718,9 @@ export async function hydrateDailyStudyPlan(
     if (skill.skillId.startsWith('jp.kana.') || skill.skillId.startsWith('ko.hangul.')) skillQuizzes[skill.skillId] = Math.max(1, skillQuizzes[skill.skillId] ?? 0);
   }
 
-  return ok(
-    summarizeDailyStudyPlan(planId, userId, language, targetDate, createdAt, templates, {
+  return ok({
+    warmup: getDailyWarmup(deps, planId, profile, targetDate),
+    ...summarizeDailyStudyPlan(planId, userId, language, targetDate, createdAt, templates, {
       quizzesCount: progressRes.value.quizzesCount,
       alphabetCount: language === 'ko' ? activityRows[0]?.hangulCount ?? 0 : activityRows[0]?.kanaCount ?? 0,
       skillQuizzes,
@@ -731,6 +733,6 @@ export async function hydrateDailyStudyPlan(
       courseUnits: Object.fromEntries((courseRoute?.units ?? []).map((item) => [
         item.unit.id, { done: item.status === 'mastered', progressText: item.progress },
       ])),
-    })
-  );
+    }),
+  });
 }

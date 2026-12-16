@@ -89,7 +89,6 @@ export function OnboardingDialog() {
   const fresh = useIsFresh();
   // 画像是异步拉的：没拉完之前不弹，避免每次刷新闪一下
   const { isFetched } = useLearnerProfileQuery();
-  const profile = useUserProfileStore((s) => s.profile);
   const updateProfile = useUserProfileStore((s) => s.updateProfile);
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
   const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
@@ -115,11 +114,11 @@ export function OnboardingDialog() {
     if (saving) return;
     sound.playClick();
     setSaving(true);
-    await updateProfile({
-      targetLanguage: track,
-      learnerLevel: level,
-      studyGoal: profile.studyGoal,
-    });
+    if (!await updateProfile({ targetLanguage: track, learnerLevel: level })) {
+      setSaving(false);
+      toast.error('学习档案保存失败，请重试。');
+      return;
+    }
     await invalidateAllLearningQueries(queryClient);
     setSaving(false);
     sound.playCorrect();

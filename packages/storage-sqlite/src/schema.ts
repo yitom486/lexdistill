@@ -93,6 +93,9 @@ export const learnerLanguageProfiles = sqliteTable(
     totalCardsReviewed: integer('total_cards_reviewed').notNull().default(0),
     totalQuizzesAnswered: integer('total_quizzes_answered').notNull().default(0),
     updatedAt: text('updated_at').notNull(),
+    conversationGoal: integer('conversation_goal', { mode: 'boolean' }).notNull().default(false),
+    examTargetScore: real('exam_target_score'),
+    examDate: text('exam_date'),
   },
   (table) => [primaryKey({ columns: [table.userId, table.language] })]
 );
@@ -502,6 +505,7 @@ export const dailyStudyPlans = sqliteTable(
     stepsJson: text('steps_json').notNull(),
     completedStepIdsJson: text('completed_step_ids_json').notNull().default('[]'),
     createdAt: text('created_at').notNull(),
+    warmupJson: text('warmup_json'),
   },
   (table) => [
     uniqueIndex('idx_daily_plans_user_lang_date').on(table.userId, table.language, table.planDate),

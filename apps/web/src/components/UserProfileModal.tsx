@@ -17,7 +17,9 @@ import {
 } from './ui/select.js';
 import { User, Target, Sparkles, CheckCircle2, Languages, Layers } from 'lucide-react';
 import { sound } from '../utils/audio.js';
-import type { StudyGoal } from '@lexdistill/protocol';
+import { Switch } from './ui/switch.js';
+import { Input } from './ui/input.js';
+import { isExamGoal, type StudyGoal } from '@lexdistill/protocol';
 import {
   LEARNER_LEVELS,
   STUDY_GOAL_TRACK_GROUPS,
@@ -35,6 +37,7 @@ export function UserProfileModal() {
     studyGoal,
     setStudyGoal,
     goalTrack,
+    conversationGoal, setConversationGoal, score, setScore, examDate, setExamDate,
     handleTrackChange,
     learnerLevel,
     setLearnerLevel,
@@ -67,7 +70,7 @@ export function UserProfileModal() {
                 </Badge>
               </DialogTitle>
               <DialogDescription className="text-xs text-ink-ghost">
-                配置你的专属备考赛道与每日节奏，AI 导师将据此智能编排自适应题目与复习密度
+                各语种单独保存。可以同时练习日常交流和备考，目标分数不影响当前水平。
               </DialogDescription>
             </div>
           </div>
@@ -97,10 +100,10 @@ export function UserProfileModal() {
             <label className="text-xs font-semibold text-ink-mute flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <Target className="w-3.5 h-3.5 text-tone-amber-500" />
-                攻坚目标与备考赛道
+                学习目标
               </span>
               <span className="text-[11px] text-accent-ink">
-                {findStudyGoalOption(studyGoal)?.label}
+                {findStudyGoalOption(studyGoal, goalTrack)?.label}
               </span>
             </label>
 
@@ -115,6 +118,8 @@ export function UserProfileModal() {
                   return (
                     <button
                       key={group.lang}
+                      disabled={isSaving}
+                      aria-pressed={active}
                       type="button"
                       onClick={() => handleTrackChange(group.lang)}
                       className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
@@ -158,6 +163,20 @@ export function UserProfileModal() {
                 ))}
               </SelectContent>
             </Select>
+            {studyGoal !== 'DAILY_CONVERSATION' && (
+              <label className="flex items-center justify-between gap-3 text-sm text-ink">
+                同时练习日常交流
+                <Switch aria-label="同时练习日常交流" checked={conversationGoal} onCheckedChange={setConversationGoal} />
+              </label>
+            )}
+            {isExamGoal(studyGoal) && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input label="目标分数（选填）" type="number" min={0} step={studyGoal === 'IELTS' ? 0.5 : 1}
+                  max={studyGoal === 'IELTS' ? 9 : studyGoal.startsWith('JLPT_') ? 180 : undefined}
+                  placeholder="尚未设置" value={score} onChange={setScore} />
+                <Input label="考试日期（选填）" type="date" value={examDate} onChange={setExamDate} />
+              </div>
+            )}
           </div>
 
           {/* 3. 语言掌握阶段 */}

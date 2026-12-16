@@ -1,7 +1,7 @@
 import {
   type WsEnvelope,
   WsEventTypes,
-  UpdateLearnerProfileSchema,
+  UpdateLearnerProfileSchema, type LearnerProfile,
 } from '@lexdistill/protocol';
 import {
   ok,
@@ -59,20 +59,7 @@ export async function handleProfileUpdate(
       new BusinessError('E_INVALID_INPUT', '学习档案更新内容格式不正确。', 'VALIDATION')
     );
   }
-  // exactOptionalPropertyTypes 下显式 undefined 不可赋给可选属性，逐字段收敛。
-  const updates = parsedUpdates.data;
-  const updateRes = await deps.learnerRepo.updateLearnerProfile(userId, {
-    ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
-    ...(updates.targetLanguage !== undefined ? { targetLanguage: updates.targetLanguage } : {}),
-    ...(updates.studyGoal !== undefined ? { studyGoal: updates.studyGoal } : {}),
-    ...(updates.learnerLevel !== undefined ? { learnerLevel: updates.learnerLevel } : {}),
-    ...(updates.dailyGoalQuizzes !== undefined
-      ? { dailyGoalQuizzes: updates.dailyGoalQuizzes }
-      : {}),
-    ...(updates.dailyGoalCards !== undefined
-      ? { dailyGoalCards: updates.dailyGoalCards }
-      : {}),
-  });
+  const updateRes = await deps.learnerRepo.updateLearnerProfile(userId, parsedUpdates.data as Partial<LearnerProfile>);
   if (!isOk(updateRes)) return err(updateRes.error);
 
   return ok({

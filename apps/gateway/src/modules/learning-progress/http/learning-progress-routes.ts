@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError } from '@lexdistill/shared';
-import type { LearnerProfile } from '@lexdistill/protocol';
+import { WarmupCommandSchema, UpdateLearnerProfileSchema, TargetLanguageSchema, type LearnerProfile } from '@lexdistill/protocol';
 import type { MistakeEntry } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { runLearningAnalysis, buildAnalysisSnapshot } from '../application/learning-analysis.js';
@@ -13,13 +14,20 @@ export function createLearningProgressRoutes(deps: GatewayDeps) {
   .get('/api/profile/:userId', async (c) => {
     const userId = c.req.param('userId');
     const lang = c.req.query('lang');
+    if (lang !== undefined && !TargetLanguageSchema.safeParse(lang).success) {
+      return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '无效的学习语种。', 'VALIDATION'));
+    }
     const res = await deps.repo.getProfileSnapshot(userId, lang);
     if (isOk(res)) return c.json(res.value);
     return formatBusinessErrorResponse(c, res.error);
   })
   .post(
     '/api/profile/:userId',
-    validator('json', (value) => value as Partial<LearnerProfile>),
+    validator('json', (value, c) => {
+      const parsed = UpdateLearnerProfileSchema.strict().safeParse(value);
+      if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '学习档案格式无效。', 'VALIDATION'));
+      return parsed.data as Partial<LearnerProfile>;
+    }),
     async (c) => {
       const userId = c.req.param('userId');
       try {
@@ -75,12 +83,23 @@ export function createLearningProgressRoutes(deps: GatewayDeps) {
     try {
       const userId = c.req.param('userId');
       const date = c.req.query('date') || undefined;
-      const res = await deps.repo.getOrCreateDailyStudyPlan(userId, date, c.req.query('lang'));
+      const language = c.req.query('lang');
+      if ((date && !z.string().date().safeParse(date).success) ||
+          (language !== undefined && !TargetLanguageSchema.safeParse(language).success)) {
+        return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '学习日期或语种无效。', 'VALIDATION'));
+      }
+      const res = await deps.repo.getOrCreateDailyStudyPlan(userId, date, language);
       if (isOk(res)) return c.json(res.value);
       return formatBusinessErrorResponse(c, res.error);
     } catch (e: unknown) {
       return formatBusinessErrorResponse(c, e, 'getDailyStudyPlan');
     }
+  })
+  .post('/api/learning/plan/:userId/warmup', async c => {
+    const parsed = WarmupCommandSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '今日练习操作无效。', 'VALIDATION'));
+    const result = deps.repo.updateDailyWarmup(c.req.param('userId'), parsed.data);
+    return result.ok ? c.json(result.value) : formatBusinessErrorResponse(c, result.error);
   })
   .post(
     '/api/learning/plan/:userId/complete',

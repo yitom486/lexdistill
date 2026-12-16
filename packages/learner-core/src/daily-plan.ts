@@ -51,6 +51,7 @@ export interface DailyPlanStep extends DailyPlanStepTemplate {
 }
 
 export interface DailyStudyPlan {
+  warmup?: import('@lexdistill/protocol').DailyWarmup;
   id: string;
   userId: string;
   language: TargetLanguage;

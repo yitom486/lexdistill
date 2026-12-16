@@ -26,7 +26,7 @@ export async function resolveActiveLanguage(
   return normalizeTrackLanguage(rows[0]?.targetLanguage);
 }
 
-export async function ensureLanguageProfile(
+export function ensureLanguageProfile(
   deps: { db: DrizzleDb },
   userId: string,
   language: TrackLanguage,
@@ -41,12 +41,14 @@ export async function ensureLanguageProfile(
     retentionRate: number;
     dailyGoalQuizzes: number;
     dailyGoalCards: number;
+    dailyGoalNewWords: number;
+    wordLevelFilterJson: string | null;
     totalStudyMinutes: number;
     totalCardsReviewed: number;
     totalQuizzesAnswered: number;
   }>
-): Promise<typeof learnerLanguageProfiles.$inferSelect> {
-  const existing = await deps.db
+): typeof learnerLanguageProfiles.$inferSelect {
+  const existing = deps.db
     .select()
     .from(learnerLanguageProfiles)
     .where(
@@ -55,8 +57,8 @@ export async function ensureLanguageProfile(
         eq(learnerLanguageProfiles.language, language)
       )
     )
-    .limit(1);
-  if (existing[0]) return existing[0];
+    .get();
+  if (existing) return existing;
 
   const defaults = defaultLanguageProfileSeed(language);
   const row = {
@@ -72,22 +74,24 @@ export async function ensureLanguageProfile(
     retentionRate: seed?.retentionRate ?? 0.85,
     dailyGoalQuizzes: seed?.dailyGoalQuizzes ?? 5,
     dailyGoalCards: seed?.dailyGoalCards ?? 10,
+    dailyGoalNewWords: seed?.dailyGoalNewWords ?? 10,
+    wordLevelFilterJson: seed?.wordLevelFilterJson ?? null,
+    conversationGoal: seed?.studyGoal === 'DAILY_CONVERSATION',
     totalStudyMinutes: seed?.totalStudyMinutes ?? 0,
     totalCardsReviewed: seed?.totalCardsReviewed ?? 0,
     totalQuizzesAnswered: seed?.totalQuizzesAnswered ?? 0,
     updatedAt: nowIso(),
   };
-  await deps.db.insert(learnerLanguageProfiles).values(row);
-  return row as typeof learnerLanguageProfiles.$inferSelect;
+  return deps.db.insert(learnerLanguageProfiles).values(row).returning().get();
 }
 
-export async function mirrorLanguageProfileToMain(
+export function mirrorLanguageProfileToMain(
   deps: { db: DrizzleDb },
   userId: string,
   language: TrackLanguage,
   langRow: typeof learnerLanguageProfiles.$inferSelect,
   displayName?: string
-): Promise<void> {
+): void {
   const patch: Record<string, unknown> = {
     targetLanguage: language,
     studyGoal: langRow.studyGoal,
@@ -108,5 +112,5 @@ export async function mirrorLanguageProfileToMain(
     updatedAt: nowIso(),
   };
   if (displayName !== undefined) patch.displayName = displayName;
-  await deps.db.update(learnerProfiles).set(patch).where(eq(learnerProfiles.userId, userId));
+  deps.db.update(learnerProfiles).set(patch).where(eq(learnerProfiles.userId, userId)).run();
 }

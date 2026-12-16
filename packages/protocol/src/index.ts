@@ -5,6 +5,7 @@ export * from './schemas/card.js';
 export * from './schemas/vocabulary.js';
 export * from './schemas/textbook.js';
 export * from './schemas/profile.js';
+export * from './schemas/daily-warmup.js';
 export * from './schemas/document.js';
 export * from './schemas/kana.js';
 export * from './schemas/hangul.js';

@@ -30,6 +30,8 @@ export const STUDY_GOAL_OPTIONS: StudyGoalOption[] = [
   { id: 'CET6', label: '大学英语六级 (CET-6)', lang: 'en', desc: '高校备考 · 深度阅读与听力抗干扰' },
   { id: 'CET4', label: '大学英语四级 (CET-4)', lang: 'en', desc: '基础夯实 · 核心高频词与快速阅读' },
   { id: 'KAOYAN_EN', label: '全国硕士考研英语', lang: 'en', desc: '真题剖析 · 考研长难句与熟词僻义' },
+  { id: 'IELTS', label: 'IELTS 雅思', lang: 'en', desc: '英语听说读写备考' },
+  { id: 'DAILY_CONVERSATION', label: '日常交流', lang: 'en', desc: '英语生活场景与表达' },
   // 日语
   { id: 'JLPT_N2', label: 'JLPT N2 能力考', lang: 'ja', desc: '核心进阶 · 靶向语用与高频词汇' },
   { id: 'JLPT_N1', label: 'JLPT N1 最高级', lang: 'ja', desc: '冲刺精通 · 抽象论述与学术用语' },
@@ -41,6 +43,7 @@ export const STUDY_GOAL_OPTIONS: StudyGoalOption[] = [
   // 韩语（骨架占位，内容后续补齐）
   { id: 'TOPIK_II', label: 'TOPIK II 中高级', lang: 'ko', desc: '中高级读写 · 议论文与新闻听力（筹备中）' },
   { id: 'TOPIK_I', label: 'TOPIK I 初级', lang: 'ko', desc: '初级听说 · 基础语法与生活会话（筹备中）' },
+  { id: 'DAILY_CONVERSATION', label: '日常交流', lang: 'ko', desc: '韩语生活场景与表达' },
 ];
 
 /** 语种大类 → 赛道子项（学情弹窗分层选择 SSOT） */
@@ -48,7 +51,7 @@ export const STUDY_GOAL_TRACK_GROUPS: StudyGoalTrackGroup[] = [
   {
     lang: 'en',
     label: '英语',
-    hint: 'CET / 考研',
+    hint: '交流 / IELTS / CET',
     goals: STUDY_GOAL_OPTIONS.filter((g) => g.lang === 'en'),
   },
   {
@@ -72,8 +75,8 @@ export const LEARNER_LEVELS: LearnerLevelOption[] = [
   { id: 'ADVANCED', label: '高阶精通', sub: '地道表达与高速听读' },
 ];
 
-export function findStudyGoalOption(id: StudyGoal): StudyGoalOption | undefined {
-  return STUDY_GOAL_OPTIONS.find((g) => g.id === id);
+export function findStudyGoalOption(id: StudyGoal, lang?: TargetLanguage): StudyGoalOption | undefined {
+  return STUDY_GOAL_OPTIONS.find((g) => g.id === id && (!lang || g.lang === lang));
 }
 
 export function findTrackGroup(lang: TargetLanguage): StudyGoalTrackGroup {

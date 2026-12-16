@@ -34,10 +34,14 @@ describe('schema migrations catalog (ddl.ts ↔ migrations/)', () => {
     try {
       initSchema(db);
       db.run('DROP TABLE textbook_chapter_requests');
-      db.run('DELETE FROM schema_migrations WHERE version = 2');
+      db.run('ALTER TABLE daily_study_plans DROP COLUMN warmup_json');
+      for (const column of ['conversation_goal', 'exam_target_score', 'exam_date']) {
+        db.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + column);
+      }
+      db.run('DELETE FROM schema_migrations WHERE version >= 2');
       db.run(`INSERT INTO documents(id,user_id,title,language,source_kind,content,created_at,updated_at)
               VALUES('doc','owner','book','ja','user_import','original','t','t')`);
-      expect(runMigrations(db).applied).toEqual([2]);
+      expect(runMigrations(db).applied).toEqual([2, 3, 4]);
       expect(runMigrations(db).applied).toEqual([]);
       expect(db.query('SELECT content FROM documents').get()).toEqual({ content: 'original' });
       expect(db.query('SELECT * FROM textbook_chapter_requests').all()).toEqual([]);
@@ -62,6 +66,8 @@ describe('schema migrations catalog (ddl.ts ↔ migrations/)', () => {
       expect(sqlite.query('SELECT version, name FROM schema_migrations ORDER BY version').all()).toEqual([
         { version: 1, name: 'v1-clean-baseline' },
         { version: 2, name: 'chapter-requests' },
+        { version: 3, name: 'language-goals' },
+        { version: 4, name: 'daily-warmup' },
       ]);
     } finally {
       sqlite.close();

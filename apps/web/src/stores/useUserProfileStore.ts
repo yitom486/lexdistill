@@ -1,40 +1,14 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createMigratedStorage } from './store-storage.js';
-import type {
-  LearnerProfile,
-  DailyTaskProgress,
-  StudyGoal,
-  LearnerLevel,
-} from '@lexdistill/protocol';
+import type { LearnerProfile, DailyTaskProgress } from '@lexdistill/protocol';
 import { sound } from '../utils/audio.js';
 import { logger } from '@lexdistill/shared';
 import { fireTaskCompletedConfetti, fireGoldenBurstConfetti } from '../utils/confetti.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
-import { defaultGoalForTrack, findStudyGoalOption } from '../config/learner-profile-options.js';
-import type { TargetLanguage } from '@lexdistill/learner-core';
+import { LearnerProfileSchema, studyGoalLanguage } from '@lexdistill/protocol';
 
 const DEFAULT_USER_ID = 'student_web_01';
-
-/**
- * 语言与备考目标只有一份事实：两者跨语言时必须一起改。
- *
- * 只改目标 → 语言跟随目标；只改语言 → 目标落到该语言的默认赛道。
- * 缺这一步时会出现「顶栏说日语、档案弹窗说英语」这种同屏两套语言的错位。
- */
-function normalizeLanguageAndGoal(
-  profile: Pick<LearnerProfile, 'targetLanguage' | 'studyGoal'>,
-  updates: Partial<LearnerProfile>
-): Pick<LearnerProfile, 'targetLanguage' | 'studyGoal'> {
-  const goalLang = updates.studyGoal ? findStudyGoalOption(updates.studyGoal)?.lang : undefined;
-  const nextLanguage = (goalLang ?? updates.targetLanguage ?? profile.targetLanguage) as TargetLanguage;
-  const candidateGoal = updates.studyGoal ?? profile.studyGoal;
-  const goalMatches = findStudyGoalOption(candidateGoal)?.lang === nextLanguage;
-  return {
-    targetLanguage: nextLanguage,
-    studyGoal: goalMatches ? candidateGoal : defaultGoalForTrack(nextLanguage),
-  };
-}
 
 const getTodayDateString = () => new Date().toISOString().slice(0, 10);
 
@@ -111,31 +85,16 @@ export const useUserProfileStore = create<UserProfileState>()(
       fetchProfile: async (userId = DEFAULT_USER_ID) => {
         set({ isLoading: true });
         try {
-          const lang = get().profile.targetLanguage || 'en';
-          const res = await fetch(
-            `${GATEWAY_BASE_URL}/api/profile/${userId}?lang=${encodeURIComponent(lang)}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data.profile) {
-              set((state) => ({
-                profile: { ...state.profile, ...data.profile },
-                dailyTask: data.dailyTask
-                  ? {
-                      ...state.dailyTask,
-                      ...data.dailyTask,
-                      language:
-                        data.dailyTask.language ||
-                        data.profile.targetLanguage ||
-                        state.dailyTask.language,
-                    }
-                  : {
-                      ...state.dailyTask,
-                      language: data.profile.targetLanguage || state.dailyTask.language,
-                    },
-              }));
-            }
-          }
+          const before = get().profile;
+          const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${encodeURIComponent(userId)}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const parsed = LearnerProfileSchema.safeParse(data.profile);
+          if (!parsed.success || parsed.data.userId !== userId || get().profile !== before) return;
+          const profile = parsed.data;
+          set({ profile, dailyTask: data.dailyTask?.language === profile.targetLanguage && data.dailyTask.userId === userId
+            ? data.dailyTask : { ...defaultDailyTask, userId, language: profile.targetLanguage,
+                dailyGoalCards: profile.dailyGoalCards, dailyGoalQuizzes: profile.dailyGoalQuizzes } });
         } catch {
           // 网关未启动或网络异常时优雅使用缓存的 local persisted state
         } finally {
@@ -144,43 +103,31 @@ export const useUserProfileStore = create<UserProfileState>()(
       },
 
       updateProfile: async (updates: Partial<LearnerProfile>) => {
-        const currentProfile = get().profile;
-        const normalized = normalizeLanguageAndGoal(currentProfile, updates);
-        const newProfile = { ...currentProfile, ...updates, ...normalized };
-        const nextLang = normalized.targetLanguage;
-
-        // 乐观更新本地状态（含打卡语种戳，驱动壳层即时刷新）
-        set({
-          profile: newProfile,
-          dailyTask: {
-            ...get().dailyTask,
-            language: nextLang,
-            dailyGoalQuizzes: updates.dailyGoalQuizzes ?? get().dailyTask.dailyGoalQuizzes,
-            dailyGoalCards: updates.dailyGoalCards ?? get().dailyTask.dailyGoalCards,
-          },
-        });
-
+        const current = get().profile;
+        const implied = updates.studyGoal && studyGoalLanguage(updates.studyGoal);
+        const language = updates.targetLanguage ?? implied ?? current.targetLanguage;
+        if (implied && implied !== language) return false;
         try {
-          const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${currentProfile.userId}`, {
+          const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${encodeURIComponent(current.userId)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...updates, ...normalized }),
+            body: JSON.stringify({ ...updates, targetLanguage: language }),
           });
-          if (res.ok) {
-            const updated = await res.json();
-            set({
-              profile: { ...newProfile, ...updated },
-              dailyTask: {
-                ...get().dailyTask,
-                language: updated.targetLanguage || nextLang,
-              },
-            });
-            return true;
-          }
+          if (!res.ok) return false;
+          const result = LearnerProfileSchema.safeParse(await res.json());
+          if (!result.success || result.data.userId !== current.userId || result.data.targetLanguage !== language) return false;
+          const profile = result.data;
+          if (updates.studyGoal && updates.studyGoal !== profile.studyGoal) return false;
+          const previous = get().dailyTask;
+          set({ profile, dailyTask: {
+            ...(previous.language === language && previous.userId === current.userId ? previous : defaultDailyTask),
+            userId: current.userId, language, dailyGoalCards: profile.dailyGoalCards, dailyGoalQuizzes: profile.dailyGoalQuizzes,
+          } });
+          return true;
         } catch (e) {
-          logger.debug('[UserProfileStore] 更新远端档案失败，已保存在本地:', e);
+          logger.debug('[UserProfileStore] 更新学习档案失败', e);
+          return false;
         }
-        return true;
       },
 
       recordActivity: async (delta) => {
@@ -255,7 +202,7 @@ export const useUserProfileStore = create<UserProfileState>()(
           await fetch(`${GATEWAY_BASE_URL}/api/task/activity/${currentProfile.userId}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...delta, date: today }),
+            body: JSON.stringify({ ...delta, date: today, language: currentProfile.targetLanguage }),
           });
         } catch (e) {
           logger.debug('[UserProfileStore] 同步足迹打卡至网关失败:', e);

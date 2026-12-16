@@ -1,3 +1,5 @@
+import type { WarmupCommand } from '@lexdistill/protocol';
+import { updateDailyWarmup } from '../modules/learning-progress/persistence/daily-warmup.js';
 import { Database } from 'bun:sqlite';
 import { submitObjectiveAnswer } from '../modules/practice/persistence/objective-answer.js';
 import { submitBankObjectiveAnswer } from '../modules/practice/persistence/bank-answer.js';
@@ -1092,6 +1094,10 @@ export class DrizzleLearnerRepository
   /**
    * 实现已下沉 domains/activity-plan.ts，此处仅委托。
    */
+  public updateDailyWarmup(userId: string, command: WarmupCommand) {
+    return updateDailyWarmup(this.deps, userId, command);
+  }
+
   public async completeDailyPlanStep(
     userId: string,
     stepId: string,

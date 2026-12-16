@@ -17,7 +17,8 @@ export function SettingsProfileCard() {
           <span>学习者画像与打卡</span>
         </div>
         <Badge variant="outline" className="text-sm px-1.5 py-0 border-line-amber-500o30 text-accent-ink">
-          {profile.studyGoal.replace('JLPT_', '')}
+          {profile.studyGoal === 'DAILY_CONVERSATION' ? '日常交流' : profile.studyGoal.replace('JLPT_', '')}
+          {profile.conversationGoal && profile.studyGoal !== 'DAILY_CONVERSATION' && ' · 交流'}
         </Badge>
       </div>
 

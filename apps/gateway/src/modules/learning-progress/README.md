@@ -1,11 +1,12 @@
 # modules/learning-progress — 学习进度领域
 
 画像、技能指标、每日计划/活动、错题生命周期、学习分析编排、练习成绩回写。
-今日计划只消费运行进度，不拥有练习模板与运行。
+今日计划读取自定义练习计划的运行进度，另行保存本地短练习的题目、状态和反馈。
 
 | 路径 | 内容 |
 |---|---|
-| `persistence/` | profile、profile-internals、mistakes、activity-plan、learning-records（假名/阅读成绩回写） |
+| `domain/` | 短练习选题、作答判定、暂停和时长调整 |
+| `persistence/` | daily-warmup、profile、profile-internals、mistakes、activity-plan、learning-records（假名/阅读成绩回写） |
 | `application/` | learning-analysis（分析快照） |
 | `tools/` | learning-progress |
 | `http/` | 画像/任务/计划/错题/分析路由 |

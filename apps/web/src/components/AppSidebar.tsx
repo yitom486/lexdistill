@@ -44,6 +44,7 @@ function resolveNavItem(def: SidebarNavItemDef, runtime: SidebarRuntimeCounts): 
 
 function resolveLevelBadge(studyGoal: string): string {
   const goalMeta = findStudyGoalOption(studyGoal as Parameters<typeof findStudyGoalOption>[0]);
+  if (studyGoal === 'DAILY_CONVERSATION') return '日常交流';
   if (goalMeta?.lang === 'ko') return goalMeta.id === 'TOPIK_I' ? 'TOPIK I' : 'TOPIK II';
   if (studyGoal === 'KAOYAN_EN') return '考研英语';
   if (studyGoal === 'CET6') return '六级 CET-6';
@@ -113,7 +114,7 @@ function SidebarBody({
       <LearnerMonogram
         collapsed={collapsed}
         displayName={userProfile.displayName || '学习者'}
-        levelBadge={resolveLevelBadge(userProfile.studyGoal)}
+        levelBadge={resolveLevelBadge(userProfile.studyGoal) + (userProfile.conversationGoal && userProfile.studyGoal !== 'DAILY_CONVERSATION' ? ' · 交流' : '')}
         streakDays={userProfile.streakDays}
         todayGoalLabel={dailyTask.isGoalCompleted ? '今日已打卡' : '今日目标进度'}
         todayGoalPercent={todayPercent}

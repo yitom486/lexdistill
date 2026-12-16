@@ -1,6 +1,6 @@
-import type { JlptLevel, LearnerLevel, StudyGoal, TargetLanguageCode } from '@lexdistill/protocol';
+import type { JlptLevel, LearnerLevel, LearnerProfile, StudyGoal, TargetLanguageCode } from '@lexdistill/protocol';
 
-export type { JlptLevel, LearnerLevel, StudyGoal };
+export type { JlptLevel, LearnerLevel, LearnerProfile, StudyGoal };
 export type TargetLanguage = TargetLanguageCode;
 
 export type SkillDimension =
@@ -22,30 +22,6 @@ export interface SkillMetric {
   consecutiveErrors: number;
   status: SkillStatus;
   lastPracticedAt?: string | undefined;
-}
-
-export interface LearnerProfile {
-  userId: string;
-  displayName: string;
-  targetLanguage: TargetLanguage;
-  studyGoal: StudyGoal;
-  learnerLevel: LearnerLevel;
-  overallLevel: string;
-  overallProficiency: number;
-  streakDays: number;
-  maxStreakDays: number;
-  lastActiveDate: string | null;
-  retentionRate: number;
-  dailyGoalQuizzes: number;
-  dailyGoalCards: number;
-  /** 每日新词数（与 protocol LearnerProfileSchema 同步扩展） */
-  dailyGoalNewWords: number;
-  /** 用户限定的 JLPT 集合；null = 按词汇门自动定级（与 protocol 同步扩展） */
-  wordLevelFilter: JlptLevel[] | null;
-  totalStudyMinutes: number;
-  totalCardsReviewed: number;
-  totalQuizzesAnswered: number;
-  updatedAt: string;
 }
 
 export interface DailyTaskProgress {

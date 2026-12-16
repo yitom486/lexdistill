@@ -6,6 +6,7 @@ export const StudyGoalSchema = z.enum([
   'JLPT_N3',
   'JLPT_N2',
   'JLPT_N1',
+  'IELTS',
   'KAOYAN_EN',
   'CET4',
   'CET6',
@@ -31,10 +32,28 @@ export type TargetLanguageCode = z.infer<typeof TargetLanguageSchema>;
 export const JlptLevelSchema = z.enum(['N5', 'N4', 'N3', 'N2', 'N1']);
 export type JlptLevel = z.infer<typeof JlptLevelSchema>;
 
+// A conversation-only goal is valid for every track. Exams have a fixed language.
+export function studyGoalLanguage(goal: StudyGoal): TargetLanguageCode | undefined {
+  if (goal === 'DAILY_CONVERSATION') return undefined;
+  if (goal.startsWith('JLPT_') || goal === 'INTEREST_BASIC') return 'ja';
+  if (goal.startsWith('TOPIK_')) return 'ko';
+  return 'en';
+}
+export function isExamGoal(goal: StudyGoal) {
+  return goal !== 'DAILY_CONVERSATION' && goal !== 'INTEREST_BASIC';
+}
+
+const goalFields = {
+  conversationGoal: z.boolean().optional(),
+  examTargetScore: z.number().finite().min(0).nullable().optional(),
+  examDate: z.string().date().nullable().optional(),
+};
+
 /** 按目标语种隔离的学情档案 */
 export const LearnerLanguageProfileSchema = z.object({
   userId: z.string(),
   language: TargetLanguageSchema,
+  ...goalFields,
   studyGoal: StudyGoalSchema,
   learnerLevel: LearnerLevelSchema,
   overallLevel: z.string(),
@@ -59,6 +78,7 @@ export const LearnerProfileSchema = z.object({
   userId: z.string(),
   displayName: z.string(),
   targetLanguage: TargetLanguageSchema,
+  ...goalFields,
   studyGoal: StudyGoalSchema,
   learnerLevel: LearnerLevelSchema,
   overallLevel: z.string(),
@@ -81,6 +101,7 @@ export type LearnerProfile = z.infer<typeof LearnerProfileSchema>;
 export const UpdateLearnerProfileSchema = z.object({
   displayName: z.string().min(1).max(50).optional(),
   targetLanguage: TargetLanguageSchema.optional(),
+  ...goalFields,
   studyGoal: StudyGoalSchema.optional(),
   learnerLevel: LearnerLevelSchema.optional(),
   dailyGoalQuizzes: z.number().int().min(1).max(100).optional(),

@@ -45,13 +45,12 @@ export function pitchMeaningToGlosses(meaning: string): string[] {
  */
 export function seedInitialData(sqlite: Database): void {
   // 将主档案镜像迁入当前语种行（仅当该语种行尚不存在）
-  try {
     sqlite.run(`
-      INSERT OR IGNORE INTO learner_language_profiles (
+      INSERT INTO learner_language_profiles (
         user_id, language, study_goal, learner_level, overall_level, overall_proficiency,
         streak_days, max_streak_days, last_active_date, retention_rate,
-        daily_goal_quizzes, daily_goal_cards, total_study_minutes, total_cards_reviewed,
-        total_quizzes_answered, updated_at
+        daily_goal_quizzes, daily_goal_cards, daily_goal_new_words, word_level_filter_json, total_study_minutes, total_cards_reviewed,
+        total_quizzes_answered, updated_at, conversation_goal
       )
       SELECT
         user_id,
@@ -62,13 +61,11 @@ export function seedInitialData(sqlite: Database): void {
         END,
         study_goal, learner_level, overall_level, overall_proficiency,
         streak_days, max_streak_days, last_active_date, retention_rate,
-        daily_goal_quizzes, daily_goal_cards, total_study_minutes, total_cards_reviewed,
-        total_quizzes_answered, updated_at
-      FROM learner_profiles
+        daily_goal_quizzes, daily_goal_cards, daily_goal_new_words, word_level_filter_json, total_study_minutes, total_cards_reviewed,
+        total_quizzes_answered, updated_at, study_goal = 'DAILY_CONVERSATION'
+      FROM learner_profiles WHERE 1
+      ON CONFLICT(user_id, language) DO NOTHING
     `);
-  } catch (e) {
-    console.warn('[initSchema] Failed to backfill learner_language_profiles:', e);
-  }
 
     // 1. 自动填充五十音权威种子数据（若空）
     try {

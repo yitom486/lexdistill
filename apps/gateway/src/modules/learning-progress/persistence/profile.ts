@@ -15,7 +15,7 @@ import type {
   LearnerProfileSnapshot,
   LearnerProfile,
 } from '@lexdistill/learner-core';
-import { JlptLevelSchema } from '@lexdistill/protocol';
+import { isExamGoal, studyGoalLanguage, StudyGoalSchema, TargetLanguageSchema, JlptLevelSchema, UpdateLearnerProfileSchema } from '@lexdistill/protocol';
 import {
   learnerProfiles,
   learnerLanguageProfiles,
@@ -90,27 +90,17 @@ export async function getLearnerProfile(
     if (rows.length > 0) {
       const row = rows[0]!;
       const language = normalizeTrackLanguage(langOverride ?? row.targetLanguage);
-      const langRow = await ensureLanguageProfile(deps, userId, language, language === normalizeTrackLanguage(row.targetLanguage) ? {
-        studyGoal: row.studyGoal,
-        learnerLevel: row.learnerLevel,
-        overallLevel: row.overallLevel,
-        overallProficiency: row.overallProficiency,
-        streakDays: row.streakDays,
-        maxStreakDays: row.maxStreakDays,
-        lastActiveDate: row.lastActiveDate,
-        retentionRate: row.retentionRate,
-        dailyGoalQuizzes: row.dailyGoalQuizzes,
-        dailyGoalCards: row.dailyGoalCards,
-        totalStudyMinutes: row.totalStudyMinutes,
-        totalCardsReviewed: row.totalCardsReviewed,
-        totalQuizzesAnswered: row.totalQuizzesAnswered,
-      } : undefined);
+      const langRow = ensureLanguageProfile(deps, userId, language,
+        language === normalizeTrackLanguage(row.targetLanguage) ? row : undefined);
 
       return ok({
         userId: row.userId,
         displayName: row.displayName || '学习者',
         targetLanguage: language,
-        studyGoal: (langRow.studyGoal as LearnerProfile['studyGoal']) || 'CET6',
+        studyGoal: StudyGoalSchema.parse(langRow.studyGoal),
+        conversationGoal: langRow.studyGoal === 'DAILY_CONVERSATION' || langRow.conversationGoal,
+        examTargetScore: langRow.examTargetScore,
+        examDate: langRow.examDate,
         learnerLevel: (langRow.learnerLevel as LearnerProfile['learnerLevel']) || 'BEGINNER',
         overallLevel: langRow.overallLevel,
         overallProficiency: langRow.overallProficiency,
@@ -134,6 +124,7 @@ export async function getLearnerProfile(
       displayName: '学员 ' + userId.slice(-4),
       targetLanguage: 'en',
       studyGoal: 'CET6',
+      conversationGoal: false, examTargetScore: null, examDate: null,
       learnerLevel: 'NOVICE',
       overallLevel: '待评测',
       overallProficiency: 0,
@@ -151,13 +142,11 @@ export async function getLearnerProfile(
       updatedAt: nowIso(),
     };
 
-    await deps.db.insert(learnerProfiles).values({
-      ...defaultProfile,
+    deps.db.transaction(tx => {
+      tx.insert(learnerProfiles).values(defaultProfile).onConflictDoNothing().run();
+      ensureLanguageProfile({ db: tx }, userId, 'en', defaultProfile);
     });
-    await ensureLanguageProfile(deps, userId, 'en', defaultProfile);
-
-    return langOverride && normalizeTrackLanguage(langOverride) !== 'en'
-      ? deps.repo.getLearnerProfile(userId, langOverride) : ok(defaultProfile);
+    return deps.repo.getLearnerProfile(userId, langOverride);
   } catch (error) {
     return err(
       translateToBusinessError(error, {
@@ -180,94 +169,39 @@ export async function updateLearnerProfile(
   try {
     const currentRes = await deps.repo.getLearnerProfile(userId);
     if (!isOk(currentRes)) return currentRes;
-    const current = currentRes.value;
-
-    const nextLanguage = input.targetLanguage
-      ? normalizeTrackLanguage(input.targetLanguage)
-      : normalizeTrackLanguage(current.targetLanguage);
-
-    const switching = nextLanguage !== normalizeTrackLanguage(current.targetLanguage);
-
-    if (input.displayName !== undefined) {
-      await deps.db
-        .update(learnerProfiles)
-        .set({ displayName: input.displayName, updatedAt: nowIso() })
-        .where(eq(learnerProfiles.userId, userId));
+    const parsed = UpdateLearnerProfileSchema.safeParse(input);
+    if (!parsed.success) return err(new BusinessError('E_INVALID_INPUT', '学习目标或日期格式无效。', 'VALIDATION'));
+    const goalLanguage = input.studyGoal && studyGoalLanguage(input.studyGoal);
+    const language = input.targetLanguage ?? goalLanguage ?? currentRes.value.targetLanguage;
+    if (!TargetLanguageSchema.safeParse(language).success || (goalLanguage && language !== goalLanguage)) {
+      return err(new BusinessError('E_INVALID_INPUT', '考试目标与所选语种不匹配。', 'VALIDATION'));
     }
-
-    // 切换轨道：确保目标语种行存在，并镜像到主表
-    if (switching) {
-      const langRow = await ensureLanguageProfile(deps, userId, nextLanguage);
-      await mirrorLanguageProfileToMain(
-        deps,
-        userId,
-        nextLanguage,
-        langRow,
-        input.displayName ?? current.displayName
-      );
-    }
-
-    const activeLang = nextLanguage;
-    const langPatch: Record<string, unknown> = { updatedAt: nowIso() };
-    if (input.studyGoal !== undefined) langPatch.studyGoal = input.studyGoal;
-    if (input.learnerLevel !== undefined) langPatch.learnerLevel = input.learnerLevel;
-    if (input.overallLevel !== undefined) langPatch.overallLevel = input.overallLevel;
-    if (input.overallProficiency !== undefined)
-      langPatch.overallProficiency = input.overallProficiency;
-    if (input.dailyGoalQuizzes !== undefined) langPatch.dailyGoalQuizzes = input.dailyGoalQuizzes;
-    if (input.dailyGoalCards !== undefined) langPatch.dailyGoalCards = input.dailyGoalCards;
-    if (input.dailyGoalNewWords !== undefined) langPatch.dailyGoalNewWords = input.dailyGoalNewWords;
-    if (input.wordLevelFilter !== undefined) {
-      langPatch.wordLevelFilterJson = input.wordLevelFilter === null ? null : JSON.stringify([...new Set(input.wordLevelFilter)]);
-    }
-    if (input.streakDays !== undefined) langPatch.streakDays = input.streakDays;
-    if (input.maxStreakDays !== undefined) langPatch.maxStreakDays = input.maxStreakDays;
-    if (input.lastActiveDate !== undefined) langPatch.lastActiveDate = input.lastActiveDate;
-    if (input.retentionRate !== undefined) langPatch.retentionRate = input.retentionRate;
-    if (input.totalStudyMinutes !== undefined)
-      langPatch.totalStudyMinutes = input.totalStudyMinutes;
-    if (input.totalCardsReviewed !== undefined)
-      langPatch.totalCardsReviewed = input.totalCardsReviewed;
-    if (input.totalQuizzesAnswered !== undefined)
-      langPatch.totalQuizzesAnswered = input.totalQuizzesAnswered;
-
-    await ensureLanguageProfile(deps, userId, activeLang);
-    if (Object.keys(langPatch).length > 1) {
-      await deps.db
-        .update(learnerLanguageProfiles)
-        .set(langPatch)
-        .where(
-          and(
-            eq(learnerLanguageProfiles.userId, userId),
-            eq(learnerLanguageProfiles.language, activeLang)
-          )
-        );
-    }
-
-    const refreshed = await deps.db
-      .select()
-      .from(learnerLanguageProfiles)
-      .where(
-        and(
-          eq(learnerLanguageProfiles.userId, userId),
-          eq(learnerLanguageProfiles.language, activeLang)
-        )
-      )
-      .limit(1);
-    if (refreshed[0]) {
-      await mirrorLanguageProfileToMain(
-        deps,
-        userId,
-        activeLang,
-        refreshed[0],
-        input.displayName
-      );
-    } else {
-      await deps.db
-        .update(learnerProfiles)
-        .set({ targetLanguage: activeLang, updatedAt: nowIso() })
-        .where(eq(learnerProfiles.userId, userId));
-    }
+    deps.db.transaction(tx => {
+      const track = ensureLanguageProfile({ db: tx }, userId, language);
+      const goal = input.studyGoal ?? StudyGoalSchema.parse(track.studyGoal);
+      const changed = goal !== track.studyGoal;
+      const score = input.examTargetScore === undefined ? (changed ? null : track.examTargetScore) : input.examTargetScore;
+      const date = input.examDate === undefined ? (changed ? null : track.examDate) : input.examDate;
+      if ((!isExamGoal(goal) && (score !== null || date !== null)) ||
+          (score !== null && (goal === 'IELTS' ? score > 9 || !Number.isInteger(score * 2)
+            : !Number.isInteger(score) || (goal.startsWith('JLPT_') && score > 180)))) {
+        throw new BusinessError('E_INVALID_INPUT', '目标分数或日期不适用于所选目标。', 'VALIDATION');
+      }
+      const updated = tx.update(learnerLanguageProfiles).set({
+        studyGoal: goal,
+        conversationGoal: goal === 'DAILY_CONVERSATION' || (input.conversationGoal ?? track.conversationGoal),
+        examTargetScore: score, examDate: date,
+        learnerLevel: input.learnerLevel, overallLevel: input.overallLevel, overallProficiency: input.overallProficiency,
+        dailyGoalQuizzes: input.dailyGoalQuizzes, dailyGoalCards: input.dailyGoalCards, dailyGoalNewWords: input.dailyGoalNewWords,
+        wordLevelFilterJson: input.wordLevelFilter === undefined ? undefined
+          : input.wordLevelFilter === null ? null : JSON.stringify([...new Set(input.wordLevelFilter)]),
+        streakDays: input.streakDays, maxStreakDays: input.maxStreakDays, lastActiveDate: input.lastActiveDate,
+        retentionRate: input.retentionRate, totalStudyMinutes: input.totalStudyMinutes,
+        totalCardsReviewed: input.totalCardsReviewed, totalQuizzesAnswered: input.totalQuizzesAnswered,
+        updatedAt: nowIso(),
+      }).where(and(eq(learnerLanguageProfiles.userId, userId), eq(learnerLanguageProfiles.language, language))).returning().get();
+      mirrorLanguageProfileToMain({ db: tx }, userId, language, updated, input.displayName);
+    }, { behavior: 'immediate' });
 
     return deps.repo.getLearnerProfile(userId);
   } catch (error) {
@@ -291,7 +225,8 @@ export async function getProfileSnapshot(
 ): Promise<Result<LearnerProfileSnapshot, BusinessError>> {
   try {
     const profileRes = await deps.repo.getLearnerProfile(userId, langOverride);
-    const profile = isOk(profileRes) ? profileRes.value : undefined;
+    if (!profileRes.ok) return profileRes;
+    const profile = profileRes.value;
 
     const dailyTaskRes = await deps.repo.getDailyTaskProgress(userId, undefined, langOverride);
     const dailyTask = isOk(dailyTaskRes) ? dailyTaskRes.value : undefined;

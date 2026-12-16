@@ -17,6 +17,7 @@ import {
 import type { DailyPlanStep, DailyPlanStepKind } from '@lexdistill/learner-core';
 import { NumberTicker } from './magicui/index.js';
 import { CourseRouteBanner } from './CourseRouteBanner.js';
+import { DailyWarmupCard } from './today-plan/DailyWarmupCard.js';
 import { PlanSyncNote } from './today-plan/PlanSyncNote.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
@@ -160,6 +161,7 @@ export function TodayPlanWorkbench() {
         </div>
       </div>
 
+      {plan?.warmup && <DailyWarmupCard key={plan.id} plan={plan} />}
       {firstLoading && (
         <p className="text-xs text-ink-stone-500">正在生成今日计划…</p>
       )}

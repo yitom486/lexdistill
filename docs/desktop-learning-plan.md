@@ -6,7 +6,7 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**D1 已完成，下一项为 L1 旧档案升级与恢复验证。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**L1 已完成，下一项为 L2 日语新闻与教材教学闭环。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -39,7 +39,10 @@
 | O1 | 已完成 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
 | D1 | 已完成 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
 | H1 | 未触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
-| L1 | 待开始 | C1 | 同语种交流与考试目标共存。先做旧档案升级与恢复验证，再打通今日活动。可与 A1 独立推进 |
+| L1 | 已完成 | C1 | 同语种交流与考试目标共存。先做旧档案升级与恢复验证，再打通今日活动。可与 A1 独立推进 |
+| L1a | 已完成 | C1 | 按语种保留旧档案和历史证据，事务升级、恢复及目标校验 |
+| L1b | 已完成 | L1a | 桌面配置交流兼考试，切换时读取已有语种档案，拒绝虚假保存 |
+| L1c | 已完成 | L1a | 无教材今日活动、调整时长、替换、暂停与重启继续 |
 | L2 | 待开始 | A2、L1 | 日语新闻和教材各完成一轮练习、随问、纠错、重启复测。参考第 1 节，不依赖 Pi 选型通过 |
 | V1 | 待开始 | A2 | 原生音频单轮验证，换模型重查能力，验证取消、停播与设备释放，分清原音与转写 |
 | V2 | 待开始 | V1、L2 | 验证连续对话、录音隐私、发音证据和教师标注对照，单列不支持评分的情形 |
@@ -154,6 +157,15 @@
 | 2026-12-16 / Codex / D1 | 使用项目 build-sidecar.ts 的 CSS、CodeMode 内联插件编译合成章节驱动，空 PATH、独立 HOME 与 SQLite 下重放三个退出点。 | 直接 bun build --compile 因 css-tree 动态 patch.json 缺失启动失败。复用项目插件后各派发一次，恢复 2209、621、508 ms，依次 committed、pending、committed，词条数 1、0、1，三库 integrity_check 和 foreign_key_check 通过。 | 仅覆盖隔离的 Linux 测试二进制，未验收 Tauri 安装包。完成全仓门禁。 |
 | 2026-12-16 / Codex / D1 | 调整独立测试子进程的冷启动限时至每进程 25 秒，两进程用例总限时 60 秒。增加任务完成数、尝试次数、完整性和外键断言，产品超时未改。 | 首次全仓 1770 通过、12 跳过、1 失败，reopens the same forced import after exit at before 在 8184.79 ms 收到测试自设 8 秒限时的 SIGTERM（143）。未见验证目录 live-dev，主机一分钟负载 15.66，其他两组恢复通过。 | 从定向测试起重跑统一门禁。 |
 | 2026-12-16 / Codex / D1 | D1 已完成。[章节请求与回执](agent-runtime.md#章节请求与回执)及架构已回写。work/agent-lifecycle 接续 0b5a5e7，33 个变更文件与独立验证副本逐字节一致，此后仅更新台账。两个目录均无本轮遗留进程。 | 依次通过 bun test --timeout 20000（41 文件 331 通过、5 跳过）、bunx tsc -b --force、git diff --check、bun run test:all（319 文件 1771 通过、12 跳过、0 失败，142.15 秒）、Web 构建及 bun install --frozen-lockfile --ignore-scripts。构建提示部分分块超过 500 kB。真实章节另行通过。 | H1 未触发，Gateway 仍为唯一状态所有者。不引入 Pi Durable 或 Chord。下一项 L1 先验证旧档案升级和恢复，完整安装包另验。 |
+| 2026-12-16 / Codex / L1 | 接续本地 febb2c8，在独立副本准备 L1。检查旧档案、HTTP / WS 更新、语种镜像和今日计划。 | 开发分支干净，主工作区另有 README 和用户指南修改，未动。冻结安装及 test:prepare 通过。发现语言切换覆盖既有目标、主表回填漏新词数和过滤条件、远端保存失败仍报成功。 | 先做 L1a 旧档案升级和恢复，再做 L1b 桌面目标、L1c 今日活动。 |
+| 2026-12-16 / Codex / L1 | L1a 完成 v003 按语种保存交流开关、可空目标分和考试日期，补全主档案回填。同步主表与语种行使用同一事务。HTTP 校验、WS 共用协议，目标调整保留实际水平和历史。 | 首测丢失词级过滤并接受跨语种目标。修复后测试夹具直接复制主库遗漏 WAL，改用正式 exportDatabaseSnapshot。profile-goals、drizzle-learner-repository、migrations-catalog、schema-consistency 和 gateway-websocket 共 27 通过，含 v2 备份重开、语种隔离与注入失败回滚。 | 接入桌面档案和准确保存反馈。 |
+| 2026-12-16 / Codex / L1 | L1b 修复档案缓存与首次引导，按服务端完整档案更新，切换时不再写入默认考试目标。保存失败和空回执均返回失败。 | profile-language-sync 首测 2 项失败，修复后 6 通过、17 断言。其他语种的当天完成数不再继承。 | 完善目标表单和语种独立草稿，验证交互。 |
+| 2026-12-16 / Codex / L1 | L1b 完成语种档案切换、IELTS、日常交流兼考试、目标分和日期编辑。保留已有 UI 组件，用 BeUI CLI 获取 Input 后按项目主题裁掉动效依赖。 | profile-language-sync、onboarding、profile-goals 13 通过，类型检查通过。独立 language-goals.dom 测试通过，模拟切至已存日语 N2，验证原水平、目标分和配额，网关拒绝时弹窗保留，成功才关闭。 | 进入 L1c，复用当日计划，离线启动、调整与恢复。 |
+| 2026-12-16 / Codex / L1 | L1c 在 daily_study_plans 增加 v004 warmup_json。按语种、日期和目标冻结本地原创交流及阅读题，保存题目、答题记录、反馈、暂停与版本。网关独立判定，不计为考试成绩或技能掌握。 | daily-warmup.integration 首测缺少今日活动。接入后 8 文件 83 通过，验证答题、跨用户拒绝、过时版本、换题、时长、暂停和重开，旧计划与教材进度保留。 | 接入今日页面并执行交互回归。 |
+| 2026-12-16 / Codex / L1 | 今日页接入本地短练习，支持 2、4、6 分钟，按目标练生活回应或阅读。题目明确来源与完成条件，保留回答和解释。 | daily-warmup.dom 使用真实 Query、Gateway 和 SQLite。首测未等换题回执就提交，版本校验拒绝。测试改为逐次等待界面显示已确认状态，11 断言通过。 | 完整门禁和升级恢复复核。 |
+| 2026-12-16 / Codex / L1 | 修复 G5 持久层反向依赖，将短练习选题与状态变换放进 learning-progress/domain，持久化层仅负责归属和事务。 | 首次定向 181 通过、1 失败，gateway module boundaries (G5) 检出 R4 persistence → application。移动纯逻辑后 21 文件 182 通过，935 断言，未放宽规则。 | 复核真实 v2 库升级、全仓门禁。 |
+| 2026-12-16 / Codex / L1 | 额外从 febb2c8 原版 storage-sqlite 创建 v2 磁盘库，用其 exportDatabaseSnapshot 导出 WAL 一致性备份。独立升级原库和备份。 | 两库均达到 v4，语种行优先于旧主表镜像。日语 290 次和英语 82 次复习、原目标、未设分数与旧计划已完成记录均保留，integrity_check 和 foreign_key_check 通过。仅使用合成数据。 | 全仓与构建收尾。 |
+| 2026-12-16 / Codex / L1 | L1a–c 已完成。work/agent-lifecycle 从 febb2c8 继续，40 个文件与隔离副本逐字节一致，之后仅回写本台账。开发和验证目录无本轮常驻进程。 | 依次通过定向测试 21 文件 182 项、bunx tsc -b --force、git diff --check、bun run test:all（323 文件 1778 通过、12 跳过、0 失败，88.61 秒）、Web 构建及 bun install --frozen-lockfile --ignore-scripts。分块超过 500 kB 提示保留。 | 短练习时长仅作用于本地短练习，不计正式考试成绩。未验收完整安装包。L2 先选一篇真实日语新闻，核对来源、练习、随问、纠错与重启复测，再走教材。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
@@ -194,8 +206,8 @@
 
 | 模块 | 现有实现与证据 | 下一项必须证明的能力 |
 | --- | --- | --- |
-| 目标与学习档案 | [协议](../packages/protocol/src/schemas/profile.ts)、[选项](../apps/web/src/config/learner-profile-options.ts)、[持久化](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 按语种保存单个 studyGoal。已有 JLPT N2，日常会话选项只挂日语，尚无 IELTS | 语言、用途、考试和当前水平能独立表达。切换语种不串档，不把目标等级当成现有水平 |
-| 每日学习与主动带练 | [每日计划](../packages/learner-core/src/daily-plan.ts)、[计划进度](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts) 已有模板、进度覆盖和练习计划插入 | 能解释为什么今天选某项，用户改时长后只调整未完成部分。活动能直接开始，避免仅生成建议文本 |
+| 目标与学习档案 | [协议](../packages/protocol/src/schemas/profile.ts)、[选项](../apps/web/src/config/learner-profile-options.ts)、[持久化](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 按语种保存交流、考试和当前水平，支持交流兼 IELTS 或 JLPT N2，目标分和日期可不填 | 验证实际安装后的多语种切换、旧库升级与备份恢复 |
+| 每日学习与主动带练 | [每日计划](../packages/learner-core/src/daily-plan.ts)、[计划进度](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts) 已有模板、进度覆盖和练习计划插入。今日页增加可离线作答的[短练习](../apps/web/src/components/today-plan/DailyWarmupCard.tsx)，支持选时长、替换、暂停和继续 | 短练习以外的教材和新闻活动仍需验证真实来源、纠错与复测 |
 | 导师、随问与工具 | [上下文](../packages/agent-runtime/src/contracts/context.ts)、[工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts)、[历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) 支持当前题目、课文、历史与工具分配。当前暂停向上游模型注入学习者画像 | 随问准确指向当前对象，返回时保留答案和位置。标注本地资料与模型输出，区分准备执行、已完成和失败 |
 | 教材和个人资料 | [资料库](../apps/gateway/src/modules/library) 已有导入、目录、章级提炼、阅读和批注。PDF 同步与后台入口本轮共用输入解析 | 不导入教材也能开始。指定教材时保证出处、章节范围和断点。重试只补失败内容，保留已学资产 |
 | 课程、新闻与阅读 | [新闻管线](../apps/gateway/src/modules/curriculum/application/generate-news-passage.ts) 保留真实 RSS 摘要与正文摘录。所有候选源失败时返回业务错误，不再生成离线新闻 | 区分原文、摘要、改写与模拟材料。提问能定位原句，无法取得真实新闻时不得冒充当日新闻 |
