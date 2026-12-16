@@ -390,6 +390,7 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
   const toasts: string[] = [];
   mockInfra(toasts);
   const { usePitchRecorder } = await import('../pitch-coach/usePitchRecorder.js');
+  const { PitchEvalScorecard } = await import('../pitch-coach/PitchEvalScorecard.js');
   let hook!: ReturnType<typeof usePitchRecorder>;
   const frames: FrameRequestCallback[] = [];
   const globals = globalThis as unknown as Record<string, unknown>;
@@ -422,7 +423,7 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => { mediaCalls++; return heldMedia ?? Promise.resolve(stream); } } });
   function Harness({ word }: { word: string }) {
     hook = usePitchRecorder({ canvasRef: { current: null }, pitchPattern: ['L', 'H'], pitchType: '平板', contextKey: word, durationMs: 0 });
-    return <p>{hook.phase}</p>;
+    return <>{hook.phase}{hook.evalResult && <PitchEvalScorecard result={hook.evalResult} />}</>;
   }
   try {
     await act(async () => { dom!.root.render(<Harness word="first" />); });
@@ -455,6 +456,45 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
     expect(stopped).toBe(3);
     expect(hook.phase).toBe('idle');
     expect(toasts).toContain('context failed');
+    failContext = false;
+    async function analyze(samples: Float32Array) {
+      decodedBytes = [];
+      await act(async () => { await hook.startRecording(); });
+      await act(async () => { frames.shift()!(0); });
+      await waitFor(() => decodedBytes.length > 0);
+      await act(async () => { releaseDecode({ sampleRate: 8000, getChannelData: () => samples }); });
+      await settle();
+      expect(hook.phase).toBe('idle');
+    }
+    await analyze(new Float32Array(8000));
+    expect(hook.evalResult).toBeNull();
+    expect(toasts.some(message => message.includes('有效发声太少'))).toBe(true);
+    expect(toasts.some(message => message.includes('综合'))).toBe(false);
+    const tones = (low: number) => Float32Array.from({ length: 8000 }, (_, i) =>
+      Math.sin(2 * Math.PI * i * (i < 4000 ? low : 300) / 8000));
+    await analyze(tones(180));
+    expect(hook.evalResult?.segments).toHaveLength(2);
+    expect(hook.evalResult?.previous).toBeUndefined();
+    await analyze(tones(220));
+    expect(hook.evalResult?.previous?.[0]?.hz).toBeLessThan(200);
+    expect(hook.evalResult?.segments[0]?.hz).toBeGreaterThan(200);
+    const report = dom!.dom.window.document.body.textContent;
+    expect(report).toContain('上次');
+    expect(report).toContain('Hz');
+    expect(report).not.toContain('/ 100');
+    await act(async () => { dom!.root.render(<Harness word="third" />); });
+    expect(hook.evalResult).toBeNull();
+    await analyze(tones(180));
+    expect(hook.evalResult?.previous).toBeUndefined();
+    await act(async () => { hook.clearEvalResult(); });
+    expect(hook.evalResult).toBeNull();
+    await analyze(tones(220));
+    expect(hook.evalResult?.previous).toBeUndefined();
+    await act(async () => { await hook.startRecording(); });
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(hook.phase).toBe('idle');
+    expect(stopped).toBe(9);
+    expect(closed).toBe(7);
   } finally {
     await act(async () => { dom!.root.unmount(); });
     globals.AudioContext = previous.context; globals.MediaRecorder = previous.recorder;

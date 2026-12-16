@@ -33,6 +33,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 | vocabulary 或 row | 同上 | 固定词汇讲解只写所选全局词或教材行，读回版本、讲解及完整闪卡 |
 | audio | [native-luna-audio](../apps/gateway/src/__tests__/native-luna-audio.test.ts) | 仅读取会话能力，切换模型再切回，不发 prompt |
 | voice 或 voice-stop | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 明确选 gpt-6.3-astra，合成随机五位数并核对回答，或在首段中断。需要 Linux、Python 3、Flite SLT |
+| voice-dialog | 同上 | 同一临时原生线程连续发两段不同的随机数字，校验两段顺序、模型、线程和本地记录，依赖与 voice 相同 |
 | chapter | [native-luna-chapter](../apps/gateway/src/modules/library/__tests__/native-luna-chapter.test.ts) | 单章事务、端点回收及重复打开不重发 |
 
 例如 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。使用其他模式时同时替换模式与测试文件名。
@@ -52,6 +53,15 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 2026-12-16 用已登录的 ChatGPT 原生会话测得 gpt-6-luna 不支持原音，切到 gpt-6.3-astra 后支持，切回又不支持。Astra 单轮正确返回合成数字，首段 9845 ms，完成 9950 ms。另一次首段 9775 ms 发中断，11819 ms 收到 INTERRUPTED，只有一个文本增量。计时从 Gateway 收到请求开始，无单轮费用回执。以上样本不用于判定发音质量或承诺延迟。
 
 本地运行 `bun scripts/ops/verify-coach-recorder.ts` 需要 google-chrome，使用临时配置、虚拟麦克风和回环地址，校验实际编码及两次音轨释放，不请求模型。该测试不覆盖 Tauri WebView 和实体音频设备。
+
+### 连续追问与录音隐私
+
+导师按次确认发送录音。第二次发送沿用相同的用户、通道、模型、线程与工具集，仍需确认本轮音频能力。普通否定句不会因单个“不要”打开闪卡草稿丢弃工具。工具集或运行时改变时仍走会话隔离逻辑。2026-12-16 原生 Astra 两轮分别耗时 8545 ms 和 2547 ms，第二轮能按序回答前后两段合成数字。此项仅验证两次独立提交。
+
+- 导师录音发送前可用“丢弃录音”清除。确认后原音交给所示运行时，文字输入、回答及其中可能包含的转述可进入对话历史。停止回合或清屏不撤回已发内容，也不删除服务商、CLI 或已有文字记录。
+- [日语声调练习](../apps/web/src/components/pitch-coach/usePitchRecorder.ts)的录音仅用于本地分析，分析后释放。对照只在页面内存保留最近两次有效测量，点击“清除音高对照”、换词、换设备或卸载即清除。整词 TTS 仅提供读音参考，未验证最小对立词声调。
+- [信号分析](../apps/web/src/lib/pitch-analyze.ts)从第一至最后一个有效窗等分采样时段，列出基频中位数。整体及分段有效窗占比不足 30%，或任一段少于两个有效窗时不显示对照。该阈值用于过滤稀疏信号，未校准为发音评分。没有音节边界、噪声分类或教师评测依据，不能推断流畅度、英语音素和重音、日语长短音、促音或声调是否正确。
+- 后续对照需要经授权且带教师标注的同一批录音，逐条关联目标读音、起止时间、错误类型及教师判定。按语种和现象分开记录一致数、误报、漏报与无法判定数。合成信号仅验证采样和计算，不计入教师对照。
 
 ## 一、统一领域接口
 

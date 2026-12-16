@@ -25,6 +25,14 @@ describe('tool-catalog（中央目录）', () => {
     }
   });
 
+  it('语音追问中普通否定句不会增加草稿删除工具或换掉会话', () => {
+    const tools = (userPrompt: string) => resolveSessionTools({ intent: 'FREE_COACH', userPrompt });
+    const baseline = tools('【原音】听英文录音，禁止使用工具。');
+    expect(tools('【原音】听新的英文录音，不要其他文字或工具。')).toEqual(baseline);
+    expect(tools('不要删除草稿')).not.toContain('flashcards.draft_dismiss');
+    expect(tools('把这条草稿删掉')).toContain('flashcards.draft_dismiss');
+  });
+
   it('词汇讲解任务集固定三件套，不受提示词干扰', () => {
     const tools = resolveSessionTools({ task: 'vocabulary.explain', userPrompt: '推送到Anki并收藏' });
     expect(tools).toEqual([...VOCABULARY_EXPLAIN_TOOLS]);

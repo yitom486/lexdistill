@@ -1,9 +1,4 @@
-/**
- * 跟读音高分析（纯函数，不碰 DOM/麦克风）。
- * 流程：录音 PCM → 自相关法逐窗估 f0 → 按拍取中值定 H/L → 与课程声调模板比对打分。
- * 无模型、无随机数：同样的录音永远得到同样的分数；无麦克风时调用方不得编分。
- */
-
+/** 本地跟读信号分析。模板只说明目标高低，未经教师标注校验，不生成发音成绩。 */
 export interface PitchContourPoint {
   timeSec: number;
   /** 基频 Hz；null = 该窗无 voicing（静音/清音）。 */
@@ -19,22 +14,6 @@ export interface PitchAnalyzeOptions {
   clarityThreshold?: number | undefined;
 }
 
-export interface MoraPitchVerdict {
-  moraIndex: number;
-  expected: 'H' | 'L';
-  observed: 'H' | 'L' | null;
-  matched: boolean;
-}
-
-export interface PitchMatchResult {
-  /** 0-100：拍位高低命中率。 */
-  pitchMatch: number;
-  /** 0-100：浊音窗占比（节奏连贯度代理）。 */
-  fluency: number;
-  perMora: MoraPitchVerdict[];
-  voicedRatio: number;
-}
-
 /** 单窗归一化自相关基频估计；无 voicing 返回 null（不臆造频率）。 */
 export function estimateWindowF0(
   frame: Float32Array,
@@ -45,12 +24,13 @@ export function estimateWindowF0(
 ): number | null {
   const n = frame.length;
   if (n < 16 || sampleRate <= 0) return null;
+  const mean = frame.reduce((sum, value) => sum + value, 0) / n;
   let energy = 0;
   for (let i = 0; i < n; i++) {
-    const v = frame[i] ?? 0;
+    const v = frame[i]! - mean;
     energy += v * v;
   }
-  if (energy < 1e-8) return null;
+  if (!Number.isFinite(energy) || energy < 1e-8) return null;
 
   const minLag = Math.max(2, Math.floor(sampleRate / maxHz));
   const maxLag = Math.min(n - 1, Math.ceil(sampleRate / minHz));
@@ -61,7 +41,7 @@ export function estimateWindowF0(
   for (let lag = minLag; lag <= maxLag; lag++) {
     let corr = 0;
     for (let i = 0; i + lag < n; i++) {
-      corr += (frame[i] ?? 0) * (frame[i + lag] ?? 0);
+      corr += (frame[i]! - mean) * (frame[i + lag]! - mean);
     }
     const normalized = corr / energy;
     if (normalized > bestCorr) {
@@ -107,75 +87,33 @@ function median(values: number[]): number | null {
     : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
 }
 
-/**
- * 轮廓按拍三等分取中值，与模板 H/L 比对（相对判定：高于全段中值即 H，
- * 不依赖绝对音高，男女声通用）。无浊音拍记 mismatch，不送分。
- */
-export function scorePitchMatch(
+export interface PitchSegment {
+  startSec: number;
+  endSec: number;
+  expected: 'H' | 'L';
+  hz: number;
+}
+
+/** Divide the voiced span into equal time ranges. This is not syllable alignment. */
+export function pitchEvidence(
   contour: PitchContourPoint[],
-  expected: Array<'H' | 'L'>
-): PitchMatchResult {
-  const moraCount = expected.length;
-  const perMora: MoraPitchVerdict[] = [];
-  if (moraCount === 0 || contour.length === 0) {
-    return { pitchMatch: 0, fluency: 0, perMora, voicedRatio: 0 };
+  expected: Array<'H' | 'L'>,
+): PitchSegment[] | null {
+  const voiced = contour.filter(p => p.freqHz !== null && Number.isFinite(p.freqHz) && p.freqHz > 0);
+  if (!expected.length || !voiced.length || voiced.length / contour.length < 0.3) return null;
+  const first = contour.indexOf(voiced[0]!);
+  const length = contour.lastIndexOf(voiced.at(-1)!) - first + 1;
+  const segments: PitchSegment[] = [];
+  for (const [index, target] of expected.entries()) {
+    const start = first + Math.floor(index * length / expected.length);
+    const end = first + Math.floor((index + 1) * length / expected.length);
+    const values = contour.slice(start, end).map(p => p.freqHz)
+      .filter((f): f is number => f !== null && Number.isFinite(f) && f > 0);
+    if (values.length < 2 || values.length / (end - start) < 0.3) return null;
+    const hz = median(values);
+    if (hz === null) return null;
+    segments.push({ startSec: contour[start]!.timeSec, endSec: contour[end - 1]!.timeSec,
+      expected: target, hz: Math.round(hz) });
   }
-  const voiced = contour.filter((p) => p.freqHz !== null);
-  const voicedRatio = voiced.length / contour.length;
-  const globalMedian = median(voiced.map((p) => p.freqHz as number));
-
-  let matched = 0;
-  for (let m = 0; m < moraCount; m++) {
-    const start = Math.floor((m * contour.length) / moraCount);
-    const end = Math.floor(((m + 1) * contour.length) / moraCount);
-    const slice = contour.slice(start, Math.max(end, start + 1));
-    const sliceVoiced = slice
-      .map((p) => p.freqHz)
-      .filter((f): f is number => f !== null);
-    const sliceMedian = median(sliceVoiced);
-    // 严格大于才判 H：50/50 对半时全局中值恰落低簇，>= 会把低音误判为 H
-    const observed: 'H' | 'L' | null =
-      sliceMedian === null || globalMedian === null
-        ? null
-        : sliceMedian > globalMedian
-          ? 'H'
-          : 'L';
-    const ok = observed !== null && observed === expected[m];
-    if (ok) matched++;
-    perMora.push({
-      moraIndex: m,
-      expected: expected[m]!,
-      observed,
-      matched: ok,
-    });
-  }
-
-  const pitchMatch = Math.round((matched / moraCount) * 100);
-  const fluency = Math.round(voicedRatio * 100);
-  return { pitchMatch, fluency, perMora, voicedRatio };
-}
-
-/** 综合分 = 拍位命中 70% + 浊音占比 30%（四舍五入；输入空轮廓得 0）。 */
-export function overallPitchScore(result: PitchMatchResult): number {
-  return Math.round(result.pitchMatch * 0.7 + result.fluency * 0.3);
-}
-
-/** 评语完全由实测数据派生（确定性；无随机、无模板套话之外的臆造）。 */
-export function describePitchFeedback(
-  result: PitchMatchResult,
-  pitchTypeLabel: string
-): string {
-  const missed = result.perMora.filter((m) => !m.matched).map((m) => `第${m.moraIndex + 1}拍`);
-  if (result.pitchMatch >= 90 && result.fluency >= 60) {
-    return `极佳！声调走向完美契合${pitchTypeLabel}，高低起伏转折利落自然。`;
-  }
-  if (result.pitchMatch >= 70) {
-    const where = missed.length > 0 ? `（${missed.join('、')}可再压准些）` : '';
-    return `良好！整体音高走向正确${where}，注意拍内保持平稳，不要拖长尾音。`;
-  }
-  if (result.voicedRatio < 0.3) {
-    return `这次有效发声太少（仅采到零星浊音），请靠近麦克风、放慢清晰地读一遍再测。`;
-  }
-  const where = missed.length > 0 ? `，尤其${missed.join('、')}的高低走反了` : '';
-  return `还需加油${where}。建议先听两遍示范原音，逐拍跟读后再测一次。`;
+  return segments;
 }

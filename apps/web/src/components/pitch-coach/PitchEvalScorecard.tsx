@@ -1,49 +1,26 @@
-import { motion } from 'framer-motion';
 import type { PitchEvalResult } from './usePitchRecorder.js';
 
-interface PitchEvalScorecardProps {
-  result: PitchEvalResult;
-}
-
-/**
- * 声调评测报告：沉稳的语言学发音报告（音高吻合度 / 节拍流畅度 / 走势诊断）。
- * 分数克制呈现，不做玩具式大号打分与轻佻文案。
- */
-export function PitchEvalScorecard({ result }: PitchEvalScorecardProps) {
+export function PitchEvalScorecard({ result }: { result: PitchEvalResult }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      className="surface-card rounded-xl p-4 space-y-3"
-      role="status"
-      aria-label="声调评测报告"
-    >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-ink-faint-soft">
-          声调评测报告
-        </span>
-        <div className="flex items-baseline gap-1">
-          <span className="text-2xl font-bold font-mono text-ink tracking-tight">
-            {result.score}
-          </span>
-          <span className="text-xs text-ink-faint-soft font-mono">/ 100</span>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="p-2 rounded-lg bg-surface-coal/60 border border-line-hairline flex justify-between gap-2">
-          <span className="text-ink-faint-soft">音高吻合度</span>
-          <span className="font-bold font-mono text-ink">{result.pitchMatch}%</span>
-        </div>
-        <div className="p-2 rounded-lg bg-surface-coal/60 border border-line-hairline flex justify-between gap-2">
-          <span className="text-ink-faint-soft">节拍流畅度</span>
-          <span className="font-bold font-mono text-ink">{result.fluency}%</span>
-        </div>
-      </div>
-
-      <p className="text-xs text-ink-faint-soft leading-relaxed font-serif">
-        {result.comment}
-      </p>
-    </motion.div>
+    <div className="surface-card rounded-xl p-4 space-y-3 text-xs" role="status" aria-label="音高对照">
+      <p className="font-semibold text-ink">音高对照</p>
+      <p className="text-ink-muted">按发声时段等分，显示各段基频中位数。分段未经音节对齐，仅供跟读参考。</p>
+      <table className="w-full text-left tabular-nums">
+        <thead className="text-ink-muted">
+          <tr><th>采样时间（秒）</th><th>目标</th>{result.previous && <th>上次</th>}<th>本次</th></tr>
+        </thead>
+        <tbody>
+          {result.segments.map((item, i) => (
+            <tr key={i} className="border-t border-line-hairline">
+              <td className="py-2">{item.startSec.toFixed(2)}–{item.endSec.toFixed(2)}</td>
+              <td>{item.expected === 'H' ? '高' : '低'}</td>
+              {result.previous && <td>{result.previous[i]?.hz} Hz</td>}
+              <td>{item.hz} Hz</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-ink-muted">可再录一次对照。这里不评判音素、流畅度或整体发音。</p>
+    </div>
   );
 }

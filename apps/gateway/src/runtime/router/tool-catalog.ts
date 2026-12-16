@@ -23,11 +23,11 @@ export const READ_BY_INTENT: Record<string, string[]> = {
   REVIEW_MISTAKES: ['mistakes.list'],
 };
 
-export const WRITE_BY_HINT: Array<{ pattern: RegExp; tools: string[] }> = [
+export const WRITE_BY_HINT: Array<{ pattern: RegExp; exclude?: RegExp; tools: string[] }> = [
   { pattern: /收藏|加入生词|生词本|记住这个词/, tools: ['flashcards.collect'] },
   { pattern: /草稿|待确认|整理成卡|做成卡片/, tools: ['flashcards.drafts_list', 'flashcards.draft_propose'] },
   { pattern: /接受|确认入库|草稿.*入库|入库.*草稿/, tools: ['flashcards.draft_accept'] },
-  { pattern: /不要|丢弃|删掉.*草稿|草稿.*删/, tools: ['flashcards.draft_dismiss'] },
+  { pattern: /丢弃|删[掉除].*草稿|草稿.*删[掉除]/, exclude: /不要|别|禁止|无需/, tools: ['flashcards.draft_dismiss'] },
   { pattern: /攻克|解决这道|掌握了|我会了|标为已会/, tools: ['mistakes.resolve'] },
   { pattern: /anki|Anki|推送/, tools: ['flashcards.anki_push', 'flashcards.render'] },
   { pattern: /AI讲解|生成讲解|保存讲解/, tools: ['vocabulary.learning.submit'] },
@@ -90,8 +90,12 @@ export function resolveSessionTools(input: SessionToolsInput): string[] {
     if (pattern.test(prompt)) push(tools);
   }
   // WRITE 必须明示：意图本身不开写权限
-  for (const { pattern, tools } of WRITE_BY_HINT) {
-    if (pattern.test(prompt)) push(tools);
+  const clauses = prompt.split(/[，。！？；\n]/);
+  for (const { pattern, exclude, tools } of WRITE_BY_HINT) {
+    const matches = exclude
+      ? clauses.some(clause => pattern.test(clause) && !exclude.test(clause))
+      : pattern.test(prompt);
+    if (matches) push(tools);
   }
   return picked;
 }

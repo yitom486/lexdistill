@@ -133,8 +133,8 @@ export function useCommandActions(unresolvedMistakeCount: number): CommandAction
       {
         id: 'nav-pitch',
         category: '导航',
-        title: '前往 AI 日语声调与口语纠音',
-        subtitle: '高低起伏走势线与实时声波跟读打分',
+        title: '前往日语声调练习',
+        subtitle: '听参考读音，在本机录音并对照两次跟读的音高',
         icon: <Mic className="w-4 h-4" />,
         shortcut: 'Tab 5',
         onSelect: () => setActiveTab('PITCH'),

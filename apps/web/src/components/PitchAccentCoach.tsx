@@ -35,7 +35,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
     canvasRef,
     pitchPattern: currentWord?.pitchPattern ?? [],
     pitchType: currentWord?.pitchType ?? '',
-    contextKey: currentWord?.kanji ?? '',
+    contextKey: currentWord?.id ?? '',
   });
 
   if (!currentWord) {
@@ -58,7 +58,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
     );
   }
 
-  // 真人示范音：单假名播内置；单词走实时 TTS（整词语调不能拼接）。
+  // 单假名播内置音频，整词朗读使用语音合成。
   const playModelVoice = (kana: string) => {
     sound.playClick();
     void playKanaText(kana).then((played) => {
@@ -76,16 +76,19 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
     <div className="space-y-6">
       <div className="surface-card rounded-2xl p-5">
         <div className="flex items-center gap-2">
-          <Badge variant="gold">声调评测 · Pitch Accent</Badge>
+          <Badge variant="gold">声调练习 · Pitch Accent</Badge>
           <span className="text-xs text-ink-ghost">
             日语特有高低重音可视化评测
           </span>
         </div>
         <h2 className="text-xl sm:text-2xl font-serif font-bold text-ink mt-1 tracking-tight">
-          声调走向精准训练与跟读评分
+          听辨日语声调，跟读对照音高
         </h2>
       </div>
 
+      <p className="text-xs text-ink-muted">
+        整词参考读音由语音合成生成，同假名词可能听起来相同。目标高低请看词条标注。
+      </p>
       <PitchWordPicker
         words={words}
         selectedWordIndex={safeIndex}
@@ -118,11 +121,12 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
                 </Badge>
                 <Button
                   size="sm"
+                  disabled={recorder.isRecording}
                   onClick={() => playModelVoice(currentWord.kana)}
                   className="gap-1.5"
                 >
                   <Volume2 className="w-4 h-4" />
-                  <span>听示范</span>
+                  <span>听参考读音</span>
                 </Button>
                 {onOpenTutor && (
                   <Button
@@ -194,11 +198,12 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
                   <Button
                     variant="link"
                     size="sm"
+                    disabled={recorder.isRecording}
                     onClick={() => playModelVoice(currentWord.contrastPair!.kana)}
                     className="h-auto p-0 text-xs gap-1"
                   >
                     <Volume2 className="w-3 h-3" />
-                    试听对比词声调
+                    听对比词读音
                   </Button>
                 </div>
                 <div className="flex items-center justify-between text-sm">
@@ -219,16 +224,16 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
           </div>
         </div>
 
-        {/* 右侧：实时录音跟读评测器 */}
+        {/* 右侧：本地录音跟读对照 */}
         <div className="lg:col-span-5">
           <div className="surface-card rounded-2xl p-6 space-y-5">
             <div>
               <h3 className="text-base font-bold text-ink flex items-center gap-2">
                 <Mic className="w-4 h-4 text-gold-warm" />
-                麦克风实时跟读打分
+                本地跟读对照
               </h3>
               <p className="text-xs text-ink-ghost mt-1">
-                点击按钮朗读「{currentWord.kanji}」，录音将与声调模板逐拍比对
+                朗读「{currentWord.kanji}」。录音仅在本机分析，分析后释放。换词会清除对照数据。
               </p>
             </div>
 
@@ -253,13 +258,16 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
                   className="w-full py-3 text-sm font-bold flex items-center justify-center gap-2 shadow-lg"
                 >
                   <Mic className="w-4 h-4" />
-                  <span>开始跟读录音 (2.8s)</span>
+                  <span>{recorder.hasMeasurement ? '再录一次对照' : '开始跟读录音'} (2.8s)</span>
                 </ShimmerButton>
               )}
             </div>
 
             {recorder.evalResult && (
               <PitchEvalScorecard result={recorder.evalResult} />
+            )}
+            {recorder.hasMeasurement && !recorder.isRecording && (
+              <Button size="sm" variant="outline" onClick={recorder.clearEvalResult}>清除音高对照</Button>
             )}
           </div>
         </div>

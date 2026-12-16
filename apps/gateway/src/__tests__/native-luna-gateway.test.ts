@@ -141,18 +141,23 @@ for (const [source, input, evidence] of [
     }), 150_000);
 }
 
+function syntheticCode() {
+  const code = String(10000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 90000);
+  const synth = Bun.spawnSync(['python3', join(import.meta.dir, 'spoken-code.py'), code]);
+  if (synth.exitCode || synth.stdout.length < 1000) throw new Error('Synthetic fixture requires Python 3 and Flite SLT');
+  return { code, audio: { mimeType: 'audio/wav', data: synth.stdout.toString('base64') } };
+}
+
 it.skipIf(mode !== 'voice' && mode !== 'voice-stop')('validates one native recording with a synthetic spoken code', () =>
   withGateway(async (gateway, _repo, sessionId) => {
     const model = 'gpt-6.3-astra';
     const options = await gateway.getRuntimeOptions(agentOptions.runtimeId, model);
     expect(options.audioPromptSupport).toBe('supported');
-    const code = String(10000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 90000);
-    const synth = Bun.spawnSync(['python3', join(import.meta.dir, 'spoken-code.py'), code]);
-    if (synth.exitCode || synth.stdout.length < 1000) throw new Error('Synthetic fixture requires Python 3 and Flite SLT');
+    const { code, audio } = syntheticCode();
     const stop = mode === 'voice-stop';
     const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
       userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, model, lane: 'coach' },
-      audio: { mimeType: 'audio/wav', data: synth.stdout.toString('base64') },
+      audio,
       input: '听录音中用英语念的数字，不要调用工具或猜测。' + (stop
         ? '先写出这串数字，然后逐行写出六十句练习这些数字的例句。'
         : '仅输出听到的五位阿拉伯数字，不加空格、标点或解释。'),
@@ -182,5 +187,40 @@ it.skipIf(mode !== 'voice' && mode !== 'voice-stop')('validates one native recor
     } else {
       expect(turn.source).toBe('agent');
       expect(matched).toBe(true);
+    }
+  }), 60000);
+
+it.skipIf(mode !== 'voice-dialog')('answers a second recording in the same native thread with no audio in the transcript', () =>
+  withGateway(async (gateway, _repo, sessionId) => {
+    const model = 'gpt-6.3-astra';
+    const options = await gateway.getRuntimeOptions(agentOptions.runtimeId, model);
+    expect(options.audioPromptSupport).toBe('supported');
+    const first = syntheticCode();
+    const next = syntheticCode();
+    if (first.code === next.code) throw new Error('Synthetic recordings must differ');
+    let threadId: string | undefined;
+    for (const [index, sample] of [first, next].entries()) {
+      const start = Date.now();
+      const result = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+        userId, intent: 'FREE_COACH', audio: sample.audio,
+        agentOptions: { ...agentOptions, model, lane: 'coach', ...(threadId ? { threadId } : {}) },
+        input: index === 0 ? '听英文录音，只写出听到的五位阿拉伯数字，禁止使用工具。'
+          : '听新的英文录音。依次写出上一轮的五位数字和本轮的五位数字，两串用一个斜杠分隔，不要其他文字或工具。',
+      }));
+      if (!result.ok) throw new Error(result.error.code);
+      const turn = result.value.payload as { status: string; source: string; model: string; threadId?: string; finalOutput: string };
+      expect(turn.status).toBe('COMPLETED');
+      expect(turn.source).toBe('agent');
+      expect(turn.model).toBe(model);
+      if (!turn.threadId) throw new Error('Missing thread');
+      if (threadId) expect(turn.threadId === threadId).toBe(true);
+      threadId = turn.threadId;
+      const matched = turn.finalOutput.trim() === (index === 0 ? first.code : first.code + '/' + next.code);
+      const items = gateway.acpLedger.getTranscriptItems(threadId);
+      console.info('voice-dialog', { turn: index + 1, ms: Date.now() - start, matched, entries: items?.length });
+      expect(matched).toBe(true);
+      expect(items).toHaveLength((index + 1) * 2);
+      const history = JSON.stringify([items, gateway.acpLedger.listConversations()]);
+      for (const value of [first, next]) expect(history.includes(value.audio.data.slice(0, 128))).toBe(false);
     }
   }), 60000);

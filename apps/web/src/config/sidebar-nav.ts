@@ -93,7 +93,7 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroupDef[] = [
     defaultOpen: false,
     items: [
       { id: 'SHADOWING', label: '精听与听写', icon: 'Headphones' },
-      { id: 'PITCH', label: '声调纠音', icon: 'Mic', tracks: ['ja'] },
+      { id: 'PITCH', label: '声调练习', icon: 'Mic', tracks: ['ja'] },
     ],
   },
 ];

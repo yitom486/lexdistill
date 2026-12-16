@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  describePitchFeedback,
   estimatePitchContour,
   estimateWindowF0,
-  overallPitchScore,
-  scorePitchMatch,
-  type PitchContourPoint,
+  pitchEvidence,
 } from '../pitch-analyze.js';
 
 /** 合成指定频率的正弦窗（测试用标准信号，杜绝随机）。 */
@@ -37,44 +34,34 @@ describe('estimateWindowF0', () => {
     // 自相关峰值落在最近整数 lag，容差半个 lag 步进
     expect(Math.abs((f0 ?? 0) - 220)).toBeLessThan(12);
     expect(estimateWindowF0(new Float32Array(800), 8000)).toBeNull();
+    expect(estimateWindowF0(new Float32Array(800).fill(0.25), 8000)).toBeNull();
   });
 });
 
-describe('scorePitchMatch', () => {
-  it('scores a high-low contour against H-L template', () => {
-    const sr = 8000;
-    // 前半 300Hz、后半 180Hz：期望 H-L 全中
-    const samples = concat([sineWave(300, sr, 0.4), sineWave(180, sr, 0.4)]);
-    const contour = estimatePitchContour(samples, sr);
-    expect(contour.length).toBeGreaterThan(0);
-    const result = scorePitchMatch(contour, ['H', 'L']);
-    expect(result.pitchMatch).toBe(100);
-    expect(result.perMora.map((m) => m.observed)).toEqual(['H', 'L']);
-    expect(overallPitchScore(result)).toBeGreaterThanOrEqual(90);
-    expect(describePitchFeedback(result, '头高型')).toContain('极佳');
+describe('pitchEvidence', () => {
+  it('preserves the frequency and time evidence for both matching and inverted contours', () => {
+    for (const [first, second] of [[300, 180], [180, 300]] as const) {
+      const samples = concat([sineWave(first, 8000, 0.4), sineWave(second, 8000, 0.4)]);
+      const result = pitchEvidence(estimatePitchContour(samples, 8000), ['H', 'L']);
+      expect(result?.map(s => s.expected)).toEqual(['H', 'L']);
+      expect(Math.abs(result![0]!.hz - first)).toBeLessThan(12);
+      expect(Math.abs(result![1]!.hz - second)).toBeLessThan(12);
+      expect(result![0]!.endSec).toBeLessThan(result![1]!.startSec);
+    }
   });
 
-  it('penalizes inverted contour without inventing pitch', () => {
-    const sr = 8000;
-    const samples = concat([sineWave(180, sr, 0.4), sineWave(300, sr, 0.4)]);
-    const contour = estimatePitchContour(samples, sr);
-    const result = scorePitchMatch(contour, ['H', 'L']);
-    expect(result.pitchMatch).toBe(0);
-    expect(result.perMora.every((m) => !m.matched)).toBe(true);
-    expect(describePitchFeedback(result, '头高型')).toContain('走反');
-  });
-
-  it('returns zeros (never NaN) for empty or silent input', () => {
-    const empty = scorePitchMatch([], ['H', 'L']);
-    expect(empty.pitchMatch).toBe(0);
-    expect(empty.fluency).toBe(0);
-    expect(overallPitchScore(empty)).toBe(0);
-    const silentContour: PitchContourPoint[] = [
-      { timeSec: 0, freqHz: null },
-      { timeSec: 0.02, freqHz: null },
-    ];
-    const silent = scorePitchMatch(silentContour, ['H', 'L']);
-    expect(silent.pitchMatch).toBe(0);
-    expect(describePitchFeedback(silent, '头高型')).toContain('有效发声太少');
+  it('does not assess silence, noise, insufficient or missing ranges', () => {
+    const contour = (values: Array<number | null>) => values.map((freqHz, index) => ({ timeSec: index * 0.02, freqHz }));
+    for (const values of [[], [null, null], [100, 150], [100, 110, null, null, null, null, 200, 220],
+      [NaN, Infinity, 180, 200, 210, 220], [...Array(30).fill(null), 180, 180, 220, 220, 200, 200]]) {
+      expect(pitchEvidence(contour(values), ['L', 'H', 'L'])).toBeNull();
+    }
+    let seed = 12;
+    const noise = Float32Array.from({ length: 8000 }, () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 2147483648 - 1;
+    });
+    expect(pitchEvidence(estimatePitchContour(noise, 8000), ['H', 'L'])).toBeNull();
+    expect(pitchEvidence(contour([200, 180]), [])).toBeNull();
   });
 });

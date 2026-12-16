@@ -14,7 +14,7 @@ export interface WaveColors {
  * 单帧波形绘制：声学音高网格（虚线发丝标尺）+ 真实采样连线 + 主题辉光。
  * 颜色全部来自调用方传入的语义 Token（运行时读取），此处不写任何色值字面量。
  * 无麦克风信号时只画基线与文字说明，不合成演示波形冒充用户声音；
- * 绘制逐个原始采样点直连；评分依据原始采样（estimatePitchContour）。
+ * 绘制逐个原始采样点直连；基频分析依据原始采样（estimatePitchContour）。
  */
 export function paintWaveFrame(
   canvas: HTMLCanvasElement,
@@ -75,7 +75,7 @@ export function paintWaveFrame(
   }
   if (points.length === 0 || !colors.trace) return;
 
-  // 原始采样点直连；评分仍由原始声学轮廓负责。
+  // 原始采样点直连；基频另从原始录音提取。
   c.save();
   c.strokeStyle = colors.trace;
   c.lineWidth = 2.5;
