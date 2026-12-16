@@ -195,7 +195,7 @@ export class McpTextbookSubmission {
   }
 
   /** 整章事务保存：仅网关驱动调用；缺必需类别由事务内的 E_LESSON_CONTENT_MISSING 拒绝。 */
-  async persist(): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>> {
+  async persist(taskId?: string): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>> {
     this.sealedFlag = true;
     await this.queue;
     if (this.receipt) return ok(this.receipt);
@@ -210,7 +210,8 @@ export class McpTextbookSubmission {
     if (this.rejected.size) {
       return err(this.error ?? new BusinessError('E_CONTENT_FORMAT_INVALID', '仍有未修正的内容操作', 'VALIDATION', true));
     }
-    const result = await this.repo.commitTextbookLesson(this.scope, this.buffer.changes);
+    const scope = taskId ? { ...this.scope, taskId, attemptId: this.assignment.assignmentId } : this.scope;
+    const result = await this.repo.commitTextbookLesson(scope, this.buffer.changes);
     if (result.ok) {
       this.receipt = result.value;
       this.error = undefined;

@@ -118,7 +118,7 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 **2026-12-16 验证结论**（[交接台账](desktop-learning-plan.md#交接台账)）
 
 - O1 复用 OpenTelemetry。Agent 追踪使用独立的本地 SQLite 导出器，不进入 OTLP 队列。设置 `LEXDISTILL_AGENT_TRACING=0` 可关闭。受控试验中的 Pi Telemetry 1.10.0 内存记录保留了异常原文，需要额外脱敏与容量控制，未引入。
-- D1 暂不采用 Pi Durable 1.10.0。官方静态入口编译后可在无全局 Node 环境运行，但外部调用发出后强退，允许一次重试会产生第二次请求。禁用重试只能保留中断状态。现有 SQLite 保存整章事务，跨重启仍需对账，不能据此自动重发。
+- D1 暂不采用 Pi Durable 1.10.0。官方静态入口编译后可在无全局 Node 环境运行，但外部调用发出后强退，允许一次重试会产生第二次请求。禁用重试只能保留中断状态。SQLite v002 将章节回执与学习内容一起提交，重启后保留未决请求。
 - H1 未触发。Chord 只作为 Pi Durable 的隔离试验依赖。产品仍由 Gateway 管理任务，单章提炼超时立即撤销章节权限，最多等 1 秒确认同一请求已取消，未确认则停止复用该 Worker。
 
 **以下是 2026-12-15 的选型记录。** 本机 Pi 源码快照为 [356d346e4](https://github.com/earendil-works/pi/tree/356d346e48a8c88f59e92981b20ffe30245cc39f/packages)，三个官方包的本机清单均为 1.7.0。下表的 npm 版本来自本次独立查询，供复核。正式采用时仍需按通过验证的版本固定依赖。
@@ -138,6 +138,20 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 - 先本机、默认无外发。设置队列容量、保留上限、退出等待上限及关闭开关。故障注入包括采集关闭、导出超时、队列满和应用退出。业务结果相同、资源释放、能关联失败位置才算通过。遥测不用于恢复或学习判分。
 
 ### D1 · 一章教材的恢复对照
+
+2026-12-16 结论为继续使用 Gateway 和 SQLite，不引入第二个执行器。Pi Durable 1.10.0 的独立编译试验中，发出请求后进程退出，允许一次重试时共发送两次，关闭重试时保留 interrupted。两种产品路径都需要自己的计费确认逻辑。现有 Gateway 仍是唯一状态所有者，未出现 H1 要求的共享写入场景。
+
+#### 章节请求与回执
+
+- [导入入口](../apps/gateway/src/modules/library/application/textbook-pipeline.ts) 对目录、来源、语言、模型、思考档位、运行时、覆盖选项及提取设置计算 SHA-256。未传教材 ID 时按用户、语言和来源生成稳定 ID。桌面端优先使用已保存的教材 ID。没有自动复活的后台任务，恢复须重新启动同一教材的提取。
+- [请求表](../packages/storage-sqlite/src/adapters/library/chapter-requests.ts) 只保留当前任务各章的检查点。目录、任务和 prepared 同事务建立。重新打开相同输入的 processing 任务复用原任务和次数。输入发生变化视为新任务，任何 pending 都会阻止改目录和再次提取，包括强制覆盖。
+- 每次 ask 前原子核对任务、所属教材、章节和剩余次数，写入 pending。登记成功至实际派发间的短窗口也按未决处理。请求抛错、未知终态和停止未确认均不自动重发。确认结束但没有提交时记录 settled，只有可修正的内容校验或缺少提交才可按预算再请求。
+- [整章事务](../packages/storage-sqlite/src/adapters/library/lesson-content-transaction.ts) 同时写入学习内容、索引、ready 和 committed。尝试标识不匹配时整笔拒绝。任务检查点失败后再次进入，核对原任务、输入、章节及已提交尝试，按已保存章数重算完成数。
+- 待确认入口在教材导入页。核对服务商记录后可以保留待确认或明确放弃该次结果。放弃时再次核实归属、运行状态与尝试标识，记为 abandoned 并结束原任务。放弃不会取消外部请求、退费或发起新请求。重新提取可能重复计费。旧版能读升级后的章节，但没有这套发送保护。
+
+#### 验证范围
+
+[独立进程测试](../apps/gateway/src/modules/library/__tests__/chapter-recovery.integration.test.ts) 在临时库中覆盖下表。空 PATH 的 Linux 合成驱动复用 sidecar 打包插件，三种退出各观察到一次派发，重启后提交章数分别为 1、0、1。真实 gpt-6-luna low 在正常完成后重开 SQLite，确认只派发一次。进程强退只使用受控驱动。用时、首测失败及门禁见[交接台账](desktop-learning-plan.md#交接台账)。
 
 以 [教材任务注册表](../apps/gateway/src/modules/library/application/pipeline-job-runner.ts)、[章级事务测试](../apps/gateway/src/modules/library/__tests__/lesson-content-transaction.integration.test.ts) 为现状基线。先用确定性适配器、独立进程和临时 SQLite 比较现有实现与候选实现。记录外部调用数、已提交章节数、恢复耗时、退出后进程和新增依赖。不能只测正向重启。
 

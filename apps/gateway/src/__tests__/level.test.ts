@@ -214,7 +214,7 @@ describe('placement exam（跳级通道）', () => {
         'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    expect(rows[0]).toEqual({ version: 1, name: 'v1-clean-baseline' });
     const tbl = repo
       .getRawDb()
       .query<{ name: string }, []>(

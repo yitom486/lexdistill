@@ -6,7 +6,7 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**A2 已通过真实原生测试，下一项为 D1 未决请求对账。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 完成离线对照，暂不采用 Pi Durable，跨重启未决请求仍需对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**D1 已完成，下一项为 L1 旧档案升级与恢复验证。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -37,7 +37,7 @@
 | A2b | 已完成 | A2a | 教材批处理复用 SDK，核对 Worker 隔离、终态与回收 |
 | A2c | 已完成 | A2b | 通过 SDK 原生插件接入 ChatGPT，验证 gpt-6-luna，保留自定义供应商隔离及旧偏好 |
 | O1 | 已完成 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
-| D1 | 待验证 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
+| D1 | 已完成 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
 | H1 | 未触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
 | L1 | 待开始 | C1 | 同语种交流与考试目标共存。先做旧档案升级与恢复验证，再打通今日活动。可与 A1 独立推进 |
 | L2 | 待开始 | A2、L1 | 日语新闻和教材各完成一轮练习、随问、纠错、重启复测。参考第 1 节，不依赖 Pi 选型通过 |
@@ -142,6 +142,18 @@
 | 2026-12-16 / Codex / A2c | 桌面全局词与教材行生成入口已用 DOM 验证，真实中断补上 INTERRUPT_ACK 内容断言。 | DOM 3 通过，已有 ContentExamples key 警告。真实 Luna 2.074 秒中断，确认 ACK、唯一 INTERRUPTED 终态、仅一条增量、通道释放和无残留历史。累计 10 条真实合成提示，含传码恢复 2、单章 1、中断 2、词汇 5，不涉及学习库。 | 执行完整工程门禁。 |
 | 2026-12-16 / Codex / A2c | 执行第一轮门禁，修正 Web 测试的网络替身类型。 | 31 文件 257 通过、5 手动跳过，随后 bunx tsc -b --force 报 TS2352，测试 fetch 缺 Bun 的 preconnect 方法。 | 保留原 preconnect 签名，重新按序运行六项门禁。 |
 | 2026-12-16 / Codex / A2c | A2、A2c 按真实交互、恢复、工具读写、单章批任务和中断回执验收。24 个变更文件与验证副本逐字节一致，此后仅更新台账。开发与测试目录无本轮常驻进程。 | 按序通过定向 bun test --timeout 20000（31 文件 257 通过、5 手动跳过）、bunx tsc -b --force、git diff --check、bun run test:all（318 文件 1760 通过、12 跳过、0 失败）、bun --filter @lexdistill/web build 及 bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过 5 项手动模型、3 项联网新闻和 4 项窗口测试。Web 有大分块警告，DOM 有 ContentExamples 列表 key 警告。 | D1 保留跨重启后未决外部请求对账，暂不引入 Pi Durable。H1 无跨进程状态所有权需求，未触发。原生验证仅覆盖指定环境与 gpt-6-luna low，其他模型、真实外部供应商和安装包尚未验收。 |
+| 2026-12-16 / Codex / D1 | 增加三组独立 Bun 进程退出与重启测试，使用临时 SQLite、合成课文和可计数的池驱动，覆盖强制重新提取。 | 基线 bun test chapter-recovery.integration.test.ts 三项均失败。发送前退出产生两个导入任务。已发送和整章已提交后退出各观察到两次 ask。 | 增加发送前持久登记、任务复用及整章原子提交。 |
+| 2026-12-16 / Codex / D1 | 完成 v002 前向迁移，新增章节请求表和 Drizzle 声明，按教材、章节保存任务、输入摘要、尝试号和状态。未修改 v1 建表基线。 | bun test migrations-catalog.test.ts schema-consistency.test.ts 7 通过，覆盖带正文 v1 升级、重复初始化、字段顺序和旧库备份。 | 接入导入及章节事务，验证撤回新版仍能读取既有内容。 |
+| 2026-12-16 / Codex / D1 | 已在教材流水线接入 SQLite 对账。目录与导入任务同事务建立，按输入摘要复用 processing 任务，发送前检查次数并登记 pending。整章事务按任务和尝试标识写入 committed。未确认停止或拒绝的 Promise 不重发。 | bun test --timeout 20000 覆盖 chapter-recovery、lesson-content-transaction、submission-correction、agentpool-failure-isolation、pdf-file-flow，36 通过。独立进程三种退出后均只有一次 ask 和一个任务，未决场景零章节写入。 | 验证未决记录查询与人工处置、迟到写入、故障回滚及旧版读取。 |
+| 2026-12-16 / Codex / D1 | 增加按教材所有者查询未决章节与按任务、章节、尝试三重匹配放弃结果的接口。拒绝运行中、跨用户和过时确认，放弃不触发发送。限制提交失败后的模型重试仅用于可修正的校验错误。 | chapter-recovery 故障用例首测缺少接口，SQLite 触发器异常被通用错误分类后竟发送 3 次。修复后两项 25 个断言通过，登记失败零次、写库失败一次且学习资产全部回滚。 | 接入桌面待确认提示，验证重启读取与原生模型。 |
+| 2026-12-16 / Codex / D1 | 桌面导入页复用现有 Dialog、Button 和 TanStack Query，显示请求时间、章节及重复计费风险。用户可保留待确认，或明确放弃后手动启动。 | textbook-import-flow.dom 首测无入口，接入后 10 通过、86 断言，含保留、精确确认、刷新和无自动重发。 | 检查实际 GPT-6 Luna 写入及数据库重开，故障覆盖后执行全仓门禁。 |
+| 2026-12-16 / Codex / D1 | D1 独立进程恢复与撤回验证。保存后用 0b5a5e7 原版 storage-sqlite 重新打开升级库。 | 本机单次恢复含 Bun 启动，发送前 569 ms、已发未知 550 ms、事务后 556 ms，累计各 1 次派发。旧版可读 1 个就绪章节、1 词和 1 题。仅验证旧版读取，旧版无派发保护。 | 检查原生试验和受控取消、耗尽预算场景。 |
+| 2026-12-16 / Codex / D1 | 真实 ChatGPT 经 @yitom/acp-client 内置 codex-native 调用 gpt-6-luna low，合成单章持久化到临时库并关闭重开。 | LEXDISTILL_LUNA_PROBE=chapter 的 native-luna-chapter.test.ts 通过 14 断言。21.288 秒，3 个写工具、2 词 1 语法 1 题。重开后 committed 且 attempts=1，再次进入未重新发现工具或发起提取。 | 受控取消、预算和工程门禁。未对真实计费中的进程强退。 |
+| 2026-12-16 / Codex / D1 | 任务最终检查点写失败时直接返回错误并保留 processing，避免二次更新为 failed 使原子提交回执失去恢复身份。增加停止确认、迟到结果与重启预算测试。 | 首测最终检查点失败后强制重试会派发 2 次，修复后 chapter-recovery 四项 19 断言通过，确认取消为 settled，未确认保持 pending，重启不重置次数。 | 执行定向、类型、全仓、构建及冻结安装门禁。 |
+| 2026-12-16 / Codex / D1 | 组合门禁中复现 Base UI 在无 DOM 时提前缓存布局钩子，收拢三个对话框测试共用的隔离进程入口。 | 首轮与等待弹窗后复测均为 330 通过、5 跳过、1 失败，失败项 keeps an uncertain request until confirmed and never restarts extraction automatically。独立 DOM 环境后定向 41 文件 331 通过、5 手动跳过。 | 继续类型、全仓、构建和干净环境验证。 |
+| 2026-12-16 / Codex / D1 | 使用项目 build-sidecar.ts 的 CSS、CodeMode 内联插件编译合成章节驱动，空 PATH、独立 HOME 与 SQLite 下重放三个退出点。 | 直接 bun build --compile 因 css-tree 动态 patch.json 缺失启动失败。复用项目插件后各派发一次，恢复 2209、621、508 ms，依次 committed、pending、committed，词条数 1、0、1，三库 integrity_check 和 foreign_key_check 通过。 | 仅覆盖隔离的 Linux 测试二进制，未验收 Tauri 安装包。完成全仓门禁。 |
+| 2026-12-16 / Codex / D1 | 调整独立测试子进程的冷启动限时至每进程 25 秒，两进程用例总限时 60 秒。增加任务完成数、尝试次数、完整性和外键断言，产品超时未改。 | 首次全仓 1770 通过、12 跳过、1 失败，reopens the same forced import after exit at before 在 8184.79 ms 收到测试自设 8 秒限时的 SIGTERM（143）。未见验证目录 live-dev，主机一分钟负载 15.66，其他两组恢复通过。 | 从定向测试起重跑统一门禁。 |
+| 2026-12-16 / Codex / D1 | D1 已完成。[章节请求与回执](agent-runtime.md#章节请求与回执)及架构已回写。work/agent-lifecycle 接续 0b5a5e7，33 个变更文件与独立验证副本逐字节一致，此后仅更新台账。两个目录均无本轮遗留进程。 | 依次通过 bun test --timeout 20000（41 文件 331 通过、5 跳过）、bunx tsc -b --force、git diff --check、bun run test:all（319 文件 1771 通过、12 跳过、0 失败，142.15 秒）、Web 构建及 bun install --frozen-lockfile --ignore-scripts。构建提示部分分块超过 500 kB。真实章节另行通过。 | H1 未触发，Gateway 仍为唯一状态所有者。不引入 Pi Durable 或 Chord。下一项 L1 先验证旧档案升级和恢复，完整安装包另验。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收

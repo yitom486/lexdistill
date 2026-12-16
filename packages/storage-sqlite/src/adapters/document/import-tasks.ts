@@ -37,7 +37,7 @@ export interface ImportTask {
 
 type ImportTaskRow = typeof documentImports.$inferSelect;
 
-function toImportTask(row: ImportTaskRow): ImportTask {
+export function toImportTask(row: ImportTaskRow): ImportTask {
   const status: ImportTaskStatus =
     row.status === 'done' || row.status === 'failed' ? row.status : 'processing';
   const task: ImportTask = {

@@ -1,4 +1,5 @@
 import type { SchemaMigration } from './types.js';
+import { chapterRequestsMigration } from './v002-chapter-requests.js';
 
 export type { SchemaMigration };
 
@@ -9,4 +10,4 @@ export type { SchemaMigration };
  * created directly by `initSchema()` in `ddl.ts`. Forward-only schema upgrades
  * added after v1 start cleanly at `v002` (`version = 2`).
  */
-export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [];
+export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [chapterRequestsMigration];

@@ -27,3 +27,12 @@ export const TextbookModelActivitySchema = z.object({
   message: z.string().optional(),
 }).strict();
 export type TextbookModelActivity = z.infer<typeof TextbookModelActivitySchema>;
+
+export const ChapterRequestIdentitySchema = z.object({
+  taskId: z.string().min(1), attemptId: z.string().min(1), chapterId: z.string().min(1),
+});
+export const PendingChapterSchema = ChapterRequestIdentitySchema.extend({
+  title: z.string(), updatedAt: z.string().datetime(),
+});
+export type PendingChapter = z.infer<typeof PendingChapterSchema>;
+export const AbandonChapterSchema = ChapterRequestIdentitySchema.extend({ acceptDuplicateCost: z.literal(true) }).strict();

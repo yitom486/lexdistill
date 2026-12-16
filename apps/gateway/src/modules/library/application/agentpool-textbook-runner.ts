@@ -25,6 +25,7 @@ export interface AgentpoolRunInput {
   gatewayBaseUrl: string;
   userId: string;
   documentId: string;
+  importTaskId?: string;
   jobs: LessonExtractionJob[];
   poolSize: number;
   model?: string | undefined;
@@ -280,6 +281,27 @@ async function runChapter(
       toolNames,
       lastError ? `${lastError.userMessage}${lastError.category === 'VALIDATION' && lastError.internalDetails ? `\n具体校验问题：${JSON.stringify(lastError.internalDetails)}` : ''}` : undefined,
     )}\n\n${EXTRACTION_CLOSING}`;
+    const request = input.importTaskId ? {
+      userId: input.userId, documentId: input.documentId, chapterId: job.lessonId,
+      taskId: input.importTaskId, attemptId: scope.assignment.assignmentId,
+    } : undefined;
+    const settle = async () => {
+      if (!request) return;
+      const result = await scope.repo.transitionChapterRequest(request, { state: 'settled' });
+      if (!result.ok) throw result.error;
+    };
+    if (request) {
+      const claimed = await scope.repo.transitionChapterRequest(request, { state: 'pending', maxAttempts: 1 + input.modelRetries });
+      if (!claimed.ok) {
+        scope.revoke();
+        throw claimed.error;
+      }
+      if (input.signal.aborted) {
+        scope.revoke();
+        await settle();
+        return;
+      }
+    }
     const startedAt = Date.now();
     let firstActivityAt = 0;
     let lastActivityAt = startedAt;
@@ -300,7 +322,7 @@ async function runChapter(
       let confirmed = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        driver.cancel(lease);
+        if (!input.signal.aborted) driver.cancel(lease);
         const stopped = await Promise.race([
           askPromise,
           new Promise<void>(resolve => { timer = setTimeout(resolve, 1_000); }),
@@ -350,47 +372,46 @@ async function runChapter(
           input.signal.removeEventListener('abort', wake);
         }
       }
-      return { ok: false as const, error: new BusinessError('E_CANCELLED', '教材提取已取消', 'TOOL_EXECUTION') };
+      return timedOut('E_CANCELLED', '教材提取已取消');
     })();
-    if (input.signal.aborted) {
-      scope.revoke();
-      return;
-    }
     if (!outcome.ok) {
-      if ('retire' in outcome) {
-        input.fail(job.lessonId, outcome.error);
-        return outcome.retire ? 'retire' : undefined;
-      }
-      lastError = outcome.error;
-      if (!lastError.retryable) break;
-      continue;
+      scope.revoke();
+      const confirmed = 'retire' in outcome && !outcome.retire;
+      if (confirmed) await settle();
+      if (!input.signal.aborted) input.fail(job.lessonId, outcome.error);
+      return confirmed ? undefined : 'retire';
     }
     const { stopReason } = outcome.result;
-    if (stopReason !== 'end_turn' && stopReason !== 'completed') {
+    if (input.signal.aborted || (stopReason !== 'end_turn' && stopReason !== 'completed')) {
       scope.revoke();
+      const known = ['cancelled', 'refusal', 'max_tokens', 'end_turn', 'completed'].includes(stopReason);
+      if (known) await settle();
+      if (input.signal.aborted) return;
       input.fail(job.lessonId, stopReason === 'cancelled'
         ? new BusinessError('E_CANCELLED', '引擎已取消本章提炼。', 'AGENT_RUNTIME')
         : new BusinessError('E_AGENT_INCOMPLETE', '引擎未正常完成本章，未保存或重发。', 'AGENT_RUNTIME'));
-      return;
+      return known ? undefined : 'retire';
     }
     const submission = scope.submission;
     input.monitor?.record('model', 'turn_ended', undefined, { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, attemptId: scope.assignment.assignmentId });
     if (!submission.candidate) {
+      await settle();
       lastError = submission.error ?? new BusinessError('E_LESSON_SUBMISSION_MISSING', '模型未通过工具提交有效内容', 'AGENT_RUNTIME', true);
-      if (!lastError.retryable) break;
+      if (!lastError.retryable || (lastError.category !== 'VALIDATION' && lastError.code !== 'E_LESSON_SUBMISSION_MISSING')) break;
       continue;
     }
-    const finalized = await submission.persist();
+    const finalized = await submission.persist(input.importTaskId);
     if (finalized.ok) {
       input.markSaved(job.lessonId, finalized.value.stats, finalized.value);
       input.monitor?.record('session', 'unbound', undefined, { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, ...(lastAttemptId ? { attemptId: lastAttemptId } : {}) });
       return;
     }
+    lastError = finalized.error;
     // 暂时性保存失败只重试保存，不重跑模型、不重复插入。
     if (finalized.error.category === 'DATABASE' && finalized.error.retryable) {
       for (let retry = 0; retry < input.storageRetries && !input.signal.aborted; retry++) {
         input.emit(job.lessonId, 'storage_retrying');
-        const saved = await submission.persist();
+        const saved = await submission.persist(input.importTaskId);
         if (saved.ok) {
           input.markSaved(job.lessonId, saved.value.stats, saved.value);
           input.monitor?.record('session', 'unbound', undefined, { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, ...(lastAttemptId ? { attemptId: lastAttemptId } : {}) });
@@ -402,10 +423,9 @@ async function runChapter(
         }
         lastError = saved.error;
       }
-      if (!input.signal.aborted && lastError?.category === 'DATABASE') break;
     }
-    lastError = finalized.error;
-    if (!lastError.retryable) break;
+    await settle();
+    if (lastError.category !== 'VALIDATION' || !lastError.retryable) break;
   }
   if (!input.signal.aborted) {
     input.fail(job.lessonId, lastError ?? new BusinessError('E_INTERNAL', '本章提取未完成', 'TOOL_EXECUTION'));

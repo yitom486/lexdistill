@@ -10,8 +10,8 @@ import type {
   ReadingPassageSet,
   SubmitReadingPractice,
 } from '@lexdistill/protocol';
-import type { TextbookScope } from '@lexdistill/storage-sqlite';
-import type { TextbookLearningContent, TextbookContentChange } from '@lexdistill/document-model';
+import type { ChapterAttempt, TextbookImportPlan, TextbookCheckpoint, TextbookScope } from '@lexdistill/storage-sqlite';
+import type { PendingChapter, TextbookLearningContent, TextbookContentChange } from '@lexdistill/document-model';
 import type { ImportTask, ImportTaskStatus } from '@lexdistill/storage-sqlite';
 import type {
   DocumentImportInput,
@@ -43,7 +43,11 @@ import type {
  */
 export interface ContentRepository {
   readTextbookChapter(scope: TextbookScope): Promise<Result<TextbookLearningContent, BusinessError>>;
-  commitTextbookLesson(scope: TextbookScope, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>>;
+  pendingChapterRequests(userId: string, documentId: string): Promise<Result<PendingChapter[], BusinessError>>;
+  abandonChapterRequest(attempt: ChapterAttempt): Promise<Result<void, BusinessError>>;
+  openTextbookImport(input: TextbookImportPlan): Promise<Result<TextbookCheckpoint, BusinessError>>;
+  transitionChapterRequest(attempt: ChapterAttempt, change: { state: 'pending'; maxAttempts: number } | { state: 'settled' }): Promise<Result<void, BusinessError>>;
+  commitTextbookLesson(scope: TextbookScope | ChapterAttempt, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>>;
   executeTextbookPipeline(
     input: TextbookPipelineInput
   ): Promise<Result<TextbookPipelineOutput, BusinessError>>;

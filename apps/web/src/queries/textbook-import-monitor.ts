@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { AbandonChapterSchema, PendingChapterSchema, type PendingChapter } from '@lexdistill/document-model';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImportEventSchema, ImportEventPageSchema, SavedTextbookContentSchema, type ImportEvent } from '@lexdistill/document-model';
 import { DEFAULT_USER_ID } from './query-keys.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
@@ -8,10 +10,10 @@ import { GatewayRequestError, readGatewayUserMessage } from '../lib/gateway-erro
 export interface ImportMonitorData { events: ImportEvent[]; cursor: number; warning?: string }
 const monitorKey = (userId: string, traceId: string) => ['textbook-import-monitor', userId, traceId];
 const endpoint = (userId: string, traceId: string) => `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-imports/${encodeURIComponent(traceId)}`;
-async function request(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+async function request(url: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new GatewayRequestError(readGatewayUserMessage(payload, '无法读取导入监视记录，请重试'));
+  if (!response.ok) throw new GatewayRequestError(readGatewayUserMessage(payload, '教材请求处理失败，请核对后重试'));
   return payload;
 }
 export async function requestImportMonitor(userId: string, traceId: string): Promise<ImportMonitorData> {
@@ -66,4 +68,28 @@ export function useSavedTextbookContent(userId: string, documentId: string, node
       return parsed.data;
     },
   });
+}
+
+const pendingPage = z.object({ requests: z.array(PendingChapterSchema), active: z.boolean() });
+export function usePendingChapters(documentId: string | undefined) {
+  const client = useQueryClient();
+  const queryKey = ['textbook-pending', DEFAULT_USER_ID, documentId];
+  const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(DEFAULT_USER_ID)}/textbook-pending/${encodeURIComponent(documentId ?? '')}`;
+  const query = useQuery({
+    queryKey, enabled: !!documentId, staleTime: 0,
+    queryFn: async () => pendingPage.parse(await request(url)),
+    refetchInterval: q => q.state.data?.active ? 2000 : false,
+  });
+  const abandon = useMutation({
+    retry: false,
+    mutationFn: async ({ taskId, chapterId, attemptId }: PendingChapter) => {
+      const body = AbandonChapterSchema.parse({ taskId, chapterId, attemptId, acceptDuplicateCost: true });
+      const response = await request(url + '/abandon', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      z.object({ abandoned: z.literal(true) }).parse(response);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey }),
+  });
+  return { query, abandon };
 }

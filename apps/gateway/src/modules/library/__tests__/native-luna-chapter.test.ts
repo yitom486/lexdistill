@@ -11,7 +11,8 @@ import { createTextbookMcpRoutes } from '../mcp/textbook-mcp-routes.js';
 it.skipIf(process.env['LEXDISTILL_LUNA_PROBE'] !== 'chapter')('native Luna commits a synthetic lesson once', async () => {
   const cwd = process.cwd();
   const dir = await mkdtemp(join(tmpdir(), 'lexdistill-chapter-'));
-  const repo = new DrizzleLearnerRepository(':memory:');
+  const dbPath = join(dir, 'chapter.db');
+  let repo = new DrizzleLearnerRepository(dbPath);
   const calls: string[] = [];
   const mcpRegistry = new TextbookMcpRegistry({ repo, onToolCall: event => calls.push(event.tool) });
   const routes = createTextbookMcpRoutes(mcpRegistry);
@@ -61,7 +62,11 @@ it.skipIf(process.env['LEXDISTILL_LUNA_PROBE'] !== 'chapter')('native Luna commi
     expect(!!endpoint).toBe(true);
     expect((await routes.request(endpoint!)).status).toBe(404);
     const count = calls.length;
-    const again = await executeTextbookPipeline(repo, input);
+    repo.getRawDb().close();
+    repo = new DrizzleLearnerRepository(dbPath);
+    expect(repo.getRawDb().query('SELECT state, attempts FROM textbook_chapter_requests').all())
+      .toEqual([{ state: 'committed', attempts: 1 }]);
+    const again = await executeTextbookPipeline(repo, { ...input, mcpRegistry: new TextbookMcpRegistry({ repo }) });
     expect(again.ok && again.value.allLessonsReady).toBe(true);
     expect(calls).toHaveLength(count);
     expect(discoveries).toBe(1);

@@ -88,7 +88,7 @@ describe('studied 标记管道（M2 学习门）', () => {
         'SELECT version, name FROM schema_migrations ORDER BY version'
       )
       .all();
-    expect(rows).toEqual([{ version: 1, name: 'v1-clean-baseline' }]);
+    expect(rows[0]).toEqual({ version: 1, name: 'v1-clean-baseline' });
     const cols = (
       repo.getRawDb().query("PRAGMA table_info('flashcards')").all() as Array<{ name: string }>
     ).map((c) => c.name);

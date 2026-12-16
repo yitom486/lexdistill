@@ -2,7 +2,7 @@
 
 当前实现采用模块化单体。开发顺序与状态见 [交接台账](desktop-learning-plan.md#交接台账)，运行时协议和 Pi 组件评估见 [Agent 运行时](agent-runtime.md)。下文描述当前实现，第三节保留早期选型背景。
 
-学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用[请求校验](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主注入遥测与 MCP 依赖。
+学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用[请求校验](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主注入遥测与 MCP 依赖。Gateway 独占教材提取调度，SQLite v002 在派发前登记请求，随后将提交回执与整章内容放进同一事务。重启后先核对[章节请求与回执](agent-runtime.md#章节请求与回执)。遥测记录不参与恢复。
 
 ## 一、系统上下文架构 (C4 Context Diagram)
 

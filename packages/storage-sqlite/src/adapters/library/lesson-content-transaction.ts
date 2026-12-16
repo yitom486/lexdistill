@@ -5,6 +5,7 @@ import type { DrizzleDb } from '../../connection.js';
 import { textbookVocabulary, textbookKnowledge, textbookArticles, textbookSentences, textbookExerciseItems, textbookMaterials } from '../../schema.js';
 import { getBoundChapter, writeTextbookContentInTx, type TextbookScope } from './textbook-content.js';
 import { completeTextbookChapterInTx, textbookViewInTx, type CommitLessonKnowledgeOutput } from './textbook-view.js';
+import { finishChapterInTx, type ChapterAttempt } from './chapter-requests.js';
 import { rebuildTextbookSearchInTx } from './textbook-search-index.js';
 
 export async function readTextbookChapter(deps: { db: DrizzleDb }, scope: TextbookScope): Promise<Result<TextbookLearningContent, BusinessError>> {
@@ -18,10 +19,11 @@ export async function readTextbookChapter(deps: { db: DrizzleDb }, scope: Textbo
 }
 
 /** Content changes wait until the model has finished; all lesson effects share one write transaction. */
-export async function commitTextbookLesson(deps: { db: DrizzleDb }, scope: TextbookScope, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>> {
+export async function commitTextbookLesson(deps: { db: DrizzleDb }, scope: TextbookScope | ChapterAttempt, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>> {
   try {
     return ok(deps.db.transaction(tx => {
       getBoundChapter(tx, scope);
+      if ('taskId' in scope) finishChapterInTx(tx, scope, 'committed');
       for (const change of changes) {
         if (change.kind === 'material') {
           if (change.action === 'delete') tx.delete(textbookMaterials).where(and(eq(textbookMaterials.documentId, scope.documentId), eq(textbookMaterials.chapterId, scope.chapterId))).run();

@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { TextbookASTSchema, planTextbookTasks, SavedTextbookContentSchema } from '@lexdistill/document-model';
+import { isImportActive } from '../application/textbook-pipeline.js';
+import { AbandonChapterSchema, TextbookASTSchema, planTextbookTasks, SavedTextbookContentSchema } from '@lexdistill/document-model';
 import { BusinessError } from '@lexdistill/shared';
 import type { ContentRepository } from '../ports.js';
 import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
@@ -11,6 +12,22 @@ import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.
 const cursorSchema = z.coerce.number().int().nonnegative();
 export function createImportMonitorRoutes(repo: ContentRepository, telemetryStore: TelemetryTimelineStore) {
   return new Hono()
+    .get('/api/documents/:userId/textbook-pending/:documentId', async c => {
+      const { userId, documentId } = c.req.param();
+      const result = await repo.pendingChapterRequests(userId, documentId);
+      if (!result.ok) return formatBusinessErrorResponse(c, result.error);
+      return c.json({ requests: result.value, active: isImportActive(repo, documentId) });
+    })
+    .post('/api/documents/:userId/textbook-pending/:documentId/abandon', async c => {
+      const { userId, documentId } = c.req.param();
+      const parsed = AbandonChapterSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '请确认再次提取可能产生重复费用。', 'VALIDATION'));
+      if (isImportActive(repo, documentId)) return formatBusinessErrorResponse(c, new BusinessError('E_IMPORT_ACTIVE', '教材任务仍在运行。', 'VALIDATION'));
+      const { chapterId, taskId, attemptId } = parsed.data;
+      const result = await repo.abandonChapterRequest({ userId, documentId, chapterId, taskId, attemptId });
+      if (!result.ok) return formatBusinessErrorResponse(c, result.error);
+      return c.json({ abandoned: true });
+    })
     .get('/api/documents/:userId/textbook-imports/:traceId', async c => {
       const parsed = cursorSchema.safeParse(c.req.query('after') ?? 0);
       if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '交互记录游标无效', 'VALIDATION'));

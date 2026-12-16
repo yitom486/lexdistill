@@ -1,6 +1,8 @@
 import { ArrowRight, ArrowLeft, Check, Sparkles, BookOpen, Layers, Bot } from 'lucide-react';
 import { useState } from 'react';
 import { TextbookImportMonitor } from './monitor/TextbookImportMonitor.js';
+import { PendingChapters } from './PendingChapters.js';
+import { usePendingChapters } from '../../queries/textbook-import-monitor.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { Button } from '../ui/button.js';
 import { TextbookFileStep } from './TextbookFileStep.js';
@@ -25,6 +27,9 @@ export interface TextbookPipelineImporterTabProps extends TextbookImportSource {
 
 export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabProps) {
   const flow = useTextbookImportFlow(props);
+  const documentId = flow.activeJob?.documentId ?? flow.targetDocument?.documentId ??
+    (flow.outlineMutation.variables?.filePath === flow.path ? flow.outlineMutation.data?.documentId : undefined);
+  const pending = usePendingChapters(flow.activeJob?.status === 'running' ? undefined : documentId);
   const [monitorOpen, setMonitorOpen] = useState(false);
 
   const clear = () => {
@@ -101,6 +106,7 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
         })}
       </nav>
 
+      <PendingChapters {...pending} />
       {monitorOpen && <TextbookImportMonitor open onOpenChange={setMonitorOpen} userId={DEFAULT_USER_ID} traceId={flow.traceId} directoryOnly />}
 
       {flow.step === 1 && <TextbookFileStep flow={flow} source={props} onClear={clear} />}
@@ -134,12 +140,14 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
                 </Button>
                 {flow.outlineMutation.error && <p role="alert" className="text-xs text-ink-rose-700-rose-400">{flow.outlineMutation.error.message}</p>}
               </ImportOptions>
-              <TextbookExtractionSettings 
+              {documentId && (pending.query.isPending || pending.query.isError || pending.query.data?.active || pending.query.data?.requests.length) ? (
+                <p role="status" className="text-sm text-ink-muted">核对上次请求后可继续整理。</p>
+              ) : <TextbookExtractionSettings
                 forceOverwrite={flow.forceOverwrite} 
                 onForceOverwrite={flow.setForceOverwrite}
                 pending={flow.startMutation.isPending || flow.outlineMutation.isPending} 
-                onStart={flow.start} 
-              />
+                onStart={flow.start}
+              />}
               <Button variant="outline" size="sm" onClick={() => flow.setStep(2)}>
                 返回修改目录
               </Button>

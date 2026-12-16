@@ -34,10 +34,25 @@ export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings>
   telemetryStore?: TelemetryTimelineStore | undefined;
   poolDriver?: AgentPoolDriver | undefined;
   onChapterScope?: (scope: McpChapterScope, job: LessonExtractionJob, attempt: number) => void | Promise<void>;
-}export interface TextbookPipelineOutput {
+}
+export interface TextbookPipelineOutput {
   task: ImportTask; documentId: string; title: string; lessonCount: number;
   allLessonsReady: boolean; successfulLessons: number; failedLessons: number;
   errors: Array<{ lessonId: string; error: string }>;
+}
+
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// The synchronous endpoint may be retried before the caller receives the generated ID.
+export function textbookDocumentId(input: TextbookPipelineInput) {
+  if (input.documentId) return input.documentId;
+  const source = input.pdf ? createHash('sha256').update(input.pdf).digest('hex') : [input.title, input.lessonJobs];
+  return 'doc_tb_' + digest([input.userId, input.language ?? 'ja', source]);
+}
+
+const activeImports = new WeakMap<ContentRepository, Set<string>>();
+export function isImportActive(repo: ContentRepository, documentId: string) {
+  return activeImports.get(repo)?.has(documentId) ?? false;
 }
 
 /** 调度器拥有阶段重试；模型发送、输入生产、校验提交和存储各自分工。 */
@@ -47,7 +62,8 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
   const config = settings.data;
   const validatedToc = validateTocPageOrder(input.tocEntries);
   if (!validatedToc.ok) return validatedToc;
-  const documentId = input.documentId ?? generateId('doc_tb');
+  const documentId = textbookDocumentId(input);
+  if (isImportActive(repo, documentId)) return err(new BusinessError('E_IMPORT_ACTIVE', '教材正在提取，请等待本次处理结束。', 'AGENT_RUNTIME'));
   const monitor = new ImportMonitor(input.telemetryStore, input.userId, input.traceId ?? generateId('import'), { documentId, ...(input.jobId ? { jobId: input.jobId } : {}) });
   const toc = Object.freeze(canonicalizeTocEntries(input.tocEntries).map(entry => Object.freeze({ ...entry })));
   const planned = planTextbookTasks(toc);
@@ -73,21 +89,30 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     });
   };
   const fail = (lessonId: string, error: BusinessError) => { completed++; errors.push({ lessonId, error: error.userMessage }); emit(lessonId, 'failed', emptyStats, error.userMessage); };
+  const active = activeImports.get(repo) ?? new Set<string>();
+  activeImports.set(repo, active);
+  active.add(documentId);
   try {
     monitor.record('task', 'started', { title: input.title, directory: toc, settings: config, model: input.model ?? null, effort: input.effort ?? null });
     if (controller.signal.aborted) throw new BusinessError('E_CANCELLED', '教材提取已取消', 'TOOL_EXECUTION');
-    const created = await repo.createImportTask({ userId: input.userId, sourceKind: 'pdf', filename: input.filename ?? `${input.title}.pdf` });
-    if (!created.ok) return created;
-    task = created.value;
-    // Re-extraction replaces content only in the final lesson transaction.
-    const seeded = await repo.seedTextbookTocSkeleton({ documentId, userId: input.userId, title: input.title, language: input.language ?? 'ja', entries: toc,
-      ...(input.pdf ? { sourceFingerprint: createHash('sha256').update(input.pdf).digest('hex') } : {}),
+    const sourceFingerprint = input.pdf ? createHash('sha256').update(input.pdf).digest('hex') : undefined;
+    const inputVersion = digest([sourceFingerprint ?? input.lessonJobs, toc, input.language ?? 'ja',
+      input.runtimeId ?? 'codex-native', input.model, input.effort, !!input.forceOverwrite, config]);
+    const opened = await repo.openTextbookImport({
+      documentId, userId: input.userId, title: input.title, language: input.language ?? 'ja', entries: toc,
+      filename: input.filename ?? `${input.title}.pdf`, sourceFingerprint, inputVersion, chapterIds: lessons.map(lesson => lesson.id),
     });
-    if (!seeded.ok) throw seeded.error;
-    monitor.record('directory', 'saved_outline', seeded.value);
+    if (!opened.ok) return opened;
+    task = opened.value.task;
+    monitor.record('directory', 'saved_outline', opened.value.outline);
     const existing = await repo.getTextbookAssetStats(documentId);
     if (!existing.ok) throw existing.error;
-    const ready = new Set(input.forceOverwrite ? [] : existing.value.lessonDetails.filter(item => item.status === 'ready').map(item => item.lessonId));
+    const committed = new Set(opened.value.committed);
+    const ready = new Set(existing.value.lessonDetails.filter(item =>
+      item.status === 'ready' && (!input.forceOverwrite || committed.has(item.lessonId))).map(item => item.lessonId));
+    if (opened.value.committed.some(id => !ready.has(id))) {
+      throw new BusinessError('E_CHAPTER_RECEIPT', '章节提交记录与学习内容不一致，已停止提取。', 'DATABASE');
+    }
     const pending = lessons.filter(lesson => !ready.has(lesson.id));
     for (const lesson of lessons.filter(item => ready.has(item.id))) {
       const stats = existing.value.lessonDetails.find(item => item.lessonId === lesson.id)!;
@@ -172,6 +197,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
             gatewayBaseUrl: input.gatewayBaseUrl,
             userId: input.userId,
             documentId,
+            importTaskId: task.id,
             jobs: prepared,
             poolSize: config.poolSize,
             ...(input.model ? { model: input.model } : {}),
@@ -213,7 +239,11 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     if (!stats.ok) throw stats.error;
     const allLessonsReady = errors.length === 0 && stats.value.lessons > 0 && stats.value.readyLessons === stats.value.lessons;
     const updated = await repo.updateImportTask(task.id, { status: allLessonsReady ? 'done' : 'failed', documentId, lessons: successful, ...(errors.length ? { error: errors.map(item => `${item.lessonId}: ${item.error}`).join('; ') } : {}) });
-    if (!updated.ok) throw updated.error;
+    // Keep the processing task recoverable if its final checkpoint failed after a chapter commit.
+    if (!updated.ok) {
+      monitor.record('task', 'error', { code: updated.error.code, message: updated.error.userMessage });
+      return updated;
+    }
     return ok({ task: updated.value, documentId, title: input.title, lessonCount: lessons.length, allLessonsReady, successfulLessons: successful, failedLessons: errors.length, errors });
   } catch (cause) {
     const error = cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'TOOL_EXECUTION', fallbackMessage: '教材处理失败，已保存章节保留' });
@@ -221,6 +251,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     monitor.record('task', 'error', { code: error.code, message: error.userMessage });
     return err(error);
   } finally {
+    active.delete(documentId);
     controller.abort();
     if (driverCloseFailed) {
       logger.error('会话池关闭未完成，保留本次临时 PDF 目录待查');

@@ -256,6 +256,7 @@ import {
 } from '@lexdistill/storage-sqlite';
 import {
   seedTextbookTocSkeleton as seedTextbookTocSkeletonDomain,
+  abandonChapterRequest, pendingChapterRequests, openTextbookImport, transitionChapterRequest, type TextbookImportPlan, type ChapterAttempt,
   writeTextbookContent, readTextbookMaterial, completeTextbookChapter, readTextbookChapter, commitTextbookLesson, type TextbookScope,
   listTextbookLessonSlots as listTextbookLessonSlotsDomain,
   getTextbookAssetStats as getTextbookAssetStatsDomain,
@@ -620,7 +621,13 @@ export class DrizzleLearnerRepository
   public readTextbookMaterial(scope: TextbookScope) { return readTextbookMaterial(this.deps, scope); }
   public completeTextbookChapter(scope: TextbookScope) { return completeTextbookChapter(this.deps, scope); }
   public readTextbookChapter(scope: TextbookScope) { return readTextbookChapter(this.deps, scope); }
-  public commitTextbookLesson(scope: TextbookScope, changes: readonly import('@lexdistill/document-model').TextbookContentChange[]) { return commitTextbookLesson(this.deps, scope, changes); }
+  public pendingChapterRequests(userId: string, documentId: string) { return pendingChapterRequests(this.deps, userId, documentId); }
+  public abandonChapterRequest(attempt: ChapterAttempt) { return abandonChapterRequest(this.deps, attempt); }
+  public openTextbookImport(input: TextbookImportPlan) { return openTextbookImport(this.deps, input); }
+  public transitionChapterRequest(attempt: ChapterAttempt, change: Parameters<typeof transitionChapterRequest>[2]) {
+    return transitionChapterRequest(this.deps, attempt, change);
+  }
+  public commitTextbookLesson(scope: TextbookScope | ChapterAttempt, changes: readonly import('@lexdistill/document-model').TextbookContentChange[]) { return commitTextbookLesson(this.deps, scope, changes); }
 
   /**
    * 章节内容提炼原子回填（TOC 白名单对齐核验 + 槽位状态翻转为 ready）。

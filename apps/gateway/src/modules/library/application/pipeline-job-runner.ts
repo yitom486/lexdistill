@@ -14,7 +14,7 @@ import type {
 import type { ContentRepository } from '../ports.js';
 import { planTextbookTasks } from '@lexdistill/document-model';
 import {
-  executeTextbookPipeline,
+  executeTextbookPipeline, textbookDocumentId,
   type TextbookPipelineInput,
 } from './textbook-pipeline.js';
 
@@ -44,22 +44,16 @@ export class TextbookPipelineJobRegistry {
     input: StartPipelineJobInput
   ): Result<TextbookPipelineJobSnapshot, BusinessError> {
     // 0. 防重复提交：若同文档已有正在运行的任务，直接返回该任务快照
-    if (input.documentId) {
-      for (const job of this.jobs.values()) {
-        if (
-          job.snapshot.documentId === input.documentId &&
-          job.snapshot.userId === input.userId &&
-          job.snapshot.status === 'running'
-        ) {
-          return ok({ ...job.snapshot, failedLessons: [...job.snapshot.failedLessons] });
-        }
+    const documentId = textbookDocumentId(input);
+    for (const job of this.jobs.values()) {
+      if (job.snapshot.documentId === documentId && job.snapshot.userId === input.userId && job.snapshot.status === 'running') {
+        return ok({ ...job.snapshot, failedLessons: [...job.snapshot.failedLessons] });
       }
     }
 
     const jobId = generateId('pipejob');
     const traceId = input.traceId ?? generateId('import');
     const now = new Date().toISOString();
-    const documentId = input.documentId ?? generateId('doc_tb');
     const planned = planTextbookTasks(input.tocEntries);
     if (!planned.ok) return planned;
     const totalLessons = planned.value.length;

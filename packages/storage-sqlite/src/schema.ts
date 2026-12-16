@@ -623,6 +623,17 @@ export const documentImports = sqliteTable('document_imports', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const chapterRequests = sqliteTable('textbook_chapter_requests', {
+  documentId: text('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+  chapterId: text('chapter_id').notNull(),
+  taskId: text('task_id').notNull().references(() => documentImports.id),
+  inputVersion: text('input_version').notNull(),
+  state: text('state', { enum: ['prepared', 'pending', 'settled', 'committed', 'abandoned'] }).notNull(),
+  attemptId: text('attempt_id'),
+  attempts: integer('attempts').notNull().default(0),
+  updatedAt: text('updated_at').notNull(),
+}, table => [primaryKey({ columns: [table.documentId, table.chapterId] })]);
+
 /**
  * 整书目录导入 session（v19 建表，v20 加 document_id，v21 加 ast_fingerprint；
  * 与 ddl.ts 建表 SQL 一字对齐，SSOT 是 ddl.ts）。

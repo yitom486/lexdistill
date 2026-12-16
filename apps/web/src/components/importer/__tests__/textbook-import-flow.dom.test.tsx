@@ -130,6 +130,7 @@ async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[]) {
         : { status: 'not_imported', canDirectlyUse: false, summary: '尚未导入' };
       return Response.json(result);
     }
+    if (url.includes('/textbook-pending/')) return Response.json({ active: false, requests: [] });
     if (url.includes('/textbook-lessons/')) {
       if (failSlots) return Response.json({ error: { userMessage: '目录暂时无法读取' } }, { status: 503 });
       if (savedOutline) {
@@ -172,17 +173,20 @@ afterEach(() => {
   __resetPlatformForTest();
 });
 
+// Base UI caches a no-op layout effect when SSR tests load it before jsdom exists.
+async function isolatedDialogTest(pattern: string) {
+  if (process.env['LEXDISTILL_DIALOG_CASE'] === pattern) return false;
+  const child = Bun.spawn([process.execPath, 'test', '--path-ignore-patterns', '**/dist/**', import.meta.path, '--test-name-pattern', pattern], {
+    env: { ...process.env, LEXDISTILL_DIALOG_CASE: pattern }, stdout: 'ignore', stderr: 'pipe',
+  });
+  const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  expect({ exit, output: exit ? output : '' }).toEqual({ exit: 0, output: '' });
+  return true;
+}
+
 describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码组件', () => {
   it('教材导入弹窗直接呈现文件流水线步骤（不含已退役 JSON 标签页）', async () => {
-    if (process.env['LINGUA_IMPORT_DIALOG_CHILD'] !== '1') {
-      // Base UI caches a no-op layout hook when SSR tests load it before a DOM exists.
-      const child = Bun.spawn([process.execPath, 'test', '--path-ignore-patterns', '**/dist/**', import.meta.path, '--test-name-pattern', '教材导入弹窗直接呈现文件流水线步骤'], {
-        env: { ...process.env, LINGUA_IMPORT_DIALOG_CHILD: '1' }, stdout: 'ignore', stderr: 'pipe',
-      });
-      const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-      expect({ exit, output: exit ? output : '' }).toEqual({ exit: 0, output: '' });
-      return;
-    }
+    if (await isolatedDialogTest('教材导入弹窗直接呈现文件流水线步骤')) return;
     await prepare();
     const { TextbookImporterModal } = await import('../../TextbookImporterModal.js');
     let closed = 0;
@@ -197,15 +201,7 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     expect(closed).toBe(1);
   });
   it('目录缩进取父子关系，层级编辑同步保存父节点；重新读取仍保留全部子标题', async () => {
-    if (process.env['LINGUA_HEADING_DOM_CHILD'] !== '1') {
-      // 与现有监视 DOM 测试相同：防止其他测试在无 DOM 时缓存 Base UI。
-      const child = Bun.spawn([process.execPath, 'test', '--path-ignore-patterns', '**/dist/**', import.meta.path, '--test-name-pattern', '目录缩进'], {
-        env: { ...process.env, LINGUA_HEADING_DOM_CHILD: '1' }, stdout: 'ignore', stderr: 'pipe',
-      });
-      const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-      expect({ exit, output: exit ? output : '' }).toEqual({ exit: 0, output: '' });
-      return;
-    }
+    if (await isolatedDialogTest('目录缩进')) return;
     await prepare(12, [
       { id: 'intro', title: '准备部分', level: 'unit', startPage: 1 },
       { id: 'nested-lesson', title: '嵌套课次', level: 'lesson', parentId: 'intro', startPage: 1 },
@@ -428,4 +424,33 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     expect(currentFlow?.targetDocument).toBeUndefined();
     expect(document.body.textContent).not.toContain('已导入《测试教材》');
   });
+});
+
+it('keeps an uncertain request until confirmed and never restarts extraction automatically', async () => {
+  if (await isolatedDialogTest('keeps an uncertain request')) return;
+  await prepare();
+  let disposition: unknown;
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith('/textbook-pending/stored-book/abandon')) {
+      disposition = JSON.parse(String(init?.body));
+      return Response.json({ abandoned: true });
+    }
+    if (url.endsWith('/textbook-pending/stored-book')) return Response.json({ active: false,
+      requests: disposition ? [] : [{ taskId: 'task', attemptId: 'attempt', chapterId: 'a', title: '第一课', updatedAt: '2026-12-16T00:00:00Z' }] });
+    return baseFetch(input, init);
+  }, { preconnect: originalFetch.preconnect });
+  act(() => dom!.root.render(<QueryClientProvider client={client!}><DesktopImporterHarness /></QueryClientProvider>));
+  await click('核对待确认请求');
+  await tickUntil(() => document.querySelector('[role="dialog"]') !== null);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('重复计费');
+  await click('保留待确认');
+  await tickUntil(() => !document.querySelector('[role="dialog"]'));
+  expect(disposition).toBeUndefined();
+  await click('核对待确认请求');
+  await click('确认放弃本次结果');
+  await tickUntil(() => !document.body.textContent?.includes('核对待确认请求'));
+  expect(disposition).toEqual({ taskId: 'task', attemptId: 'attempt', chapterId: 'a', acceptDuplicateCost: true });
+  expect(submitted).toBeUndefined();
 });
