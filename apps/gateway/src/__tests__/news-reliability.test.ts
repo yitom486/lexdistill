@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as dns from 'node:dns/promises';
 import { generateNewsPassage } from '../modules/curriculum/application/generate-news-passage.js';
 import { fetchRssItems, fetchRssItemsWithFallback } from '../modules/curriculum/infrastructure/news-rss.js';
 import { fetchNewsArticleFullText } from '../modules/curriculum/infrastructure/news-article-fetch.js';
@@ -9,6 +10,15 @@ import { isOk } from '@lexdistill/shared';
  * 以及结构化来源元数据与版权收口（不持久化第三方全文）断言。
  * 不依赖真实网络，可在离线环境稳定运行。
  */
+
+// The public URL guard resolves the feed and each article before calling the mock HTTP transport.
+// Scope the resolver to this suite so other URL guard tests still exercise their own inputs.
+function mockPublicDns() {
+  return spyOn(dns, 'lookup').mockResolvedValue({ address: '192.0.2.5', family: 4 });
+}
+let resolver: ReturnType<typeof mockPublicDns>;
+beforeEach(() => { resolver = mockPublicDns(); });
+afterEach(() => { resolver.mockRestore(); });
 
 const SAMPLE_RSS_XML = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
@@ -148,6 +158,7 @@ describe('P3-B structured source metadata & copyright boundary', () => {
       language: 'EN',
       fetcher: makeRssWithFullTextFetcher(),
     });
+    expect(resolver).toHaveBeenCalledWith('bbc.example.com');
     expect(passage.fromFullText).toBe(true);
     expect(passage.sourceKind).toBe('full_text');
     expect(passage.fetchStatus).toBe('ok');
