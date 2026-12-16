@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { courseUnitPlanStep } from '@lexdistill/learner-core';
 import { Check, ChevronDown, Footprints, Lock, RotateCcw } from 'lucide-react';
 import { sound } from '../utils/audio.js';
@@ -8,18 +8,19 @@ import { groupUnitsByStage } from '../utils/course-route-view.js';
 import { cn } from '../lib/utils.js';
 import { Progress } from './ui/progress.js';
 import { Badge } from './ui/badge.js';
+import { Button } from './ui/button.js';
 
-/**
- * 长期学程里程碑：嵌入今日晨报 Hero 的内联模块，不再单开全宽大框。
- * 里程碑 chips + 内联复习胶囊 + 可展开完整路线；失败/空时静默隐藏，不挡计划。
- * 挂载于今日学习页 Hero 内部（TodayPlanWorkbench），不占导航。
- */
-export function CourseRouteBanner({ className }: { className?: string | undefined }) {
+/** 同一课程单元已在今日计划首位时，只展示路线进度与展开入口。 */
+export function CourseRouteBanner({ className, featuredUnitId }: {
+  className?: string | undefined;
+  featuredUnitId?: string | undefined;
+}) {
   const { data: route } = useCourseRouteQuery();
   const startPlanStep = useStudySessionStore((s) => s.startPlanStep);
   const [expanded, setExpanded] = useState(false);
   if (!route || route.units.length === 0) return null;
   const nextUp = route.units.find((u) => u.unit.id === route.nextUpId) ?? null;
+  const featured = !!nextUp && featuredUnitId === nextUp.unit.id;
   const mastered = route.units.filter((u) => u.status === 'mastered').length;
   const reviewList = route.units.filter((u) => u.status === 'mastered' && u.needsReview);
   const stage = nextUp ? nextUp.unit.stage : (route.units[route.units.length - 1]?.unit.stage ?? 0);
@@ -35,6 +36,7 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
           <Footprints className="w-4 h-4 text-gold-warm" />
         </div>
         <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+          <h2 className="font-semibold text-ink">课程路线</h2>
           <span className="font-mono text-[10px] px-1.5 py-px rounded border border-line-hairline bg-surface/80 text-ink-faint-soft shrink-0">
             {courseStageName(stage)}
           </span>
@@ -42,27 +44,18 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
             已掌握 {mastered}/{route.units.length} 单元
           </span>
         </div>
-        {nextUp && (
-          <button
-            type="button"
-            onClick={() => goUnit(nextUp)}
-            className="shrink-0 inline-flex items-center h-7 px-2.5 rounded-lg text-xs font-bold text-gold-warm border border-gold-warm/30 hover:bg-gold-warm/10 transition-colors cursor-pointer active:scale-[0.97]"
-          >
-            去学 →
-          </button>
+        {nextUp && !featured && (
+          <Button variant="outline" size="sm" onClick={() => goUnit(nextUp)}>去学 →</Button>
         )}
       </div>
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold text-ink truncate">
-          {nextUp ? `下一步：${nextUp.unit.title}` : '本轨道路线已走完，保持复习即可'}
-        </h3>
-        {nextUp && (
-          <p className="text-[11px] text-ink-ghost mt-0.5 leading-relaxed">
-            {nextUp.unit.summary}（{nextUp.progress}）
-          </p>
-        )}
-      </div>
+      {!featured && nextUp && (
+        <div className="text-sm text-ink-mute">
+          {nextUp.unit.title}（{nextUp.progress}）
+        </div>
+      )}
+      {!nextUp && mastered === route.units.length && <p>本轨道路线已走完，保持复习即可</p>}
       <Progress
+        aria-label="课程单元掌握进度"
         value={Math.round((mastered / Math.max(route.units.length, 1)) * 100)}
         className="h-1"
         indicatorClassName="bg-tone-emerald-500"
@@ -74,7 +67,7 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
             建议复习：
           </span>
           {reviewList.map((u) => (
-            <button
+            <Button variant="ghost" size="sm"
               key={u.unit.id}
               type="button"
               onClick={() => goUnit(u)}
@@ -82,11 +75,11 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
               title="近期有错误，回去练两道"
             >
               {u.unit.title}
-            </button>
+            </Button>
           ))}
         </div>
       )}
-      <button
+      <Button variant="ghost" size="sm" aria-expanded={expanded}
         type="button"
         onClick={() => {
           sound.playClick();
@@ -96,7 +89,7 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
       >
         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         {expanded ? '收起完整路线' : '展开完整路线'}
-      </button>
+      </Button>
       {expanded && (
         <div className="space-y-3 pt-1">
           {stages.map((g) => (
@@ -110,6 +103,7 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
                 </span>
               </div>
               <Progress
+                aria-label={courseStageName(g.stage)}
                 value={Math.round((g.mastered / Math.max(g.total, 1)) * 100)}
                 className="h-1"
                 indicatorClassName="bg-tone-emerald-500"
@@ -129,14 +123,14 @@ export function CourseRouteBanner({ className }: { className?: string | undefine
                         <Lock className="w-3.5 h-3.5 shrink-0 text-ink-hint" />
                       )}
                       {u.status === 'available' ? (
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           onClick={() => goUnit(u)}
                           className="truncate text-xs font-semibold text-ink hover:underline transition-colors cursor-pointer"
                           title={u.unit.summary}
                         >
                           {u.unit.title}
-                        </button>
+                        </Button>
                       ) : (
                         <span
                           className="truncate text-xs text-ink-ghost"

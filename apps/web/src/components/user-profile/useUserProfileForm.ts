@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
-import { QUERY_KEYS, invalidateAllLearningQueries } from '../../queries/query-keys.js';
+import { invalidateAllLearningQueries } from '../../queries/query-keys.js';
 import { getLearningShellConfig } from '../../learning/learning-shell.js';
 import { sound } from '../../utils/audio.js';
 import type { TargetLanguage } from '@lexdistill/learner-core';
-import { LearnerProfileSchema, isExamGoal, type LearnerProfile, type StudyGoal, type LearnerLevel, type JlptLevel } from '@lexdistill/protocol';
+import { isExamGoal, type LearnerProfile, type StudyGoal, type LearnerLevel, type JlptLevel } from '@lexdistill/protocol';
 import { findTrackGroup } from '../../config/learner-profile-options.js';
-import { GATEWAY_BASE_URL } from '../../lib/api-client.js';
+import { fetchLanguageProfile } from '../../queries/language-profile.js';
 
 export function useUserProfileForm() {
   const queryClient = useQueryClient();
@@ -56,17 +56,7 @@ export function useUserProfileForm() {
     setExamDate('');
   };
   const change = useMutation({
-    mutationFn: (lang: TargetLanguage) => queryClient.fetchQuery({
-      queryKey: [...QUERY_KEYS.PROFILE, profile.userId, lang, 'settings'],
-      staleTime: 0,
-      queryFn: async () => {
-        const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${encodeURIComponent(profile.userId)}?lang=${lang}`);
-        if (!res.ok) throw new Error();
-        const saved = LearnerProfileSchema.parse((await res.json()).profile);
-        if (saved.userId !== profile.userId || saved.targetLanguage !== lang) throw new Error();
-        return saved;
-      },
-    }),
+    mutationFn: (lang: TargetLanguage) => fetchLanguageProfile(queryClient, profile.userId, lang),
     onSuccess: saved => { if (isOpen) loadTrack(saved); },
     onError: () => toast.error('该语种档案读取失败，已保留当前设置。'),
   });

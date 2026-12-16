@@ -377,5 +377,43 @@ it('设置控件：输入有标签、按钮有名称、无隐藏 Tab 陷阱', as
     globalThis.fetch = originalFetch;
   }
 }, 30000);
+it('设置分区可以直接定位到档案、语音、词典、模型和应用维护', async () => {
+  const { root, dom } = await freshDom();
+  mockInfra();
+  const { SystemSettingsPage } = await import('../../SystemSettingsPage.js');
+  const client = makeClient();
+  const originalFetch = globalThis.fetch;
+  try {
+    const { fetchFn, calls } = makeFetch(() => new Response('offline', { status: 503 }));
+    globalThis.fetch = fetchFn;
+    await act(async () => root.render(<QueryClientProvider client={client}><SystemSettingsPage /></QueryClientProvider>));
+    const doc = dom.window.document;
+    const tabs = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]'));
+    expect(tabs.map(t => t.textContent)).toEqual(['学习档案', '语音与录音', '词典与 Anki', 'AI 模型', '应用与数据']);
+    expect(doc.body.textContent).toContain('学习者画像');
+    expect(calls).toEqual([]);
+    await act(async () => tabs[3]!.click());
+    await waitFor(() => doc.body.textContent!.includes('自定义 API 供应商'));
+    await act(async () => tabs[4]!.click());
+    await waitFor(() => tabs[4]!.getAttribute('aria-selected') === 'true');
+    expect(doc.body.textContent).not.toContain('检查更新');
+    expect(doc.body.textContent).not.toContain('备份学习数据库');
+    const { __resetPlatformForTest } = await import('../../../platform/capabilities.js');
+    Object.defineProperty(dom.window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+    __resetPlatformForTest();
+    try {
+      await act(async () => root.render(<QueryClientProvider client={client}><SystemSettingsPage /></QueryClientProvider>));
+      expect(doc.body.textContent).toContain('检查更新');
+      expect(doc.body.textContent).toContain('备份学习数据库');
+      expect(doc.body.textContent).not.toContain('当前已是最新版本');
+    } finally {
+      Reflect.deleteProperty(dom.window, '__TAURI_INTERNALS__');
+      __resetPlatformForTest();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    client.clear();
+  }
+});
 
 }

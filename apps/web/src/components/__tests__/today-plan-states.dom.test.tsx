@@ -141,5 +141,12 @@ it('today plan distinguishes unknown, empty, real zero, stale and refreshing', a
     await clickExact('记录已完成活动');
     expect(mutateCalls.length).toBe(1);
     expect(mutateCalls[0]).toMatchObject({ stepId: 's-plain' });
+
+    planState.data = { ...planState.data, steps: [{ ...plain, done: true }], completedCount: 1 };
+    await render();
+    expect(doc.body.textContent).toContain('今天的计划已完成');
+    expect(doc.body.textContent).toContain('再练一次');
+    expect(doc.querySelectorAll('header button')).toHaveLength(0);
+    expect(doc.body.textContent).not.toContain('记录已完成活动');
   } finally { dom.teardown(); }
 }, 15000);

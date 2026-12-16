@@ -58,6 +58,7 @@ export interface UserProfileState {
   isProfileModalOpen: boolean;
   lastCelebratedDate: string | null;
   isLoading: boolean;
+  profileLoaded: boolean;
 
   setProfileModalOpen: (open: boolean) => void;
   fetchProfile: (userId?: string) => Promise<void>;
@@ -79,6 +80,7 @@ export const useUserProfileStore = create<UserProfileState>()(
       isProfileModalOpen: false,
       lastCelebratedDate: null,
       isLoading: false,
+      profileLoaded: false,
 
       setProfileModalOpen: (open: boolean) => set({ isProfileModalOpen: open }),
 
@@ -92,7 +94,7 @@ export const useUserProfileStore = create<UserProfileState>()(
           const parsed = LearnerProfileSchema.safeParse(data.profile);
           if (!parsed.success || parsed.data.userId !== userId || get().profile !== before) return;
           const profile = parsed.data;
-          set({ profile, dailyTask: data.dailyTask?.language === profile.targetLanguage && data.dailyTask.userId === userId
+          set({ profileLoaded: true, profile, dailyTask: data.dailyTask?.language === profile.targetLanguage && data.dailyTask.userId === userId
             ? data.dailyTask : { ...defaultDailyTask, userId, language: profile.targetLanguage,
                 dailyGoalCards: profile.dailyGoalCards, dailyGoalQuizzes: profile.dailyGoalQuizzes } });
         } catch {
@@ -118,6 +120,7 @@ export const useUserProfileStore = create<UserProfileState>()(
           if (!result.success || result.data.userId !== current.userId || result.data.targetLanguage !== language) return false;
           const profile = result.data;
           if (updates.studyGoal && updates.studyGoal !== profile.studyGoal) return false;
+          if (updates.learnerLevel && updates.learnerLevel !== profile.learnerLevel) return false;
           const previous = get().dailyTask;
           set({ profile, dailyTask: {
             ...(previous.language === language && previous.userId === current.userId ? previous : defaultDailyTask),

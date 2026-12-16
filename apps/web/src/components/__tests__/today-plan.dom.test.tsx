@@ -75,10 +75,16 @@ it('daily tasks and route links focus words, kana, cards and grammar and clear s
     await act(async () => dom.root.render(<TodayPlanWorkbench />));
     expect(doc.body.textContent).toContain('1/3');
     expect(doc.body.textContent).not.toContain('记录已完成活动');
+    const primary = doc.querySelector('header button');
+    expect(primary?.getAttribute('aria-label')).toBe('开始学习：' + courseUnitPlanStep(greet).title);
+    expect([...doc.querySelectorAll('button')].filter(b => b.textContent?.trim() === '开始')).toHaveLength(1);
     await click('开始');
     expect(useStudySessionStore.getState().planIntent?.courseUnitId).toBe(greet.id);
     await act(async () => dom.root.render(<FsrsCardWorkbench />));
     expect(doc.querySelector('[data-study-unit]')?.getAttribute('data-study-unit')).toBe(greet.id);
+    await act(async () => dom.root.render(<CourseRouteBanner featuredUnitId={dakuten.id} />));
+    expect(doc.body.textContent).not.toContain('去学 →');
+    expect(doc.body.textContent).toContain('展开完整路线');
     await act(async () => dom.root.render(<CourseRouteBanner />));
     await click('去学 →');
     expect(useStudySessionStore.getState().planIntent?.courseUnitId).toBe(dakuten.id);

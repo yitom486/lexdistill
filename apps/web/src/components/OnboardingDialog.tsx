@@ -1,75 +1,17 @@
-import React, { useState } from 'react';
-import { toast } from 'sonner';
-import { GraduationCap, Footprints, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Check, GraduationCap } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { LearnerLevel, TargetLanguageCode } from '@lexdistill/protocol';
 import { sound } from '../utils/audio.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
-import { useQueryClient } from '@tanstack/react-query';
+import { fetchLanguageProfile } from '../queries/language-profile.js';
 import { invalidateAllLearningQueries } from '../queries/query-keys.js';
-import { useLearnerProfileQuery } from '../queries/profile-plan-analysis.js';
-import { getLearningShellConfig } from '../learning/learning-shell.js';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from './ui/dialog.js';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog.js';
 import { Button } from './ui/button.js';
-import type { LearnerLevel } from '@lexdistill/protocol';
+import { STUDY_GOAL_TRACK_GROUPS, LEARNER_LEVELS } from '../config/learner-profile-options.js';
 
-type Track = 'ja' | 'en' | 'ko';
-
-const TRACKS: Array<{ id: Track; name: string; hint: string }> = [
-  { id: 'ja', name: '日语', hint: '五十音 · JLPT' },
-  { id: 'en', name: '英语', hint: '四六级 · 考研' },
-  { id: 'ko', name: '韩语', hint: '谚文 · TOPIK' },
-];
-
-const LEVELS: Array<{ id: LearnerLevel; name: string; desc: Record<Track, string> }> = [
-  {
-    id: 'NOVICE',
-    name: '零基础',
-    desc: {
-      ja: '五十音还没认完，从字母跟读开始',
-      en: '从最基础的日常单词开始',
-      ko: '谚文还没认完，从字母跟读开始',
-    },
-  },
-  {
-    id: 'BEGINNER',
-    name: '初级',
-    desc: {
-      ja: 'N5 左右，能认假名，会一点单词',
-      en: '四级左右，能读短文',
-      ko: 'TOPIK1 左右，能认谚文',
-    },
-  },
-  {
-    id: 'INTERMEDIATE',
-    name: '中级及以上',
-    desc: {
-      ja: 'N4 以上——建议考个级，免得内容太浅',
-      en: '六级/考研以上——建议考个级',
-      ko: 'TOPIK2 以上——建议考个级',
-    },
-  },
-];
-
-/** 新人是否 virgin：网关画像 lastActiveDate 为空且零产出（种子卡不算）。 */
-function useIsFresh(): boolean {
-  const profile = useUserProfileStore((s) => s.profile);
-  if (profile.lastActiveDate) return false;
-  if ((profile.totalQuizzesAnswered ?? 0) > 0) return false;
-  if ((profile.totalCardsReviewed ?? 0) > 0) return false;
-  return true;
-}
-
-/**
- * 引导是否该出现：只判状态，不碰副作用，便于单测锁定门禁。
- * 已选过（onboardingCompleted）或本会话已跳过（dismissed）都不再出现。
- */
 export function shouldShowOnboarding(state: {
   fresh: boolean;
   isFetched: boolean;
@@ -79,139 +21,110 @@ export function shouldShowOnboarding(state: {
   return state.fresh && state.isFetched && !state.dismissed && !state.onboardingCompleted;
 }
 
-/**
- * 首次启动定级（纯前端，无迁移）：
- * 选轨道 → 自评水平 → 入门进带路，自评高档指去画像页定级考。
- * 完成或跳过都会写 `onboardingCompleted`（Zustand persist），之后不再出现；
- * 需要改档位去设置页。
- */
 export function OnboardingDialog() {
-  const fresh = useIsFresh();
-  // 画像是异步拉的：没拉完之前不弹，避免每次刷新闪一下
-  const { isFetched } = useLearnerProfileQuery();
-  const updateProfile = useUserProfileStore((s) => s.updateProfile);
-  const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
-  const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
-  const completeOnboarding = usePreferencesStore((s) => s.completeOnboarding);
-  const queryClient = useQueryClient();
-  const [dismissed, setDismissed] = useState(false);
-  const [track, setTrack] = useState<Track>('ja');
-  const [level, setLevel] = useState<LearnerLevel>('NOVICE');
-  const [saving, setSaving] = useState(false);
+  const profile = useUserProfileStore(s => s.profile);
+  const isFetched = useUserProfileStore(s => s.profileLoaded);
+  const onboardingCompleted = usePreferencesStore(s => s.onboardingCompleted);
+  const fresh = !profile.lastActiveDate && !profile.totalQuizzesAnswered &&
+    !profile.totalCardsReviewed && !profile.totalStudyMinutes;
+  if (!shouldShowOnboarding({ fresh, isFetched, dismissed: false, onboardingCompleted })) return null;
 
-  /** 完成或跳过：本地标记一次，之后不再弹（跨重启生效）。 */
-  const finish = () => {
-    setDismissed(true);
-    completeOnboarding();
-  };
+  // 仅在本次启动已取得有效档案后初始化草稿，后台刷新不覆盖选择。
+  return <StartingPoint key={profile.userId} language={profile.targetLanguage} level={profile.learnerLevel} />;
+}
 
-  const open = shouldShowOnboarding({ fresh, isFetched, dismissed, onboardingCompleted });
-  if (!open) return null;
+function StartingPoint({ language, level }: { language: TargetLanguageCode; level: LearnerLevel }) {
+  const [track, setTrack] = useState(language);
+  const [selectedLevel, setLevel] = useState(level);
+  const userId = useUserProfileStore(s => s.profile.userId);
+  const updateProfile = useUserProfileStore(s => s.updateProfile);
+  const setActiveTab = useStudySessionStore(s => s.setActiveTab);
+  const finish = usePreferencesStore(s => s.completeOnboarding);
+  const client = useQueryClient();
+  const save = useMutation({
+    retry: false,
+    mutationFn: async (destination: 'TODAY' | 'RADAR') => {
+      change.reset();
+      const saved = await updateProfile({ targetLanguage: track, learnerLevel: selectedLevel });
+      if (!saved) throw new Error('学习档案保存失败，请检查学习服务连接后重试。');
+      return destination;
+    },
+    onSuccess: async destination => {
+      await invalidateAllLearningQueries(client);
+      finish();
+      setActiveTab(destination);
+      sound.playCorrect();
+    },
+  });
 
-  const shell = getLearningShellConfig(track);
-
-  const handleDone = async (goExam: boolean) => {
-    if (saving) return;
-    sound.playClick();
-    setSaving(true);
-    if (!await updateProfile({ targetLanguage: track, learnerLevel: level })) {
-      setSaving(false);
-      toast.error('学习档案保存失败，请重试。');
-      return;
-    }
-    await invalidateAllLearningQueries(queryClient);
-    setSaving(false);
-    sound.playCorrect();
-    finish();
-    if (goExam) {
-      setActiveTab('RADAR');
-      toast.success(`已切到${shell.trackName}轨道，去画像页考个级，免得内容太浅`);
-    } else {
-      setActiveTab('TODAY');
-      toast.success(`已切到${shell.trackName}轨道，跟着今日学习走就行`);
-    }
-  };
+  const change = useMutation({
+    retry: false,
+    mutationFn: (lang: TargetLanguageCode) => fetchLanguageProfile(client, userId, lang),
+    onSuccess: saved => {
+      setTrack(saved.targetLanguage);
+      setLevel(saved.learnerLevel);
+    },
+  });
+  const busy = save.isPending || change.isPending;
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) finish();
-      }}
-    >
-      <DialogContent className="max-w-md">
+    <Dialog open onOpenChange={open => { if (!open && !save.isPending) finish(); }}>
+      <DialogContent showCloseButton={!save.isPending} className="gap-5">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <GraduationCap className="w-5 h-5 text-tone-amber-500" />
-            先定个起点，内容才不会劝退你
+          <DialogTitle className="flex items-center gap-2 text-xl">
+            <GraduationCap className="size-5 text-accent-ink" />
+            选择学习起点
           </DialogTitle>
-          <DialogDescription>
-            两个问题，10 秒钟。选错了随时在设置里改，高估了自己可以去考级。
+          <DialogDescription className="text-sm">
+            先按自己的感受选择，之后可在「设置 → 学习档案」里调整。
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-ink-stone-500">1 · 学哪门？</p>
-            <div className="grid grid-cols-3 gap-2">
-              {TRACKS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    sound.playClick();
-                    setTrack(t.id);
-                  }}
-                  className={`rounded-xl border p-3 text-left text-ink transition-colors cursor-pointer ${
-                    track === t.id
-                      ? 'border-tone-amber-500 bg-wash-amber-500o10'
-                      : 'border-line hover:border-tone-amber-500o40'
-                  }`}
-                >
-                  <span className="block text-sm font-bold">{t.name}</span>
-                  <span className="block text-[11px] text-ink-stone-400">{t.hint}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-ink-stone-500">2 · 现在什么水平？（实话实说）</p>
-            <div className="space-y-2">
-              {LEVELS.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => {
-                    sound.playClick();
-                    setLevel(l.id);
-                  }}
-                  className={`w-full rounded-xl border p-3 text-left text-ink transition-colors cursor-pointer ${
-                    level === l.id
-                      ? 'border-tone-amber-500 bg-wash-amber-500o10'
-                      : 'border-line hover:border-tone-amber-500o40'
-                  }`}
-                >
-                  <span className="block text-sm font-bold">{l.name}</span>
-                  <span className="block text-[11px] text-ink-stone-400">{l.desc[track]}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {level === 'NOVICE' ? (
-              <Button size="sm" disabled={saving} onClick={() => void handleDone(false)}>
-                <Footprints className="w-3.5 h-3.5" />
-                {saving ? '保存中…' : '开始带路'}
+        <fieldset disabled={busy}>
+          <legend className="mb-2 text-sm font-semibold">学习语言</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {STUDY_GOAL_TRACK_GROUPS.map(t => (
+              <Button key={t.lang} aria-pressed={track === t.lang}
+                variant={track === t.lang ? 'amber' : 'outline'}
+                className="h-11 text-sm" onClick={() => {
+                  if (t.lang === track || busy) return;
+                  save.reset();
+                  change.mutate(t.lang);
+                }}>
+                {t.label}
+                {track === t.lang && <Check aria-hidden className="size-4" />}
               </Button>
-            ) : (
-              <Button size="sm" disabled={saving} onClick={() => void handleDone(true)}>
-                <Sparkles className="w-3.5 h-3.5" />
-                {saving ? '保存中…' : '去考个级'}
+            ))}
+          </div>
+        </fieldset>
+        <fieldset disabled={busy}>
+          <legend className="mb-2 text-sm font-semibold">当前水平</legend>
+          <div className="grid gap-2">
+            {LEARNER_LEVELS.map(l => (
+              <Button key={l.id} aria-pressed={selectedLevel === l.id}
+                variant={selectedLevel === l.id ? 'amber' : 'outline'}
+                onClick={() => setLevel(l.id)}
+                className="h-auto justify-start whitespace-normal py-3 text-left text-sm">
+                <span className="w-14 shrink-0">{l.label}</span>
+                <span className="flex-1 font-normal text-ink-soft">{l.sub}</span>
+                {selectedLevel === l.id && <Check aria-hidden className="size-4" />}
               </Button>
-            )}
-            <Button variant="ghost" size="sm" onClick={finish}>
-              先逛逛
+            ))}
+          </div>
+        </fieldset>
+        {change.isPending && <p role="status" className="text-sm text-ink-ghost">正在读取该语种的学习档案…</p>}
+        {change.isError && <p role="alert" className="text-sm text-ink-rose-800-rose-200">所选语种档案读取失败，已保留当前选择。请重新选择语种。</p>}
+        {save.isError && <p role="alert" className="text-sm text-ink-rose-800-rose-200">{save.error.message}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" disabled={save.isPending} onClick={finish}>稍后设置</Button>
+          {selectedLevel !== 'NOVICE' && (
+            <Button variant="outline" disabled={busy} onClick={() => save.mutate('RADAR')}>
+              去定级
             </Button>
-          </div>
+          )}
+          <Button className="ml-auto" disabled={busy} onClick={() => save.mutate('TODAY')}>
+            {save.isPending ? '保存中…' : '进入今日学习'}
+            <ArrowRight aria-hidden className="size-4" />
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

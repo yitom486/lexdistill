@@ -69,10 +69,10 @@ export const STUDY_GOAL_TRACK_GROUPS: StudyGoalTrackGroup[] = [
 ];
 
 export const LEARNER_LEVELS: LearnerLevelOption[] = [
-  { id: 'NOVICE', label: '零基础入门', sub: '从基础音标/假名开始' },
-  { id: 'BEGINNER', label: '初学者', sub: '具备基本词汇与骨架' },
-  { id: 'INTERMEDIATE', label: '进阶跃升', sub: '能阅读短文，强化弱项' },
-  { id: 'ADVANCED', label: '高阶精通', sub: '地道表达与高速听读' },
+  { id: 'NOVICE', label: '零基础', sub: '刚开始接触这门语言' },
+  { id: 'BEGINNER', label: '初级', sub: '认识常用词，能读懂简单句' },
+  { id: 'INTERMEDIATE', label: '中级', sub: '能读短文，能聊日常话题' },
+  { id: 'ADVANCED', label: '高级', sub: '能理解长文，能表达复杂观点' },
 ];
 
 export function findStudyGoalOption(id: StudyGoal, lang?: TargetLanguage): StudyGoalOption | undefined {

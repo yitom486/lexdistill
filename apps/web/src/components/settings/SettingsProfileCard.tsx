@@ -1,4 +1,6 @@
 import { ChevronRight, Flame, User } from 'lucide-react';
+import { Button } from '../ui/button.js';
+import { findStudyGoalOption, findTrackGroup, LEARNER_LEVELS } from '../../config/learner-profile-options.js';
 import { Badge } from '../ui/badge.js';
 import { sound } from '../../utils/audio.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
@@ -9,6 +11,8 @@ export function SettingsProfileCard() {
   const dailyTask = useUserProfileStore((s) => s.dailyTask);
   const setProfileModalOpen = useUserProfileStore((s) => s.setProfileModalOpen);
 
+  const goal = findStudyGoalOption(profile.studyGoal, profile.targetLanguage);
+  const level = LEARNER_LEVELS.find(option => option.id === profile.learnerLevel);
   return (
     <div className="space-y-4 rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-6">
       <div className="flex items-center justify-between font-medium text-ink-mute">
@@ -17,18 +21,19 @@ export function SettingsProfileCard() {
           <span>学习者画像与打卡</span>
         </div>
         <Badge variant="outline" className="text-sm px-1.5 py-0 border-line-amber-500o30 text-accent-ink">
-          {profile.studyGoal === 'DAILY_CONVERSATION' ? '日常交流' : profile.studyGoal.replace('JLPT_', '')}
+          {findTrackGroup(profile.targetLanguage).label} · {level?.label}
           {profile.conversationGoal && profile.studyGoal !== 'DAILY_CONVERSATION' && ' · 交流'}
         </Badge>
       </div>
 
-      <button
+      <p className="text-sm text-ink-soft">学习目标 · {goal?.label ?? profile.studyGoal}</p>
+      <Button variant="outline"
         type="button"
         onClick={() => {
           sound.playClick();
           setProfileModalOpen(true);
         }}
-        className="group flex w-full cursor-pointer items-center justify-between rounded-xl border border-line bg-surface-dim p-2.5 text-left transition-colors hover:border-line-amber-500o30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        className="group flex h-auto w-full cursor-pointer items-center justify-between rounded-xl border border-line bg-surface-dim p-2.5 text-left transition-colors hover:border-line-amber-500o30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-tone-amber-500 to-tone-amber-600 text-tone-stone-950 font-bold flex items-center justify-center text-sm shrink-0">
@@ -53,10 +58,10 @@ export function SettingsProfileCard() {
         </div>
 
         <div className="flex items-center gap-1 text-sm text-ink-stone-400 group-hover:text-tone-amber-500 transition-colors shrink-0">
-          <span>管理</span>
+          <span>编辑档案</span>
           <ChevronRight className="w-3.5 h-3.5" />
         </div>
-      </button>
+      </Button>
     </div>
   );
 }
