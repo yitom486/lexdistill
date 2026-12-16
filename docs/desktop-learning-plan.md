@@ -8,6 +8,8 @@
 
 **V2 已验证双轮原音、录音清理和本地音高对照，教师标注对照待验证。E1 专项训练已完成。S1 桌面更新进行中。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.9 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
+**下一项。** 候选分支 `rc/desktop-beta` 的代码提交 `a288f30` 已通过 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49768251654)。UI1 和 S1d 已完成。[交互方案](desktop-interaction-design.md)列出 UI2、UI3。发布前优先在干净桌面验证 S1 的系统授权、退出安装、重启及学习库恢复。尚未合入远端 master 或发布新版。
+
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
 ### 如何续接和回写
@@ -50,7 +52,7 @@
 | UI1 | 已完成 | S1 | [首轮交互](desktop-interaction-design.md)已完成首次设置、今日学习和设置分区，6a86c9f 已通过 Linux CI。 |
 | UI2 | 待开展 | UI1 | 走查导航和助教上下文，先验证阅读中随问、取消、关闭和继续阅读。 |
 | UI3 | 待开展 | UI2 | 练习反馈、草稿恢复、结果未确认与重试。 |
-| S1d | 待验证 | S1 | 桌面启动仅使用 Tauri 分配的端口，启动慢或地址协商失败时阻止业务请求并提供重试。 |
+| S1d | 已完成 | S1 | 桌面启动仅使用 Tauri 分配的端口，启动慢或地址协商失败时阻止业务请求并提供重试。 |
 | S1 | 进行中 | 本次拟发布功能 | 真实 Tauri 新装和升级、备份恢复、进程退出及已选运行时实测。未选中的 Pi 试验不阻塞发布 |
 
 ### 交接记录
@@ -238,6 +240,7 @@
 | 2026-12-16 / Codex / S1 | S1d-2 启动请求加入单次时限和卸载清理，迟到结果无法发起请求或覆盖连接信息。 | 相关 8 文件 21 项通过，包含延迟 IPC、超时与取消。Chrome 注入受控 Tauri IPC 响应，失败时只显示重连页面，成功时通过实际编译的 Gateway 读取隔离档案和今日任务，WS 连接与断开均有日志，预览退出 0。 | 前端握手不等于实机 WebView 安装验收。等待 test:all 与远程 CI。 |
 | 2026-12-16 / Codex / S1 | S1d-3 桌面启动与 UI 整合的本地门禁完成。 | bun test 相关 21 通过，bunx tsc -b --force、git diff --check 均通过，bun run test:all 333 文件 1798 通过 18 跳过 0 失败。build:web、frozen、scan:vendor 通过。 | 保留既有 Web 分块警告。待本轮 UI 的 CI 完成，再推送启动保护以免取消运行中的检查。 |
 | 2026-12-16 / Codex / S1 | UI1 交互首批完成，6a86c9f 的 [CI #49767190026](https://github.com/yitom486/lexdistill/actions/runs/49767190026) 通过。 | 远程 1797 通过 18 跳过 0 失败，Web 与 Gateway 构建、独立 sidecar 冒烟和 Rust 10 项通过。 | S1d 启动保护单独提交复验。UI2 建议从阅读中随问和返回原位开始。S1 原生安装验证仍未完成。 |
+| 2026-12-16 / Codex / S1 | S1d 已完成。a288f30 的 [CI #49768251654](https://github.com/yitom486/lexdistill/actions/runs/49768251654) 通过，远端 master 保持 a2211693。 | Ubuntu 22.04 类型与依赖扫描通过。工作区 333 文件 1798 通过 18 跳过 0 失败，Web 构建、Gateway 构建与移开 node_modules 后的启动检查通过，Rust 10 通过。隔离测试和预览进程已退出，端口已释放。 | 仅回写台账。未发布或触发发布工作流，S1 继续验证真实系统的安装、退出更新和重启。UI2、UI3 待开展，V2 教师标注对照仍待验证。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
