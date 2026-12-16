@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - "rc/**"
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: '1.4.4'
+
+jobs:
+  verify:
+    name: Typecheck, Test, Sidecar & Desktop Rust
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
+
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: |
+          bun run typecheck
+          bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts apps/gateway/scripts/smoke-sidecar.ts
+
+      - name: Scan frontend for vendor SDK leaks
+        run: bun run scan:vendor
+
+      - name: Run workspace tests
+        run: bun run test:all
+
+      - name: Build Web frontend
+        run: bun run build:web
+
+      - name: Build Gateway sidecar
+        run: bun run build:sidecar
+
+      - name: Smoke test compiled Gateway sidecar
+        run: |
+          mv node_modules node_modules.build
+          trap 'mv node_modules.build node_modules' EXIT
+          bun run smoke:sidecar
+
+      - name: Run Tauri desktop Rust tests
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

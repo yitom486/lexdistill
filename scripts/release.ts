@@ -75,24 +75,28 @@ function ensureChangelogEntry(version: string): void {
   writeFileSync(CHANGELOG_PATH, `${next.trimEnd()}\n`, 'utf8');
 }
 
-async function syncVersion(version: string): Promise<void> {
+async function syncVersion(version: string): Promise<string[]> {
   assertVersion(version);
+  const touched: string[] = [];
   for (const path of packageJsonPaths()) {
     const json = readJson(path);
     json.version = version;
     writeJson(path, json);
+    touched.push(relative(ROOT, path));
   }
 
   const tauriConfigPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'tauri.conf.json');
   const tauriConfig = readJson(tauriConfigPath);
   tauriConfig.version = version;
   writeJson(tauriConfigPath, tauriConfig);
+  touched.push(relative(ROOT, tauriConfigPath));
 
   const cargoPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'Cargo.toml');
   const cargo = await Bun.file(cargoPath).text();
   if (!/^version\s*=\s*"[^"]+"/m.test(cargo)) throw new Error('Cargo.toml 未找到顶层 package version');
   const cargoNext = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
   if (cargo !== cargoNext) await Bun.write(cargoPath, cargoNext);
+  touched.push(relative(ROOT, cargoPath));
 
   const lockPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'Cargo.lock');
   if (existsSync(lockPath)) {
@@ -102,10 +106,13 @@ async function syncVersion(version: string): Promise<void> {
       `$1${version}$2`
     );
     if (lock !== lockNext) await Bun.write(lockPath, lockNext);
+    touched.push(relative(ROOT, lockPath));
   }
 
   ensureChangelogEntry(version);
+  touched.push(relative(ROOT, CHANGELOG_PATH));
   console.log(`版本已同步为 ${version}`);
+  return touched;
 }
 
 async function changelogNotes(version: string): Promise<string> {
@@ -119,23 +126,33 @@ async function changelogNotes(version: string): Promise<string> {
 }
 
 async function publish(version: string): Promise<void> {
-  await syncVersion(version);
-  console.log('正在执行发布前校验：typecheck');
-  run(process.execPath, ['run', 'typecheck']);
-  console.log('正在执行发布前校验：test');
-  run(process.execPath, ['test']);
-
-  const status = run('git', ['status', '--short']);
-  if (!status) throw new Error('没有需要发布的变更。');
+  assertVersion(version);
+  const preStatus = run('git', ['status', '--short']);
+  if (preStatus) {
+    throw new Error(`工作区存在未提交改动，拒绝发布（请先提交或清理后再执行 release）：\n${preStatus}`);
+  }
   if (run('git', ['tag', '--list', `v${version}`])) {
     throw new Error(`标签 v${version} 已存在，避免覆盖已有发布。`);
   }
 
-  run('git', ['add', '-A']);
+  const releaseFiles = await syncVersion(version);
+  console.log('正在执行发布前校验：typecheck');
+  run(process.execPath, ['run', 'typecheck']);
+  console.log('正在执行发布前校验：scan:vendor');
+  run(process.execPath, ['run', 'scan:vendor']);
+  console.log('正在执行发布前校验：test:all');
+  run(process.execPath, ['run', 'test:all']);
+  console.log('正在执行发布前校验：build:web');
+  run(process.execPath, ['run', 'build:web']);
+
+  const status = run('git', ['status', '--short', '--', ...releaseFiles]);
+  if (!status) throw new Error('没有需要发布的版本变更。');
+
+  run('git', ['add', '--', ...releaseFiles]);
   run('git', ['commit', '-m', `chore(release): v${version}`]);
   run('git', ['tag', '-a', `v${version}`, '-m', `${APP_NAME} v${version}`]);
   run('git', ['push', 'origin', 'HEAD', '--follow-tags']);
-  console.log(`已推送 v${version}。GitHub Actions 将构建并发布多平台安装包。`);
+  console.log(`已推送 v${version}。GitHub Actions 将校验、构建并发布多平台安装包。`);
 }
 
 async function main(): Promise<void> {

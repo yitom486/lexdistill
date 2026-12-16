@@ -137,6 +137,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
       const old = new Database(file, { create: true });
       initSchema(old);
       old.run('PRAGMA journal_mode = WAL');
+      old.run('PRAGMA wal_autocheckpoint = 0');
       old.run('DROP TABLE exam_attempts');
       old.run('DROP TABLE reading_attempts');
       old.run('DROP TABLE textbook_chapter_requests');
@@ -198,6 +199,8 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
       names.forEach((name, index) => old.run("INSERT INTO schema_migrations VALUES (?, ?, 't')", [index + 1, name]));
       old.run(`INSERT INTO documents(id,user_id,title,language,source_kind,content,created_at,updated_at)
           VALUES('doc','owner','book','ja','user_import','original','t','t')`);
+      old.run('CREATE TABLE legacy_notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+      old.run("INSERT INTO legacy_notes VALUES ('n1', 'preserved-from-wal')");
       cleanupDbs.push(old);
       const content = (db: Database) => db.query("SELECT content FROM documents WHERE id='doc'").get();
       if (broken) {
@@ -219,6 +222,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
       expect(backups).toHaveLength(1);
       const backup = new Database(join(dir, backups[0]!), { readonly: true });
       cleanupDbs.push(backup);
+      expect(backup.query("SELECT body FROM legacy_notes WHERE id='n1'").get()).toEqual({ body: 'preserved-from-wal' });
       expect(content(backup)).toEqual({ content: 'original' });
       expect(backup.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 48 });
     });

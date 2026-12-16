@@ -392,6 +392,23 @@ fn dev_gateway_command() -> Option<(PathBuf, Vec<String>, PathBuf)> {
     dev_gateway_entry(&root)
 }
 
+/// 在随应用安装的 `pdf-runtime/pdfium` 目录下定位平台 PDFium 动态库，供 sidecar 启动期直接继承。
+fn resolve_bundled_pdfium_lib(pdf_runtime_dir: &std::path::Path) -> Option<PathBuf> {
+    let lib_name = if cfg!(windows) {
+        "pdfium.dll"
+    } else if cfg!(target_os = "macos") {
+        "libpdfium.dylib"
+    } else {
+        "libpdfium.so"
+    };
+    let candidates = [
+        pdf_runtime_dir.join("pdfium").join("lib").join(lib_name),
+        pdf_runtime_dir.join("pdfium").join("bin").join(lib_name),
+        pdf_runtime_dir.join("pdfium").join(lib_name),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 /// 拉起网关 sidecar；二进制缺失或启动失败只打日志，不阻塞壳启动
 ///（离线模式下前端走本地降级，见 `useGateway`）。
 fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
@@ -404,21 +421,20 @@ fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
     }
     let db_path = gateway_db_path(app);
 
-    let sidecar_path = match gateway_sidecar_path(app) {
-        Ok(path) => path,
-        Err(e) => {
-            eprintln!("[sidecar] {e}（请重新安装完整安装包）");
-            return;
-        }
-    };
-    // Dev 覆盖：从仓库根运行 bun --watch，确保源码位于 Bun 的项目目录内。
-    // 生产与默认走预编译包（program= sidecar 二进制，无额外参数）。
+    // Dev 覆盖优先：从仓库根运行 bun --watch，不要求预先编译 sidecar 二进制。
+    // 生产与默认走预编译包（program = sidecar 二进制，无额外参数）。
     let (program, extra_args, working_dir) = match dev_gateway_command() {
         Some((program, args, working_dir)) => {
             println!("[sidecar] dev 模式：经 bun 现场拉起源码 sidecar（改动即时生效）");
             (program, args, Some(working_dir))
         }
-        None => (sidecar_path.clone(), Vec::new(), None),
+        None => match gateway_sidecar_path(app) {
+            Ok(path) => (path, Vec::new(), None),
+            Err(e) => {
+                eprintln!("[sidecar] {e}（请重新安装完整安装包）");
+                return;
+            }
+        },
     };
     let pdf_runtime_dir = match &working_dir {
         Some(root) => root.join("apps/desktop/src-tauri/resources/pdf-runtime"),
@@ -433,6 +449,9 @@ fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
     let mut command = Command::new(&program);
     if let Some(dir) = working_dir {
         command.current_dir(dir);
+    }
+    if let Some(pdfium_lib) = resolve_bundled_pdfium_lib(&pdf_runtime_dir) {
+        command.env("PDFIUM_LIB_PATH", pdfium_lib);
     }
     command
         .args(&extra_args)
@@ -508,6 +527,16 @@ fn reap_unprotected_child(mut child: Child) {
     }
 }
 
+/// 构造 SQLite 伴生文件路径（直接追加 `-wal` / `-shm`，避免 `with_extension` 改写非 `.db` 文件名）。
+fn sqlite_sidecar_path(base: &std::path::Path, suffix: &str) -> PathBuf {
+    if suffix.is_empty() {
+        return base.to_path_buf();
+    }
+    let mut os = base.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
 /// 备份学习数据库：把当前库文件（含 WAL/SHM 伴生文件）复制到用户选择的目录。
 /// 恢复即把备份文件放回应用数据目录并重启应用；schema 迁移为加法自愈
 ///（CREATE TABLE IF NOT EXISTS + 容错 ALTER），旧库可直接打开。
@@ -533,19 +562,11 @@ async fn platform_backup_database(app: AppHandle) -> Result<String, String> {
     // 主库 + WAL/SHM 伴生文件一起复制，保证热备份一致性
     let mut copied = 0;
     for suffix in ["", "-wal", "-shm"] {
-        let from = if suffix.is_empty() {
-            src.clone()
-        } else {
-            src.with_extension(format!("db{suffix}"))
-        };
+        let from = sqlite_sidecar_path(&src, suffix);
         if !from.exists() {
             continue;
         }
-        let to = if suffix.is_empty() {
-            dest_path.clone()
-        } else {
-            dest_path.with_extension(format!("db{suffix}"))
-        };
+        let to = sqlite_sidecar_path(&dest_path, suffix);
         std::fs::copy(&from, &to).map_err(|e| format!("备份失败：{e}"))?;
         copied += 1;
     }
@@ -606,6 +627,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::dev_gateway_entry;
+    use super::sqlite_sidecar_path;
     use super::GatewaySidecar;
     use std::io::Read;
     use std::process::{Child, Command};
@@ -725,6 +747,25 @@ mod tests {
         assert_eq!(
             output_reader.join().expect("join stdout reader").trim(),
             "graceful"
+        );
+    }
+
+    #[test]
+    fn sqlite_sidecar_path_preserves_custom_and_extensionless_names() {
+        let db = std::path::Path::new("/tmp/lexdistill.db");
+        assert_eq!(
+            sqlite_sidecar_path(db, "-wal"),
+            std::path::PathBuf::from("/tmp/lexdistill.db-wal")
+        );
+        let sqlite = std::path::Path::new("/tmp/backup.sqlite");
+        assert_eq!(
+            sqlite_sidecar_path(sqlite, "-wal"),
+            std::path::PathBuf::from("/tmp/backup.sqlite-wal")
+        );
+        let plain = std::path::Path::new("/tmp/backup");
+        assert_eq!(
+            sqlite_sidecar_path(plain, "-shm"),
+            std::path::PathBuf::from("/tmp/backup-shm")
         );
     }
 }
