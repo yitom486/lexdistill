@@ -6,7 +6,7 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**下一项为 A2 真实交互、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2 已完成两版客户端的合成协议对照，真实调用需要单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**下一项为 A2 真实交互、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2a、A2b 已统一使用 @yitom/acp-client 0.4.9，完成 0.3.0、0.4.8 与 0.4.9 的本地协议验证及默认桥接程序握手。真实调用需要单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -32,7 +32,9 @@
 | A1 | 已完成 | I0 | 区分停止请求、引擎结果与资源释放。拒绝和超时如实返回，迟到输出不能污染下一轮，不影响其他会话；先用受控测试证明 |
 | A1a | 已完成 | I0 | 普通回合与队列共用中断、超时及会话隔离，覆盖拒绝和迟到响应 |
 | A1b | 已完成 | A1a | ACP 停止证据、审批和 MCP 收尾、断连释放 |
-| A2 | 待验证 | A1 | 主线已升级至 0.3.0。先验证现版会话、模型、代理和批任务，再按第 4 节复核新版差异。真实交互和批任务各验证一次，实测中断 |
+| A2 | 待验证 | A1 | 核对 0.3.0 基线与 0.4.9 的会话、模型、代理和批任务。真实交互和批任务各验证一次，实测中断 |
+| A2a | 已完成 | A1 | 统一 SDK 创建、探针、自定义供应商和路由，移除应用直接启动依赖 |
+| A2b | 已完成 | A2a | 教材批处理复用 SDK，核对 Worker 隔离、终态与回收 |
 | O1 | 已完成 | A1 | 复用现有 OpenTelemetry 追踪，单独评估官方 Pi Telemetry（`@earendil-works/pi-telemetry`），用可关闭的本地追踪串起一个回合和一次工具执行。验证脱敏、容量上限和采集故障不影响学习 |
 | D1 | 待验证 | A2、O1 | 取单章提炼做崩溃恢复对照。对比现有 SQLite 与 Pi Durable，验证重复执行、外部调用状态不明、取消和干净环境运行。结论可为不采用 |
 | H1 | 未触发 | D1 | 仅实际出现跨进程状态所有权问题时评估直接使用 Chord。给出单一状态所有者、断连重连与退出证据，否则保留间接依赖方案 |
@@ -75,6 +77,20 @@
 | 2026-12-16 / Codex / A1b | 空闲会话和 ACP 池退出设限，各运行时并行清理，迟到的建会话结果不能重新登记。无活动请求不接受审批，无释放回执不报成功 | bun test agent-streaming.test.ts acp-session-approval.test.ts 首测 4 失败，修复并加入 acp-session-config.test.ts 后 49 通过。退出超时仅记录未确认，不能证明无响应的远端已释放 | 重跑统一门禁并检查残留进程 |
 | 2026-12-16 / Codex / D1 | 限制整章事务提交条件。收到 cancelled、refusal、max_tokens 或未知终态时立即撤权，丢弃暂存内容且不重发 | bun test --timeout 20000 lesson-content-transaction.integration.test.ts 首测除取消外其余 3 种异常均错误保存，复测 17 项通过。4 种异常均只发 1 次、词汇表 0 行 | 保留已提交章节的恢复对照，外部未决请求仍待持久对账 |
 | 2026-12-16 / Codex / A1 | work/agent-lifecycle 基于 a2211693。因 /tmp 配额不足，在同基线独立副本使用冻结安装、测试 PDFium、独立 TMPDIR 与 ACP 台账。收尾前 37 个变更文件逐字节一致，已清除探针，两个目录无本次残留进程 | 最终依次通过 bun test --timeout 20000（24 文件 167 项）、bunx tsc -b --force、git diff --check、bun run test:all（315 文件 1741 通过、7 跳过、0 失败）、bun --filter @lexdistill/web build 和 bun install --frozen-lockfile --ignore-scripts。3 项联网新闻与 4 项桌面窗口跳过，仍有大分块警告。未验证安装包或存量库升级 | A2 获得本次真实请求授权后再验证交互、批任务、模型与中断。D1 外部请求未知时需要恢复对账。H1 未触发 |
+| 2026-12-16 / Codex / A2 | 接续 0c67829，按用户要求将模型接入统一到 acp-client | 仓库旧直连接入已退役，交互和探针的启动逻辑分叉，教材池仍独立发送 ACP 请求。原 master 有并行工作，继续用独立分支 | A2a 收拢 SDK 入口，A2b 迁移教材会话并验证取消和关池 |
+| 2026-12-16 / Codex / A2a | 通过 [统一客户端](../apps/gateway/src/infrastructure/acp/client.ts) 使用正式 @yitom/acp-client 0.4.9。对话、模型探测、自定义供应商和手动探针共用 SDK 插件。移除应用级桥接依赖、旧引擎文案匹配和未知运行时静默换模型 | bun test runtime-options.test.ts runtime-routing.test.ts 首测 2 项失败，修复后加 result.test.ts 共 25 通过。SDK 插件目录核对，保留原 9 个 ACP 协议运行时，SDK 自带原生传输不开放。默认桥沿用 2.1.1，需 SDK 启动器 bunx 可用 | A2b 迁移教材请求，验证 SDK 取消、关池与协议子进程 |
+| 2026-12-16 / Codex / A2b | [教材驱动](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 移除第二套 ACP 传输和命令、代理、原生池依赖。一个任务共用 SDK 连接，按 Worker 绑定会话与工具白名单，按实际租约取消 | 首测新入口不存在。bun test chapter-driver.test.ts 使用正式 0.4.9 和本地独立 stdio 合成引擎 3 项通过，验证双会话隔离、中断回执、拒绝模型及释放 | 核对类型、全仓回归和入口边界。尚未使用真实账户 |
+| 2026-12-16 / Codex / A2b | 教材与普通回合共用 AcpAdapter.configureSession。模型更新后依据新选项设置思考深度，拒绝配置时停止发送。热会话按运行时、模型、审批、档位及持久化选择隔离 | bun test agent-streaming.test.ts acp-session-config.test.ts chapter-driver.test.ts 首测配置拒绝后仍接受默认模型或档位共 4 失败。修复后 20 文件 217 项通过，bunx tsc -b --force 通过。仅本地合成 ACP 引擎 | 验证正式 SDK 交互与配置切换，更新运行手册并复跑完整门禁 |
+| 2026-12-16 / Codex / A2 | 将选项探测、交互、真实 SDK 取消和章节并发的本地端到端测试保留在 [chapter-driver.test.ts](../apps/gateway/src/infrastructure/acp/__tests__/chapter-driver.test.ts) | bun test chapter-driver.test.ts 5 通过。通过 SDK 事件验证单次文本、模型级联、cancelled、关闭、双 Worker 隔离与设置拒绝。未用外部模型，未测真实代理与安装包 | 按工程手册复跑最终门禁，真实交互与批任务待本次授权 |
+| 2026-12-16 / Codex / A2a | 审批选项交由 acp-client 的 pickAllowOptionId 选择。遵守 nonAutoApprovable 与 AbortSignal，释放监听器，拒绝已撤销的审批 | 隔离 bun test acp-session-approval.test.ts 首测 2 失败，原实现自动批准需确认的请求、将唯一拒绝项标为已选择。复测 23 通过 | 在包含 SDK 的完整副本复核类型与门禁 |
+| 2026-12-16 / Codex / A2 | 独立空白 HOME、CODEX_HOME、ACP_DATA_DIR，清空凭据后通过生产 createRuntimeClient 调用默认插件 connect 和 disconnect。手动模型测试改为未授权时显式 skip | 实际桥接程序按 SDK 清单由 bunx 启动，initialize 协议版本 1，断开后 isConnected=false。未创建模型会话或发送 prompt。定向 21 文件 220 通过、1 个真实模型测试跳过 | 验证全仓与进程退出，真实模型及真实代理仍待验证 |
+| 2026-12-16 / Codex / A1b | 独立 Gateway 与 Tauri sidecar 共用 shutdownGateway。关闭监听、任务与回合后释放 ACP 连接并结束追踪，收尾抛错退出码为 1。桌面等待上限从 1.5 秒改为 30 秒，已退出立即返回 | 收尾错误首测退出码误为 0，修复后 shutdown-control 7 通过。Rust 旧等待时长测试失败，修复后 cargo test --locked --offline --lib 5 通过。bun run build:sidecar 后临时空库启动 Linux 二进制，健康检查、9 个 ACP 运行时加 custom、25 个工具、stdin shutdown 退出码 0。未测试活跃真实模型或安装包 | 按手册重新执行工程门禁，检查进程残留 |
+| 2026-12-16 / Codex / A1b | 会话释放无回执或断开超时向上传递失败，所有适配器结束后再清池。清除退役协议的忽略规则和旧池说明 | 复查前全仓 1747 通过、8 跳过。bun test --timeout 20000 chapter-driver.test.ts runtime-options.test.ts acp-session-config.test.ts acp-session-approval.test.ts shutdown-control.test.ts 首测 3 失败，其中释放超时误报成功、首个断开失败提前结束收尾，修复后 57 通过 | 复跑工程门禁及编译产物 |
+| 2026-12-16 / Codex / A2a | 显式模型不在探针列表时保留真实模型列表并给出重新选择提示，禁止展示默认模型的思考档位 | 上项首测第三个失败为不存在的模型返回 medium。修复后 5 文件 57 通过 | 真实模型调用和代理验收仍待验证 |
+| 2026-12-16 / Codex / A2a | 使用更新后的 Linux sidecar 复查 HTTP 边界 | bun run build:sidecar 通过。空 HOME 和独立数据库中，codex-native 的 options 请求返回 HTTP 400 E_ACP_RUNTIME_UNKNOWN，未配置 custom 返回空选项及错误。目录 9 个 ACP 插件加 custom、工具 25 个，正常关闭退出码 0 | 该检查未使用凭据，仍需完成 A2 真实请求验证 |
+| 2026-12-16 / Codex / A1b | 收紧 ACP 关闭结果检查后，修正 session-codemode.test.ts 中两个会话共用一个 ID 且缺少 close 的测试桩，增加两个独立释放回执断言 | 定向 228 通过、1 跳过，类型与 diff 通过。bun run test:all 首个失败为 SessionToolBridge Pi Code Mode 的协议层 off 用例，E_ACP_CLOSE。保留正式环境的失败判定 | 全仓结束后加入该测试复跑定向与完整门禁 |
+| 2026-12-16 / Codex / A1b | 确认两个 Code Mode 会话均取得独立释放回执 | 前一轮全仓 1747 通过、8 跳过、1 失败，仅上项。加入 session-codemode.test.ts 后 bun test --timeout 20000 定向 23 文件 233 通过、1 个手动测试跳过 | 复核完整门禁结果和进程 |
+| 2026-12-16 / Codex / A2 | 独立分支 work/agent-lifecycle 接续 0c67829。验证副本与工作树 42 项变更逐字节一致，随后只追加台账。两个目录无本轮残留进程 | 依次通过 bun test --timeout 20000（23 文件 233 通过、1 跳过）、bunx tsc -b --force、git diff --check、bun run test:all（315 文件 1748 通过、8 跳过、0 失败）、bun --filter @lexdistill/web build 和 bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过联网新闻 3、桌面窗口 4、需单次授权的真实 ACP 1。Web 大分块警告仍在。未验证真实代理、安装包或存量库升级 | 获本次真实调用授权后验证交互、批任务与中断。默认插件需 bunx 及缓存或下载条件。D1 保留外部调用未决对账，H1 未触发 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
@@ -173,7 +189,7 @@
 
 ## 4. ACP 和语音的实际边界
 
-整合后 Gateway 声明 `@yitom/acp-client@^0.3.0`，锁文件解析为 `0.3.0`。勾选 A2 前先重新测量与候选版本的差异。
+I0 基线为 `@yitom/acp-client@0.3.0`。A2a 与 A2b 将 Gateway 固定到 `0.4.9`，对话、模型选项探测与教材请求统一通过 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts)。真实模型和安装包按台账单独验收。
 
 **历史对照，仅适用于交接分支。** 当时项目声明 `^0.1.12`，锁文件为 `0.1.13`。本机独立仓库清单为 `0.4.7`。此次核验的 [npm 正式发布包 0.4.8](https://registry.npmjs.org/@yitom%2facp-client/0.4.8) 对应提交 `ff14f3b`。以正式包随附的 [API 说明](https://github.com/yitom486/acp-client/blob/ff14f3bcb70fdb30159ea1f7740257bfd93e8c2d/docs/api-reference.md) 和类型声明为准。未更换产品依赖。
 
@@ -182,7 +198,7 @@
 | 文件 | 诊断数 | 迁移关切 |
 | --- | ---: | --- |
 | [acp-adapter-pool.ts](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) | 4 | 自定义供应商配置、环境与目录 |
-| [acp-pool-agent.ts](../apps/gateway/src/infrastructure/agentpools/acp-pool-agent.ts) | 9 | 运行时发现、启动参数、代理和批任务 |
+| 旧批处理接线（已删除） | 9 | 运行时发现、启动参数、代理和批任务 |
 | [acp-conversation-ledger.ts](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 1 | 默认数据目录及历史可见性 |
 | [runtime-catalog.ts](../apps/gateway/src/runtime/router/runtime-catalog.ts) | 2 | 供应商状态和授权探测 |
 | [agent-routes.ts](../apps/gateway/src/transport/http/agent-routes.ts) | 3 | 配置读取、保存与清除 |

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AcpClient } from '@yitom/acp-client';
 import { clearRuntimeOptionsCacheForTest, getAgentRuntimeOptions } from '../runtime/router/runtime-options.js';
 import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
-import { AcpAdapterPool, acpClientHonorsCustomEnv } from '../infrastructure/acp/acp-adapter-pool.js';
+import { AcpAdapterPool } from '../infrastructure/acp/acp-adapter-pool.js';
 import { ok } from '@lexdistill/shared';
 
 describe('getAgentRuntimeOptions', () => {
@@ -19,6 +19,21 @@ describe('getAgentRuntimeOptions', () => {
     });
     expect(second).toEqual(first);
   });
+});
+
+it('显式选中的模型被拒绝时不以默认模型的档位冒充', async () => {
+  const client = {
+    connect: async () => ({ ok: true }),
+    createSession: async () => ({ ok: true, value: {
+      configOptions: [{ configId: 'effort', category: 'thought_level', options: [{ value: 'high', name: 'High' }] }],
+      setConfigOption: async () => ({ ok: false, error: { message: 'sensitive' } }),
+    } }),
+    disconnect: async () => {},
+  } as unknown as AcpClient;
+  const result = await getAgentRuntimeOptions('reject-model', { createClient: () => client }, { model: 'selected' });
+  expect(result.error).toContain('模型');
+  expect(result.error).not.toContain('sensitive');
+  expect(result.efforts).toEqual([]);
 });
 
 describe('getAgentRuntimeOptions 方言委托', () => {
@@ -113,7 +128,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
     expect(result.error).toBeUndefined();
   });
 
-  it('跨运行时模型防污染：请求不存在的模型时不抛异常、保留真实模型列表、档位走默认', async () => {
+  it('跨运行时模型防污染：请求不存在的模型时不抛异常、保留真实模型列表、拒绝展示其他模型的档位', async () => {
     clearRuntimeOptionsCacheForTest();
     const initial = [
       { configId: 'model', category: 'model', currentValue: 'base-a', options: [{ value: 'base-a' }, { value: 'base-b' }] },
@@ -138,23 +153,13 @@ describe('getAgentRuntimeOptions 方言委托', () => {
     const result = await getAgentRuntimeOptions('opencode-probe', { createClient: () => client }, { model: 'gpt-6.1-sol' });
     expect(setConfigCalled).toBe(false);
     expect(result.models.map(m => m.value)).toEqual(['base-a', 'base-b']);
-    expect(result.efforts).toEqual(['medium']);
-    expect(result.error).toBeUndefined();
-  });
-});
-
-describe('acpClientHonorsCustomEnv', () => {  it('0.1.0 忽略 env→false；0.1.1 起→true；未知/非法版本不拦', () => {
-    expect(acpClientHonorsCustomEnv('0.1.0')).toBe(false);
-    expect(acpClientHonorsCustomEnv('0.1.1')).toBe(true);
-    expect(acpClientHonorsCustomEnv('0.2.0')).toBe(true);
-    expect(acpClientHonorsCustomEnv('1.0.0')).toBe(true);
-    expect(acpClientHonorsCustomEnv(null)).toBe(true);
-    expect(acpClientHonorsCustomEnv('dev')).toBe(true);
+    expect(result.efforts).toEqual([]);
+    expect(result.error).toContain('模型');
   });
 });
 
 describe('AcpAdapterPool.getRuntimeOptions custom', () => {
-  it('未配置/旧 SDK 时如实回空＋error，不 spawn（离线可跑）', async () => {
+  it('未配置 时如实回空＋error，不 spawn（离线可跑）', async () => {
     clearRuntimeOptionsCacheForTest();
     const bridge = new SessionToolBridge({
       execute: async () => ok(null),

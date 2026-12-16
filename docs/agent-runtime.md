@@ -1,6 +1,6 @@
 # LexDistill Agent 运行时
 
-本文记录当前调用路径和候选方案。任务状态和交接证据统一写入 [桌面版交接台账](desktop-learning-plan.md#交接台账)。旧版 CodexAdapter 草案可从 Git 历史查看。
+本文记录当前调用路径和候选方案。任务状态和交接证据统一写入 [桌面版交接台账](desktop-learning-plan.md#交接台账)。
 
 ## 当前路径
 
@@ -8,12 +8,18 @@
 | --- | --- | --- |
 | [Gateway](../apps/gateway/src/runtime/gateway-runtime.ts) | 会话、消息分发、模型池及工具装配 | 学习领域依赖 [Agent 契约](../packages/agent-runtime/src/contracts)，由网关绑定具体运行时 |
 | [回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) | 结合 [学习快照](../apps/gateway/src/runtime/context/context-builder.ts)和用户选项处理一次请求 | 生产回合走 ACP，不恢复静态快查。沿用用户的模型配置 |
-| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本及图像送往引擎，规范化输出事件 | 启动细节在 [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts)。批量场景另查 [批处理接线](../apps/gateway/src/infrastructure/agentpools/acp-pool-agent.ts) |
+| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本及图像送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共享 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts) 和配置校验 |
 | [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 选择会话可见工具，固定任务优先。回合处理器还接收显式工具名，按注册表取实现 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
 | [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
 | [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
 
 [回合管理器](../apps/gateway/src/runtime/session/active-turns.ts) 按连接、通道和请求 ID 管理普通回合和队列。发送后中断需等 handle.cancel()、prompt 的 cancelled 及会话释放。控制请求仅回 INTERRUPT_ACK，流终态仅发一次。网关总时限 600 秒，停止和释放各等 5 秒。未确认返回失败，撤销 MCP 后不接新调用，已批准的在途工具等其结束。运行时配置包含 Antigravity。工具还可通过 [pi-codemode 接线](../apps/gateway/src/runtime/mcp/session-codemode.ts) 暴露。[本地追踪](../apps/gateway/src/infrastructure/telemetry) 可关联回合和 MCP 工具执行，教材导入时间线仍由业务层维护。
+
+### 模型接入边界
+
+Gateway 固定使用 `@yitom/acp-client@0.4.9`。产品目录仅展示 SDK 的 ACP 协议插件。缺省使用 `codex-acp`，未知 ID 直接拒绝。默认插件由 SDK 按清单调用 `bunx`，桥接版本保持 2.1.1。桌面运行环境需提供该启动器以及可用缓存或首次下载条件。其他运行时按各自插件检查前提。自定义供应商使用插件提供的隔离环境，配置失败时停止，不能切换到个人登录。
+
+交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材每个任务使用独立 SDK 客户端，每个 Worker 使用独立会话，仅预授权该 Worker 端点声明的工具。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
 
 ## 一、统一领域接口
 
@@ -56,8 +62,8 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 本架构通过统一的 `AgentAdapter` 契约保持领域业务代码与模型运行时解耦：
 
-1. **`AcpAdapter` (唯一生产运行时通路)**：
-   - 由 `AcpAdapterPool` 与 `runtime-catalog.ts` 管理可用运行时（内置 ACP 客户端及自定义 OpenAI/Codex provider）。
+1. **`AcpClient` 统一接入**：
+   - 由 `runtime-catalog.ts` 管理可用运行时。交互和普通批任务使用 `AcpAdapterPool`，教材章节使用 `AcpChapterDriver`。
    - 工具调用经 Session MCP Bridge 回落到本域注册的 `ToolRegistry` 执行与校验。
 2. **`MockAdapter` / 测试桩**：
    - 仅用于集成测试中的受控回归验证，禁止用于生产旁路或伪造 AI 响应。

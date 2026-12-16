@@ -148,7 +148,8 @@ struct GatewaySidecar {
 }
 
 impl GatewaySidecar {
-    const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1_500);
+    // Allow the gateway to drain active turns and disconnect the SDK before forcing exit.
+    const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
     const FORCE_REAP_TIMEOUT: Duration = Duration::from_millis(750);
     const REAP_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -692,6 +693,12 @@ mod tests {
             .join("sidecar.ts");
         assert_eq!(std::path::Path::new(&args[1]), expected_entry);
         assert_eq!(working_dir, repo_root);
+    }
+
+    #[test]
+    fn shutdown_allows_gateway_cancellation_and_cleanup() {
+        // Active turns and the client pool can each need two five-second waits.
+        assert!(GatewaySidecar::GRACEFUL_SHUTDOWN_TIMEOUT >= std::time::Duration::from_secs(20));
     }
 
     #[test]

@@ -6,9 +6,7 @@ import type { AgentEvent } from '../../contracts/event.js';
 import type { AgentInput } from '../../contracts/context.js';
 
 /**
- * ACP 适配器（Phase 1 可用版；包 public surface 仍不导出，接线前先过网关评审）。
- *
- * 与旧 App Server 通路的关键差异：
+ * ACP 会话与领域事件适配。
  * - 工具不走 in-process executeTool：调用方经 `buildMcpServers` 把 ToolDefinition
  *   装成 MCP 服务器，`session/new|resume|load` 全程携带（resume 带工具，旧线程
  *   工具冻结问题不存在）。
@@ -85,7 +83,9 @@ export interface AcpSessionHandleLike {
 export interface AcpPermissionPayload {
   sessionId?: string;
   toolCall?: { id?: string; title?: string; kind?: string };
-  params: Record<string, unknown>;
+  allowOptionId: string | null;
+  nonAutoApprovable?: boolean;
+  signal?: AbortSignal;
 }
 
 export type AcpPermissionResolution =
@@ -216,29 +216,6 @@ function toBusinessError(code: string, message: string): BusinessError {
   return new BusinessError(code, message, 'AGENT_RUNTIME', true);
 }
 
-/** 从 permission options 挑允许项（与 @yitom/acp-client pickAllowOptionId 同规则，免跨包依赖）。 */
-function pickAllowOptionId(params: Record<string, unknown>): string | null {
-  const options = params['options'];
-  if (!Array.isArray(options)) return null;
-  const idOf = (item: unknown): string | null => {
-    if (!item || typeof item !== 'object') return null;
-    const record = item as Record<string, unknown>;
-    if (typeof record['optionId'] === 'string') return record['optionId'];
-    if (typeof record['id'] === 'string') return record['id'];
-    return null;
-  };
-  for (const item of options) {
-    const id = idOf(item);
-    const kind = item && typeof item === 'object' ? (item as Record<string, unknown>)['kind'] : undefined;
-    if (id && typeof kind === 'string' && (kind.includes('allow') || kind === 'allow_once' || kind === 'allow_always')) return id;
-  }
-  for (const item of options) {
-    const id = idOf(item);
-    if (id) return id;
-  }
-  return null;
-}
-
 function sessionIdOf(params: Record<string, unknown>): string | null {
   const direct = params['sessionId'];
   if (typeof direct === 'string' && direct) return direct;
@@ -331,7 +308,7 @@ export class AcpAgentSession implements AgentSession {
     return [...this.mcpTokens];
   }
 
-  /** 建会话时的偏好降级提醒（模型/思考深度未生效），调用方合并进 turn 回执 toast。 */
+  /** 恢复与工具挂载提醒，调用方合并进 turn 回执 toast。 */
   public drainSetupWarnings(): string[] {
     return this.setupWarnings.splice(0);
   }
@@ -388,21 +365,26 @@ export class AcpAgentSession implements AgentSession {
   }
 
   public requestPermission(payload: AcpPermissionPayload): Promise<AcpPermissionResolution> {
-    if (this.stopping || !this.activePrompt || this.promptDone) return Promise.resolve({ outcome: 'cancelled' });
-    if (this.autoApprove) {
-      const optionId = pickAllowOptionId(payload.params);
-      return Promise.resolve(
-        optionId ? { outcome: 'selected' as const, optionId } : { outcome: 'cancelled' as const },
-      );
+    const { signal, allowOptionId } = payload;
+    if (!allowOptionId || signal?.aborted || this.stopping || !this.activePrompt || this.promptDone) {
+      return Promise.resolve({ outcome: 'cancelled' });
+    }
+    if (this.autoApprove && !payload.nonAutoApprovable) {
+      return Promise.resolve({ outcome: 'selected', optionId: allowOptionId });
     }
     return new Promise<AcpPermissionResolution>((resolve) => {
       const approvalId = `acp-appr-${++approvalSeq}`;
+      const abort = () => this.settleApproval(approvalId, 'cancel', 'interrupt');
+      signal?.addEventListener('abort', abort, { once: true });
       const approval: PendingApproval = {
         approvalId,
         action: payload.toolCall?.title || payload.toolCall?.kind || '工具调用',
         description: `Agent 请求${payload.toolCall?.title ? `“${payload.toolCall.title}”` : '执行工具'}`,
-        allowOptionId: pickAllowOptionId(payload.params),
-        resolve,
+        allowOptionId,
+        resolve: resolution => {
+          signal?.removeEventListener('abort', abort);
+          resolve(resolution);
+        },
         timer: setTimeout(() => {
           this.settleApproval(approvalId, 'decline', 'timeout');
         }, APPROVAL_TIMEOUT_MS),
@@ -723,6 +705,28 @@ export class AcpAdapter implements AgentAdapter {
     return session.requestPermission(payload);
   }
 
+  /** Apply only the selected model and an effort supported by its refreshed options. */
+  static async configureSession(
+    handle: AcpSessionHandleLike,
+    selection: Pick<CreateSessionOptions, 'model' | 'effort'>,
+    resolver: Pick<AcpAdapterOptions, 'describeConfigIds' | 'resolveThinkingModelId'>,
+  ): Promise<void> {
+    const { model, effort } = selection;
+    let options = handle.configOptions;
+    if (model) {
+      const modelId = resolver.describeConfigIds?.(options).model ?? 'model';
+      const applied = await handle.setConfigOption(modelId, model);
+      if (!applied.ok) throw new BusinessError('E_ACP_MODEL', '运行时拒绝所选模型，请重新选择。', 'VALIDATION');
+      options = (applied.value as { configOptions?: unknown } | null)?.configOptions ?? options;
+    }
+    if (!effort) return;
+    const id = resolver.describeConfigIds ? resolver.describeConfigIds(options).effort : 'reasoning_effort';
+    const setting = id ? { configId: id, value: effort } : resolver.resolveThinkingModelId?.(options, effort, model);
+    if (!setting || !(await handle.setConfigOption(setting.configId, setting.value)).ok) {
+      throw new BusinessError('E_ACP_EFFORT', '运行时不支持所选思考深度，请重新选择。', 'VALIDATION');
+    }
+  }
+
   public async createSession(sessionOptions: CreateSessionOptions): Promise<Result<AgentSession, BusinessError>> {
     const resume = sessionOptions.resumeThreadId;
     const busy = () => err(toBusinessError('E_ACP_BUSY', '该引擎会话已由其他任务持有。'));
@@ -769,8 +773,6 @@ export class AcpAdapter implements AgentAdapter {
       if (this.sessions.has(handle.sessionId)) return busy();
       unbound = handle;
       this.checkOpen();
-      // 模型/思考深度直通：configId 按会话真实表发现（各 Agent 命名不一），
-      // 偏好级失败只警告＋走 Agent 默认，不炸整轮（toast 明示，不静默）。
       const setupWarnings: string[] = [];
       if (sessionOptions.resumeThreadId && handle.openReport?.sessionRestored === false) {
         setupWarnings.push('原会话恢复失败，已自动新建会话（历史上下文未延续）');
@@ -778,46 +780,7 @@ export class AcpAdapter implements AgentAdapter {
       if (tools.length > 0 && handle.openReport?.mcpStatus === 'not_accepted') {
         setupWarnings.push('当前运行时未接受会话 MCP 工具挂载，工具调用可能不可用');
       }
-      const discovered = this.options.describeConfigIds?.(handle.configOptions);
-      const modelConfigId = discovered?.model || 'model';
-      // 级联刷新：部分 Agent（OpenCode）在切模型后动态下发 effort 等二级选项；
-      // set 成功回执自带刷新后全量表，后续发现一律以该表为准（初始表只建会话瞬间有效）。
-      let liveConfigOptions: unknown = handle.configOptions;
-      if (sessionOptions.model) {
-        const appliedModel = await handle.setConfigOption(modelConfigId, sessionOptions.model);
-        if (!appliedModel.ok) {
-          setupWarnings.push(`模型 ${sessionOptions.model} 在当前运行时未生效（${appliedModel.error.message}），已改用运行时默认`);
-        } else {
-          const refreshed = (appliedModel.value as { configOptions?: unknown } | null)?.configOptions;
-          if (refreshed !== undefined) liveConfigOptions = refreshed;
-        }
-      }
-      // 注入器在场但没找到 = 该 Agent 真没有 effort 选项（查过真表），走变体解析；
-      // 注入器缺席 = 没查，按 legacy 照发（失败转警告）。一律用级联刷新后的 live 表。
-      const liveDiscovered = this.options.describeConfigIds?.(liveConfigOptions);
-      const effortConfigId = liveDiscovered ? liveDiscovered.effort : 'reasoning_effort';
-      if (sessionOptions.effort && !effortConfigId) {
-        // 变体路：档位编码在模型 id 里，改写模型设置（如下游 Inkdown 同款：只发 listed 原值）。
-        const variant = this.options.resolveThinkingModelId?.(
-          liveConfigOptions,
-          sessionOptions.effort,
-          sessionOptions.model,
-        );
-        if (variant) {
-          const appliedVariant = await handle.setConfigOption(variant.configId, variant.value);
-          if (!appliedVariant.ok) {
-            setupWarnings.push(`思考深度 ${sessionOptions.effort} 在当前运行时未生效（${appliedVariant.error.message}），已改用运行时默认`);
-          }
-        } else {
-          setupWarnings.push(`当前运行时无思考深度选项，已忽略 ${sessionOptions.effort}（用运行时默认）`);
-        }
-      }
-      if (sessionOptions.effort && effortConfigId) {
-        const appliedEffort = await handle.setConfigOption(effortConfigId, sessionOptions.effort);
-        if (!appliedEffort.ok) {
-          setupWarnings.push(`思考深度 ${sessionOptions.effort} 在当前运行时未生效（${appliedEffort.error.message}），已改用运行时默认`);
-        }
-      }
+      await AcpAdapter.configureSession(handle, sessionOptions, this.options);
       this.checkOpen();
       const session = new AcpAgentSession(
         sessionOptions.sessionId,
@@ -857,6 +820,7 @@ export class AcpAdapter implements AgentAdapter {
   /** 关闭底层客户端（池释放用；会话级 close 不杀共享进程）。 */
   public shutdown(reason = 'acp adapter shutdown', timeoutMs = 5_000): Promise<void> {
     return this.shutdownTask ??= Promise.resolve().then(async () => {
+      const failed = new Set<string>();
       const wait = async (work: Promise<unknown>, stage: string) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -864,20 +828,21 @@ export class AcpAdapter implements AgentAdapter {
             timer = setTimeout(reject, timeoutMs);
           })]);
         } catch {
-          console.warn('[acp] 未确认释放', stage);
+          failed.add(stage);
         } finally {
           clearTimeout(timer);
         }
       };
       await wait(Promise.all([...this.sessions.values()].map(async session => {
         const closed = await session.close();
-        if (!closed.ok) console.warn('[acp] 未确认释放会话', closed.error.code);
+        if (!closed.ok) failed.add('sessions');
       })), 'sessions');
       this.sessions.clear();
       const client = this.client;
       this.client = null;
       this.connectedOnce = false;
       if (client) await wait(Promise.resolve().then(() => client.disconnect(reason)), 'client');
+      if (failed.size) throw toBusinessError('E_ACP_CLOSE', '未确认释放 ACP 资源（' + [...failed].join('、') + '）。');
     });
   }
 }

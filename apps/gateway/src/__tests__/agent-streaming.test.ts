@@ -337,6 +337,18 @@ describe('Agent turn ownership', () => {
     expect(await turn).toMatchObject({ value: { payload: { status: 'COMPLETED' } } });
   });
 
+  it('cannot reuse a warm lane with an unregistered runtime', async () => {
+    const t = controlled(async () => ok(undefined));
+    t.late.resolve();
+    await t.send();
+    const result = await t.gateway.handleClientMessage({
+      id: 'next', sessionId: t.sessionId, type: WsEventTypes.CLIENT_TURN_SEND,
+      payload: { input: 'go', agentOptions: { lane: 'coach', runtimeId: 'unregistered' } },
+      version: '1.0', timestamp: Date.now(),
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'E_ACP_RUNTIME_UNKNOWN' } });
+  });
+
   it('isolates concurrent lanes and rejects stale or ambiguous interrupts', async () => {
     const t = controlled(async () => ok(undefined));
     const coach = t.send();

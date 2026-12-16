@@ -24,12 +24,14 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
       if (requested) return;
       requested = true;
       void (async () => {
+        let exitCode = 0;
         try {
           await options.stop(true);
         } catch (error) {
+          exitCode = 1;
           options.reportError?.(error);
         } finally {
-          options.exit(0);
+          options.exit(exitCode);
         }
       })();
     },
@@ -37,6 +39,32 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
       return requested;
     },
   };
+}
+
+interface GatewayResources {
+  pipelineJobs: { shutdown(): Promise<void> };
+  activeTurns: { shutdown(): Promise<void> };
+  acpAdapterPool: { closeAll(): Promise<void> };
+  telemetry: { shutdown(): Promise<void> };
+}
+
+/** Stop accepting work first. A failed cleanup must not skip the remaining owners. */
+export async function shutdownGateway(stopListening: () => void | Promise<void>, gateway: GatewayResources) {
+  const failures: unknown[] = [];
+  const attempt = async (release: () => void | Promise<void>) => {
+    try {
+      await release();
+    } catch (cause) {
+      failures.push(cause);
+    }
+  };
+  await Promise.all([
+    attempt(stopListening),
+    attempt(() => gateway.pipelineJobs.shutdown()),
+    attempt(() => gateway.activeTurns.shutdown()).then(() => attempt(() => gateway.acpAdapterPool.closeAll())),
+  ]);
+  await attempt(() => gateway.telemetry.shutdown());
+  if (failures.length) throw new AggregateError(failures, '网关资源未全部释放。');
 }
 
 export interface ShutdownInput {

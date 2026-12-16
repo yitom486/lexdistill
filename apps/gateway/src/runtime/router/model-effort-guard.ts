@@ -19,12 +19,12 @@ export function checkProvenOptions(
   let dropEffort = false;
   if (preferredModel && proven.models.length > 0
     && !proven.models.some(item => item.value === preferredModel)) {
-    warnings.push(`模型 ${preferredModel} 在当前运行时不可用，已改用运行时默认模型`);
+    warnings.push(`模型 ${preferredModel} 在当前运行时不可用，请重新选择`);
     dropModel = true;
   }
   if (preferredEffort && !proven.effortsVariant && proven.efforts.length > 0
     && !proven.efforts.includes(preferredEffort)) {
-    warnings.push(`思考深度 ${preferredEffort} 在当前运行时不可用，已改用运行时默认`);
+    warnings.push(`思考深度 ${preferredEffort} 在当前运行时不可用，请重新选择`);
     dropEffort = true;
   }
   return { dropModel, dropEffort, warnings };

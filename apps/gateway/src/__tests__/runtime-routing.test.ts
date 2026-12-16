@@ -10,11 +10,12 @@ import { AcpAdapterPool } from '../infrastructure/acp/acp-adapter-pool.js';
 import { ok } from '@lexdistill/shared';
 
 describe('resolveAgentRuntimeId', () => {
-  it('已知 id 原样；历史 agy / 上游 antigravity-cli 归一为 antigravity；空/未知一律回落 codex-acp', () => {
+  it('已知 id 原样；历史 agy / 上游 antigravity-cli 归一为 antigravity；仅空值使用默认，未知运行时拒绝', () => {
     expect(resolveAgentRuntimeId(undefined)).toBe('codex-acp');
     expect(resolveAgentRuntimeId('')).toBe('codex-acp');
-    expect(resolveAgentRuntimeId('nope')).toBe('codex-acp');
-    expect(resolveAgentRuntimeId('codex-appserver')).toBe('codex-acp');
+    for (const id of ['nope', 'codex-native', 'unregistered-alias']) {
+      expect(() => resolveAgentRuntimeId(id)).toThrow('未注册');
+    }
     expect(resolveAgentRuntimeId('codex-acp')).toBe('codex-acp');
     expect(resolveAgentRuntimeId('deepseek')).toBe('deepseek');
     expect(resolveAgentRuntimeId('claude')).toBe('claude');

@@ -70,7 +70,7 @@ export class GatewayServer {
   private readonly adapterOverride?: AgentAdapter | undefined;
 
   /**
-   * 通用运行时选型：id 归一后一律走温复用池（未知 id 回落 codex-acp 默认；测试注入 mock adapter 优先）。
+   * 通用运行时选型：id 归一后一律走温复用池（缺省使用 codex-acp，未知 id 拒绝；测试注入 mock adapter 优先）。
    */
   public resolveAgentAdapter(runtimeId?: string | undefined): AgentAdapter {
     if (this.adapterOverride) return this.adapterOverride;

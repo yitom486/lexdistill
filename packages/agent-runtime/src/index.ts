@@ -27,7 +27,6 @@ export type {
   AgentPoolActivityEvent,
   AgentPoolAskResult,
   AgentPoolDriver,
-  AgentPoolDriverOptions,
   AgentPoolLease,
 } from './contracts/index.js';
 export {

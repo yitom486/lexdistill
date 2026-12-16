@@ -10,18 +10,15 @@ import {
   attachShutdownSignals,
   attachShutdownStdin,
   createShutdownController,
+  shutdownGateway,
 } from './bootstrap/shutdown-control.js';
 
 const listener = startGatewayServer();
 const shutdown = createShutdownController({
-  stop: async (closeActiveConnections) => {
-    await listener.stop(closeActiveConnections);
-    await gatewayServer.pipelineJobs.shutdown();
-    await gatewayServer.telemetry.shutdown();
-  },
+  stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
   exit: (code) => process.exit(code),
   reportError: (error) => {
-    console.error(`[gateway] 关闭监听失败：${error instanceof Error ? error.message : String(error)}`);
+    console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);
   },
 });
 

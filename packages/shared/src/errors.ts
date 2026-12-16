@@ -168,22 +168,7 @@ export function translateToBusinessError(
     );
   }
 
-  // 6. 底层 AI 引擎异常翻译：保留原文，避免把对象/具体原因吞掉
-  if (errMessage.toLowerCase().includes('codex') || errMessage.includes('app-server')) {
-    const clipped =
-      errMessage.length > MAX_EXTRACTED_MESSAGE
-        ? `${errMessage.slice(0, MAX_EXTRACTED_MESSAGE)}…`
-        : errMessage;
-    return new BusinessError(
-      'E_AGENT_ENGINE_ERROR',
-      `Agent 本轮未完成：${clipped}`,
-      'AGENT_RUNTIME',
-      true,
-      { raw: errMessage, context: contextTag }
-    );
-  }
-
-  // 7. 兜底未知异常：有可读原文就带上，不再把对象吞成「一点小问题」
+  // 6. 兜底未知异常：有可读原文就带上，不再把对象吞成「一点小问题」
   const friendlyFallback =
     errMessage && !looksLikeStackTrace(errMessage)
       ? `本轮未完成：${errMessage.length > MAX_EXTRACTED_MESSAGE ? `${errMessage.slice(0, MAX_EXTRACTED_MESSAGE)}…` : errMessage}`

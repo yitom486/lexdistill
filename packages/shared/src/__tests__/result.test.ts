@@ -102,10 +102,9 @@ describe('Result<T, E> & Error Translation Chain', () => {
     const bizErr = translateToBusinessError(
       {
         message: 'model stream aborted after retry',
-        codexErrorInfo: null,
         additionalDetails: null,
       },
-      'CODEX_NOTIFY'
+      'AGENT_RUNTIME'
     );
 
     expect(bizErr.userMessage).toContain('model stream aborted after retry');

@@ -18,7 +18,7 @@ import { sanitizeSnapshotReading } from '../context/context-builder.js';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import type { AgentLane } from '../session/session-manager.js';
 import { resolveSessionTools, resolveTaskTools } from '../router/tool-catalog.js';
-import { runtimeSupportsSessionTools } from '../router/runtime-catalog.js';
+import { runtimeSupportsSessionTools, resolveAgentRuntimeId } from '../router/runtime-catalog.js';
 import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
@@ -69,7 +69,7 @@ async function handleTurnSendInner(
       tools?: string[];
       /** 固定任务 id（命中中央目录 TASK_TOOL_PRESETS 直接采用；未知 id 回退 tools/提示词） */
       task?: string;
-      /** Agent 运行时 id（网关按 runtime 选池适配器；缺席/未知走默认 codex-acp） */
+      /** Agent 运行时 id（网关按 runtime 选池适配器；缺席走默认 codex-acp） */
       runtimeId?: string;
       /** coach=聊天；learning=出题/批改/题目导师 */
       lane?: string;
@@ -101,6 +101,7 @@ async function handleTurnSendInner(
       ? payload.agentOptions.runtimeId.trim()
       : undefined;
   // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-acp。
+  const runtimeId = resolveAgentRuntimeId(requestedRuntimeId);
   const wantedAdapter = 'acp' as const;
   const preferPersistent =
     payload.agentOptions?.ephemeral === false
@@ -191,18 +192,16 @@ async function handleTurnSendInner(
   }
   // ACP 模型/思考深度校验（网关唯一口径，见 model-effort-guard；变体档只对探针时刻模型背书）。
   // 只在继续真实建会话时探针；已被 fail-fast 的回合不拉子进程。
-  let dropModel = false;
-  let dropEffort = false;
   if (!reply && (preferredModel || preferredEffort)) {
     // 按模型级联验证：档位表随模型变，用目标模型的档位表证伪才准确。
     const proven = await server.acpAdapterPool.getRuntimeOptions(
-      requestedRuntimeId ?? 'codex-acp',
+      runtimeId,
       preferredModel ? { model: preferredModel } : undefined,
     );
     const checked = checkProvenOptions(proven, preferredModel, preferredEffort);
-    dropModel = checked.dropModel;
-    dropEffort = checked.dropEffort;
-    toolWarnings.push(...checked.warnings);
+    if (checked.dropModel || checked.dropEffort) {
+      return err(new BusinessError('E_ACP_CONFIG', checked.warnings.join('。'), 'VALIDATION'));
+    }
   }
   // 按 lane 复用会话（coach 与 learning 互不共享；单适配器，无跨协议切换）。
   turn.check();
@@ -212,14 +211,16 @@ async function handleTurnSendInner(
   // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
   //（续接旧线程工具不变，换会话不换线程等于没升）。
   let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
+  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferredApproval, preferPersistent]);
   const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
   if (agentSession && !reply) {
     const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
     const changeTools = needsSessionToolUpgrade(have, upgradeWanted)
       || have.some(name => !upgradeWanted.includes(name));
     const changeThread = preferredThreadId && agentSession.threadId !== preferredThreadId;
-    if (changeTools || changeThread) {
-      if (changeTools) resumeThreadId = undefined;
+    const changeSelection = !server.sessionManager.matchesSelection(agentSession, selection);
+    if (changeTools || changeThread || changeSelection) {
+      if (changeTools || changeSelection) resumeThreadId = undefined;
       server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
       const closed = await agentSession.close();
       if (!closed.ok) return err(closed.error);
@@ -244,8 +245,8 @@ async function handleTurnSendInner(
       userId,
       tools: learningTools,
     };
-    if (preferredModel && !dropModel) sessionOpts.model = preferredModel;
-    if (preferredEffort && !dropEffort) sessionOpts.effort = preferredEffort;
+    if (preferredModel) sessionOpts.model = preferredModel;
+    if (preferredEffort) sessionOpts.effort = preferredEffort;
     if (preferredApproval) sessionOpts.approvalPolicy = preferredApproval;
     if (resumeThreadId) sessionOpts.resumeThreadId = resumeThreadId;
     if (preferPersistent === true) sessionOpts.ephemeral = false;
@@ -267,10 +268,11 @@ async function handleTurnSendInner(
       server.sessionManager.attachAgentSession(
         envelope.sessionId,
         sessionRes.value,
-        agentLane
+        agentLane,
+        selection
       );
       agentSession = sessionRes.value;
-      // ACP 建会话偏好降级（模型/思考深度未生效）合并进本轮 toast，不静默。
+      // ACP 恢复和工具警告合并进本轮 toast，不静默。
       if (sessionRes.value instanceof AcpAgentSession) {
         toolWarnings.push(...sessionRes.value.drainSetupWarnings());
       }
@@ -281,9 +283,9 @@ async function handleTurnSendInner(
           acpSessionId: sessionRes.value.threadId,
           userId,
           lane: agentLane,
-          runtimeId: requestedRuntimeId ?? 'codex-acp',
-          ...(preferredModel && !dropModel ? { model: preferredModel } : {}),
-          ...(preferredEffort && !dropEffort ? { effort: preferredEffort } : {}),
+          runtimeId,
+          ...(preferredModel ? { model: preferredModel } : {}),
+          ...(preferredEffort ? { effort: preferredEffort } : {}),
         });
       }
     } else {

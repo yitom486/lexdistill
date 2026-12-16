@@ -252,14 +252,16 @@ describe('SessionToolBridge Pi Code Mode 阈值策略与沙盒', () => {
 
   it('AcpAdapter 在网关侧已开启 Code Mode 时下发协议层 off，避免与 Agent PTC 双重套壳', async () => {
     const sentCodeModes: Array<string | undefined> = [];
+    const closed: string[] = [];
     const client = {
       connect: async () => ({ ok: true as const, value: {} }),
       createSession: async (opts?: { codeMode?: 'on' | 'off' }) => {
-        sentCodeModes.push(opts?.codeMode);
+        const sessionId = 'acp-cm-' + sentCodeModes.push(opts?.codeMode);
         return {
           ok: true as const,
           value: {
-            sessionId: 'acp-cm-1',
+            sessionId,
+            close: async () => { closed.push(sessionId); return { ok: true as const }; },
             prompt: async () => ({ ok: true as const, value: 'OK' }),
             setConfigOption: async () => ({ ok: true as const, value: 'ok' }),
           },
@@ -278,5 +280,6 @@ describe('SessionToolBridge Pi Code Mode 阈值策略与沙盒', () => {
     await adapter.createSession({ sessionId: 's-large', userId: 'u1', tools: FOUR_TOOLS });
     expect(sentCodeModes).toEqual(['on', 'off']);
     await adapter.shutdown('test');
+    expect(closed.sort()).toEqual(['acp-cm-1', 'acp-cm-2']);
   });
 });

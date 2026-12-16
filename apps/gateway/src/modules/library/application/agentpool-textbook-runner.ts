@@ -1,8 +1,7 @@
 /**
- * agentpools 驱动的正文提炼执行（替代已删除的自研 ChapterSessionPool）。
+ * ACP 会话驱动的正文提炼。
  *
- * 每任务：建 MCP 任务（每 Worker 独立端点）→ 起池（sharedProcess，固定 cwd，
- * 用户模型/MCP 注入）→ 各 Worker 不带序号领租约（池按需给空闲者，忙则排队），
+ * 每个任务共用一条 ACP 连接。每个 Worker 独占会话、MCP 端点和租约，
  * 从共享游标取下一章 → 每章建作用域→ask→暂存有效则整章事务保存 →
  * 收尾释放 lease、关池、撤销任务。章节不预分堆，空闲者多做；领不到租约且无人
  * 认领的章节逐项记失败，不丢不重跑。
@@ -12,7 +11,7 @@ import { BusinessError, generateId, translateToBusinessError, type Result } from
 import type { AgentPoolLease } from '@lexdistill/agent-runtime';
 import type { TextbookLessonStage, TextbookModelActivity } from '@lexdistill/document-model';
 import type { AgentPoolDriver } from '@lexdistill/agent-runtime';
-import { GatewayAgentpoolDriver } from '../../../infrastructure/agentpools/agentpool-driver.js';
+import { AcpChapterDriver } from '../../../infrastructure/acp/chapter-driver.js';
 import { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
 import { buildTextbookWorkerMcpServer } from '../mcp/textbook-mcp-catalog.js';
 import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
@@ -29,6 +28,7 @@ export interface AgentpoolRunInput {
   jobs: LessonExtractionJob[];
   poolSize: number;
   model?: string | undefined;
+  effort?: string | undefined;
   /** ACP 运行时 id（缺席即 codex-acp 默认）。 */
   runtimeId?: string | undefined;
   workingDirectory: string;
@@ -76,7 +76,7 @@ export interface AgentpoolBoot {
 
 type AgentpoolBootInput = Pick<AgentpoolRunInput,
   'registry' | 'gatewayBaseUrl' | 'userId' | 'documentId' | 'workingDirectory' |
-  'model' | 'runtimeId'> & {
+  'model' | 'effort' | 'runtimeId'> & {
   driver?: AgentPoolDriver;
 };
 
@@ -87,21 +87,16 @@ type AgentpoolBootInput = Pick<AgentpoolRunInput,
 export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCount: number): Promise<AgentpoolBoot> {
   const { taskToken, workerPaths } = input.registry.createTask(input.userId, input.documentId, workerCount);
   try {
-    const driver = input.driver ?? (await GatewayAgentpoolDriver.create({
-    program: '',
-    cwd: input.workingDirectory,
-    ...(input.runtimeId ? { acp: { runtimeId: input.runtimeId } } : {}),
-    ...(input.model ? { model: input.model } : {}),
-    // 每 Worker 只配自己的端点，形状与命名归 textbook-mcp-catalog 所有，后端按名入表不会串。
-    // ACP 条目自动预授权（autoApprovePermissions），写入零问话。
-    mcpServersForWorker: (_workerIndex: number) => {
-      const path = workerPaths[_workerIndex];
-      if (!path) return [];
-      return [buildTextbookWorkerMcpServer(_workerIndex, input.gatewayBaseUrl, path)];
-    },
-    poolSize: workerCount,
-    sharedProcess: true,
-    promptMs: 3_600_000,
+    const driver = input.driver ?? (await AcpChapterDriver.open({
+      cwd: input.workingDirectory,
+      ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      mcpServersForWorker: index => {
+        const path = workerPaths[index];
+        return path ? [buildTextbookWorkerMcpServer(index, input.gatewayBaseUrl, path)] : [];
+      },
+      poolSize: workerCount,
     }));
     return { driver, taskToken, workerCount };
   } catch (cause) {
@@ -113,11 +108,11 @@ export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCou
 
 /** 跑完已备好的章节：空闲领任务 + 无人认领记失败，不负责起池关池。 */
 export async function runAgentpoolWorkers(input: AgentpoolRunInput, boot: AgentpoolBoot): Promise<void> {
-  const activeLeases = new Set<number>();
+  const activeLeases = new Set<AgentPoolLease>();
   const abortAll = () => {
-    for (const index of activeLeases) {
+    for (const lease of activeLeases) {
       try {
-        boot.driver.cancel({ agentIndex: index });
+        boot.driver.cancel(lease);
       } catch {
         // 租约已释放时忽略。
       }
@@ -193,7 +188,7 @@ async function runWorker(
   driver: AgentPoolDriver,
   taskToken: string,
   next: () => LessonExtractionJob | undefined,
-  activeLeases: Set<number>,
+  activeLeases: Set<AgentPoolLease>,
   leaseFailure: { error?: BusinessError },
 ): Promise<void> {
   let lease: AgentPoolLease | undefined;
@@ -208,7 +203,7 @@ async function runWorker(
   }
   // 租约的真实序号决定本循环拿到的 Worker：MCP 端点与作用域按它映射。
   const workerIndex = lease.agentIndex;
-  activeLeases.add(lease.agentIndex);
+  activeLeases.add(lease);
   try {
     for (;;) {
       if (input.signal.aborted) return;
@@ -222,7 +217,7 @@ async function runWorker(
       }
     }
   } finally {
-    activeLeases.delete(lease.agentIndex);
+    activeLeases.delete(lease);
     await driver.finish(lease).catch(() => undefined);
   }
 }
@@ -288,7 +283,7 @@ async function runChapter(
     const startedAt = Date.now();
     let firstActivityAt = 0;
     let lastActivityAt = startedAt;
-    input.monitor?.record('model', 'input', { message: prompt, model: input.model ?? null, effort: null, chapterTitle: job.title, contextMode: 'pool-worker' },
+    input.monitor?.record('model', 'input', { message: prompt, model: input.model ?? null, effort: input.effort ?? null, chapterTitle: job.title, contextMode: 'pool-worker' },
       { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, attemptId: scope.assignment.assignmentId });
     const askPromise = driver.ask(lease, prompt).then(
       result => ({ ok: true as const, result }),

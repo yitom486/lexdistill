@@ -65,15 +65,23 @@ export class SessionManager {
     return this.sessions.get(sessionId)?.agentByLane[lane];
   }
 
+  private readonly selections = new WeakMap<AgentSession, string>();
+
+  public matchesSelection(session: AgentSession, selection: string): boolean {
+    return this.selections.get(session) === selection;
+  }
+
   public attachAgentSession(
     sessionId: string,
     agentSession: AgentSession,
-    lane: AgentLane = 'coach'
+    lane: AgentLane = 'coach',
+    selection?: string
   ): Result<void, BusinessError> {
     const session = this.sessions.get(sessionId);
     if (!session) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
+    if (selection) this.selections.set(agentSession, selection);
     session.agentByLane[lane] = agentSession;
     return ok(undefined);
   }

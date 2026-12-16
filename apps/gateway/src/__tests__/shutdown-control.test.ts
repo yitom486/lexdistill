@@ -4,6 +4,7 @@ import {
   attachShutdownStdin,
   createShutdownCommandParser,
   createShutdownController,
+  shutdownGateway,
 } from '../bootstrap/shutdown-control.js';
 
 describe('sidecar shutdown control', () => {
@@ -69,6 +70,28 @@ describe('sidecar shutdown control', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(exits).toEqual([0]);
+  });
+
+  test('drains turns before disconnecting ACP and closes telemetry even if jobs fail', async () => {
+    const calls: string[] = [];
+    const result = shutdownGateway(() => { calls.push('stop'); }, {
+      pipelineJobs: { shutdown: async () => { throw new Error('failed job'); } },
+      activeTurns: { shutdown: async () => { await Promise.resolve(); calls.push('turns'); } },
+      acpAdapterPool: { closeAll: async () => { calls.push('acp'); } },
+      telemetry: { shutdown: async () => { calls.push('telemetry'); } },
+    });
+    await expect(result).rejects.toThrow('未全部释放');
+    expect(calls).toEqual(['stop', 'turns', 'acp', 'telemetry']);
+  });
+
+  test('reports unsuccessful cleanup with a nonzero exit code', async () => {
+    const exit = Promise.withResolvers<number>();
+    const controller = createShutdownController({
+      stop: async () => { throw new Error('not released'); },
+      exit: code => exit.resolve(code),
+    });
+    controller.request('stdin');
+    expect(await exit.promise).toBe(1);
   });
 
   test('signal adapter forwards both supported signals', () => {

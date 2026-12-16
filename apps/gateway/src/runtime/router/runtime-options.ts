@@ -34,7 +34,7 @@ const cache = new Map<string, { at: number; value: AgentRuntimeOptions }>();
 export async function getAgentRuntimeOptions(
   runtimeId: string,
   deps: {
-    createClient: (runtimeId: string) => AcpClient;
+    createClient: (runtimeId: string) => AcpClient | Promise<AcpClient>;
     disconnectClient?: ((client: AcpClient) => Promise<void>) | undefined;
   },
   opts?: { model?: string },
@@ -48,7 +48,7 @@ export async function getAgentRuntimeOptions(
   let value: AgentRuntimeOptions;
   let client: AcpClient | null = null;
   try {
-    client = deps.createClient(runtimeId);
+    client = await deps.createClient(runtimeId);
     const connected = await client.connect();
     if (!connected.ok) throw new Error(connected.error.message);
     const opened = await client.createSession({ mcpServers: [] });
@@ -61,13 +61,14 @@ export async function getAgentRuntimeOptions(
         value: option.value,
         label: option.name || option.value,
       }));
-    const canSetModel = wantedModel && (models.length === 0 || models.some(m => m.value === wantedModel));
-    if (canSetModel) {
-      const setRes = await opened.value.setConfigOption(modelEntry0?.configId ?? 'model', wantedModel);
-      if (setRes.ok) {
-        const refreshed = (setRes.value as { configOptions?: unknown } | null)?.configOptions;
-        if (refreshed !== undefined) liveConfigOptions = refreshed;
+    if (wantedModel) {
+      if (models.length > 0 && !models.some(m => m.value === wantedModel)) {
+        return { models, efforts: [], error: '所选模型在当前运行时不可用，请重新选择。' };
       }
+      const setRes = await opened.value.setConfigOption(modelEntry0?.configId ?? 'model', wantedModel);
+      if (!setRes.ok) return { models, efforts: [], error: '运行时拒绝所选模型，无法确认思考深度。' };
+      const refreshed = (setRes.value as { configOptions?: unknown } | null)?.configOptions;
+      if (refreshed !== undefined) liveConfigOptions = refreshed;
     }
     const parsed = parseAcpConfigOptions(liveConfigOptions);
     const modelEntry = findModelConfigOption(parsed);

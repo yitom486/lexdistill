@@ -11,7 +11,7 @@ const HANDLE = {
 const PERMISSION = {
   sessionId: 'acp-sess-1',
   toolCall: { title: 'dictionary.lookup' },
-  params: { options: [{ optionId: 'allow-once', kind: 'allow_once' }] },
+  allowOptionId: 'allow-once',
 };
 
 function makeSession(approvalPolicy?: string) {
@@ -81,6 +81,36 @@ describe('AcpAgentSession approval', () => {
     }
   });
 
+  it('SDK 明示需要人工审批时不自动放行，撤销后拒绝迟到决策', async () => {
+    const session = makeSession('never');
+    const controller = new AbortController();
+    const stream = session.send({ message: 'hi' })[Symbol.asyncIterator]();
+    const first = stream.next();
+    const pending = session.requestPermission({
+      ...PERMISSION, nonAutoApprovable: true, signal: controller.signal,
+    });
+    try {
+      const event = (await first).value;
+      expect(event.type).toBe('APPROVAL_REQUESTED');
+      controller.abort();
+      expect(await pending).toEqual({ outcome: 'cancelled' });
+      expect((await session.submitApproval(event.approvalId, true)).ok).toBe(false);
+    } finally {
+      controller.abort();
+      await session.close();
+    }
+  });
+
+  it('拒绝仅含拒绝项的权限请求', async () => {
+    const session = makeSession('never');
+    const stream = Array.fromAsync(session.send({ message: 'hi' }));
+    const result = await session.requestPermission({
+      ...PERMISSION, allowOptionId: null,
+    });
+    expect(result).toEqual({ outcome: 'cancelled' });
+    await stream;
+  });
+
   it('显式策略挂起等决策：REQUESTED→submit→RESOLVED', async () => {
     const session = makeSession('on-request');
     const events: AgentEvent[] = [];
@@ -107,7 +137,7 @@ describe('AcpAgentSession approval', () => {
     const unknown = await session.submitApproval('nope', 'accept');
     expect(unknown.ok).toBe(false);
     const auto = makeSession(undefined);
-    const decided = await auto.requestPermission({ ...PERMISSION, params: {} });
+    const decided = await auto.requestPermission({ ...PERMISSION, allowOptionId: null });
     expect(decided).toEqual({ outcome: 'cancelled' });
   });
 
@@ -313,7 +343,7 @@ describe('ACP cancellation proof', () => {
     });
     expect((await adapter.createSession({ userId: 'u', sessionId: 's' })).ok).toBe(true);
     try {
-      await adapter.shutdown('test', 20);
+      await expect(adapter.shutdown('test', 20)).rejects.toThrow('未确认释放');
       expect(disconnected).toBe(1);
     } finally {
       never.resolve({ ok: true });

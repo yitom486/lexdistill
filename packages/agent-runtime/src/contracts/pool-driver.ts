@@ -2,7 +2,7 @@
  * 厂商无关的批量 Agent 池驱动契约（C3）。
  *
  * 教材这类多章节并发提炼走池 + 租约，不经过 AgentAdapter 的单会话模型。
- * 实现（如 agentpools 适配）负责进程/线程、连续会话、取消与活动事件；
+ * 实现负责连接、连续会话、取消与活动事件；
  * 业务只看到租约、文本问答与可轮询的活动标记。
  */
 
@@ -18,38 +18,13 @@ export interface AgentPoolActivityEvent {
   readonly atMs: number;
 }
 
-export interface AgentPoolDriverOptions {
-  /** Agent 可执行文件（如各运行时 CLI 二进制）。 */
-  readonly program: string;
-  readonly args?: readonly string[];
-  readonly env?: Readonly<Record<string, string>>;
-  /** 所有 Worker 的固定工作区（稳定父目录）。 */
-  readonly cwd: string;
-  readonly model?: string | undefined;
-  /** 推理强度（运行支持才生效，不支持时由实现显式拒绝，不得静默忽略）。 */
-  readonly effort?: string | undefined;
-  /** 注入各 Worker 的 MCP 服务（stdio/http 条目，运行侧原样透传）。 */
-  readonly mcpServers?: readonly unknown[];
-  /** Worker 数量。 */
-  readonly poolSize: number;
-  /** 引擎会话审批策略。缺席走运行时默认（never = 需要审批的一律拒绝）。 */
-  readonly approvalPolicy?: string | undefined;
-  /** 模型执行 shell 的沙箱档（官方 SandboxMode）。缺席走服务端默认。 */
-  readonly sandbox?: string | undefined;
-  readonly maxQueued?: number;
-  /** 与 agentpools sharedProcess 语义一致：同进程多线程。 */
-  readonly sharedProcess?: boolean;
-  readonly handshakeMs?: number;
-  readonly promptMs?: number;
-}
-
 export interface AgentPoolAskResult {
   readonly text: string;
   readonly stopReason: string;
 }
 
 export interface AgentPoolDriver {
-  acquire(workerIndex?: number): Promise<AgentPoolLease>;
+  acquire(): Promise<AgentPoolLease>;
   ask(lease: AgentPoolLease, prompt: string): Promise<AgentPoolAskResult>;
   /** 排空自上次调用后的活动标记；永不阻塞。 */
   drainEvents(lease: AgentPoolLease): AgentPoolActivityEvent[];

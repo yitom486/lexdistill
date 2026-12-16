@@ -1,5 +1,6 @@
 import { BUILTIN_ACP_RUNTIMES, DEFAULT_RUNTIME_REGISTRY, type AcpRuntimeSupportTier } from '@yitom/acp-client';
-import { getAcpProviderStatus, probeCodexAuth } from '@yitom/acp-client/internal';
+import { BusinessError } from '@lexdistill/shared';
+import { getAcpProviderStatus } from '@yitom/acp-client/internal';
 
 export const ANTIGRAVITY_RUNTIME_ID = 'antigravity';
 const UPSTREAM_ANTIGRAVITY_RUNTIME_ID = 'antigravity-cli';
@@ -56,11 +57,6 @@ export interface AgentRuntimeCapabilities {
   supportsSessionTools: boolean;
 }
 
-const CODEX_ACP_CAPABILITIES: AgentRuntimeCapabilities = {
-  supportsHistory: true,
-  // spike 带 luna＋medium 建会话＋两轮工具＋resume 全绿；词汇讲解端到端可用。
-  supportsSessionTools: true,
-};
 const AGENT_DEFAULT_CAPABILITIES: AgentRuntimeCapabilities = {
   supportsHistory: true,
   // 未验证：antigravity (agy acp 1.5.21) 实测未能回调网关 HTTP SessionToolBridge，先按不支持处理。
@@ -78,8 +74,7 @@ const SESSION_TOOLS_VERIFIED: ReadonlySet<string> = new Set(['codex-acp', 'openc
 
 /** 能力集选型（唯一口径：codex-acp 走实测集，其余走默认集；custom 同默认）。 */
 function capabilitiesFor(runtimeId: string): AgentRuntimeCapabilities {
-  const base = runtimeId === 'codex-acp' ? CODEX_ACP_CAPABILITIES : AGENT_DEFAULT_CAPABILITIES;
-  return { ...base, supportsSessionTools: SESSION_TOOLS_VERIFIED.has(runtimeId) };
+  return { ...AGENT_DEFAULT_CAPABILITIES, supportsSessionTools: SESSION_TOOLS_VERIFIED.has(runtimeId) };
 }
 
 function isCliCommandAvailable(upstreamRuntimeId: string): boolean | null {
@@ -97,15 +92,18 @@ function envConfigured(requiredEnvKeys: readonly string[] | undefined): boolean 
   return requiredEnvKeys.some(key => Boolean(process.env[key]?.trim()));
 }
 
+// Only offer ACP protocol plugins. Native transports bundled with the SDK are outside this product.
+const runtimes = BUILTIN_ACP_RUNTIMES.filter(entry =>
+  entry.id !== LEGACY_AGY_RUNTIME_ID && !DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.transport);
+
 export function listAgentRuntimes(): AgentRuntimeStatus[] {
-  return BUILTIN_ACP_RUNTIMES
-    .filter(entry => entry.id !== LEGACY_AGY_RUNTIME_ID)
+  return runtimes
     .map(entry => {
       const id = normalizeAgentRuntimeId(entry.id);
       const label = id === ANTIGRAVITY_RUNTIME_ID ? 'Antigravity' : entry.name;
       const configured =
         entry.id === 'codex-acp'
-          ? probeCodexAuth().looksLoggedIn
+          ? DEFAULT_RUNTIME_REGISTRY.get(entry.id)?.auth?.probeAuth?.().looksLoggedIn ?? null
           : entry.id === UPSTREAM_ANTIGRAVITY_RUNTIME_ID
             ? isCliCommandAvailable(entry.id)
             : envConfigured(entry.requiredEnvKeys);
@@ -142,18 +140,12 @@ export function runtimeSupportsSessionTools(runtimeId?: string | undefined): boo
   return capabilitiesFor(normalizeAgentRuntimeId(runtimeId)).supportsSessionTools;
 }
 
-/**
- * 运行时 id 归一（网关唯一口径）：已知 ACP 运行时（内置＋custom）规范化后返回
- * （历史 `agy` / 上游 `antigravity-cli` → `antigravity`），空/未知/`codex-appserver`
- * 一律回落默认 `codex-acp`（绝不因拼写或旧客户端漂到不可用的链路）。
- */
 export function resolveAgentRuntimeId(runtimeId?: string | undefined): string {
-  if (runtimeId === 'custom') return 'custom';
-  if (!runtimeId) return 'codex-acp';
-  const normalized = normalizeAgentRuntimeId(runtimeId);
-  const upstreamId = toUpstreamAcpRuntimeId(normalized);
-  if (BUILTIN_ACP_RUNTIMES.some(entry => entry.id === upstreamId)) {
-    return normalized;
+  const id = runtimeId?.trim() || 'codex-acp';
+  if (id === 'custom') return id;
+  const upstreamId = toUpstreamAcpRuntimeId(id);
+  if (!runtimes.some(entry => entry.id === upstreamId)) {
+    throw new BusinessError('E_ACP_RUNTIME_UNKNOWN', '所选 ACP 运行时未注册，请重新选择。', 'VALIDATION');
   }
-  return 'codex-acp';
+  return normalizeAgentRuntimeId(id);
 }

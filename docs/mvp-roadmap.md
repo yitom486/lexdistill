@@ -46,12 +46,12 @@
 
 ---
 
-## M1: Gateway 双向通信与 Codex 原生 Agent 运行时
+## M1: Gateway 双向通信与 ACP 运行时
 
-- **核心目标**：打通客户端与 Agent Gateway 之间的 WebSocket 双向流式通信，完成 `CodexAdapter` 对 Codex App Server 的深度原生集成。
+- **核心目标**：打通客户端与 Agent Gateway 之间的 WebSocket 双向流式通信，通过 `@yitom/acp-client` 统一接入模型。
 - **交付物 (Deliverables)**：
   - Gateway WebSocket Server（支持 `WsEnvelope` 编解码、会话维护与心跳保活）。
-  - `CodexAdapter` 原生实现（Thread 创建、Turn 启动、Item 流式转发）。
+  - `AcpAdapter` 负责会话创建、回合和流式事件转发。
   - Context Snapshot 动态装配器（`ContextBuilder`）。
   - 动态工具 (Dynamic Tools) 注入与结果回传闭环。
 - **验收标准 (Acceptance Criteria)**：

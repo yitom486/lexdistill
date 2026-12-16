@@ -22,17 +22,12 @@ export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings>
   pdf?: Uint8Array | undefined;
   forceOverwrite?: boolean | undefined;
   model?: string | undefined;
-  /**
-   * 思考深度档位：池化批量提炼无 ACP 对应物（Worker 建池只接受 model），
-   * 传入即在起池前大声拒绝（E_TEXTBOOK_EFFORT_UNSUPPORTED），不静默丢弃。
-   * 前端档位 picker 的清理随 UI 统一处理，本处只保证不说谎。
-   */
   effort?: string | undefined;
   /** ACP 运行时 id（缺席即 codex-acp 默认）。 */
   runtimeId?: string | undefined;
   traceId?: string | undefined; jobId?: string | undefined;
   onProgress?: ((progress: BatchExtractionProgress) => void) | undefined; signal?: AbortSignal | undefined;
-  /** agentpools 执行所需：MCP 注册表（与 HTTP 挂载共用实例）与网关自寻址。缺省即本轮不执行模型提炼。 */
+  /** 教材 ACP 会话执行所需：MCP 注册表（与 HTTP 挂载共用实例）与网关自寻址。缺省即本轮不执行模型提炼。 */
   mcpRegistry?: TextbookMcpRegistry | undefined;
   gatewayBaseUrl?: string | undefined;
   /** 测试注入：池驱动、遥测存储与确定性 scope 脚本；生产经路由装配注入。 */
@@ -100,10 +95,6 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     }
     if (pending.length) {
       const prepared: LessonExtractionJob[] = [];
-      // 池化运行时无思考深度对应物：有档位即大声拒绝，不静默按默认跑（说谎比失败更坏）。
-      if (input.effort) {
-        throw new BusinessError('E_TEXTBOOK_EFFORT_UNSUPPORTED', '教材批量提炼暂不支持思考深度档位（池化运行时无对应物），请清空档位后重试（模型选择不受影响）', 'VALIDATION');
-      }
       // 池子和装载/切分同时起：拉进程的几秒不再干等。Agent cwd 必须先存在。
       const poolCwd = input.pdf ? agentWorkspaceParent() : process.cwd();
       if (input.pdf) await mkdir(poolCwd, { recursive: true });
@@ -117,10 +108,12 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
           workingDirectory: poolCwd,
           ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
           ...(input.model ? { model: input.model } : {}),
-          // ACP 条目自动预授权（autoApprovePermissions），写入零问话。
+          ...(input.effort ? { effort: input.effort } : {}),
           ...(input.poolDriver ? { driver: input.poolDriver } : {}),
         }, poolSize)
         : null;
+      // Attach a rejection handler before asynchronous PDF preparation. The original promise is awaited below.
+      void boot?.catch(() => undefined);
       // 装载/切分中途失败或取消：已起来的池子必须收走，不留孤儿进程。
       const settleBoot = async (): Promise<void> => {
         if (!boot || !input.mcpRegistry) return;
@@ -162,7 +155,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
         await settleBoot();
         throw cause;
       }
-      // agentpools 执行：MCP 注册表与网关自寻址由调用方注入；缺省则本批章节显式失败。
+      // 教材 ACP 会话执行：MCP 注册表与网关自寻址由调用方注入；缺省则本批章节显式失败。
       // 池子在上面已经提前起好，这里只等它就绪（装载切分的时间盖住了拉进程）。
       if (!boot || !input.mcpRegistry || !input.gatewayBaseUrl) {
         for (const job of prepared) {
@@ -182,6 +175,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
             jobs: prepared,
             poolSize: config.poolSize,
             ...(input.model ? { model: input.model } : {}),
+            ...(input.effort ? { effort: input.effort } : {}),
             ...(input.onChapterScope ? { onChapterScope: input.onChapterScope } : {}),
             workingDirectory: workspace?.workingDirectory ?? process.cwd(),
             allowAiExercises: config.allowAiExercises,

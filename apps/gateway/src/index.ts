@@ -5,6 +5,7 @@ import { PORT } from './bootstrap/config.js';
 import {
   attachShutdownSignals,
   createShutdownController,
+  shutdownGateway,
 } from './bootstrap/shutdown-control.js';
 
 export * from './runtime/gateway-runtime.js';
@@ -50,16 +51,10 @@ if (import.meta.main) {
   // 限制：Windows 直接关终端窗口不投递任何信号，仍会留孤儿——必须配合
   // `bun run dev:clean` 定期核对，禁止要求用户逐个杀进程。
   const shutdown = createShutdownController({
-    stop: async (closeActiveConnections) => {
-      await listener.stop(closeActiveConnections);
-      await gatewayServer.pipelineJobs.shutdown();
-      await gatewayServer.activeTurns.shutdown();
-      await gatewayServer.acpAdapterPool.closeAll();
-      await gatewayServer.telemetry.shutdown();
-    },
+    stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
     exit: (code) => process.exit(code),
     reportError: (error) => {
-      console.error(`[gateway] 关闭监听失败：${error instanceof Error ? error.message : String(error)}`);
+      console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);
     },
   });
   attachShutdownSignals(process, (signal) => {

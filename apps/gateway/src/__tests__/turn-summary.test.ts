@@ -323,7 +323,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
   });
 
   it('对象形 TurnError 回退文案带原文，且不误导检查 Gateway', async () => {
-    // 对象形错误直接构造（不再经 App Server 通知映射）：回退文案必须带原文、无 [object Object]。
+    // 对象形错误直接构造：回退文案必须带原文、无 [object Object]。
     const streamError = new BusinessError(
       'E_AGENT_TURN',
       'model stream aborted after retry (upstream reset)',
