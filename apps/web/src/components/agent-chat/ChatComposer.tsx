@@ -1,4 +1,7 @@
 import React from 'react';
+import { CoachVoiceInput } from './CoachVoiceInput.js';
+import { agentRuntimeLabel } from '../../config/agent-runtimes.js';
+import { audioBlockReason, type VoiceClip } from '@lexdistill/shared';
 import { ListOrdered } from 'lucide-react';
 import { ChatComposer as ChatComposerShell } from '@yitom/chat-ui';
 import { Button } from '../ui/button.js';
@@ -18,7 +21,8 @@ import { ComposerSettingsPopover } from './ComposerSettingsPopover.js';
 export interface ChatComposerProps {
   input: string;
   setInput: (v: string) => void;
-  send: (raw: string) => void;
+  send: (raw: string, audio?: VoiceClip) => void;
+  voiceScope?: string | undefined;
   busy: boolean;
   composerSettingsOpen: boolean;
   setComposerSettingsOpen: (open: boolean) => void;
@@ -79,6 +83,8 @@ export function ChatComposer(props: ChatComposerProps) {
       ? '运行时默认'
       : (modelChoices.find((m) => m.value === coachModelId)?.label ?? coachModelId);
   const probeError = runtimeOptions.data?.error;
+  const blocked = audioBlockReason(runtimeOptions.isFetching || runtimeOptions.isError || probeError || (coachModelId && modelValue === '__auto__')
+    ? 'unknown' : runtimeOptions.data?.audioPromptSupport);
   const effortChoices = runtimeOptions.data?.efforts ?? [];
 
   const capabilityHint = runtimeCaps.supportsHistory
@@ -92,6 +98,11 @@ export function ChatComposer(props: ChatComposerProps) {
 
   return (
     <footer className="shrink-0 p-3 pt-1.5">
+      {props.voiceScope && !busy && (blocked
+        ? <p className="mb-2 text-xs text-ink-muted">{blocked}</p>
+        : <CoachVoiceInput key={JSON.stringify([props.voiceScope, runtimeId, coachModelId, coachEffort])}
+            destination={agentRuntimeLabel(runtimeId) + ' · ' + resolvedModelLabel}
+            onSend={clip => send(input, clip)} />)}
       <ChatComposerShell
         value={input}
         onValueChange={setInput}

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [Gateway](../apps/gateway/src/runtime/gateway-runtime.ts) | 会话、消息分发、模型池及工具装配 | 学习领域依赖 [Agent 契约](../packages/agent-runtime/src/contracts)，由网关绑定具体运行时 |
 | [回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) | 结合 [学习快照](../apps/gateway/src/runtime/context/context-builder.ts)和用户选项处理一次请求 | 生产回合走 ACP，不恢复静态快查。沿用用户的模型配置 |
-| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本及图像送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共享 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts) 和配置校验 |
+| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本、图像及原音送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共享 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts) 和配置校验 |
 | [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 选择会话可见工具，固定任务优先。回合处理器还接收显式工具名，按注册表取实现 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
 | [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
 | [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
@@ -31,6 +31,8 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 | resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
 | cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
 | vocabulary 或 row | 同上 | 固定词汇讲解只写所选全局词或教材行，读回版本、讲解及完整闪卡 |
+| audio | [native-luna-audio](../apps/gateway/src/__tests__/native-luna-audio.test.ts) | 仅读取会话能力，切换模型再切回，不发 prompt |
+| voice 或 voice-stop | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 明确选 gpt-6.3-astra，合成随机五位数并核对回答，或在首段中断。需要 Linux、Python 3、Flite SLT |
 | chapter | [native-luna-chapter](../apps/gateway/src/modules/library/__tests__/native-luna-chapter.test.ts) | 单章事务、端点回收及重复打开不重发 |
 
 例如 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。使用其他模式时同时替换模式与测试文件名。
@@ -40,6 +42,16 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 恢复历史线程前，网关按当前连接的用户、实际通道及规范化运行时核对会话台账。选定续接时使用 restore-only，要求 SDK 确认恢复且返回原线程 ID。若新建时引擎返回已归属其他用户、通道或运行时的线程，网关撤权、解除绑定，保留原线程与学习记录。
 
 交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材每个任务使用独立 SDK 客户端，每个 Worker 使用独立会话，仅预授权该 Worker 端点声明的工具。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
+
+### 自由导师单轮原音
+
+[选项探测](../apps/gateway/src/runtime/router/runtime-options.ts)按运行时和模型缓存 10 分钟。切换后从 setConfigOption 回执读取新选项，handle.configOptions 可能仍是打开时的快照。以 handle.capabilities.audioPromptSupport 判定原音输入，只有 supported 显示录音入口。unknown、unsupported、transport-unavailable 分别提示未确认、模型不支持、运行时无法转发。[回合处理器](../apps/gateway/src/runtime/handlers/turn-handlers.ts)和 ACP 适配器在实际发送前再次检查会话。拒绝时不转写、不重发随附文字、不自动换模型。
+
+[录音控制器](../apps/web/src/lib/coach-recorder.ts)使用所选麦克风，授权等待 20 秒，采集 29 秒自动结束，为编码尾帧留余量。结束即停止音轨，处理限时 5 秒。Gateway 只接受 coach 通道 FREE_COACH 的[规范 WAV](../apps/gateway/src/runtime/handlers/coach-audio.ts)，限 30 秒、16 kHz、单声道 PCM16，不接受显式任务或工具。用户确认后随输入框文字发送。录音丢弃、隐藏、换设备、换模型、换会话或断连后不保留待发录音。LexDistill 对话台账仅保存原音标记、文本和回答。外部运行时、CLI 及服务商的留存范围另计。导师回答为文字，朗读由现有 TTS 播放。中断先停播，再等待模型停止确认。
+
+2026-12-16 用已登录的 ChatGPT 原生会话测得 gpt-6-luna 不支持原音，切到 gpt-6.3-astra 后支持，切回又不支持。Astra 单轮正确返回合成数字，首段 9845 ms，完成 9950 ms。另一次首段 9775 ms 发中断，11819 ms 收到 INTERRUPTED，只有一个文本增量。计时从 Gateway 收到请求开始，无单轮费用回执。以上样本不用于判定发音质量或承诺延迟。
+
+本地运行 `bun scripts/ops/verify-coach-recorder.ts` 需要 google-chrome，使用临时配置、虚拟麦克风和回环地址，校验实际编码及两次音轨释放，不请求模型。该测试不覆盖 Tauri WebView 和实体音频设备。
 
 ## 一、统一领域接口
 

@@ -70,8 +70,8 @@ export function createWebsocketHandlers(server: GatewayServer) {
           };
           ws.send(JSON.stringify(errorEnvelope));
         }
-      } catch (e) {
-        console.error('[Gateway WS] Failed to process message:', e);
+      } catch {
+        console.error('[Gateway WS] Failed to process message');
         const errorEnvelope: WsEnvelope = {
           version: '1.0',
           id: generateId('err'),

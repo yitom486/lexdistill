@@ -1,5 +1,5 @@
 import type { ToolDefinition } from '@lexdistill/tool-core';
-import { BusinessError, err, ok, type Result } from '@lexdistill/shared';
+import { audioBlockReason, audioSupport, BusinessError, err, ok, type Result } from '@lexdistill/shared';
 import type { AgentAdapter, CreateSessionOptions } from '../../contracts/adapter.js';
 import type { AgentSession } from '../../contracts/session.js';
 import type { AgentEvent } from '../../contracts/event.js';
@@ -56,6 +56,7 @@ export interface AcpSessionHandleLike {
   readonly sessionId: string;
   /** SDK 侧已合并顶层 models 方言的 configOptions（网关用它发现真实 configId）。 */
   readonly configOptions?: unknown;
+  readonly capabilities?: { audioPromptSupport?: unknown };
   /** SDK 建会话/恢复结果报告（感知 restoreMethod、sessionRestored 与 mcpStatus）。 */
   readonly openReport?: AcpSessionOpenReportLike | undefined;
   prompt(
@@ -302,6 +303,10 @@ export class AcpAgentSession implements AgentSession {
     this.autoApprove = !approvalPolicy || approvalPolicy === 'never';
   }
 
+  get audioPromptSupport() {
+    return audioSupport(this.handle.capabilities?.audioPromptSupport);
+  }
+
   public attachMcpTokens(tokens: string[]): void {
     this.mcpTokens = [...tokens];
   }
@@ -434,6 +439,14 @@ export class AcpAgentSession implements AgentSession {
       yield { type: 'ERROR', error: toBusinessError('E_ACP_BUSY', '会话已停止或正在处理其他回合。') };
       return;
     }
+    const hasAudio = !!input.audioAttachments?.length;
+    if (hasAudio) {
+      const reason = audioBlockReason(this.audioPromptSupport);
+      if (reason || input.audioAttachments!.some(item => !item.bytes?.length || !item.mimeType)) {
+        yield { type: 'ERROR', error: toBusinessError('E_AUDIO_INPUT', reason ?? '录音内容为空。') };
+        return;
+      }
+    }
     this.lastUsage = null;
     this.promptDone = false;
     const message = typeof input.message === 'string' ? input.message : '';
@@ -445,7 +458,6 @@ export class AcpAgentSession implements AgentSession {
     let streamedText = '';
     // 图片附件（扫描版教材页）随 prompt 直传模型；具原生读文件能力的通路走原生读文件，不经过这里。
     const images = promptImagesFromAttachments(input.attachments);
-    const hasAudio = (input.audioAttachments ?? []).some(item => item && item.bytes && item.bytes.length > 0);
     // 活跃度超时（180s 空闲）＋总时长兜底（540s），兼容只认 timeoutMs 的旧桩。
     // 仅存在音频附件时构造完整 ContentBlock[]，纯文/图保持原调用形态以兼容已有桩。
     this.activePrompt = this.handle.prompt(message, {

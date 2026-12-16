@@ -1,6 +1,6 @@
 import type { AgentEvent } from './event.js';
 import type { AgentInput } from './context.js';
-import type { Result, BusinessError } from '@lexdistill/shared';
+import type { Result, BusinessError, AudioPromptSupport } from '@lexdistill/shared';
 
 /** 对齐各引擎审批决策枚举 */
 export type ApprovalDecision =
@@ -22,6 +22,7 @@ export type ExternalToolExecutor = (
 export interface AgentSession {  /** 实际注入的原生工具声明，由 Adapter 提供；诊断不得重新推导厂商协议。 */
   readonly toolSpecs?: readonly { name: string; businessName: string; description: string; inputSchema: Record<string, unknown> }[];
   readonly sessionId: string;
+  readonly audioPromptSupport?: AudioPromptSupport;
   /** 引擎侧会话 id（若引擎支持多轮续接） */
   readonly threadId?: string;
 

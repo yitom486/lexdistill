@@ -173,3 +173,22 @@ describe('AcpAdapterPool.getRuntimeOptions custom', () => {
     await pool.closeAll('test');
   });
 });
+
+it('returns capability after model selection and never upgrades missing evidence', async () => {
+  clearRuntimeOptionsCacheForTest();
+  const createClient = () => {
+    let selected = '';
+    return {
+      connect: async () => ({ ok: true }),
+      createSession: async () => ({ ok: true, value: {
+        setConfigOption: async (_id: string, model: string) => { selected = model; return { ok: true }; },
+        get capabilities() { return { audioPromptSupport: selected || undefined }; },
+      } }),
+      disconnect: async () => {},
+    } as unknown as AcpClient;
+  };
+  for (const model of ['supported', 'unsupported', 'transport-unavailable', ''] as const) {
+    const result = await getAgentRuntimeOptions('audio-test', { createClient }, { model });
+    expect(result.audioPromptSupport).toBe(model || 'unknown');
+  }
+});

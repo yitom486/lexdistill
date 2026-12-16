@@ -143,3 +143,108 @@ it('ChatComposer: 输入、IME 输入法守卫与回车发送逻辑验证', asyn
   client.clear();
 });
 
+
+it('keeps voice opt-in, drops late permission and releases the selected mic on scope change', async () => {
+  dom = await setupDom(true);
+  const doc = dom.dom.window.document;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const send = mock(() => {});
+  const granted = Promise.withResolvers<MediaStream>();
+  const stop = mock(() => {});
+  const track: {stop: () => void; onended: (() => void) | null} = { stop, onended: null };
+  const stream = { getTracks: () => [track] } as unknown as MediaStream;
+  const request = mock(async (_constraints: MediaStreamConstraints) => granted.promise);
+  const { useAudioInputStore } = await import('../../../stores/useAudioInputStore.js');
+  const device = useAudioInputStore.getState().preferredDeviceId;
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  const recorder = Object.getOwnPropertyDescriptor(globalThis, 'MediaRecorder');
+  const decoder = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext');
+  class Recorder {
+    state = 'inactive';
+    start() { this.state = 'recording'; }
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => Promise<void>;
+    stop() {
+      this.state = 'inactive';
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: new Blob(['sample']) });
+        void this.onstop?.();
+      });
+    }
+  }
+  Object.defineProperty(globalThis, 'MediaRecorder', { configurable: true, value: Recorder });
+  Object.defineProperty(globalThis, 'OfflineAudioContext', { configurable: true, value: class {
+    async decodeAudioData() {
+      return { length: 2, sampleRate: 16000, numberOfChannels: 1, getChannelData: () => [0.5, -0.5] };
+    }
+  } });
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: request } });
+  useAudioInputStore.setState({ preferredDeviceId: 'preferred' });
+  const render = async (model: string, scope?: string) => {
+    client.setQueryData(['agent', 'runtime-options', 'codex-native', model], {
+      models: [{ value: model, label: model }], efforts: [], audioPromptSupport: model,
+    });
+    await act(async () => {
+      dom!.root.render(<QueryClientProvider client={client}>
+        <ChatComposer input="" setInput={() => {}} send={send} busy={false} composerSettingsOpen={false}
+          setComposerSettingsOpen={() => {}} composerSettingsNonDefault={false} coachApprovalPolicy="never"
+          setCoachApprovalPolicy={() => {}} coachEffort="" setCoachEffort={() => {}} coachModelId={model}
+          setCoachModelId={() => {}} enqueueQueued={() => {}} interrupt={() => {}} queueMessage={{ isPending: false }}
+          coachThreadId="" runtimeId="codex-native" voiceScope={scope} />
+      </QueryClientProvider>);
+    });
+  };
+  const start = async () => act(async () => {
+    const button = [...doc.querySelectorAll('button')].find(item => item.textContent?.includes('开始录音'));
+    expect(button).toBeDefined();
+    button!.click();
+  });
+  try {
+    await render('unsupported', 'ja');
+    expect(doc.body.textContent).toContain('不支持原音');
+    expect(request).not.toHaveBeenCalled();
+    await render('supported', 'ja');
+    await start();
+    expect(request.mock.calls[0]?.[0].audio).toMatchObject({ deviceId: { exact: 'preferred' } });
+    await render('unknown', 'ja');
+    await act(async () => { granted.resolve(stream); });
+    expect(stop).toHaveBeenCalledTimes(1);
+    await render('supported', 'ja');
+    await start();
+    expect(doc.body.textContent).toContain('结束录音');
+    await render('supported');
+    expect(stop).toHaveBeenCalledTimes(2);
+    request.mockImplementationOnce(async () => { throw Object.assign(new Error('denied'), { name: 'NotAllowedError' }); });
+    await render('supported', 'en');
+    await start();
+    expect(doc.body.textContent).toContain('权限被拒绝');
+    await start();
+    await act(async () => { track.onended?.(); });
+    expect(doc.body.textContent).toContain('连接已断开');
+    const click = async (label: string) => act(async () => {
+      const button = [...doc.querySelectorAll('button')].find(item => item.textContent === label);
+      expect(button).toBeDefined();
+      button!.click();
+    });
+    await start();
+    await click('结束录音');
+    await click('丢弃录音');
+    expect(send).not.toHaveBeenCalled();
+    await start();
+    await click('结束录音');
+    expect(send).not.toHaveBeenCalled();
+    await click('发送原音');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('', { mimeType: 'audio/wav', data: expect.stringMatching(/^UklGR/) });
+    expect(stop).toHaveBeenCalledTimes(5);
+  } finally {
+    await act(async () => { dom!.root.render(null); });
+    for (const [obj, key, value] of [[navigator, 'mediaDevices', previous], [globalThis, 'MediaRecorder', recorder],
+      [globalThis, 'OfflineAudioContext', decoder]] as const) {
+      if (value) Object.defineProperty(obj, key, value);
+      else Reflect.deleteProperty(obj, key);
+    }
+    useAudioInputStore.setState({ preferredDeviceId: device });
+    client.clear();
+  }
+});

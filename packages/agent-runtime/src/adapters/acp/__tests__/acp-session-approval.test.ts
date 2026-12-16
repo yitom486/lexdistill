@@ -287,6 +287,7 @@ describe('AcpAgentSession approval', () => {
     let seenOptions: Record<string, unknown> | undefined;
     const blockHandle = {
       ...HANDLE,
+      capabilities: { audioPromptSupport: 'supported' as const },
       prompt: async (_text: string, options?: Record<string, unknown>) => {
         seenOptions = options;
         return { ok: true as const, value: 'OK' };
@@ -402,4 +403,21 @@ describe('ACP cancellation proof', () => {
     expect((await adapter.createSession({ userId: 'u', sessionId: 's' })).ok).toBe(false);
     expect(revoked).toEqual(['token']);
   });
+});
+
+it('rechecks support before every audio send and never substitutes a text-only request', async () => {
+  let state = 'supported';
+  let prompts = 0;
+  const session = new AcpAgentSession('audio', HANDLE.sessionId, {
+    ...HANDLE,
+    get capabilities() { return { audioPromptSupport: state }; },
+    prompt: async () => { prompts++; return { ok: true as const, value: 'OK' }; },
+  }, [], undefined);
+  const input = { message: 'listen', audioAttachments: [{ bytes: new Uint8Array([1]), mimeType: 'audio/wav' }] };
+  expect((await Array.fromAsync(session.send(input))).at(-1)?.type).toBe('COMPLETED');
+  for (state of ['unsupported', 'transport-unavailable', 'unknown', 'unexpected']) {
+    expect(await Array.fromAsync(session.send(input))).toMatchObject([{ type: 'ERROR' }]);
+  }
+  expect(prompts).toBe(1);
+  expect((await Array.fromAsync(session.send({ message: 'text' }))).at(-1)?.type).toBe('COMPLETED');
 });

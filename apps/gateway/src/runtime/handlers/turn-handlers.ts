@@ -3,6 +3,7 @@ import {
   WsEventTypes,
 } from '@lexdistill/protocol';
 import {
+  audioBlockReason,
   ok,
   err,
   type Result,
@@ -23,6 +24,7 @@ import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
+import { decodeCoachAudio } from './coach-audio.js';
 import { streamAgent } from './agent-stream.js';
 import type { ActiveTurn } from '../session/active-turns.js';
 
@@ -56,6 +58,7 @@ async function handleTurnSendInner(
 ): Promise<Result<WsEnvelope, BusinessError>> {
   const payload = (envelope.payload ?? {}) as {
     input: string;
+    audio?: unknown;
     userId?: string;
     intent?: string;
     contextSnapshot?: Partial<ContextSnapshot>;
@@ -76,8 +79,14 @@ async function handleTurnSendInner(
       lane?: string;
     };
   };
+  if (payload.audio !== undefined && (turn.lane !== 'coach' || payload.intent !== 'FREE_COACH' ||
+      payload.agentOptions?.task !== undefined || payload.agentOptions?.tools !== undefined)) {
+    return err(new BusinessError('E_AUDIO_SCOPE', '录音仅用于导师对话。', 'VALIDATION'));
+  }
+  const audio = payload.audio === undefined ? undefined : decodeCoachAudio(payload.audio);
   const userId = payload.userId || 'student_web_01';
-  const userPrompt = String(payload.input || '').trim();
+  const text = String(payload.input || '').trim();
+  const userPrompt = audio ? '【原音】' + (text || '请听这段录音并用中文回应，听不清时请说明。') : text;
   const preferredModel =
     typeof payload.agentOptions?.model === 'string' && payload.agentOptions.model.trim()
       ? payload.agentOptions.model.trim()
@@ -309,6 +318,10 @@ async function handleTurnSendInner(
   }
 
   if (agentSession && !reply) {
+    if (audio) {
+      const reason = audioBlockReason(agentSession.audioPromptSupport);
+      if (reason) return err(new BusinessError('E_AUDIO_INPUT', reason, 'VALIDATION'));
+    }
     if (agentSession.threadId) agentThreadId = agentSession.threadId;
     // 新 ACP 会话首条消息前置导师身份（常驻上下文靠会话 resume；重启失忆则用户重开话题即重建）。
     // 老会话（身份版本之前建档）由台账补一次：续跑的旧上下文借此纠正身份。
@@ -320,7 +333,8 @@ async function handleTurnSendInner(
       : userPrompt;
     const target = fixedTaskId === 'vocabulary.explain' ? payload.agentOptions?.vocabularyTarget : undefined;
     const send = (instructions?: string) => streamAgent(server, turn, envelope.sessionId, agentSession,
-      { message: instructions ? sendMessage + '\n' + instructions : sendMessage, contextSnapshot: snapshot },
+      { message: instructions ? sendMessage + '\n' + instructions : sendMessage, contextSnapshot: snapshot,
+        ...(audio ? { audioAttachments: [audio] } : {}) },
       target === undefined ? emit : event => {
         if (event.type !== WsEventTypes.AGENT_TEXT_DELTA) emit?.(event);
       });

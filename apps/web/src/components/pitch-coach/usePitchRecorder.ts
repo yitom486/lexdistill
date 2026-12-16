@@ -5,7 +5,8 @@ import { readCssCustomProperty } from '../../lib/css-tokens.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { describePitchFeedback, estimatePitchContour, overallPitchScore, scorePitchMatch } from '../../lib/pitch-analyze.js';
 import { paintWaveFrame } from './PitchCanvasVisualizer.js';
-import { describeMicError, releaseCapture, stopCapture, type PitchCapture } from './pitch-capture.js';
+import { describeMicError } from '../../lib/mic-error.js';
+import { releaseCapture, stopCapture, type PitchCapture } from './pitch-capture.js';
 
 export interface PitchEvalResult { score: number; fluency: number; pitchMatch: number; comment: string }
 interface Options {

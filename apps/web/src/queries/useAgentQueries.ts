@@ -1,3 +1,4 @@
+import { audioSupport, type AudioPromptSupport } from '@lexdistill/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
@@ -248,6 +249,7 @@ export function useAgentRuntimesQuery(enabled = true) {  return useQuery<AgentRu
 }
 
 export interface AgentRuntimeOptionsDto {
+  audioPromptSupport?: AudioPromptSupport;
   models: Array<{ value: string; label: string }>;
   efforts: string[];
   error?: string;
@@ -302,6 +304,7 @@ export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, m
       if (!res.ok) return { models: [], efforts: [] };
       const data = (await res.json()) as Partial<AgentRuntimeOptionsDto>;
       return {
+        audioPromptSupport: audioSupport(data.audioPromptSupport),
         models: Array.isArray(data.models) ? data.models : [],
         efforts: Array.isArray(data.efforts) ? data.efforts : [],
         ...(typeof data.error === 'string' ? { error: data.error } : {}),

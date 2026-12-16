@@ -4,12 +4,12 @@ import { toast } from 'sonner';
 import { useAgentContextUsageStore } from '../../stores/useAgentContextUsageStore.js';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
 import { markToolCallsDone } from '../../lib/chat-transcript.js';
-import { sound } from '../../utils/audio.js';
+import type { VoiceClip } from '@lexdistill/shared';
+import { sound, speechStudio } from '../../utils/audio.js';
 import { buildTutorOfflineReply } from '../../copy/tutor-track-copy.js';
 import { AGENT_QUERY_KEYS } from '../../queries/useAgentQueries.js';
 import type { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage, AgentTurnHealth } from './chat-shared.js';
-import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { makeMessageStreamHandlers } from './chat-stream-handlers.js';
 import { useQueueDrain, resolveApprovalStatus } from './use-queue-drain.js';
 
@@ -31,6 +31,8 @@ type QueryClient = ReturnType<typeof useQueryClient>;
 
 export interface ChatTurnDeps {
   gateway: Gateway;
+  runtimeId: string;
+  visible?: boolean;
   busy: boolean;
   setBusy: (v: boolean) => void;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
@@ -53,16 +55,21 @@ export interface ChatTurnDeps {
 export function useChatTurn(deps: ChatTurnDeps) {
   const turnEpochRef = useRef(0);
   const runningRef = useRef(false);
+  const voiceActive = useRef(false);
   const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveDeps = useRef(deps);
   liveDeps.current = deps;
   useEffect(() => () => {
     turnEpochRef.current++;
     if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
-    if (runningRef.current) liveDeps.current.gateway.interruptTurn('coach');
+    if (runningRef.current) {
+      speechStudio.stop();
+      liveDeps.current.gateway.interruptTurn('coach');
+    }
   }, []);
   const {
     gateway,
+    runtimeId,
     busy,
     setBusy,
     setMessages,
@@ -137,9 +144,13 @@ export function useChatTurn(deps: ChatTurnDeps) {
   });
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, audio?: VoiceClip) => {
       const text = raw.trim();
-      if (!text) return;
+      if (audio && (busy || runningRef.current || !gateway.isConnected)) {
+        toast.error('录音未发送，请确认连接并等待上一轮结束。');
+        return;
+      }
+      if (!text && !audio) return;
 
       // 生成中：注入 turn/steer，不新开一轮
       if (busy) {
@@ -160,12 +171,14 @@ export function useChatTurn(deps: ChatTurnDeps) {
       const aiId = `a_${Date.now()}`;
       setMessages((prev) => [
         ...prev,
-        { id: userId, role: 'user', text },
+        { id: userId, role: 'user', text: audio ? '【原音】' + text : text },
         { id: aiId, role: 'assistant', text: '', reasoning: '', streaming: true, toolCalls: [] },
       ]);
       setBusy(true);
       setAgentTurnHealth({ state: 'running' });
-      lastCoachPromptRef.current = text;
+      // Replaying just the caption would silently turn a recording into a text-only retry.
+      lastCoachPromptRef.current = audio ? null : text;
+      voiceActive.current = !!audio;
 
       if (!gateway.isConnected) {
         const offline = buildTutorOfflineReply(track, text);
@@ -183,6 +196,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
       const stream = makeMessageStreamHandlers(aiId, setMessages, isCurrent);
       gateway.sendTurnStream({
         input: text,
+        ...(audio ? { audio } : {}),
         intent: 'FREE_COACH',
         contextSnapshot: snapshot(),
         agentOptions: {
@@ -192,9 +206,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
           ...(coachEffort ? { effort: coachEffort } : {}),
           ...(coachApprovalPolicy ? { approvalPolicy: coachApprovalPolicy } : {}),
           ...(coachThreadId ? { threadId: coachThreadId } : {}),
-          ...(usePreferencesStore.getState().agentRuntimeId
-            ? { runtimeId: usePreferencesStore.getState().agentRuntimeId }
-            : {}),
+          runtimeId,
         },
         ...stream,
         onApprovalRequest: (info) => {
@@ -232,6 +244,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
           if (!isCurrent()) return;
           const finishedEpoch = ++turnEpochRef.current;
           runningRef.current = false;
+          voiceActive.current = false;
           recordAgentTurnCompletion(data);
           if (data.threadId) {
             setCoachThreadId(data.threadId);
@@ -266,6 +279,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
           if (!isCurrent()) return;
           turnEpochRef.current++;
           runningRef.current = false;
+          voiceActive.current = false;
           const msg = friendlyTurnError(err, '导师服务暂时不可用，请稍后重试。');
           setAgentTurnHealth({ state: 'failed', message: msg });
           void refetchAgentStatus();
@@ -278,6 +292,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
     },
     [
       busy,
+      runtimeId,
       gateway,
       setInput,
       setMessages,
@@ -329,12 +344,26 @@ export function useChatTurn(deps: ChatTurnDeps) {
   const interrupt = useCallback(() => {
     if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
     queueTimerRef.current = null;
-    sound.playClick();
+    speechStudio.stop();
     queueDrainRef.current = false;
     if (!gateway.interruptTurn('coach') && runningRef.current) {
       setAgentTurnHealth({ state: 'failed', message: '停止请求未送达。' });
     }
   }, [queueDrainRef, gateway, setAgentTurnHealth]);
+
+  useEffect(() => {
+    if (deps.visible === false && voiceActive.current && runningRef.current) {
+      voiceActive.current = false;
+      interrupt();
+    }
+  }, [deps.visible, interrupt]);
+
+  useEffect(() => () => {
+    turnEpochRef.current++;
+    if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
+    voiceActive.current = false;
+    runningRef.current = false;
+  }, [track, runtimeId]);
 
   return { recordAgentTurnCompletion, startQueuedTurn, send, retryLastAgentTurn, respondApproval, interrupt };
 }

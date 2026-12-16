@@ -34,8 +34,10 @@ async function freshDom() {
   return dom;
 }
 
+const order: string[] = [];
 function mockInfra() {
   mock.module('../../../utils/audio.js', () => ({
+    speechStudio: { stop: () => order.push('stop') },
     sound: { playClick() {}, playCorrect() {}, playMistake() {} },
   }));
   mock.module('sonner', () => ({
@@ -115,7 +117,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
       isConnected: connected,
       sendTurnStream: (opts: any) => { calls.sendTurnStream.push(opts); captured = opts; return true; },
       startQueueStream: (opts: any) => { calls.queue.push(opts); captured = opts; return true; },
-      interruptTurn: (lane?: string) => { calls.interrupt.push(lane); return true; },
+      interruptTurn: (lane?: string) => { order.push('interrupt'); calls.interrupt.push(lane); return true; },
       steerTurn: (msg: string, lane?: string) => { calls.steer.push([msg, lane]); },
       respondApproval: (id: string, d: string) => { calls.approval.push([id, d]); },
     };
@@ -136,7 +138,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
     const lastPrompt = useRef<string | null>(null);
     const queryClient = useQueryClient();
     const api = useChatTurn({
-      gateway: gw, busy, setBusy, setMessages, setAgentTurnHealth: setHealth,
+      runtimeId: 'selected-runtime', gateway: gw, busy, setBusy, setMessages, setAgentTurnHealth: setHealth,
       queueDrainRef, lastCoachPromptRef: lastPrompt, snapshot: () => ({}),
       track: 'ja', setInput, coachModelId: '', coachEffort: '', coachApprovalPolicy: 'never',
       coachThreadId: '', coachPersistThread: true,
@@ -192,6 +194,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   const cancelledTurn = online.getCaptured();
   await act(async () => { holder.current.interrupt(); });
   expect(online.calls.interrupt).toEqual(['coach']);
+  expect(order.slice(-2)).toEqual(['stop', 'interrupt']);
   expect(stateOf().busy).toBe(true);
   expect(stateOf().health.state).toBe('running');
   await act(async () => { cancelledTurn.onComplete({ status: 'INTERRUPTED', finalOutput: '', failure: { userMessage: '本轮已中断。' } }); });
@@ -230,6 +233,17 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   await act(async () => { holder.current.interrupt(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
   expect(online.calls.queue).toHaveLength(1);
+  const clip = { mimeType: 'audio/wav', data: 'synthetic' };
+  await act(async () => { await holder.current.send('', clip); });
+  const voice = online.getCaptured();
+  expect(voice.audio).toEqual(clip);
+  expect(voice.agentOptions.runtimeId).toBe('selected-runtime');
+  expect(JSON.stringify(stateOf())).not.toContain('synthetic');
+  await act(async () => { voice.onError(new Error('未收到回复')); });
+  const count = online.calls.sendTurnStream.length;
+  await act(async () => { holder.current.retryLastAgentTurn(); });
+  expect(online.calls.sendTurnStream.length).toBe(count);
+
 
   client.clear();
   void doc;

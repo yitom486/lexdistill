@@ -148,7 +148,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     respondApproval,
     interrupt,
   } = useChatTurn({
-    gateway,
+    gateway, runtimeId: effectiveRuntimeId, visible,
     busy,
     setBusy,
     setMessages,
@@ -245,7 +245,8 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
         <ChatComposer
           input={input}
           setInput={setInput}
-          send={(raw) => void send(raw)}
+          send={send}
+          voiceScope={visible && connected ? JSON.stringify([scopeKey, coachThreadId, gateway.sessionId]) : undefined}
           busy={busy}
           runtimeId={effectiveRuntimeId}
           composerSettingsOpen={composerSettingsOpen}

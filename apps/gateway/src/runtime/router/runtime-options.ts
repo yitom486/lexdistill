@@ -1,4 +1,5 @@
 import { AcpClient, findModelConfigOption, parseAcpConfigOptions } from '@yitom/acp-client';
+import { audioSupport, type AudioPromptSupport } from '@lexdistill/shared';
 import { discoverThinking } from './model-thinking.js';
 
 /**
@@ -25,6 +26,7 @@ export interface AgentRuntimeOptions {
    * 发前证伪跳过 effort，避免误杀）。
    */
   effortsVariant?: boolean;
+  audioPromptSupport?: AudioPromptSupport;
   error?: string;
 }
 
@@ -74,7 +76,7 @@ export async function getAgentRuntimeOptions(
     const modelEntry = findModelConfigOption(parsed);
     const thinking = discoverThinking(parsed, modelEntry);
     const efforts = thinking.efforts;
-    value = { models, efforts, ...(thinking.variant ? { effortsVariant: true } : {}) };
+    value = { models, efforts, audioPromptSupport: audioSupport(opened.value.capabilities?.audioPromptSupport), ...(thinking.variant ? { effortsVariant: true } : {}) };
   } catch (error) {
     value = { models: [], efforts: [], error: error instanceof Error ? error.message : String(error) };
   } finally {

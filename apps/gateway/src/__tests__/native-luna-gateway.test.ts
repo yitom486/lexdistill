@@ -140,3 +140,47 @@ for (const [source, input, evidence] of [
       expect(turn.finalOutput).toMatch(source === 'book' ? /傘|かさ|伞/ : /[？?]/);
     }), 150_000);
 }
+
+it.skipIf(mode !== 'voice' && mode !== 'voice-stop')('validates one native recording with a synthetic spoken code', () =>
+  withGateway(async (gateway, _repo, sessionId) => {
+    const model = 'gpt-6.3-astra';
+    const options = await gateway.getRuntimeOptions(agentOptions.runtimeId, model);
+    expect(options.audioPromptSupport).toBe('supported');
+    const code = String(10000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 90000);
+    const synth = Bun.spawnSync(['python3', join(import.meta.dir, 'spoken-code.py'), code]);
+    if (synth.exitCode || synth.stdout.length < 1000) throw new Error('Synthetic fixture requires Python 3 and Flite SLT');
+    const stop = mode === 'voice-stop';
+    const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, model, lane: 'coach' },
+      audio: { mimeType: 'audio/wav', data: synth.stdout.toString('base64') },
+      input: '听录音中用英语念的数字，不要调用工具或猜测。' + (stop
+        ? '先写出这串数字，然后逐行写出六十句练习这些数字的例句。'
+        : '仅输出听到的五位阿拉伯数字，不加空格、标点或解释。'),
+    });
+    const start = Date.now();
+    let firstMs: number | undefined;
+    let interrupt: ReturnType<GatewayServer['handleClientMessage']> | undefined;
+    let deltas = 0;
+    const result = await gateway.handleClientMessage(request, event => {
+      if (event.type !== WsEventTypes.AGENT_TEXT_DELTA || (event.payload as { source: string }).source !== 'agent') return;
+      if (++deltas !== 1) return;
+      firstMs = Date.now() - start;
+      if (stop) interrupt = gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_INTERRUPT,
+        { lane: 'coach', turnId: request.id }));
+    });
+    const ack = await interrupt;
+    if (!result.ok) throw new Error(result.error.code);
+    const turn = result.value.payload as { finalOutput: string; source: string; status: string; failure?: { code: string } };
+    const matched = turn.finalOutput.trim() === code;
+    console.info('native voice', { model, firstMs, deltas, ms: Date.now() - start, status: turn.status,
+      source: turn.source, failure: turn.failure?.code, matched: stop ? undefined : matched });
+    expect(turn.status).toBe(stop ? 'INTERRUPTED' : 'COMPLETED');
+    if (stop) {
+      expect(ack?.ok).toBe(true);
+      expect(deltas).toBe(1);
+      expect(gateway.sessionManager.getAgentSession(sessionId, 'coach')).toBeFalsy();
+    } else {
+      expect(turn.source).toBe('agent');
+      expect(matched).toBe(true);
+    }
+  }), 60000);

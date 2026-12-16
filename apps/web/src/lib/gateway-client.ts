@@ -7,7 +7,7 @@ import {
   type WsEnvelope,
   type GeneratedQuestion,
 } from '@lexdistill/protocol';
-import { generateId } from '@lexdistill/shared';
+import { generateId, type VoiceClip } from '@lexdistill/shared';
 import { useGatewayStore } from '../stores/useGatewayStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -18,6 +18,7 @@ export const DEFAULT_GATEWAY_USER_ID = 'student_web_01';
 
 export interface StreamTurnOptions {
   input: string;
+  audio?: VoiceClip;
   intent?:
     | 'EXPLAIN'
     | 'GENERATE_QUIZ'
@@ -366,7 +367,10 @@ export class GatewayClient {
       return;
     }
     const id = generateId('turn_req');
-    this.streams.set(id, { ...options, id, lane, accumulatedText: '', accumulatedReasoning: '' });
+    // Do not retain input, recordings or snapshots while awaiting the reply.
+    const { onStart, onDelta, onReasoningDelta, onToolCall, onApprovalRequest, onApprovalResolved, onComplete, onError } = options;
+    this.streams.set(id, { id, lane, accumulatedText: '', accumulatedReasoning: '',
+      onStart, onDelta, onReasoningDelta, onToolCall, onApprovalRequest, onApprovalResolved, onComplete, onError });
     return id;
   }
 
@@ -382,6 +386,7 @@ export class GatewayClient {
       payload: {
         userId: this.options.userId,
         input: options.input,
+        ...(options.audio ? { audio: options.audio } : {}),
         intent: options.intent ?? 'EXPLAIN',
         contextSnapshot: options.contextSnapshot,
         agentOptions: options.agentOptions,
