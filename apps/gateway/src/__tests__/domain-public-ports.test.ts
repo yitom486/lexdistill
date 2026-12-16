@@ -24,7 +24,7 @@ const CONTENT_METHODS = [
   'getReadingPosition', 'saveKnowledgePoints',
   'listKnowledgePoints', 'getAdaptiveKanaQueue',
   'getCurriculumHangul', 'getCurriculumKana', 'listReadingSets', 'saveReadingSet',
-  'recordKanaPractice', 'recordHangulPractice', 'recordReadingPractice',
+  'recordKanaPractice', 'recordHangulPractice', 'recordReadingPractice', 'recordReadingReview',
 ] as const;
 
 const LEXICON_METHODS = [

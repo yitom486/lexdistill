@@ -8,6 +8,7 @@ import type {
   HangulItem,
   HangulScriptType,
   ReadingPassageSet,
+  ReadingReceipt, ReadingReview, SubmitReadingReview,
   SubmitReadingPractice,
 } from '@lexdistill/protocol';
 import type { ChapterAttempt, TextbookImportPlan, TextbookCheckpoint, TextbookScope } from '@lexdistill/storage-sqlite';
@@ -147,10 +148,11 @@ export interface ContentRepository {
     isCorrect: boolean,
     scriptType?: HangulScriptType
   ): Promise<Result<{ proficiency: number }, BusinessError>>;
+  recordReadingReview(userId: string, input: SubmitReadingReview): Result<ReadingReview, BusinessError>;
   recordReadingPractice(
     userId: string,
     input: SubmitReadingPractice
-  ): Promise<Result<{ proficiency: number }, BusinessError>>;
+  ): Promise<Result<ReadingReceipt, BusinessError>>;
 }
 
 export type {

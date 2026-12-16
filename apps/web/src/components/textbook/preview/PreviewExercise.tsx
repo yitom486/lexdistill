@@ -1,3 +1,4 @@
+import type { StudyActions } from './study-view.js';
 import { useRef, useState } from 'react';
 import type { ExerciseSnapshot, ExerciseAnswer, SubmitTextbookExercise, TextbookExerciseAttempt } from '@lexdistill/protocol';
 import type { TextbookLearningContent } from '@lexdistill/document-model';
@@ -18,7 +19,7 @@ export const exerciseNames: Record<Exercise['type'], string> = {
   ORDERING: '排序', MATCHING: '配对', SHORT_ANSWER: '简答', WRITING: '写作',
 };
 
-export function PreviewExercise({ exercise, index, scope, temporary = true }: { exercise: Exercise; index: number; scope?: Omit<ExerciseSnapshot, 'exercise'> | undefined; temporary?: boolean }) {
+export function PreviewExercise({ exercise, index, scope, temporary = true, ask }: Pick<StudyActions, 'ask'> & { exercise: Exercise; index: number; scope?: Omit<ExerciseSnapshot, 'exercise'> | undefined; temporary?: boolean }) {
   const [answers, setAnswers] = useState<string[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [pairs, setPairs] = useState<Record<number, string>>({});
@@ -48,11 +49,11 @@ export function PreviewExercise({ exercise, index, scope, temporary = true }: { 
     : exercise.type === 'CHOICE' || exercise.type === 'MULTI_CHOICE' ? !!selected.length
     : Array.from({ length: inputCount }, (_, i) => answers[i]?.trim()).every(Boolean);
   const reset = () => { setAnswers([]); setSelected([]); setPairs({}); setSubmitted(false); mutation.reset(); startedAt.current = undefined; };
-  const submit = (retry = false) => {
-    if (!scope) return;
-    const answer: ExerciseAnswer = exercise.type === 'MATCHING' ? (exercise.left ?? []).map((left, i) => ({ left, right: pairs[i] ?? '' }))
+  const answer: ExerciseAnswer = exercise.type === 'MATCHING' ? (exercise.left ?? []).map((left, i) => ({ left, right: pairs[i] ?? '' }))
       : exercise.type === 'CHOICE' || exercise.type === 'MULTI_CHOICE' || exercise.type === 'ORDERING' ? choices
       : exercise.type === 'FILL_BLANK' ? answers : answers[0] ?? '';
+  const submit = (retry = false) => {
+    if (!scope || mutation.isPending) return;
     const input: SubmitTextbookExercise = {
       requestId: crypto.randomUUID(), answer,
       ...(temporary ? { preview: { ...scope, exercise } } : { documentId: scope.documentId, chapterId: scope.chapterId, exerciseId: exercise.id,
@@ -127,8 +128,16 @@ export function PreviewExercise({ exercise, index, scope, temporary = true }: { 
     {mutation.isPending && <p role="status" className="mt-3 text-sm text-ink-muted">正在批改这次提交；答案已冻结，批改完成后可以修改。</p>}
     {!mutation.isPending && mutation.data && <ExerciseGradingFeedback result={mutation.data} onRetry={() => submit(true)} />}
     {mutation.isError && <div role="alert" className="mt-3 space-y-2 text-sm text-ink-muted"><p>{translateToBusinessError(mutation.error, 'submitTextbookExercise').userMessage}</p><Button variant="outline" onClick={() => { if (lastRequest.current) mutation.mutate(lastRequest.current, { onSuccess: result => setPrevious(result) }); }}>重试请求</Button></div>}
-    {submitted && <div role="status" className="mt-5 rounded-xl border border-line-soft bg-surface-warm p-4">
-      <p className="font-medium">{subjective ? mutation.data?.grading ? '参考对照' : '参考对照 · 尚未评分' : correct ? '回答正确' : '再核对一下'}</p>
+    {submitted && (temporary || subjective || mutation.data?.grading) && <div role="status" className="mt-5 rounded-xl border border-line-soft bg-surface-warm p-4">
+      <p className="font-medium">{subjective ? mutation.data?.grading ? '参考对照' : '参考对照 · 尚未评分' : !temporary ? '参考对照' : correct ? '回答正确' : '再核对一下'}</p>
+      {ask && <Button size="sm" variant="outline" onClick={() => ask(exercise.prompt, [
+        '题目 ' + exercise.prompt,
+        '我的作答 ' + (typeof answer === 'string' ? answer : answer.map(item =>
+          typeof item === 'string' ? item : item.left + ' → ' + item.right).join('、')),
+        reference && '参考答案 ' + reference,
+        exercise.explanation,
+        mutation.data?.grading?.feedback,
+      ].filter(Boolean).join('\n'))}>追问本题</Button>}
       {reference && <p className="mt-2 text-sm leading-7">参考答案：{reference}</p>}
       {exercise.explanation && <p className="mt-2 text-sm leading-7 text-ink-muted">{exercise.explanation}</p>}
       {subjective && exercise.gradingNotes && <p className="mt-2 text-sm leading-7 text-ink-muted">评分要点：{exercise.gradingNotes}</p>}

@@ -39,7 +39,12 @@ describe('Reading Comprehension Repository & Seeds (Companion Integration)', () 
     const newsRes = await repo.listReadingSets(testUserId, 'news');
     expect(isOk(newsRes)).toBe(true);
     if (isOk(newsRes)) {
-      expect(newsRes.value.length).toBeGreaterThanOrEqual(2);
+      expect(newsRes.value).toHaveLength(0);
+      if (isOk(aiRes)) {
+        const sample = aiRes.value.find(item => item.id === 'read_news_tokyo_green');
+        expect(sample?.sourceKind).toBe('local_template');
+        expect(sample?.sourceUrl).toBeUndefined();
+      }
       expect(newsRes.value.every((s) => s.origin === 'news')).toBe(true);
     }
 
@@ -88,15 +93,46 @@ describe('Reading Comprehension Repository & Seeds (Companion Integration)', () 
     }
   });
 
+  it('grades once, rejects stale or foreign submissions and rolls back the whole write on failure', async () => {
+    await repo.updateLearnerProfile(testUserId, { targetLanguage: 'en' });
+    const input = { setId: 'read_ai_cafe', round: 1, answers: ['B', 'A', 'B'] };
+    for (const answers of [['B'], ['B', 'Z', 'B']]) {
+      expect((await repo.recordReadingPractice(testUserId, { ...input, answers })).ok).toBe(false);
+    }
+    sqlite.run("CREATE TRIGGER no_log BEFORE INSERT ON study_activity_logs BEGIN SELECT RAISE(ABORT, 'log failed'); END");
+    expect((await repo.recordReadingPractice(testUserId, input)).ok).toBe(false);
+    for (const table of ['skill_metrics', 'reading_attempts', 'study_activity_logs']) {
+      expect(sqlite.query('SELECT * FROM ' + table).all()).toEqual([]);
+    }
+    sqlite.run('DROP TRIGGER no_log');
+    const [first, replay] = await Promise.all([repo.recordReadingPractice(testUserId, input),
+      repo.recordReadingPractice(testUserId, input)]);
+    expect(first).toEqual(replay);
+    expect(first.ok && first.value).toMatchObject({ score: 2, round: 1, answers: input.answers });
+    expect((await repo.recordReadingPractice(testUserId, { ...input, answers: ['B','C','B'] })).ok).toBe(false);
+    expect((await repo.recordReadingPractice(testUserId, { ...input, round: 3 })).ok).toBe(false);
+    expect(sqlite.query('SELECT language, quizzes_count, reading_count FROM study_activity_logs').all())
+      .toEqual([{ language: 'ja', quizzes_count: 3, reading_count: 1 }]);
+    const list = await repo.listReadingSets(testUserId);
+    if (!list.ok) throw list.error;
+    const set = list.value.find(x => x.id === input.setId)!;
+    if (!first.ok) throw first.error;
+    expect(set.lastAttempt).toEqual(first.value);
+    const other = await repo.listReadingSets('other');
+    expect(other.ok && other.value.find(x => x.id === input.setId)?.lastAttempt).toBeUndefined();
+    const privateSet = { ...set, id: 'private' };
+    expect((await repo.saveReadingSet('default_user', privateSet)).ok).toBe(true);
+    expect((await repo.saveReadingSet(testUserId, privateSet)).ok).toBe(false);
+    expect((await repo.recordReadingPractice(testUserId, { ...input, setId: 'private' })).ok).toBe(false);
+  });
+
   it('should record reading practice, updating skill metrics and daily activity log', async () => {
     await repo.updateLearnerProfile(testUserId, { targetLanguage: 'ja' });
 
     // 提交日文阅读成绩：3 题对 3 题
     const practiceRes = await repo.recordReadingPractice(testUserId, {
       setId: 'read_ai_cafe',
-      score: 3,
-      totalQuestions: 3,
-      language: 'JA',
+      round: 1, answers: ['B', 'C', 'B'],
     });
 
     expect(isOk(practiceRes)).toBe(true);
@@ -155,6 +191,8 @@ describe('Reading Comprehension Hono RPC Routes', () => {
     expect(res.status).toBe(200);
     const created = (await res.json()) as ReadingPassageSet;
     expect(created.id).toBeDefined();
+    expect(created.sourceKind).toBe('local_template');
+    expect(created.sourceLabel).not.toContain('AI');
     expect(created.title).toContain('旅行と温泉');
     expect(created.questions.length).toBeGreaterThanOrEqual(2);
   });
@@ -182,12 +220,18 @@ describe('Reading Comprehension Hono RPC Routes', () => {
     expect(/[\uAC00-\uD7A3]/.test(created.questions[0]?.prompt ?? '')).toBe(true);
   });
 
+  it('rejects client-supplied scores', async () => {
+    const res = await app.request(`/api/reading/practice/${testUserId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ setId: 'read_ai_cafe', score: 99, totalQuestions: 1 }),
+    });
+    expect(res.status).toBe(400);
+  });
+
   it('should record practice score via POST /api/reading/practice/:userId', async () => {
     const payload = {
       setId: 'read_news_quiet_delivery',
-      score: 2,
-      totalQuestions: 3,
-      language: 'EN',
+      round: 1, answers: ['B', 'B', 'C'],
     };
 
     const res = await app.request(`/api/reading/practice/${testUserId}`, {

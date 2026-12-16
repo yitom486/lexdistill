@@ -12,7 +12,7 @@ import {
   type KanaPracticeMemory,
   type KanaPracticeScriptType,
 } from '@lexdistill/learner-core';
-import type { HangulScriptType, SubmitReadingPractice } from '@lexdistill/protocol';
+import type { HangulScriptType } from '@lexdistill/protocol';
 import { kanaPracticeStates, skillMetrics } from '@lexdistill/storage-sqlite';
 import {
   parseKanaPracticeMemory,
@@ -198,87 +198,6 @@ export async function recordHangulPractice(
         category: 'DATABASE',
         action: 'recordHangulPractice',
         entityId: hangulId,
-      })
-    );
-  }
-}
-/**
- * 记录阅读理解做题成绩，同步更新学情雷达与当日打卡活动
- */
-export async function recordReadingPractice(
-  deps: RepoDeps,
-  userId: string,
-  input: SubmitReadingPractice
-): Promise<Result<{ proficiency: number }, BusinessError>> {
-  try {
-    const skillId =
-      input.language === 'JA'
-        ? 'jp.reading.comprehension'
-        : input.language === 'KO'
-          ? 'ko.reading.comprehension'
-          : 'en.reading.comprehension';
-    const skillName =
-      input.language === 'JA'
-        ? '日语长文阅读与理解'
-        : input.language === 'KO'
-          ? '韩语阅读理解（扩展预留）'
-          : '英语篇章精读与理解';
-
-    const existingRows = await deps.db
-      .select()
-      .from(skillMetrics)
-      .where(and(eq(skillMetrics.userId, userId), eq(skillMetrics.skillId, skillId)))
-      .limit(1);
-
-    let totalAttempts = input.totalQuestions;
-    let correctAttempts = input.score;
-    const isGoodScore = input.score >= Math.ceil(input.totalQuestions * 0.6);
-    let consecutiveErrors = isGoodScore ? 0 : 1;
-
-    if (existingRows.length > 0) {
-      const row = existingRows[0]!;
-      totalAttempts = row.totalAttempts + input.totalQuestions;
-      correctAttempts = row.correctAttempts + input.score;
-      consecutiveErrors = isGoodScore ? 0 : row.consecutiveErrors + 1;
-    }
-
-    const proficiency = Math.min(
-      1.0,
-      Math.max(0.05, Number((correctAttempts / totalAttempts).toFixed(2)))
-    );
-
-    const status =
-      consecutiveErrors >= 2
-        ? 'WEAKNESS'
-        : proficiency >= 0.85 && totalAttempts >= 6
-        ? 'STRENGTH'
-        : 'NORMAL';
-
-    await deps.repo.saveSkillMetric(userId, {
-      id: skillId,
-      dimension: 'READING',
-      name: skillName,
-      proficiency,
-      totalAttempts,
-      correctAttempts,
-      consecutiveErrors,
-      status,
-      lastPracticedAt: nowIso(),
-    });
-
-    // 阅读篇目单独计数；题量仍计入 quizzes 以兼容原有每日目标
-    await deps.repo.recordDailyActivity(userId, {
-      quizzes: input.totalQuestions,
-      reading: 1,
-    });
-
-    return ok({ proficiency });
-  } catch (error) {
-    return err(
-      translateToBusinessError(error, {
-        category: 'DATABASE',
-        action: 'recordReadingPractice',
-        entityId: input.setId,
       })
     );
   }

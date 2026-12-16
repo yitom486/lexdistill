@@ -35,9 +35,7 @@ function generateLoadingToast(
   newsTopic: string
 ): string {
   if (origin === 'ai') {
-    if (readingLanguage === 'EN') return `AI 正在按 CET/考研向难度 Lv.${aiDifficulty} 生成英语精读篇...`;
-    if (readingLanguage === 'KO') return `AI 正在生成韩语轨道脚手架篇目（interim）Lv.${aiDifficulty}...`;
-    return `AI 正在按难度 Lv.${aiDifficulty} 生成日语自适应长文...`;
+    return `正在准备 Lv.${aiDifficulty} 本地练习…`;
   }
   if (readingLanguage === 'EN') return `正在从英语媒体抓取「${newsTopic}」原文（多源回退；失败则用 RSS 摘要）...`;
   if (readingLanguage === 'KO') return `正在从韩语公开源抓取「${newsTopic}」原文（联合新闻等；失败回退摘要）...`;
@@ -85,9 +83,7 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
       }
       toast.success(
         genOrigin === 'ai'
-          ? genLanguage === 'KO'
-            ? '韩语轨道 interim 篇目与配题已生成'
-            : '自适应阅读长文与配套测试题生成成功！'
+          ? '本地练习已就绪'
           : genLanguage === 'KO'
             ? '韩语公开新闻已就绪（原文摘录或 RSS 摘要）'
             : '真实新闻篇目抓取与排版完成！',
@@ -133,7 +129,7 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
             <TabsList className="bg-veil-stone-200o60-stone-800">
               <TabsIndicator />
               <TabsTrigger value="ai" className="text-xs gap-1">
-                <Sparkles className="w-3.5 h-3.5" /> AI 写文章
+                <Sparkles className="w-3.5 h-3.5" /> 本地练习
               </TabsTrigger>
               <TabsTrigger value="news" className="text-xs gap-1">
                 <Newspaper className="w-3.5 h-3.5" /> 今日新闻
@@ -184,7 +180,7 @@ export function ReadingToolbar(props: ReadingToolbarProps) {
             ) : (
               <>
                 <SlidersHorizontal className="w-3.5 h-3.5 text-tone-amber-600" />
-                {props.origin === 'ai' ? '自适应生成' : '抓取新闻'}
+                {props.origin === 'ai' ? '创建练习' : '抓取新闻'}
               </>
             )}
           </Button>

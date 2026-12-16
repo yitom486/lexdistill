@@ -202,7 +202,9 @@ it('长内容混排阅读：JA 长文 + KO/EN 选项可作答计分并完成', a
         }]);
       }
       if (url.includes('news-topics')) return Response.json([{ id: 'world', label: '国際' }]);
-      if (url.includes('/api/reading/practice/') && init?.method === 'POST') return Response.json({});
+      if (url.includes('/api/reading/practice/') && init?.method === 'POST') return Response.json({
+        success: true, setId: 'set-long', round: 1, answers: ['A', 'B'], score: 2, day: '2026-12-16', proficiency: 1,
+      });
       return Response.json({});
     });
     globalThis.fetch = fetchFn;
@@ -222,7 +224,7 @@ it('长内容混排阅读：JA 长文 + KO/EN 选项可作答计分并完成', a
     await act(async () => { ([...panel.querySelectorAll('button')].find((b) => b.textContent === '完成本篇') as HTMLButtonElement).click(); });
     await waitFor(() => calls.some((c) => c.url.includes('/api/reading/practice/') && c.method === 'POST'));
     const practiceCall = calls.find((c) => c.url.includes('/api/reading/practice/') && c.method === 'POST')!;
-    expect((JSON.parse(practiceCall.body ?? '{}') as { score: number }).score).toBe(2);
+    expect(JSON.parse(practiceCall.body ?? '{}')).toEqual({ setId: 'set-long', round: 1, answers: ['A', 'B'] });
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;

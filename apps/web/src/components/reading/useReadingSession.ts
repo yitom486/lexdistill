@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
+import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { toast } from 'sonner';
 import type { ReadingPassageSet } from '@lexdistill/protocol';
 import { sound, speechStudio } from '../../utils/audio.js';
@@ -28,9 +30,10 @@ interface ReadingSessionInput {
  * 通道，迟到回执用 epoch 隔离，不覆盖用户已切换的新上下文。
  */
 export function useReadingSession({ origin, readingLanguage, passageRef }: ReadingSessionInput) {
-  const setsQuery = useReadingSetsQuery(origin, readingLanguage);
-  const generateMutation = useGenerateReadingSetMutation();
-  const submitPracticeMutation = useSubmitReadingPracticeMutation();
+  const userId = useUserProfileStore(s => s.profile.userId) || DEFAULT_USER_ID;
+  const setsQuery = useReadingSetsQuery(origin, readingLanguage, userId);
+  const generateMutation = useGenerateReadingSetMutation(userId);
+  const submitPracticeMutation = useSubmitReadingPracticeMutation(userId);
   const addAnnotationMutation = useAddAnnotationMutation();
   const addCardsMutation = useAddCardsMutation();
 
@@ -40,8 +43,8 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
   const [stepIndex, setStepIndex] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [answers, setAnswers] = useState<Record<number, boolean>>({});
-  const score = Object.values(answers).filter(Boolean).length;
+  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const round = useRef<number | undefined>(undefined);
   const answerLocked = useRef(false);
   const completionLocked = useRef(false);
   const [completionPending, setCompletionPending] = useState(false);
@@ -69,33 +72,19 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     speechStudio.stop();
     setIsPlayingAudio(false);
     setSelectionRange(null);
-  }, [origin, readingLanguage]);
+    resetAnswer();
+  }, [origin, readingLanguage, userId]);
 
-  // 默认选中第一个可用篇目；切语种后不得残留他语篇目
+  // A refetch for the same passage must not advance an in-flight round.
   useEffect(() => {
-    if (combinedSets.length > 0) {
-      if (!activeSetId || !combinedSets.some((s) => s.id === activeSetId)) {
-        setActiveSetId(combinedSets[0]!.id);
-        setStepIndex(0);
-        setSelected(null);
-        setSubmitted(false);
-        setAnswers({});
-        answerLocked.current = false;
-      }
-    } else {
-      setActiveSetId('');
-      setStepIndex(0);
-      setSelected(null);
-      setSubmitted(false);
-      setAnswers({});
-      answerLocked.current = false;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [combinedSets]);
+    if (combinedSets.some(set => set.id === activeSetId)) return;
+    setActiveSetId(combinedSets[0]?.id ?? '');
+    resetAnswer();
+  }, [combinedSets, activeSetId]);
 
   const activeSet: ReadingPassageSet | undefined =
     combinedSets.find((s) => s.id === activeSetId) ?? combinedSets[0];
-  liveSetKey.current = `${origin}:${readingLanguage}:${activeSet?.id ?? ''}`;
+  liveSetKey.current = `${userId}:${origin}:${readingLanguage}:${activeSet?.id ?? ''}`;
 
   const plainBody = useMemo(
     () => (activeSet ? toPlainReadingText(activeSet.body) : ''),
@@ -103,6 +92,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
   );
 
   const question = activeSet?.questions[stepIndex] ?? activeSet?.questions[0];
+  const score = activeSet?.questions.filter((q, index) => answers[index] === q.correctAnswer).length ?? 0;
   const totalQuestions = activeSet?.questions?.length ?? 0;
   const progressPct = totalQuestions ? ((stepIndex + (submitted ? 1 : 0)) / totalQuestions) * 100 : 0;
 
@@ -112,6 +102,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     setSubmitted(false);
     setAnswers({});
     answerLocked.current = false;
+    round.current = undefined;
     setCompletionError(null);
   };
 
@@ -256,7 +247,8 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     sound.playClick();
     const ok = selected === question.correctAnswer;
     setSubmitted(true);
-    setAnswers((previous) => ({ ...previous, [stepIndex]: ok }));
+    round.current ??= (activeSet?.lastAttempt?.round ?? 0) + 1;
+    setAnswers((previous) => ({ ...previous, [stepIndex]: selected }));
     if (ok) {
       sound.playCorrect();
       toast.success('回答正确！+1');
@@ -276,8 +268,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
       setSubmitted(false);
       answerLocked.current = false;
     } else {
-      // 本题已在提交时计分，finalScore 即当前 score；成绩回写失败必须可见
-      const finalScore = score;
+      if (!round.current) return;
       completionLocked.current = true;
       setCompletionPending(true);
       setCompletionError(null);
@@ -287,12 +278,11 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
       submitPracticeMutation.mutate(
         {
           setId: activeSet.id,
-          score: finalScore,
-          totalQuestions,
-          language: activeSet.language,
+          round: round.current,
+          answers: activeSet.questions.map((_, index) => answers[index]!),
         },
         {
-          onSuccess: () => {
+          onSuccess: ({ score: finalScore }) => {
             if (!isCurrent()) return;
             if (finalScore >= Math.ceil(totalQuestions * 0.8)) {
               fireSuccessConfetti();
@@ -343,6 +333,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
   };
 
   return {
+    userId,
     setsQuery,
     combinedSets,
     activeSet,

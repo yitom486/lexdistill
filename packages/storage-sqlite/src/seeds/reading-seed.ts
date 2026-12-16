@@ -8,7 +8,8 @@ export const INITIAL_READING_SEEDS: ReadingPassageSet[] = [
     topic: '日常生活',
     difficulty: 2,
     language: 'JA',
-    sourceLabel: 'AI 生成 · 难度 2 / N4–N5 基础篇',
+    sourceKind: 'local_template',
+    sourceLabel: '内置示例 · 难度 2 / N4–N5 基础篇',
     body: `先週の土曜日、私は友達の田中さんと一緒に駅前のカフェへ行きました。店の中は静かで、窓の外には桜の木が見えました。
 
 私たちはコーヒーを注文してから、テーブルで日本語の教科書を開きました。田中さんは「助詞の『で』と『に』がまだ難しい」と言いました。私はノートに例文を書いて説明しました。
@@ -60,7 +61,8 @@ export const INITIAL_READING_SEEDS: ReadingPassageSet[] = [
     topic: '文化・芸術',
     difficulty: 4,
     language: 'JA',
-    sourceLabel: 'AI 生成 · 难度 4 / N2–N1 进阶论说篇',
+    sourceKind: 'local_template',
+    sourceLabel: '内置示例 · 难度 4 / N2–N1 进阶论说篇',
     body: `長年にわたり受け継がれてきた日本の伝統工芸が、いま新たな転換期を迎えている。少子高齢化やライフスタイルの変化に伴い、漆器や和紙などの需要は一時低迷を余儀なくされていた。
 
 しかし近年、若手職人や現代デザイナーとの協働によって、伝統的な技法を保ちつつ現代の都市生活に馴染むテーブルウェアやインテリア雑貨が次々と誕生している。海外の展示会でも高い評価を受け、単なる「保存」から「持続可能な産業」への脱皮が図られつつある。
@@ -107,13 +109,13 @@ export const INITIAL_READING_SEEDS: ReadingPassageSet[] = [
   },
   {
     id: 'read_news_quiet_delivery',
-    origin: 'news',
+    origin: 'ai',
     title: 'Cities Trial Quieter Evening Delivery Routes to Cut Urban Noise',
     topic: 'technology',
     difficulty: 3,
     language: 'EN',
-    sourceLabel: '合规精选新闻 · Tech & Urban Transit',
-    sourceUrl: 'https://example.com/news/quiet-delivery-pilot',
+    sourceKind: 'local_template',
+    sourceLabel: '模拟新闻 · Tech & Urban Transit',
     body: `Several major metropolitan areas are testing new evening delivery corridors that keep heavy freight vans off residential streets after 8 p.m. City transportation officials report that the pilot aims to curb late-night noise complaints without disrupting the rapid pace of e-commerce logistics.
 
 Participating logistics firms share real-time fleet telemetry with city traffic coordination centers. In return, drivers receive priority access to designated off-street loading bays near transit hubs. Early telemetry results from the first month indicate a 22% reduction in residential acoustic disturbances, although neighborhood store owners note slightly longer delays for restocking perishable goods.
@@ -160,13 +162,13 @@ Environmental planners advocate expanding the framework to weekend mornings, whi
   },
   {
     id: 'read_news_tokyo_green',
-    origin: 'news',
+    origin: 'ai',
     title: '都心部における屋上庭園と「生物回廊」再生への挑戦',
     topic: 'environment',
     difficulty: 3,
     language: 'JA',
-    sourceLabel: '合规精选新闻 · 社会与生态快讯',
-    sourceUrl: 'https://example.com/news/tokyo-green-corridor',
+    sourceKind: 'local_template',
+    sourceLabel: '模拟新闻 · 社会与生态快讯',
     body: `東京都心部の大規模再開発において、高層ビルの屋上やテラスを結ぶ「緑の回廊（グリーンコリドー）」構想が急速に進展している。人工的なコンクリート空間に在来種の草木を体系的に植栽することで、都市のヒートアイランド現象の緩和とともに、野鳥や昆虫の生息空間を回復させる試みだ。
 
 先週発表された環境調査報告によると、整備から3年が経過した複合施設周辺では、都心では姿を消しつつあったアゲハチョウや小型野鳥の飛来数が前年比で約35%増加したという。
@@ -218,7 +220,8 @@ Environmental planners advocate expanding the framework to weekend mornings, whi
     topic: '일상생활',
     difficulty: 2,
     language: 'KO',
-    sourceLabel: 'AI 생성 · TOPIK I 预备 · 难度 2',
+    sourceKind: 'local_template',
+    sourceLabel: '内置示例 · TOPIK I 预备 · 难度 2',
     body: `지난 토요일에 저는 친구 민수와 함께 역 앞 카페에 갔습니다. 가게 안은 조용했고, 창문 밖에는 벚꽃이 보였습니다.
 
 우리는 커피를 주문한 뒤에 테이블에서 한국어 책을 펼쳤습니다. 민수는 「조사 '에서'와 '에'가 아직 어렵다」고 말했습니다. 저는 공책에 예문을 쓰면서 설명했습니다.

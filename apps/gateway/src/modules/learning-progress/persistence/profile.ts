@@ -287,53 +287,7 @@ export async function saveSkillMetric(
   metric: SkillMetric
 ): Promise<Result<void, BusinessError>> {
   try {
-    const existing = await deps.db
-      .select()
-      .from(skillMetrics)
-      .where(
-        and(
-          eq(skillMetrics.userId, userId),
-          eq(skillMetrics.skillId, metric.id)
-        )
-      )
-      .limit(1);
-
-    if (existing.length > 0) {
-      await deps.db
-        .update(skillMetrics)
-        .set({
-          language: inferLanguageFromSkillId(metric.id),
-          dimension: metric.dimension,
-          name: metric.name,
-          proficiency: metric.proficiency,
-          totalAttempts: metric.totalAttempts,
-          correctAttempts: metric.correctAttempts,
-          consecutiveErrors: metric.consecutiveErrors,
-          status: metric.status,
-          lastPracticedAt: metric.lastPracticedAt ?? null,
-        })
-        .where(
-          and(
-            eq(skillMetrics.userId, userId),
-            eq(skillMetrics.skillId, metric.id)
-          )
-        );
-    } else {
-      await deps.db.insert(skillMetrics).values({
-        userId,
-        skillId: metric.id,
-        language: inferLanguageFromSkillId(metric.id),
-        dimension: metric.dimension,
-        name: metric.name,
-        proficiency: metric.proficiency,
-        totalAttempts: metric.totalAttempts,
-        correctAttempts: metric.correctAttempts,
-        consecutiveErrors: metric.consecutiveErrors,
-        status: metric.status,
-        lastPracticedAt: metric.lastPracticedAt ?? null,
-      });
-    }
-
+    writeSkillMetric(deps, userId, metric);
     return ok(undefined);
   } catch (error) {
     return err(
@@ -343,5 +297,54 @@ export async function saveSkillMetric(
         entityId: metric.id,
       })
     );
+  }
+}
+
+export function writeSkillMetric(deps: RepoDeps, userId: string, metric: SkillMetric): void {
+  const existing = deps.db
+    .select()
+    .from(skillMetrics)
+    .where(
+      and(
+        eq(skillMetrics.userId, userId),
+        eq(skillMetrics.skillId, metric.id)
+      )
+    )
+    .limit(1).all();
+
+  if (existing.length > 0) {
+    deps.db
+      .update(skillMetrics)
+      .set({
+        language: inferLanguageFromSkillId(metric.id),
+        dimension: metric.dimension,
+        name: metric.name,
+        proficiency: metric.proficiency,
+        totalAttempts: metric.totalAttempts,
+        correctAttempts: metric.correctAttempts,
+        consecutiveErrors: metric.consecutiveErrors,
+        status: metric.status,
+        lastPracticedAt: metric.lastPracticedAt ?? null,
+      })
+      .where(
+        and(
+          eq(skillMetrics.userId, userId),
+          eq(skillMetrics.skillId, metric.id)
+        )
+      ).run();
+  } else {
+    deps.db.insert(skillMetrics).values({
+      userId,
+      skillId: metric.id,
+      language: inferLanguageFromSkillId(metric.id),
+      dimension: metric.dimension,
+      name: metric.name,
+      proficiency: metric.proficiency,
+      totalAttempts: metric.totalAttempts,
+      correctAttempts: metric.correctAttempts,
+      consecutiveErrors: metric.consecutiveErrors,
+      status: metric.status,
+      lastPracticedAt: metric.lastPracticedAt ?? null,
+    }).run();
   }
 }

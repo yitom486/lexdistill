@@ -195,6 +195,19 @@ function buildJapaneseNewsQuestions(
 ) {
   const lead = pickLeadSentence(article.description, 48);
   const titleShort = pickLeadSentence(article.title, 36);
+  const evidence = sanitizeRssText(article.description).split(/(?<=。)/)
+    .find(sentence => sentence.length <= 140 && /予定です。$/.test(sentence));
+  const inference = evidence
+    ? {
+        clue: evidence,
+        supported: '予定が示されたが、実現したかどうかはこの文だけでは分からない。',
+        reason: '「予定」は計画を表し、完了の証拠にはならない。',
+      }
+    : {
+        clue: article.title,
+        supported: publisher + ' がこの話題を報じたことは分かる。',
+        reason: '配信元は確認できるが、他社の報道状況や読者全員の意見は判断できない。',
+      };
   return [
     {
       id: `${setId}_q1`,
@@ -222,15 +235,15 @@ function buildJapaneseNewsQuestions(
     },
     {
       id: `${setId}_q3`,
-      prompt: 'この記事の情報源・出典として正しいものはどれか。',
+      focus: 'evidence' as const,
+      prompt: '「' + inference.clue + '」と出典から、根拠のある判断はどれか。',
       options: [
-        { key: 'A', text: `${publisher} 公開 RSS（個人学習用キャッシュ）` },
-        { key: 'B', text: '匿名掲示板の転載のみ' },
-        { key: 'C', text: '未検証の個人ブログ' },
-        { key: 'D', text: '広告メールの件名一覧' },
+        { key: 'A', text: 'この内容について、すべての読者が同じ意見だ。' },
+        { key: 'B', text: inference.supported },
+        { key: 'C', text: 'この話題を伝えたのは世界で一社だけだ。' },
       ],
-      correctAnswer: 'A',
-      explanation: `本アプリは ${publisher} 等の公開 RSS を個人学習用途で取得し、原文リンク付きで提示する。`,
+      correctAnswer: 'B',
+      explanation: '「' + inference.clue + '」' + inference.reason,
     },
   ];
 }

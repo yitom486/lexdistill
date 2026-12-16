@@ -119,3 +119,24 @@ it.skipIf(mode !== 'vocabulary' && mode !== 'row')('saves one explanation via na
     expect(db.query('SELECT SUM(learning_version) AS n FROM textbook_vocabulary').get()).toEqual({ n: row ? 1 : 0 });
     expect(cards()).toEqual(before);
   }), 160_000);
+
+for (const [source, input, evidence] of [
+  ['news', '模拟新闻《新区間の開通》原句「来春開通する予定です。」我说已经开通，哪里错了？请引用「予定」解释，再扮演同事用日语追问我一句。', '予定'],
+  ['book', '原创教材第一课「これは本です。」物品在说话人手里。我选了「それ」，请引用「これ」解释选错原因，最后换成一把伞让我再练习。', 'これ'],
+] as const) {
+  it.skipIf(mode !== 'lesson')('answers a synthetic ' + source + ' follow-up with Japanese evidence', () =>
+    withGateway(async (gateway, _repo, sessionId) => {
+      const response = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+        userId, agentOptions: { ...agentOptions, lane: 'coach' }, input: input + '不要调用工具。限 120 字。',
+      }));
+      if (!response.ok) throw response.error;
+      const turn = response.value.payload as { status: string; source: string; model: string; finalOutput: string };
+      console.info('lesson', source, { status: turn.status, source: turn.source, model: turn.model,
+        cited: turn.finalOutput.includes(evidence), length: turn.finalOutput.length });
+      expect(turn.status).toBe('COMPLETED');
+      expect(turn.source).toBe('agent');
+      expect(turn.model).toBe(agentOptions.model);
+      expect(turn.finalOutput.includes(evidence)).toBe(true);
+      expect(turn.finalOutput).toMatch(source === 'book' ? /傘|かさ|伞/ : /[？?]/);
+    }), 150_000);
+}

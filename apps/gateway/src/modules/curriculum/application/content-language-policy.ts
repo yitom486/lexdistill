@@ -31,7 +31,7 @@ export function buildEnglishAiReadingPrompt(params: {
     difficulty <= 2 ? 'A2–B1' : difficulty === 3 ? 'B1–B2' : difficulty === 4 ? 'B2–C1' : 'C1';
   return {
     title: `Reading Focus: ${topic} (CEFR ${cefr})`,
-    sourceLabel: `AI English Passage · Lv.${difficulty} · CEFR ${cefr} · Topic: ${topic}`,
+    sourceLabel: `本地模板 · English Passage · Lv.${difficulty} · CEFR ${cefr} · Topic: ${topic}`,
     body: `For many Chinese learners of English, ${topic} is not only a content theme but also a chance to practice clear paragraph structure and natural collocations.
 
 In the opening paragraph, a strong English essay usually states a clear claim, then supports it with one concrete example. Avoid translating Chinese word order directly; prefer “subject + verb + object” and signal logic with words such as however, therefore, and for instance.
@@ -62,7 +62,7 @@ export function buildKoreanAiReadingPrompt(params: {
   const band = difficulty <= 2 ? 'TOPIK 1–2급' : difficulty === 3 ? 'TOPIK 3–4급' : 'TOPIK 5–6급';
   return {
     title: `TOPIK 읽기: ${topic} (${band})`,
-    sourceLabel: `AI 한국어 지문 · ${band} · 주제: ${topic}`,
+    sourceLabel: `本地模板 · 한국어 지문 · ${band} · 주제: ${topic}`,
     body: `오늘의 주제는 '${topic}'입니다. 이 주제는 우리의 일상생활과 가까운 내용입니다. 바쁜 하루 속에서도 잠깐 멈추어 주변을 살펴보면 새로운 것을 발견할 수 있습니다.
 
 예를 들어 어제 있었던 일을 생각해 봅시다. 처음에는 별일 아닌 것 같아도 자세히 살펴보면 몰랐던 노력과 사람들의 따뜻함을 느낄 수 있습니다. 그래서 작은 발견을 소중히 여기는 마음이 중요합니다. 하지만 많은 사람들은 바쁘다는 이유로 이런 여유를 갖지 못합니다.

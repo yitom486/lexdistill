@@ -823,3 +823,11 @@ export const aiArtifactRuns = sqliteTable(
   },
   (table) => [index('idx_ai_artifact_action_time').on(table.action, table.createdAt)]
 );
+
+export const readingAttempts = sqliteTable('reading_attempts', {
+  userId: text('user_id').notNull(),
+  setId: text('set_id').notNull(),
+  round: integer('round').notNull(),
+  receiptJson: text('receipt_json').notNull(),
+  reviewJson: text('review_json'),
+}, table => [primaryKey({ columns: [table.userId, table.setId, table.round] })]);

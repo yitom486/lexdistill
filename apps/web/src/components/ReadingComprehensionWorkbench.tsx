@@ -52,7 +52,7 @@ export function ReadingComprehensionWorkbench({
 
   const setsQuery = session.setsQuery;
   const subtitle = shell.featureFlags.koreanInterim
-    ? '韩语：联合新闻等公开 RSS + 原文摘录；失败回退学习模板'
+    ? '韩语新闻取自公开 RSS，无法获取时可继续学习已保存的篇目。'
     : '阅读文章、完成配题；选中文字可查词或制作记忆卡。';
 
   return (

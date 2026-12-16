@@ -32,11 +32,12 @@ async function freshDom() {
   return dom;
 }
 
+const spoken: string[] = [];
 function mockInfra(toasts: string[]) {
   mock.module('../../utils/audio.js', () => ({
     sound: { playClick() {}, playCorrect() {}, playMistake() {}, playSuccess() {}, playError() {} },
     speechStudio: {
-      speak: async () => {}, stop: () => {}, replayLast: async () => {}, canReplay: () => false,
+      speak: async (text: string) => { spoken.push(text); }, stop: () => {}, replayLast: async () => {}, canReplay: () => false,
       subscribe: () => () => {}, configure: () => {}, getConfig: () => ({}),
       getIsSpeaking: () => false, getIsStreaming: () => false, getStreamedSeconds: () => 0,
       getStreamedChunks: () => 0, getCurrentText: () => '', getStopEpoch: () => 0,
@@ -133,7 +134,9 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
       if (url.includes('news-topics')) return Response.json([{ id: 'world', label: '国際' }]);
       if (url.includes('/api/reading/practice/') && init?.method === 'POST') {
         await saveGate;
-        return saveFailed ? new Response('save failed', { status: 500 }) : Response.json({});
+        return saveFailed ? new Response('save failed', { status: 500 }) : Response.json({
+          success: true, setId: 'set1', round: 1, answers: ['B', 'B'], score: 1, day: '2026-12-16', proficiency: 0.5,
+        });
       }
       return Response.json({});
     });
@@ -168,7 +171,7 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
     await waitFor(() => toasts.some((t) => t.includes('回答有误')));
     expect(doc.body.textContent).toContain('解説1');
     expect(doc.body.textContent).toContain('本篇已答对 0 题');
-    // 下一题选对提交后完成整篇：成绩回写入参 score=1/total=2
+    // 下一题选对提交后完成整篇：回写逐题选项，后端计分
     await act(async () => { ([...panel.querySelectorAll('button')].find((b) => b.textContent === '下一题') as HTMLButtonElement).click(); });
     await waitFor(() => !!doc.body.textContent?.includes('第二問'));
     const rightOpt = [...panel.querySelectorAll('button')].find((b) => b.textContent?.includes('正解')) as HTMLButtonElement;
@@ -197,13 +200,65 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
     await waitFor(() => toasts.some((t) => t.includes('本篇成绩已保存')));
     expect(calls.filter((c) => c.url.includes('/api/reading/practice/') && c.method === 'POST')).toHaveLength(2);
     const practiceCall = calls.find((c) => c.url.includes('/api/reading/practice/') && c.method === 'POST')!;
-    const body = JSON.parse(practiceCall.body ?? '{}') as { score: number; totalQuestions: number };
-    expect(body.score).toBe(1);
-    expect(body.totalQuestions).toBe(2);
+    expect(JSON.parse(practiceCall.body ?? '{}')).toEqual({ setId: 'set1', round: 1, answers: ['B', 'B'] });
+    expect(calls.filter(c => c.url.includes('/api/reading/practice/')).at(-1)?.body).toBe(practiceCall.body);
     expect(toasts.some((t) => t.includes('本篇成绩已保存：1/2'))).toBe(true);
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;
+  }
+}, 60000);
+
+it('阅读重开后可以听读、查看错项、追问并单独完成换题复测', async () => {
+  await freshDom();
+  mockInfra([]);
+  const { ReadingComprehensionWorkbench } = await import('../ReadingComprehensionWorkbench.js');
+  const original = globalThis.fetch;
+  const client = makeClient();
+  const doc = dom!.dom.window.document;
+  const review = {
+    setId: 'set1', round: 1, index: 0, selected: 'B', day: '2026-12-14',
+    question: { id: 'transfer', prompt: '翌日の予定は？', options: [{ key: 'A', text: '未定です' },
+      { key: 'B', text: '確定です' }], correctAnswer: 'A', explanation: 'まだ決まっていません。' },
+  };
+  const tutor: unknown[] = [];
+  const { fetchFn, calls } = makeFetch((url, init) => {
+    if (url.includes('/reading/sets/')) return Response.json([readingSet({
+      lastAttempt: { setId: 'set1', round: 1, answers: ['B', 'B'], score: 1, day: review.day, proficiency: 0.5 },
+      review: { ...review, due: true }, sourceLabel: 'テスト RSS', sourceUrl: 'https://example.org/test',
+    })]);
+    if (url.includes('/reading/review/') && init?.method === 'POST') {
+      return Response.json({ ...review, result: { day: '2026-12-15', answer: 'A', correct: true } });
+    }
+    return Response.json([]);
+  });
+  const click = async (text: string) => act(async () => {
+    const btn = [...doc.querySelectorAll('button')].find(b => b.textContent?.includes(text));
+    expect(btn).toBeDefined();
+    btn!.click();
+  });
+  try {
+    globalThis.fetch = fetchFn;
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}>
+      <ReadingComprehensionWorkbench onOpenTutor={ctx => tutor.push(ctx)} />
+    </QueryClientProvider>); });
+    await waitFor(() => !!doc.body.textContent?.includes('隔日复测'));
+    expect(doc.body.textContent).toContain('推断题选了「誤答」');
+    await click('全文朗读');
+    expect(spoken.at(-1)).toContain('テスト本文');
+    await click('停止');
+    await click('未定です');
+    await waitFor(() => !!doc.body.textContent?.includes('独立复测 · 答对'));
+    await click('誤答');
+    await click('提交本题');
+    await click('追问导师');
+    expect(tutor[0]).toMatchObject({ userAnswer: '誤答', correctAnswer: '正解',
+      explanation: expect.stringContaining('https://example.org/test') });
+    expect(doc.body.textContent).toContain('下一题');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1);
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
   }
 }, 60000);
 

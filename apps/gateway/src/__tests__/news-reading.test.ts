@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { formatNewsBody } from '../modules/curriculum/application/news-reading.js';
+import { buildReadingQuestionsFromNews, formatNewsBody } from '../modules/curriculum/application/news-reading.js';
 
 describe('formatNewsBody', () => {
   it('keeps summary + date + tip but does not embed raw source URL', () => {
@@ -51,4 +51,11 @@ describe('formatNewsBody', () => {
     expect(body).toContain('학습 팁');
     expect(body).not.toContain('https://www.yna.co.kr');
   });
+});
+
+it('uses the exact Japanese evidence for an inference about uncertainty', () => {
+  const article = { title: '新区間の開通', link: 'https://example.org', description: '来年の春に開通する予定です。' };
+  const questions = buildReadingQuestionsFromNews({ setId: 'x', language: 'JA', topic: 'world', article, publisher: 'テスト' });
+  expect(questions[2]?.explanation).toContain(article.description);
+  expect(questions[2]?.options.find(o => o.key === questions[2]?.correctAnswer)?.text).toContain('予定');
 });

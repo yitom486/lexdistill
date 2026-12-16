@@ -83,7 +83,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
           {emptyHint}
         </p>
         <p className="text-xs text-ink-stone-500">
-          当前学习轨道暂无篇目 · 可点右上角「自适应生成」创建阅读材料
+          当前学习轨道暂无篇目 · 可创建本地练习或抓取新闻
         </p>
       </div>
     );
@@ -108,7 +108,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant={activeSet.origin === 'ai' ? 'amber' : 'emerald'}>
-              {activeSet.origin === 'ai' ? 'AI 生成篇目' : '新闻材料'}
+              {activeSet.origin === 'ai' ? '本地练习' : activeSet.sourceKind === 'offline_template' ? '存量模板' : '新闻材料'}
             </Badge>
             <SourceBadges session={session} />
             <Badge variant="secondary" className="font-mono text-xs">
@@ -122,6 +122,9 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
           <h3 className="text-sm sm:text-base font-bold font-serif text-ink truncate">
             {activeSet.title}
           </h3>
+          {(activeSet.sourceKind === 'rss_summary' || activeSet.sourceKind === 'full_text') && activeSet.language === 'JA' && (
+            <p className="text-xs text-ink-mute">听读后找出原句，区分有证据的判断和过度推断。</p>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -160,7 +163,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
             </Button>
           )}
 
-          {activeSet.sourceUrl && (
+          {activeSet.sourceUrl && /^https?:\/\//i.test(activeSet.sourceUrl) && (
             <a
               href={activeSet.sourceUrl}
               target="_blank"
@@ -193,7 +196,7 @@ export function PassagePanel({ session, passageRef, emptyHint, furiganaEnabled, 
                     : 'text-ink-faint-soft hover:bg-veil-stone-200o70-stone-800'
                 }`}
               >
-                {s.title.slice(0, 14)}...
+                {s.review?.due && '待复测 · '}{s.title.slice(0, 14)}…
               </button>
             ))}
           </div>

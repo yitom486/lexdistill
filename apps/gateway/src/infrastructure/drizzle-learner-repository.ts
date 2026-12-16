@@ -34,6 +34,7 @@ import type {
   HangulItem,
   HangulScriptType,
   ReadingPassageSet,
+  ReadingReceipt, ReadingReview, SubmitReadingReview,
   SubmitReadingPractice,
   PracticeCollection,
   PracticeItem,
@@ -290,8 +291,8 @@ import {
 import {
   recordKanaPractice as recordKanaPracticeDomain,
   recordHangulPractice as recordHangulPracticeDomain,
-  recordReadingPractice as recordReadingPracticeDomain,
 } from '../modules/learning-progress/persistence/learning-records.js';
+import { recordReadingReview, recordReadingPractice as recordReadingPracticeDomain } from '../modules/learning-progress/persistence/reading-practice.js';
 import {
   getBeginnerTrail as getBeginnerTrailDomain,
   type BeginnerTrail,
@@ -1525,10 +1526,14 @@ export class DrizzleLearnerRepository
   /**
    * 实现已下沉 domains/curriculum-reading.ts，此处仅委托。
    */
+  public recordReadingReview(userId: string, input: SubmitReadingReview): Result<ReadingReview, BusinessError> {
+    return recordReadingReview(this.deps, userId, input);
+  }
+
   public async recordReadingPractice(
     userId: string,
     input: SubmitReadingPractice
-  ): Promise<Result<{ proficiency: number }, BusinessError>> {
+  ): Promise<Result<ReadingReceipt, BusinessError>> {
     return recordReadingPracticeDomain(this.deps, userId, input);
   }
 

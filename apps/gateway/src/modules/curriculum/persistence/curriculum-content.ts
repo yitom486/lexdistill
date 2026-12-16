@@ -1,18 +1,18 @@
-import { eq, and, asc, desc, or, inArray } from 'drizzle-orm';
+import { eq, and, asc, desc, inArray } from 'drizzle-orm';
 import {
   ok,
   err,
   type Result,
   BusinessError,
   translateToBusinessError,
-  nowIso,
+  nowIso, getTodayString,
 } from '@lexdistill/shared';
 import {
   selectAdaptiveKanaIds,
   type AdaptiveKanaQueueOptions,
 } from '@lexdistill/learner-core';
 import type { KanaItem, ReadingPassageSet, KanaLearningGuide } from '@lexdistill/protocol';
-import { KanaLearningGuideSchema, KanaTypeSchema, type KanaType } from '@lexdistill/protocol';
+import { ReadingReviewSchema, ReadingReceiptSchema, KanaLearningGuideSchema, KanaTypeSchema, type KanaType } from '@lexdistill/protocol';
 import type { HangulItem } from '@lexdistill/protocol';
 import { HangulTypeSchema, type HangulType } from '@lexdistill/protocol';
 import {
@@ -20,6 +20,7 @@ import {
   curriculumHangul,
   learningContentTemplates,
   documents,
+  INITIAL_READING_SEEDS, readablePassages,
 } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { readKanaPracticeMemories } from '@lexdistill/storage-sqlite';
@@ -295,6 +296,8 @@ export async function listContentTemplates(
 /**
  * 检索阅读理解篇目套题列表 (AI 分级篇目 / 真实新闻)
  */
+const samples = new Map(INITIAL_READING_SEEDS.map(set => [set.id, set]));
+
 export async function listReadingSets(
   deps: RepoDeps,
   userId: string,
@@ -302,23 +305,28 @@ export async function listReadingSets(
   language?: 'JA' | 'EN' | 'KO'
 ): Promise<Result<ReadingPassageSet[], BusinessError>> {
   try {
-    const userCondition = or(
-      eq(documents.userId, userId),
-      eq(documents.userId, 'default_user'),
-      eq(documents.userId, 'system')
-    );
-
     const rows = await deps.db
       .select()
       .from(documents)
-      .where(
-        and(
-          userCondition,
-          inArray(documents.sourceKind, ['ai_generated', 'news', 'user_import'])
-        )
-      )
+      .where(readablePassages(userId))
       .orderBy(desc(documents.createdAt));
 
+    const receipts = deps.sqlite.query<{ set_id: string; receipt_json: string }, [string]>(
+      `SELECT a.set_id, a.receipt_json FROM reading_attempts a JOIN (
+        SELECT set_id, max(round) AS round FROM reading_attempts WHERE user_id = ?1 GROUP BY set_id
+      ) last USING (set_id, round) WHERE a.user_id = ?1`
+    ).all(userId);
+    const latest = new Map(receipts.map(row => [row.set_id, ReadingReceiptSchema.parse(JSON.parse(row.receipt_json))]));
+    const reviewRows = deps.sqlite.query<{ set_id: string; review_json: string }, [string]>(
+      `SELECT a.set_id, a.review_json FROM reading_attempts a JOIN (
+        SELECT set_id, max(round) AS round FROM reading_attempts
+        WHERE user_id = ?1 AND review_json IS NOT NULL GROUP BY set_id
+      ) last USING (set_id, round) WHERE a.user_id = ?1`
+    ).all(userId);
+    const reviews = new Map(reviewRows.map(row => {
+      const review = ReadingReviewSchema.parse(JSON.parse(row.review_json));
+      return [row.set_id, { ...review, due: !review.result && review.day < getTodayString() }];
+    }));
     const sets: ReadingPassageSet[] = rows
       .map((row) => {
         let questions = [];
@@ -330,12 +338,11 @@ export async function listReadingSets(
             questions = [];
           }
         }
-        const itemOrigin =
-          row.sourceKind === 'news'
-            ? ('news' as const)
-            : row.sourceKind === 'ai_generated'
-            ? ('ai' as const)
-            : ('user_import' as const);
+        const sample = row.userId === 'default_user' ? samples.get(row.id) : undefined;
+        const local = !!sample || row.sourceKind === 'ai_generated';
+        const summary = row.sourceKindDetail === 'full_text';
+        const itemOrigin: ReadingPassageSet['origin'] =
+          local ? 'ai' : row.sourceKind === 'news' ? 'news' : 'user_import';
 
         const upper = row.language.toUpperCase();
         const itemLang =
@@ -344,19 +351,20 @@ export async function listReadingSets(
         return {
           id: row.id,
           origin: itemOrigin,
+          lastAttempt: latest.get(row.id),
+          review: reviews.get(row.id),
           title: row.title,
           topic: row.topic || '综合',
           difficulty: (row.difficulty ?? 2) as 1 | 2 | 3 | 4 | 5,
           language: itemLang,
-          sourceLabel:
-            row.sourcePublisher ||
-            (itemOrigin === 'news' ? '合规精选新闻' : 'AI 精选篇目'),
-          sourceUrl: row.sourceUrl ?? undefined,
+          sourceLabel: sample?.sourceLabel ?? (local ? '本地练习' :
+            summary ? (row.newsPublisher ?? '新闻') + ' · RSS 摘要' : row.sourcePublisher || '来源未标注'),
+          sourceUrl: sample ? undefined : row.sourceUrl ?? undefined,
           body: row.content,
           questions,
           createdAt: row.createdAt,
           // P3-B 回填结构化来源元数据
-          sourceKind:
+          sourceKind: local ? 'local_template' as const : summary ? 'rss_summary' as const :
             (row.sourceKindDetail as ReadingPassageSet['sourceKind']) ??
             (itemOrigin === 'ai' ? 'ai' : itemOrigin === 'user_import' ? 'user_import' : undefined),
           ...(row.fetchStatus
@@ -384,7 +392,7 @@ export async function listReadingSets(
 }
 
 /**
- * 保存或更新阅读理解篇目套题
+ * 新增阅读理解篇目套题
  */
 export async function saveReadingSet(
   deps: RepoDeps,
@@ -396,49 +404,25 @@ export async function saveReadingSet(
     const sourceKind =
       set.origin === 'news' ? 'news' : set.origin === 'ai' ? 'ai_generated' : 'user_import';
 
-    const existing = await deps.db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(eq(documents.id, set.id))
-      .limit(1);
-
-    if (existing.length > 0) {
-      await deps.db
-        .update(documents)
-        .set({
-          title: set.title,
-          content: set.body,
-          astJson: JSON.stringify({ questions: set.questions }),
-          topic: set.topic,
-          difficulty: set.difficulty,
-          sourceUrl: set.sourceUrl ?? null,
-          sourcePublisher: set.sourceLabel,
-          sourceKindDetail: set.sourceKind ?? null,
-          fetchStatus: set.fetchStatus ?? null,
-          newsPublisher: set.publisher ?? null,
-          updatedAt: now,
-        })
-        .where(eq(documents.id, set.id));
-    } else {
-      await deps.db.insert(documents).values({
-        id: set.id,
-        userId,
-        title: set.title,
-        sourceKind,
-        language: set.language.toLowerCase(),
-        content: set.body,
-        astJson: JSON.stringify({ questions: set.questions }),
-        topic: set.topic,
-        difficulty: set.difficulty,
-        sourceUrl: set.sourceUrl ?? null,
-        sourcePublisher: set.sourceLabel,
-        sourceKindDetail: set.sourceKind ?? null,
-        fetchStatus: set.fetchStatus ?? null,
-        newsPublisher: set.publisher ?? null,
-        createdAt: set.createdAt || now,
-        updatedAt: now,
-      });
-    }
+    // 已判分的题目和来源必须保持稳定。新篇目使用独立 ID。
+    await deps.db.insert(documents).values({
+      id: set.id,
+      userId,
+      title: set.title,
+      sourceKind,
+      language: set.language.toLowerCase(),
+      content: set.body,
+      astJson: JSON.stringify({ questions: set.questions }),
+      topic: set.topic,
+      difficulty: set.difficulty,
+      sourceUrl: set.sourceUrl ?? null,
+      sourcePublisher: set.sourceLabel,
+      sourceKindDetail: set.sourceKind ?? null,
+      fetchStatus: set.fetchStatus ?? null,
+      newsPublisher: set.publisher ?? null,
+      createdAt: set.createdAt || now,
+      updatedAt: now,
+    });
 
     return ok(set);
   } catch (error) {

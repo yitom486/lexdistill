@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError, generateId } from '@lexdistill/shared';
 import {
-  listNewsTopics,
+  listNewsTopics, GenerateReadingSetInputSchema,
+  SubmitReadingPracticeSchema, SubmitReadingReviewSchema,
   type HangulScriptType,
   type ReadingPassageOrigin,
   type ReadingPassageSet,
@@ -13,8 +14,6 @@ import { generateNewsPassage } from '../application/generate-news-passage.js';
 import {
   buildEnglishAiReadingPrompt,
   buildKoreanAiReadingPrompt,
-  normalizeContentLanguage,
-  DEFAULT_CONTENT_LANGUAGE,
 } from '../application/content-language-policy.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 import type { KanaPracticeScriptType } from '@lexdistill/learner-core';
@@ -147,17 +146,14 @@ export function createCurriculumRoutes(deps: GatewayDeps) {
       try {
         const userId = c.req.param('userId');
         const body = c.req.valid('json');
-        const origin = (body.origin || 'ai') as 'ai' | 'news';
-        const difficulty = (Number(body.difficulty) || 2) as 1 | 2 | 3 | 4 | 5;
-        // 产品初期：默认英语；显式 JA/KO 才切换
-        const language = normalizeContentLanguage(
-          typeof body.language === 'string' ? body.language : undefined,
-          DEFAULT_CONTENT_LANGUAGE
-        );
-        const topic = String(
-          body.topic ||
-            (language === 'JA' ? '日常生活' : language === 'KO' ? '시사·생활' : 'education and media literacy')
-        );
+        const parsed = GenerateReadingSetInputSchema.safeParse(body);
+        if (!parsed.success || parsed.data.origin === 'user_import') {
+          return c.json({ error: '篇目来源、语种或难度无效。' }, 400);
+        }
+        const { origin, difficulty, language } = parsed.data;
+        const topic = body.topic === undefined && language !== 'EN'
+          ? language === 'JA' ? '日常生活' : '시사·생활'
+          : parsed.data.topic;
 
         const newSetId = generateId('read_' + origin);
         const isJa = language === 'JA';
@@ -195,7 +191,7 @@ export function createCurriculumRoutes(deps: GatewayDeps) {
           fetchStatus = news.fetchStatus;
           newsPublisher = news.publisher;
         } else if (isJa) {
-          sourceLabel = `AI 自适应生成 · 难度 Lv.${difficulty} / 主题: ${topic}`;
+          sourceLabel = `本地模板 · 难度 Lv.${difficulty} / 主题: ${topic}`;
           title = `${topic}に関する日々の観察と学び`;
           bodyText = `私たちの生活において、${topic}は常に身近で重要な役割を果たしています。毎日の慌ただしい時間の中でも、少し立ち止まって周囲を見渡すと、新しい気づきや発見がたくさんあります。
 
@@ -313,17 +309,19 @@ export function createCurriculumRoutes(deps: GatewayDeps) {
           body: bodyText,
           questions,
           createdAt: new Date().toISOString(),
-          // P3-B 结构化来源元数据；AI 分支显式标记为 ai
-          sourceKind: sourceKind ?? (origin === 'ai' ? 'ai' : undefined),
+          // ai 为历史分类键，当前内容由本地模板提供。
+          sourceKind: sourceKind ?? (origin === 'ai' ? 'local_template' : undefined),
           ...(fetchStatus ? { fetchStatus } : {}),
           ...(newsPublisher ? { publisher: newsPublisher } : {}),
         };
 
-        const res = await deps.repo.saveReadingSet(userId, newSet);
+        const res = await deps.repo.saveReadingSet(userId, sourceKind === 'full_text'
+          ? { ...newSet, sourceKind: 'rss_summary', sourceLabel: newsPublisher + ' · RSS 摘要' }
+          : newSet);
         if (isOk(res)) {
           // 版权收口：DB 已存 RSS 摘要；当前会话仍把原文摘录正文返回给客户端即时阅读
           if (origin === 'news' && displayBody && displayBody !== bodyText) {
-            return c.json({ ...res.value, body: displayBody });
+            return c.json({ ...newSet, body: displayBody });
           }
           return c.json(res.value);
         }
@@ -340,18 +338,9 @@ export function createCurriculumRoutes(deps: GatewayDeps) {
       try {
         const userId = c.req.param('userId');
         const body = c.req.valid('json');
-        const setId = String(body.setId || '');
-        const score = Number(body.score) || 0;
-        const totalQuestions = Number(body.totalQuestions) || 1;
-        const language =
-          body.language === 'JA' ? 'JA' : body.language === 'KO' ? 'KO' : ('EN' as const);
-
-        const res = await deps.repo.recordReadingPractice(userId, {
-          setId,
-          score,
-          totalQuestions,
-          language,
-        });
+        const parsed = SubmitReadingPracticeSchema.safeParse(body);
+        if (!parsed.success) return c.json({ error: '请提交完整的阅读选项和作答轮次。' }, 400);
+        const res = await deps.repo.recordReadingPractice(userId, parsed.data);
         if (isOk(res)) return c.json({ success: true, ...res.value });
         return formatBusinessErrorResponse(c, res.error);
       } catch (e) {
@@ -359,6 +348,12 @@ export function createCurriculumRoutes(deps: GatewayDeps) {
       }
     }
   )
+  .post('/api/reading/review/:userId', validator('json', value => value as Record<string, unknown>), async c => {
+    const input = SubmitReadingReviewSchema.safeParse(c.req.valid('json'));
+    if (!input.success) return c.json({ error: '复测请求无效。' }, 400);
+    const result = deps.repo.recordReadingReview(c.req.param('userId'), input.data);
+    return result.ok ? c.json(result.value) : formatBusinessErrorResponse(c, result.error);
+  })
   // 语法讲义（先讲后测）：列表（含学完态）+ 学完打卡（幂等）。
   .get('/api/lessons/:userId', async (c) => {
     try {

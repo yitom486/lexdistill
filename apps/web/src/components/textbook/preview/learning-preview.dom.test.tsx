@@ -161,6 +161,12 @@ it('教材主页：Query已保存教材与演示列表 → 选书选章 → 学�
   await click(button(single, 'それは本です。'));
   await click(button(single, '检查答案'));
   expect(single.textContent).toContain('再核对一下');
+  await click(button(single, '追问本题'));
+  expect(tutorRequests.at(-1)?.context).toContain(previewLesson.chapterTitle);
+  expect(tutorRequests.at(-1)?.context).toContain('それは本です。');
+  expect(tutorRequests.at(-1)?.context).toContain('これは本です。');
+  expect(tutorRequests.at(-1)?.context).toContain(previewLesson.content.articles[0]!.title);
+  expect(single.textContent).toContain('再核对一下');
   await click(button(single, '重新作答'));
   await click(button(single, 'これは本です。'));
   await click(button(single, '检查答案'));

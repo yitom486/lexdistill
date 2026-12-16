@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import type { ReadingPassageSet, NewsTopic } from '@lexdistill/protocol';
+import { ReadingReviewSchema, type SubmitReadingReview, ReadingReceiptSchema, ReadingPassageSetSchema, type SubmitReadingPractice, type ReadingPassageSet, type NewsTopic } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
 import { apiClient } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
@@ -37,7 +37,7 @@ export function useReadingSetsQuery(
         logger.debug('[useReadingSetsQuery] unexpected sets payload');
         throw new Error('阅读篇目读取失败，请重试。');
       }
-      return sets as ReadingPassageSet[];
+      return ReadingPassageSetSchema.array().parse(sets);
     },
     staleTime: 1000 * 60 * 5, // 5 分钟缓存
   });
@@ -88,12 +88,14 @@ export function useGenerateReadingSetMutation(userId = DEFAULT_USER_ID) {
         },
       });
       if (res.ok) {
-        return (await res.json()) as ReadingPassageSet;
+        return ReadingPassageSetSchema.parse(await res.json());
       }
       throw new Error('生成阅读篇目失败');
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.READING });
+    onSuccess: set => {
+      const key = [...QUERY_KEYS.READING, userId, set.origin, set.language];
+      queryClient.setQueryData<ReadingPassageSet[]>(key, rows => [set, ...(rows ?? []).filter(row => row.id !== set.id)]);
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.READING, refetchType: 'none' });
     },
   });
 }
@@ -103,30 +105,45 @@ export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (payload: {
-      setId: string;
-      score: number;
-      totalQuestions: number;
-      language?: 'JA' | 'EN' | 'KO';
-    }) => {
-      const res = await apiClient.api.reading.practice[':userId'].$post({
-        param: { userId },
-        json: {
-          setId: payload.setId,
-          score: payload.score,
-          totalQuestions: payload.totalQuestions,
-          language: payload.language || 'EN',
-        },
-      });
-      if (res.ok) {
-        return await res.json();
+    mutationFn: async (payload: SubmitReadingPractice) => {
+      const res = await apiClient.api.reading.practice[':userId'].$post({ param: { userId }, json: payload });
+      if (!res.ok) throw new Error('提交阅读成绩失败，请检查篇目和作答轮次。');
+      const { success, ...data } = await res.json();
+      const parsed = ReadingReceiptSchema.safeParse(data);
+      if (!success || !parsed.success || parsed.data.setId !== payload.setId || parsed.data.round !== payload.round ||
+          JSON.stringify(parsed.data.answers) !== JSON.stringify(payload.answers)) {
+        throw new Error('阅读成绩回执与本轮作答不符。');
       }
-      throw new Error('提交阅读成绩失败');
+      return parsed.data;
     },
-    onSuccess: () => {
+    onSuccess: receipt => {
+      queryClient.setQueriesData<ReadingPassageSet[]>({ queryKey: [...QUERY_KEYS.READING, userId] },
+        rows => rows?.map(set => set.id === receipt.setId ? { ...set, lastAttempt: receipt } : set));
+      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.READING, userId] });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
+    },
+  });
+}
+
+export function useReadingReviewMutation(userId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: async (input: SubmitReadingReview) => {
+      const response = await apiClient.api.reading.review[':userId'].$post({ param: { userId }, json: input });
+      if (!response.ok) throw new Error('复测未保存，请刷新篇目后重试。');
+      const review = ReadingReviewSchema.parse(await response.json());
+      if (review.setId !== input.setId || review.round !== input.round || review.result?.answer !== input.answer) {
+        throw new Error('复测回执与提交不一致。');
+      }
+      return review;
+    },
+    onSuccess: review => {
+      client.setQueriesData<ReadingPassageSet[]>({ queryKey: [...QUERY_KEYS.READING, userId] },
+        rows => rows?.map(set => set.id === review.setId && set.review?.round === review.round
+          ? { ...set, review: { ...review, due: false } } : set));
     },
   });
 }

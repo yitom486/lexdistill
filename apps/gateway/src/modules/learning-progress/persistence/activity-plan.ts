@@ -11,6 +11,7 @@ import {
   isOk,
 } from '@lexdistill/shared';
 import type {
+  LearnerProfile,
   DailyTaskProgress,
   DailyStudyPlan,
   DailyPlanStepTemplate,
@@ -228,21 +229,23 @@ export async function getActivityHistory(
 /**
  * 记录每日学情足迹并自适应核算打卡与连续天数（按当前语种分区）
  */
+type ActivityDelta = {
+  quizzes?: number;
+  cards?: number;
+  listeningMinutes?: number;
+  mistakesResolved?: number;
+  reading?: number;
+  /** v4：字母 drill 当日计数（kana/hangul 与 quizzes 分离统计） */
+  kanaDrills?: number;
+  hangulDrills?: number;
+  date?: string;
+  language?: TrackLanguage | string;
+};
+
 export async function recordDailyActivity(
   deps: RepoDeps,
   userId: string,
-  delta: {
-    quizzes?: number;
-    cards?: number;
-    listeningMinutes?: number;
-    mistakesResolved?: number;
-    reading?: number;
-    /** v4：字母 drill 当日计数（kana/hangul 与 quizzes 分离统计） */
-    kanaDrills?: number;
-    hangulDrills?: number;
-    date?: string;
-    language?: TrackLanguage | string;
-  }
+  delta: ActivityDelta
 ): Promise<Result<DailyTaskProgress, BusinessError>> {
   try {
     const today = delta.date || getTodayString();
@@ -257,133 +260,133 @@ export async function recordDailyActivity(
       profile = trackProfile.value;
     }
 
-    const existingLogs = await deps.db
-      .select()
-      .from(studyActivityLogs)
-      .where(
-        and(
-          eq(studyActivityLogs.userId, userId),
-          eq(studyActivityLogs.activityDate, today),
-          eq(studyActivityLogs.language, language)
-        )
+    return ok(deps.sqlite.transaction(() =>
+      writeActivity(deps, userId, delta, profile, activeLanguage, language, today)
+    ).immediate());
+  } catch (error) {
+    return err(
+      translateToBusinessError(error, {
+        category: 'DATABASE',
+        action: 'recordDailyActivity',
+        entityId: userId,
+      })
+    );
+  }
+}
+
+// Keep every write synchronous so callers can commit the answer and its activity together.
+export function writeActivity(
+  deps: RepoDeps, userId: string, delta: ActivityDelta, profile: LearnerProfile,
+  activeLanguage: TrackLanguage, language: TrackLanguage, today: string
+): DailyTaskProgress {
+  const existingLogs = deps.db
+    .select()
+    .from(studyActivityLogs)
+    .where(
+      and(
+        eq(studyActivityLogs.userId, userId),
+        eq(studyActivityLogs.activityDate, today),
+        eq(studyActivityLogs.language, language)
       )
-      .limit(1);
+    )
+    .limit(1).all();
 
-    const existing = existingLogs[0];
-    const newQuizzes = (existing?.quizzesCount ?? 0) + (delta.quizzes ?? 0);
-    const newCards = (existing?.cardsReviewedCount ?? 0) + (delta.cards ?? 0);
-    const newListening = (existing?.listeningMinutes ?? 0) + (delta.listeningMinutes ?? 0);
-    const newMistakes = (existing?.mistakesResolvedCount ?? 0) + (delta.mistakesResolved ?? 0);
-    const newReading = (existing?.readingCount ?? 0) + (delta.reading ?? 0);
-    const newKana = (existing?.kanaCount ?? 0) + (delta.kanaDrills ?? 0);
-    const newHangul = (existing?.hangulCount ?? 0) + (delta.hangulDrills ?? 0);
+  const existing = existingLogs[0];
+  const newQuizzes = (existing?.quizzesCount ?? 0) + (delta.quizzes ?? 0);
+  const newCards = (existing?.cardsReviewedCount ?? 0) + (delta.cards ?? 0);
+  const newListening = (existing?.listeningMinutes ?? 0) + (delta.listeningMinutes ?? 0);
+  const newMistakes = (existing?.mistakesResolvedCount ?? 0) + (delta.mistakesResolved ?? 0);
+  const newReading = (existing?.readingCount ?? 0) + (delta.reading ?? 0);
+  const newKana = (existing?.kanaCount ?? 0) + (delta.kanaDrills ?? 0);
+  const newHangul = (existing?.hangulCount ?? 0) + (delta.hangulDrills ?? 0);
 
-    const wasCompleted = Boolean(existing?.isGoalCompleted);
-    const isCompleted =
-      newQuizzes >= profile.dailyGoalQuizzes && newCards >= profile.dailyGoalCards;
+  const wasCompleted = Boolean(existing?.isGoalCompleted);
+  const isCompleted =
+    newQuizzes >= profile.dailyGoalQuizzes && newCards >= profile.dailyGoalCards;
 
-    const quizRatio = newQuizzes / Math.max(profile.dailyGoalQuizzes, 1);
-    const cardRatio = newCards / Math.max(profile.dailyGoalCards, 1);
-    const avgRatio = (quizRatio + cardRatio) / 2;
+  const quizRatio = newQuizzes / Math.max(profile.dailyGoalQuizzes, 1);
+  const cardRatio = newCards / Math.max(profile.dailyGoalCards, 1);
+  const avgRatio = (quizRatio + cardRatio) / 2;
 
-    let intensity = 0;
-    if (avgRatio >= 1.5) intensity = 4;
-    else if (avgRatio >= 1.0) intensity = 3;
-    else if (avgRatio >= 0.5) intensity = 2;
-    else if (avgRatio > 0) intensity = 1;
+  let intensity = 0;
+  if (avgRatio >= 1.5) intensity = 4;
+  else if (avgRatio >= 1.0) intensity = 3;
+  else if (avgRatio >= 0.5) intensity = 2;
+  else if (avgRatio > 0) intensity = 1;
 
-    const isBurst = avgRatio >= 1.5 || (quizRatio >= 2.0 && cardRatio >= 1.0);
+  const isBurst = avgRatio >= 1.5 || (quizRatio >= 2.0 && cardRatio >= 1.0);
 
-    let completedAt = existing?.completedAt ?? null;
-    let updatedStreak = profile.streakDays;
-    let updatedMaxStreak = profile.maxStreakDays;
+  let completedAt = existing?.completedAt ?? null;
+  let updatedStreak = profile.streakDays;
+  let updatedMaxStreak = profile.maxStreakDays;
 
-    const langRow = await ensureLanguageProfile(deps, userId, language, profile);
-    const nextTotals = {
-      totalQuizzesAnswered: langRow.totalQuizzesAnswered + (delta.quizzes ?? 0),
-      totalCardsReviewed: langRow.totalCardsReviewed + (delta.cards ?? 0),
-      totalStudyMinutes: langRow.totalStudyMinutes + (delta.listeningMinutes ?? 0),
-    };
+  const langRow = ensureLanguageProfile(deps, userId, language, profile);
+  const nextTotals = {
+    totalQuizzesAnswered: langRow.totalQuizzesAnswered + (delta.quizzes ?? 0),
+    totalCardsReviewed: langRow.totalCardsReviewed + (delta.cards ?? 0),
+    totalStudyMinutes: langRow.totalStudyMinutes + (delta.listeningMinutes ?? 0),
+  };
 
-    if (!wasCompleted && isCompleted) {
-      completedAt = nowIso();
-      const yesterday = getYesterdayString(today);
+  if (!wasCompleted && isCompleted) {
+    completedAt = nowIso();
+    const yesterday = getYesterdayString(today);
 
-      if (langRow.lastActiveDate === yesterday) {
-        updatedStreak += 1;
-      } else if (langRow.lastActiveDate !== today) {
-        updatedStreak = 1;
-      }
-      updatedMaxStreak = Math.max(updatedMaxStreak, updatedStreak);
-
-      await deps.db
-        .update(learnerLanguageProfiles)
-        .set({
-          streakDays: updatedStreak,
-          maxStreakDays: updatedMaxStreak,
-          lastActiveDate: today,
-          ...nextTotals,
-          updatedAt: nowIso(),
-        })
-        .where(
-          and(
-            eq(learnerLanguageProfiles.userId, userId),
-            eq(learnerLanguageProfiles.language, language)
-          )
-        );
-    } else {
-      await deps.db
-        .update(learnerLanguageProfiles)
-        .set({
-          ...nextTotals,
-          updatedAt: nowIso(),
-        })
-        .where(
-          and(
-            eq(learnerLanguageProfiles.userId, userId),
-            eq(learnerLanguageProfiles.language, language)
-          )
-        );
+    if (langRow.lastActiveDate === yesterday) {
+      updatedStreak += 1;
+    } else if (langRow.lastActiveDate !== today) {
+      updatedStreak = 1;
     }
+    updatedMaxStreak = Math.max(updatedMaxStreak, updatedStreak);
 
-    const refreshedLang = await deps.db
-      .select()
-      .from(learnerLanguageProfiles)
+    deps.db
+      .update(learnerLanguageProfiles)
+      .set({
+        streakDays: updatedStreak,
+        maxStreakDays: updatedMaxStreak,
+        lastActiveDate: today,
+        ...nextTotals,
+        updatedAt: nowIso(),
+      })
       .where(
         and(
           eq(learnerLanguageProfiles.userId, userId),
           eq(learnerLanguageProfiles.language, language)
         )
-      )
-      .limit(1);
-    if (refreshedLang[0] && activeLanguage === language) {
-      await mirrorLanguageProfileToMain(deps, userId, language, refreshedLang[0]);
-    }
+      ).run();
+  } else {
+    deps.db
+      .update(learnerLanguageProfiles)
+      .set({
+        ...nextTotals,
+        updatedAt: nowIso(),
+      })
+      .where(
+        and(
+          eq(learnerLanguageProfiles.userId, userId),
+          eq(learnerLanguageProfiles.language, language)
+        )
+      ).run();
+  }
 
-    const logId = existing?.id ?? generateId('act');
-    if (existing) {
-      await deps.db
-        .update(studyActivityLogs)
-        .set({
-          quizzesCount: newQuizzes,
-          cardsReviewedCount: newCards,
-          listeningMinutes: newListening,
-          mistakesResolvedCount: newMistakes,
-          readingCount: newReading,
-          kanaCount: newKana,
-          hangulCount: newHangul,
-          isGoalCompleted: isCompleted,
-          intensityLevel: intensity,
-          isOvertimeBurst: isBurst,
-          completedAt,
-        })
-        .where(eq(studyActivityLogs.id, existing.id));
-    } else {
-      await deps.db.insert(studyActivityLogs).values({
-        id: logId,
-        userId,
-        activityDate: today,
-        language,
+  const refreshedLang = deps.db
+    .select()
+    .from(learnerLanguageProfiles)
+    .where(
+      and(
+        eq(learnerLanguageProfiles.userId, userId),
+        eq(learnerLanguageProfiles.language, language)
+      )
+    )
+    .limit(1).all();
+  if (refreshedLang[0] && activeLanguage === language) {
+    mirrorLanguageProfileToMain(deps, userId, language, refreshedLang[0]);
+  }
+
+  const logId = existing?.id ?? generateId('act');
+  if (existing) {
+    deps.db
+      .update(studyActivityLogs)
+      .set({
         quizzesCount: newQuizzes,
         cardsReviewedCount: newCards,
         listeningMinutes: newListening,
@@ -395,35 +398,45 @@ export async function recordDailyActivity(
         intensityLevel: intensity,
         isOvertimeBurst: isBurst,
         completedAt,
-      });
-    }
-
-    return ok({
+      })
+      .where(eq(studyActivityLogs.id, existing.id)).run();
+  } else {
+    deps.db.insert(studyActivityLogs).values({
+      id: logId,
       userId,
       activityDate: today,
-      language: language,
+      language,
       quizzesCount: newQuizzes,
-      dailyGoalQuizzes: profile.dailyGoalQuizzes,
       cardsReviewedCount: newCards,
-      dailyGoalCards: profile.dailyGoalCards,
       listeningMinutes: newListening,
       mistakesResolvedCount: newMistakes,
       readingCount: newReading,
+      kanaCount: newKana,
+      hangulCount: newHangul,
       isGoalCompleted: isCompleted,
-      streakDays: updatedStreak,
       intensityLevel: intensity,
       isOvertimeBurst: isBurst,
       completedAt,
-    });
-  } catch (error) {
-    return err(
-      translateToBusinessError(error, {
-        category: 'DATABASE',
-        action: 'recordDailyActivity',
-        entityId: userId,
-      })
-    );
+    }).run();
   }
+
+  return {
+    userId,
+    activityDate: today,
+    language: language,
+    quizzesCount: newQuizzes,
+    dailyGoalQuizzes: profile.dailyGoalQuizzes,
+    cardsReviewedCount: newCards,
+    dailyGoalCards: profile.dailyGoalCards,
+    listeningMinutes: newListening,
+    mistakesResolvedCount: newMistakes,
+    readingCount: newReading,
+    isGoalCompleted: isCompleted,
+    streakDays: updatedStreak,
+    intensityLevel: intensity,
+    isOvertimeBurst: isBurst,
+    completedAt,
+  };
 }
 
 export async function getOrCreateDailyStudyPlan(

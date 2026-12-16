@@ -61,22 +61,23 @@ export async function generateNewsPassage(params: {
   if (!article) throw new BusinessError('E_NEWS_RSS_EMPTY', '新闻源返回为空，请稍后再试或换栏目。', 'NETWORK', true);
 
   let fullText: string | undefined;
-  let fromFullText = false;
   if (article.link) {
     const fullRes = await fetchNewsArticleFullText(article.link, {
       ...(params.fetcher ? { fetcher: params.fetcher } : {}),
     });
     if (isOk(fullRes) && fullRes.value.fromFullText) {
       fullText = fullRes.value.text;
-      fromFullText = true;
     }
   }
 
+  const persistBody = formatNewsBody(article, language, {});
+  const body = formatNewsBody(article, language, { fullText });
+  const fromFullText = body !== persistBody;
   return {
     title: article.title,
-    body: formatNewsBody(article, language, { fullText }),
+    body,
     // 版权收口：DB 只存公开 RSS 摘要，不长期保存无授权的第三方整篇正文。
-    persistBody: formatNewsBody(article, language, {}),
+    persistBody,
     sourceLabel: fromFullText
       ? `${feed.publisher} · 原文摘录 · ${topic}`
       : `${feed.publisher} RSS · ${topic}`,

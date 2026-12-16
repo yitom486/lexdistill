@@ -12,6 +12,14 @@
 
 题目来自本地原创材料。交流与备考同时启用时交替安排情境回应和阅读理解。交流题考察情境选择，不能据此判定口语能力。阅读题不提供考试估分。短练习结果独立保存，不修改课程掌握度、教材位置和正式考试记录。
 
+### 阅读与教材复测
+
+[阅读来源](../apps/gateway/src/modules/curriculum/persistence/curriculum-content.ts)按用户隔离。默认账号只共享内置示例。历史分类键 ai 仍供路由使用，本地练习标为 local_template。抓取新闻后仅保存公开摘要、日期、出处和配题。只有本次抓取确实显示更长正文时才标记原文摘录。外部新闻源全部失败时不生成篇目。
+
+[阅读交卷](../apps/gateway/src/modules/learning-progress/persistence/reading-practice.ts)只接受篇目 ID、从 1 起连续递增的轮次与按题序排列的选项键。网关核对篇目权限、原题和选项。SQLite v005 的 reading_attempts 与学情、打卡在同一个立即事务中提交。同一轮原样重试返回已有回执，异答或跳轮拒绝。单题即时反馈未交卷时不计入学习记录。
+
+[隔日复测](../apps/gateway/src/modules/learning-progress/domain/reading-review.ts)针对日语新闻的证据推断题。最近一次答错的选择与复测题独立保存，原题订正不抹去它。沿用 UTC 学习日，次日用本地新情境复测。答题记录与整篇练习分开，复测不重复增加篇数。教材保留章节题目快照，修改通过 previousAttemptId 关联原记录，新题独立作答。题内随问复用导师面板，用户可返回正在练习的题目。
+
 ## 一、系统上下文架构 (C4 Context Diagram)
 
 ```mermaid
