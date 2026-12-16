@@ -42,6 +42,7 @@
     "test": "bun test",
     "dictionary:import:oewn": "bun src/scripts/import-oewn.ts",
     "sidecar:build": "bun scripts/build-sidecar.ts",
+    "sidecar:smoke": "bun scripts/smoke-sidecar.ts",
     "pdf:prepare": "bun scripts/prepare-pdf-runtime.ts",
     "pdf:prepare:test": "bun scripts/prepare-pdf-runtime.ts --test"
   },

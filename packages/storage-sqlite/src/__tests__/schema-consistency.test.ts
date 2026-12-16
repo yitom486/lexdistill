@@ -127,4 +127,33 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
     const files = readdirSync(dir);
     expect(files.some((f) => f.startsWith('legacy.db.pre-v1-') && f.endsWith('.bak'))).toBe(true);
   });
+
+  it('checkpoints WAL before backing up pre-v1 database so uncheckpointed writes are preserved', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lexdistill-pre-v1-wal-'));
+    cleanupDirs.push(dir);
+    const dbPath = join(dir, 'legacy-wal.db');
+    const legacy = new Database(dbPath, { create: true });
+    legacy.run('PRAGMA journal_mode = WAL;');
+    legacy.run('PRAGMA wal_autocheckpoint = 0;');
+    legacy.run('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    legacy.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'legacy-baseline', '2026-01-01T00:00:00.000Z')");
+    legacy.run('CREATE TABLE legacy_notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+    legacy.run("INSERT INTO legacy_notes (id, body) VALUES ('n1', 'preserved-from-wal')");
+    legacy.close();
+
+    const { sqlite } = createDrizzleDb(dbPath);
+    cleanupDbs.push(sqlite);
+
+    const backupFile = readdirSync(dir).find(
+      (f) => f.startsWith('legacy-wal.db.pre-v1-') && f.endsWith('.bak')
+    );
+    expect(backupFile).toBeDefined();
+
+    const restored = new Database(join(dir, backupFile!), { readonly: true });
+    cleanupDbs.push(restored);
+    const row = restored
+      .query<{ id: string; body: string }, []>("SELECT id, body FROM legacy_notes WHERE id = 'n1'")
+      .get();
+    expect(row).toEqual({ id: 'n1', body: 'preserved-from-wal' });
+  });
 });

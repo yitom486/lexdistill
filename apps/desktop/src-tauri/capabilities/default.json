@@ -8,16 +8,6 @@
     "opener:default",
     "clipboard-manager:default",
     "dialog:default",
-    {
-      "identifier": "shell:allow-spawn",
-      "allow": [
-        {
-          "name": "lexdistill-gateway",
-          "sidecar": true,
-          "args": true
-        }
-      ]
-    },
     "updater:default",
     "process:default"
   ]

@@ -39,6 +39,20 @@ function toJavaScriptLiteral(value: unknown): string {
   return JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
+function replaceOrThrow(
+  contents: string,
+  pattern: RegExp,
+  replacement: string | (() => string),
+  label: string,
+): string {
+  if (!pattern.test(contents)) {
+    throw new Error(`[build-sidecar] 内联补丁未命中预期代码模式：${label}`);
+  }
+  return typeof replacement === 'function'
+    ? contents.replace(pattern, replacement)
+    : contents.replace(pattern, () => replacement);
+}
+
 /**
  * jsdom -> css-tree 使用 createRequire() 动态加载 data/patch.json。
  * Bun 的 compile 模式无法从这个动态 require 推断资源依赖，导致 sidecar
@@ -54,9 +68,11 @@ const inlineCssTreePatchPlugin = {
         const stylesheetPath = join(dirname(args.path), '..', '..', '..', 'browser', 'default-stylesheet.css');
         const stylesheet = await Bun.file(stylesheetPath).text();
         let contents = await Bun.file(args.path).text();
-        contents = contents.replace(
+        contents = replaceOrThrow(
+          contents,
           /const defaultStyleSheet = fs\.readFileSync\([\s\S]*?\);/,
           `const defaultStyleSheet = ${toJavaScriptLiteral(stylesheet)};`,
+          `jsdom defaultStyleSheet (${args.path})`,
         );
         return { contents, loader: 'js' };
       },
@@ -90,9 +106,11 @@ const inlineCssTreePatchPlugin = {
         ] as const;
         for (const [fileName, variableName] of dataFiles) {
           const json = await Bun.file(join(mdnDataRoot, `${fileName}.json`)).json();
-          contents = contents.replace(
+          contents = replaceOrThrow(
+            contents,
             new RegExp(`const ${variableName} = require\\('mdn-data/css/${fileName}\\.json'\\);`),
             () => `const ${variableName} = ${toJavaScriptLiteral(json)};`,
+            `css-tree ${variableName} (${args.path})`,
           );
         }
         return { contents, loader: 'js' };
@@ -103,13 +121,16 @@ const inlineCssTreePatchPlugin = {
       { filter: /[\\/]css-tree[\\/]lib[\\/]version\.js$/ },
       async (args) => {
         const packageJson = await Bun.file(join(dirname(args.path), '..', 'package.json')).json();
-        const version =
-          typeof packageJson === 'object' &&
-          packageJson !== null &&
-          'version' in packageJson &&
-          typeof packageJson.version === 'string'
-            ? packageJson.version
-            : '0.0.0';
+        if (
+          typeof packageJson !== 'object' ||
+          packageJson === null ||
+          !('version' in packageJson) ||
+          typeof packageJson.version !== 'string' ||
+          packageJson.version.trim().length === 0
+        ) {
+          throw new Error(`[build-sidecar] 无法读取 css-tree 版本号：${args.path}`);
+        }
+        const version = packageJson.version;
         return { contents: `export const version = ${toJavaScriptLiteral(version)};`, loader: 'js' };
       },
     );
@@ -141,41 +162,53 @@ async function createInlineCodemodePlugin() {
   const workerCode = await workerBuild.outputs[0]!.text();
   const workerDataUrl = `data:text/javascript;base64,${Buffer.from(workerCode, 'utf8').toString('base64')}`;
 
+  let codemodePatched = false;
+
   return {
-    name: 'inline-pi-codemode-assets',
-    setup(build: { onLoad: (options: { filter: RegExp }, callback: () => Promise<unknown>) => void }) {
-      build.onLoad(
-        { filter: /[\\/]runtime[\\/]mcp[\\/]codemode-wasm\.(?:ts|js)$/ },
-        async () => ({
-          contents: [
-            `const WASM_BASE64 = ${toJavaScriptLiteral(wasmBase64)};`,
-            `const WORKER_URL = new URL(${toJavaScriptLiteral(workerDataUrl)});`,
-            `let compiledModule: Promise<WebAssembly.Module> | undefined;`,
-            `export function resolveBundledCodemodeRuntime() {`,
-            `  if (!compiledModule) {`,
-            `    compiledModule = WebAssembly.compile(Buffer.from(WASM_BASE64, 'base64'));`,
-            `  }`,
-            `  return { wasm: compiledModule, workerUrl: WORKER_URL };`,
-            `}`,
-          ].join('\n'),
-          loader: 'ts',
-        }),
-      );
+    wasPatched: () => codemodePatched,
+    plugin: {
+      name: 'inline-pi-codemode-assets',
+      setup(build: { onLoad: (options: { filter: RegExp }, callback: () => Promise<unknown>) => void }) {
+        build.onLoad(
+          { filter: /[\\/]runtime[\\/]mcp[\\/]codemode-wasm\.(?:ts|js)$/ },
+          async () => {
+            codemodePatched = true;
+            return {
+              contents: [
+                `const WASM_BASE64 = ${toJavaScriptLiteral(wasmBase64)};`,
+                `const WORKER_URL = new URL(${toJavaScriptLiteral(workerDataUrl)});`,
+                `let compiledModule: Promise<WebAssembly.Module> | undefined;`,
+                `export function resolveBundledCodemodeRuntime() {`,
+                `  if (!compiledModule) {`,
+                `    compiledModule = WebAssembly.compile(Buffer.from(WASM_BASE64, 'base64'));`,
+                `  }`,
+                `  return { wasm: compiledModule, workerUrl: WORKER_URL };`,
+                `}`,
+              ].join('\n'),
+              loader: 'ts',
+            };
+          },
+        );
+      },
     },
   };
 }
 
-const inlineCodemodePlugin = await createInlineCodemodePlugin();
+const inlineCodemode = await createInlineCodemodePlugin();
 
 const result = await Bun.build({
   entrypoints: [Bun.fileURLToPath(new URL('../src/sidecar.ts', import.meta.url))],
-  plugins: [inlineCssTreePatchPlugin, inlineCodemodePlugin],
+  plugins: [inlineCssTreePatchPlugin, inlineCodemode.plugin],
   compile: { outfile },
   minify: false,
 });
 
 if (!result.success) {
   for (const log of result.logs) console.error(log);
+  process.exit(1);
+}
+if (!inlineCodemode.wasPatched()) {
+  console.error('[build-sidecar] codemode-wasm 模块未被内联插件命中，拒绝产出失效 sidecar');
   process.exit(1);
 }
 console.log(`lexdistill-gateway sidecar built: ${outfile}`);

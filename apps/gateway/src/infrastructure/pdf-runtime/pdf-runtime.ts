@@ -147,6 +147,34 @@ export function napiDirName(napiPkg: string): string {
   return napiPkg.includes('/') ? (napiPkg.split('/')[1] as string) : napiPkg;
 }
 
+type PosixSetenv = (name: Uint8Array, value: Uint8Array, overwrite: number) => number;
+let posixSetenv: PosixSetenv | null | undefined;
+
+/**
+ * Bun 在 Linux/macOS 上写 `process.env` 不会同步到 libc `environ`，
+ * 导致 Rust NAPI 插件（`std::env::var("PDFIUM_LIB_PATH")`）读不到运行时注入的路径。
+ * 此处同步调用 POSIX `setenv`，确保同进程内原生插件立即生效。
+ */
+async function syncProcessEnvToNative(name: string, value: string): Promise<void> {
+  process.env[name] = value;
+  if (process.platform === 'win32') return;
+  if (posixSetenv === undefined) {
+    try {
+      const { dlopen, FFIType } = await import('bun:ffi');
+      const libcName = process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6';
+      const libc = dlopen(libcName, {
+        setenv: { args: [FFIType.cstring, FFIType.cstring, FFIType.i32], returns: FFIType.i32 },
+      });
+      posixSetenv = libc.symbols.setenv;
+    } catch {
+      posixSetenv = null;
+    }
+  }
+  if (posixSetenv) {
+    posixSetenv(Buffer.from(`${name}\0`), Buffer.from(`${value}\0`), 1);
+  }
+}
+
 const inFlight = new Map<string, Promise<{ inspector: PdfInspectorLike; paths: PdfRuntimePaths }>>();
 
 export { defaultRuntimeDir };
@@ -279,8 +307,8 @@ async function ensurePdfRuntimeInner(
     throw new BusinessError('E_RUNTIME_MISSING', '安装包中的 PDFium 组件缺失，请重新安装完整应用', 'TOOL_EXECUTION');
   }
   if (pdfiumLib) {
-    // 使用本次安装的库，避免旧缓存/继承环境变量把加载导向另一版本。
-    process.env.PDFIUM_LIB_PATH = pdfiumLib;
+    // 使用本次安装的库，避免旧缓存/继承环境变量把加载导向另一版本；POSIX 下同步至 libc environ。
+    await syncProcessEnvToNative('PDFIUM_LIB_PATH', pdfiumLib);
     options.onRuntimeEvent?.({ stage: 'pdfium_ready' });
   }
   return { inspector: loadInspectorFromDir(inspectorDir, path.join(napiDir, nativeFile)), paths: { runtimeDir, inspectorDir, pdfiumLib } };

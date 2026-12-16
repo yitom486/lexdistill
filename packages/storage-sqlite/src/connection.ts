@@ -20,6 +20,7 @@ function backupPreBaselineDbIfNeeded(dbPath: string): void {
   if (!existsSync(dbPath)) return;
 
   let shouldReset = false;
+  let walCheckpointed = false;
   const probe = new Database(dbPath);
   try {
     const migrationsTable = probe
@@ -35,6 +36,19 @@ function backupPreBaselineDbIfNeeded(dbPath: string): void {
         .get();
       shouldReset = !cleanBaseline;
     }
+    if (shouldReset) {
+      try {
+        // 先把 WAL 合并回主库，避免删除 -wal 时丢失未落盘写入。
+        const row = probe
+          .query<{ busy: number; log: number; checkpointed: number }, []>(
+            'PRAGMA wal_checkpoint(TRUNCATE);'
+          )
+          .get();
+        walCheckpointed = !row || (row.busy === 0 && row.log === row.checkpointed);
+      } catch {
+        walCheckpointed = false;
+      }
+    }
   } finally {
     probe.close();
   }
@@ -45,13 +59,18 @@ function backupPreBaselineDbIfNeeded(dbPath: string): void {
   renameSync(dbPath, backupPath);
   for (const suffix of ['-wal', '-shm']) {
     const sidecar = `${dbPath}${suffix}`;
-    if (existsSync(sidecar)) {
+    if (!existsSync(sidecar)) continue;
+    if (walCheckpointed) {
       unlinkSync(sidecar);
+    } else {
+      // checkpoint 未完全落盘时保留伴生 WAL/SHM，绝不静默丢数据。
+      renameSync(sidecar, `${backupPath}${suffix}`);
     }
   }
   logger.warn('Backed up pre-v1 SQLite database and initialized clean v1 baseline', {
     dbPath,
     backupPath,
+    walCheckpointed,
   });
 }
 
