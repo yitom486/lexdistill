@@ -9,7 +9,7 @@ import {
 import { toast } from 'sonner';
 import { App } from './App.js';
 import { ErrorBoundary } from './components/common/ErrorBoundary.js';
-import { configureGatewayForRuntime } from './platform/gateway-runtime.js';
+import { GatewayStartup } from './components/GatewayStartup.js';
 import { ensureTtsEngines } from './tts/tts-engines.js';
 // UI-R01：应用字体改为 npm 固定版本离线交付（OFL-1.1），不再依赖 Google Fonts 远程 CSS。
 // 必须用整权重 CSS（含 unicode-range），子集单文件无 unicode-range 会互相覆盖致缺字。
@@ -93,27 +93,15 @@ export const queryClient = new QueryClient({
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
-  const root = rootElement;
-
-  async function bootstrap(): Promise<void> {
-    try {
-      await configureGatewayForRuntime();
-    } finally {
-      ReactDOM.createRoot(root).render(
-        <React.StrictMode>
-          <ErrorBoundary
-            variant="fullscreen"
-            title="应用遇到了意外崩溃"
-            message="LexDistill 核心运行环境遇到了不可预期的错误。您的本地设置与学习资产已得到保护。"
-          >
-            <QueryClientProvider client={queryClient}>
-              <App />
-            </QueryClientProvider>
-          </ErrorBoundary>
-        </React.StrictMode>
-      );
-    }
-  }
-
-  void bootstrap();
+  ReactDOM.createRoot(rootElement).render(
+    <React.StrictMode>
+      <ErrorBoundary variant="fullscreen" title="应用遇到了意外错误" message="请重试或重新启动 LexDistill。">
+        <QueryClientProvider client={queryClient}>
+          <GatewayStartup>
+            <App />
+          </GatewayStartup>
+        </QueryClientProvider>
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
 }

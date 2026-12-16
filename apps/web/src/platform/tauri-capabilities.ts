@@ -92,7 +92,7 @@ export async function getDesktopGatewayConnection(): Promise<DesktopGatewayConne
   const port = typeof value.port === 'number' ? value.port : NaN;
   const httpUrl = typeof value.http_url === 'string' ? value.http_url : '';
   const wsUrl = typeof value.ws_url === 'string' ? value.ws_url : '';
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  if (!Number.isInteger(port) || port <= 15_000 || port > 65_535) {
     throw new Error('桌面壳返回的 Gateway 端口无效');
   }
   if (
