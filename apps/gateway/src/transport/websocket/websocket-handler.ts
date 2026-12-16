@@ -27,13 +27,10 @@ export function createWebsocketHandlers(server: GatewayServer) {
           envelope.type === WsEventTypes.CLIENT_TURN_SEND ||
           envelope.type === WsEventTypes.CLIENT_QUEUE_START;
         const owner = ws.data.sessionId && server.sessionManager.getSession(ws.data.sessionId);
-        const payload = envelope.payload as { userId?: string; agentOptions?: { threadId?: string; lane?: string }; intent?: string };
-        const thread = payload?.agentOptions?.threadId;
-        const lane = payload?.agentOptions?.lane ?? (payload?.intent === 'FREE_COACH' ? 'coach' : 'learning');
+        const payload = envelope.payload as { userId?: string };
         if (init ? ws.data.sessionId || ws.data.initializing || !payload?.userId
           : !owner || !owner.ok || ws.data.sessionId !== envelope.sessionId ||
-            (payload?.userId !== undefined && owner.value.userId !== payload.userId) ||
-            (isStreamingTurn && thread && !server.acpLedger.owns(thread, owner.value.userId, lane))) {
+            (payload?.userId !== undefined && owner.value.userId !== payload.userId)) {
           ws.send(JSON.stringify({
             version: '1.0', id: generateId('err'), sessionId: ws.data.sessionId ?? 'unbound',
             turnId: envelope.id, type: WsEventTypes.AGENT_ERROR, timestamp: Date.now(),

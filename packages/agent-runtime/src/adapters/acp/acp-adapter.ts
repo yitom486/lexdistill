@@ -600,16 +600,16 @@ export class AcpAgentSession implements AgentSession {
     }
   }
 
-  public close(): Promise<Result<void, BusinessError>> {
-    return this.closing ??= this.release();
+  public close(options?: { preserveThread?: boolean }): Promise<Result<void, BusinessError>> {
+    return this.closing ??= this.release(options?.preserveThread === true);
   }
 
-  private async release(): Promise<Result<void, BusinessError>> {
+  private async release(preserveThread: boolean): Promise<Result<void, BusinessError>> {
     const pending = this.activePrompt && !this.promptDone ? this.interrupt() : undefined;
     const drained = this.stopLocal();
     try {
       const stopped = await pending;
-      let closed = this.lifecycle?.ephemeral ? await this.handle.delete?.() : undefined;
+      let closed = !preserveThread && this.lifecycle?.ephemeral ? await this.handle.delete?.() : undefined;
       if (!closed || (!closed.ok && closed.error.code === 'ACP_UNSUPPORTED')) {
         closed = await this.handle.close?.();
       }
@@ -781,6 +781,10 @@ export class AcpAdapter implements AgentAdapter {
       if (this.sessions.has(handle.sessionId)) return busy();
       unbound = handle;
       this.checkOpen();
+      if (sessionOptions.restorePolicy === 'restore-only' &&
+          (!resume || handle.sessionId !== resume || handle.openReport?.sessionRestored !== true)) {
+        return err(toBusinessError('E_ACP_RESTORE_UNCONFIRMED', '运行时未确认恢复原会话，未发送模型请求。'));
+      }
       const setupWarnings: string[] = [];
       if (sessionOptions.resumeThreadId && handle.openReport?.sessionRestored === false) {
         setupWarnings.push('原会话恢复失败，已自动新建会话（历史上下文未延续）');

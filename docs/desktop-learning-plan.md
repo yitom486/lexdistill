@@ -6,7 +6,7 @@
 
 此表是桌面版跨 Agent 交接的唯一进度表。第 1～6 节说明目标和依据，第 7 节保留历史验收。先读本节，再按任务进入对应源码。涉及 Pi 时先读 [运行时选型记录](agent-runtime.md#pi-组件评估)。
 
-**下一项为 A2 原生模型主动工具调用、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2a、A2b 已统一使用 @yitom/acp-client 0.4.9，A2c 将 ChatGPT 切至 SDK 内置 codex-native，旧桥仅保留配置 ID 迁移。gpt-6-luna 的两次实测均未完成工具挑战。最新一轮有工具创建事件但未到网关。已补只读提示、原生审批、清理确认，正式 CLI 配合本机合成 Responses 验证通过，修复后尚未复测真实模型。追加模型调用需单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
+**下一项为 A2 原生模型主动工具调用、批任务与中断验证。** 2026-12-16，Codex 从已核对的 origin/master a2211693 接手。A1 受控验证和 O1 已完成。A2a、A2b 已统一使用 @yitom/acp-client 0.4.9，A2c 将 ChatGPT 切至 SDK 内置 codex-native，旧桥仅保留配置 ID 迁移。gpt-6-luna 最新实测已主动调用两个工具，但传码不匹配、未取得正确回执。已将错误传码改为显式失败，补齐严格恢复与防误归档，正式 CLI 配合本机合成 Responses 通过两轮验证。新版探针尚未实测 ChatGPT。追加模型调用需单次授权。D1 完成离线对照，暂不采用 Pi Durable，外部未决请求仍待对账。H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
 **A1 修改前的切入点。** 主线 `db4ecc08` 的 ACP 适配器已经调用 `handle.cancel()`，但网关仍使用 `void agentSession.interrupt()` 并立即返回 `INTERRUPTED`。先在 [流式测试](../apps/gateway/src/__tests__/agent-streaming.test.ts) 用受控适配器模拟中断成功、拒绝、超时及迟到事件。沿 [回合控制](../apps/gateway/src/runtime/handlers/control-handlers.ts) → [流式回合](../apps/gateway/src/runtime/handlers/turn-handlers.ts) → [ACP 会话](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 分别验证请求送达、引擎停止与工具收尾。
 
@@ -116,6 +116,18 @@
 | 2026-12-16 / Codex / A2c | 正式 CLI、生产 AcpChapterDriver 同时持有两个 Worker，各自绑定独立 MCP 端点。仅在本机模拟 Responses，挂起首个请求并取消它。 | 两个请求均已到达服务，首个连接 abort 且回执 cancelled，第二个 end_turn。两端工具执行分别 0 和 1，两个 DELETE 200，closeErrors 为空，验证进程退出 0。 | 真实模型的主动调用与批任务仍待单独验证。 |
 | 2026-12-16 / Codex / A2c | 补充原生审批与手动验证说明，并以生产对话池在本机合成响应下拒绝一次 WRITE。 | CLI 收到 user cancelled MCP tool call，isError=true，网关记录 0 条，DELETE 200。脚本模型后续回复令回合正常结束，未把它当作写入证据。 | 完成最终校验，固定工具运行时白名单暂不扩大。 |
 | 2026-12-16 / Codex / A2c | 分支 work/agent-lifecycle 的 10 个改动源码及测试文件与验证副本逐字节一致，另更新两份文档。工作树和验证目录无本轮残留进程。 | 按序通过 bun test --timeout 20000（25 文件 240 通过、2 手动跳过）、bunx tsc -b --force、git diff --check、bun run test:all（316 文件 1753 通过、9 跳过、0 失败）、bun --filter @lexdistill/web build 和 bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过联网新闻 3、桌面窗口 4、手动模型 2。Web 大分块警告仍在。 | A2c 待单次授权复测修复后的 gpt-6-luna。另需多轮恢复、真实批处理和中断证据。D1 跨重启未决请求保留，H1 未触发，未验收安装包。 |
+| 2026-12-16 / Codex / A2c | 接续 402e293，获准用 1 条合成请求验证修复后的 ChatGPT 原生 Luna。 | 独立副本冻结安装与 PDF 组件验证通过。CLI 0.177.4 已登录 ChatGPT。 | 执行单轮挑战，记录工具实际调用与清理结果。 |
+| 2026-12-16 / Codex / A2c | 执行授权的 1 条真实请求。ChatGPT 账户、codex-native、gpt-6-luna low、临时只读会话。 | 单轮测试失败。9.820 秒 end_turn，发现 1 次，两次工具均真实到达网关，依次为 luna_check 和 luna_verify 且均返回 ok。传码相等断言失败，最终回执未匹配。close 成功、断开、DELETE 200。 | 检查参数与返回值传递，区分网关执行成功与挑战通过。未追加外部请求。 |
+| 2026-12-16 / Codex / A2c | 使用临时空 HOME、合成密钥、正式 CLI 和 AcpAdapterPool，先调用工具并关闭，再用 restore-only 打开同一线程并重新调用。 | 两次 tools/list 和 tools/call 200，线程 ID 相同，第二次调用进入新 token，两个 DELETE 200。响应体内的 JSON 位于 MCP content[0].text，未观察到 code 变动。真实传码失败原因尚不确定。 | 让原生验证明确读取 MCP 文本中的 JSON，拒绝无效传码，区分新会话与严格恢复。 |
+| 2026-12-16 / Codex / A2c | 为 AcpAdapter 的 restore-only 增加防线。返回线程必须匹配且 openReport.sessionRestored 明确为真，否则关闭未绑定句柄，不配置模型，不发请求。显式 restore-or-create 仍按原语义提示。 | acp-session-config 首测误收新线程，修复后 13 通过。生产对话池与正式 CLI 在本机合成服务复测，严格恢复通过，两个端点各执行 1 次。 | 改进真实探针，验证模型处理 MCP 文本、恢复后新端点和工具回执。 |
+| 2026-12-16 / Codex / A2c | 原生探针明确要求先解析 MCP content[0].text 内 JSON，错误传码返回失败。增加可选 resume 模式，只有首轮严格通过才关闭并恢复同一线程，换端点后用上轮回执执行一次内存写入，核对新确认码。 | 默认离线测试 1 通过、1 跳过，断言错误码、错误回执和重复提交均被拒绝。 | 验证本机合成完整流程和类型检查。未经单独授权不运行外部模式。 |
+| 2026-12-16 / Codex / A2c | 用本机 Responses 和正式 CLI 受控运行新版探针。修正模拟服务误选调用 ID 的问题，探针改为 HTTP 服务正常收尾。 | 故意传错值时 luna_verify 失败且第二回合未发。严格恢复原线程时，服务确实收到前次回执，三次调用、两次回执校验均通过。提前等待 DELETE 超时，改为断开客户端后核对，两次 DELETE 200。单轮模式也通过。脚本响应不代表真实模型验证。 | 保留真实能力门禁，核对产品路径并执行门禁。 |
+| 2026-12-16 / Codex / A2c | WebSocket 只绑定连接和用户，回合处理器按实际通道、用户及规范化运行时校验历史线程。明确续接时使用 restore-only。引擎返回其他归属的已知线程时先关闭，不挂载、不发送、不覆盖历史。 | 新增用例修复前 2 失败，修复后 agent-streaming、acp-conversation-ledger 与 gateway-websocket 共 32 通过，覆盖旧 ChatGPT ID 迁移、上下文推断通道、拒绝未知与错误归属及历史不变。 | 执行工程门禁并复核本轮资源。 |
+| 2026-12-16 / Codex / A2c | 运行第一轮定向门禁，排查旧测试跨用例共享会话台账。 | 243 通过、2 跳过、1 失败。turn-summary 的“含例句脚手架”用例和其他通道共用 mock-thread-001 及磁盘台账，触发新归属保护。 | 改用逐例独立内存台账，保留产品归属限制和断言。 |
+| 2026-12-16 / Codex / A2c | 隔离 turn-summary 和 agent-streaming 的模拟台账。 | 复测定向 25 文件 244 通过、2 手动跳过，类型检查与 diff --check 通过。 | 审查端点归属冲突时的释放方式。临时会话的常规 close 可能调用 delete，冲突时必须仅解绑，不得归档其他人的线程。 |
+| 2026-12-16 / Codex / A2c | AgentSession.close 支持保留线程。仅当归属冲突时，临时会话也只撤权、解绑，避免调用 SDK delete 归档原线程。普通临时会话仍按原策略清理。 | 新增网关和适配器断言首测 2 失败，修复后 agent-streaming 与 acp-session-approval 共 43 通过，重复 close 也不会触发 delete。 | 以最终源码重新完整执行门禁。 |
+| 2026-12-16 / Codex / A2c | 记录中途全仓结果。验证目录运行期间同步了新测试，运行进程仍缓存修改前的适配器，不能用本轮结果验收。 | 1757 通过、9 跳过、1 失败，失败项为 closes without archiving an unverified thread。单独新进程已通过相同用例。 | 另存首轮日志，最终门禁期间不再同步源码。 |
+| 2026-12-16 / Codex / A2c | 最终 12 个变更文件与固定验证副本逐字节一致，之后只追加交接记录。工作树与验证目录无本轮残留进程。 | 按序通过定向测试（25 文件 245 通过、2 手动跳过）、bunx tsc -b --force、git diff --check、bun run test:all（316 文件 1758 通过、9 跳过、0 失败，含防误归档）、bun --filter @lexdistill/web build、bun install --frozen-lockfile --ignore-scripts（766 项无变化）。跳过联网新闻 3、桌面窗口 4、手动模型 2。Web 主包约 2.68 MB。 | 下一项在单次授权下运行新版 Luna 挑战，需明确单轮或恢复模式。真实批处理与中断尚未验证。暂不扩大固定工具白名单，不宣称已交付。D1 未决请求仍需对账，H1 未触发。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收

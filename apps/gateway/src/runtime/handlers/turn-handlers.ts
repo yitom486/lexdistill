@@ -102,6 +102,9 @@ async function handleTurnSendInner(
       : undefined;
   // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-native。
   const runtimeId = resolveAgentRuntimeId(requestedRuntimeId);
+  const owns = (id: string) => server.acpLedger.owns(id, userId, turn.lane, runtimeId);
+  const mismatch = () => err(new BusinessError('E_SESSION_OWNER', '无法确认原会话归属，请重新选择对话。', 'VALIDATION'));
+  if (preferredThreadId && !owns(preferredThreadId)) return mismatch();
   const wantedAdapter = 'acp' as const;
   const preferPersistent =
     payload.agentOptions?.ephemeral === false
@@ -238,6 +241,7 @@ async function handleTurnSendInner(
       effort?: string;
       approvalPolicy?: string;
       resumeThreadId?: string;
+      restorePolicy?: 'restore-only';
       ephemeral?: boolean;
     } = {
       // 同一 Gateway WS session 下按 lane 分 key，会话互不覆盖
@@ -248,7 +252,10 @@ async function handleTurnSendInner(
     if (preferredModel) sessionOpts.model = preferredModel;
     if (preferredEffort) sessionOpts.effort = preferredEffort;
     if (preferredApproval) sessionOpts.approvalPolicy = preferredApproval;
-    if (resumeThreadId) sessionOpts.resumeThreadId = resumeThreadId;
+    if (resumeThreadId) {
+      sessionOpts.resumeThreadId = resumeThreadId;
+      sessionOpts.restorePolicy = 'restore-only';
+    }
     if (preferPersistent === true) sessionOpts.ephemeral = false;
     if (preferPersistent === false) sessionOpts.ephemeral = true;
 
@@ -259,10 +266,13 @@ async function handleTurnSendInner(
       : server.agentAdapter;
     const sessionRes = await adapter.createSession(sessionOpts);
     if (isOk(sessionRes)) {
-      if (turn.stopping) {
-        const closed = await sessionRes.value.close();
+      const openedId = sessionRes.value.threadId;
+      const conflict = !!openedId && server.acpLedger.has(openedId) && !owns(openedId);
+      if (turn.stopping || conflict) {
+        const closed = await sessionRes.value.close({ preserveThread: conflict });
         if (!closed.ok) return err(closed.error);
         turn.check();
+        return mismatch();
       }
       turn.session = sessionRes.value;
       server.sessionManager.attachAgentSession(

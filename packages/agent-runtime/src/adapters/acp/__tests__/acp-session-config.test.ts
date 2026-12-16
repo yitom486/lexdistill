@@ -229,3 +229,31 @@ describe('AcpAdapter 建会话 configId 发现与配置校验', () => {
     await adapter.shutdown('test');
   });
 });
+
+it('requires positive evidence for restore-only and closes any unverified handle before configuration', async () => {
+  for (const [sessionId, sessionRestored] of [['new', true], ['requested', false], ['requested', undefined], ['requested', true]] as const) {
+    const handle = trackHandle([]);
+    let closes = 0;
+    const adapter = makeAdapter({
+      ...handle, sessionId,
+      ...(sessionRestored === undefined ? {} : { openReport: { sessionRestored } }),
+      close: async () => { ++closes; return { ok: true }; },
+    });
+    try {
+      const result = await adapter.createSession({
+        ...SESSION_OPTS, resumeThreadId: 'requested', restorePolicy: 'restore-only',
+      });
+      if (sessionId === 'requested' && sessionRestored) {
+        expect(result.ok).toBe(true);
+        expect(closes).toBe(0);
+      } else {
+        expect(result).toMatchObject({ ok: false, error: { code: 'E_ACP_RESTORE_UNCONFIRMED' } });
+        expect(handle.calls).toHaveLength(0);
+        expect(closes).toBe(1);
+      }
+    } finally {
+      await adapter.shutdown();
+    }
+    expect(closes).toBe(1);
+  }
+});

@@ -66,7 +66,7 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
   });
 
   it('should stream agent turn with AGENT_TURN_START, AGENT_TEXT_DELTA, and AGENT_TURN_COMPLETED', async () => {
-    const server = new GatewayServer(repo, makeStreamingMockAdapter());
+    const server = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const emittedEvents: WsEnvelope[] = [];
     const envelope: WsEnvelope = {
       version: '1.0',
@@ -128,7 +128,7 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
   });
 
   it('助词查询进入 ACP，不被旧课程快查截获', async () => {
-    const gateway = new GatewayServer(repo, makeStreamingMockAdapter());
+    const gateway = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const events: WsEnvelope[] = [];
     const res = await gateway.handleClientMessage({
       version: '1.0',
@@ -144,7 +144,7 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
   });
 
   it('should allow CLIENT_TURN_INTERRUPT to halt streaming generation', async () => {
-    const server = new GatewayServer(repo, makeStreamingMockAdapter());
+    const server = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const emittedEvents: WsEnvelope[] = [];
     const sessionId = 'sess_interrupt_test';
 
@@ -464,5 +464,69 @@ describe('Agent turn ownership', () => {
     t.late.resolve();
     expect(calls).toBe(1);
     expect(await t.gateway.listAgentSessionItems({ sessionId: t.sessionId + ':coach' })).toMatchObject({ value: { items: [] } });
+  });
+});
+
+describe('Agent thread restoration', () => {
+  function fixture() {
+    const adapter = makeStreamingMockAdapter();
+    const create = adapter.createSession.bind(adapter);
+    const releases: unknown[] = [];
+    const openings: Parameters<AgentAdapter['createSession']>[0][] = [];
+    adapter.createSession = async options => {
+      openings.push(options);
+      const result = await create(options);
+      if (result.ok) result.value.close = async options => {
+        releases.push(options);
+        return ok(undefined);
+      };
+      return result;
+    };
+    const gateway = new GatewayServer(undefined, adapter, memoryAcpLedgerBackend());
+    const send = (threadId?: string) => gateway.handleClientMessage({
+      id: crypto.randomUUID(), version: '1.0', type: WsEventTypes.CLIENT_TURN_SEND,
+      sessionId: 'isolated', timestamp: Date.now(),
+      payload: {
+        userId: 'u', input: 'go', contextSnapshot: { userIntentHint: 'FREE_COACH' },
+        agentOptions: { threadId },
+      },
+    });
+    return { gateway, ledger: gateway.acpLedger, openings, releases, send };
+  }
+
+  it('checks the effective lane, runtime and owner before opening a thread', async () => {
+    const { gateway, ledger, openings, send } = fixture();
+    try {
+      for (const [userId, lane, runtimeId] of [
+        ['other', 'coach', 'codex-native'], ['u', 'learning', 'codex-native'], ['u', 'coach', 'custom'],
+      ] as const) {
+        const id = crypto.randomUUID();
+        ledger.recordSessionCreated({ acpSessionId: id, userId, lane, runtimeId });
+        expect((await send(id)).ok).toBe(false);
+      }
+      expect((await send('unknown')).ok).toBe(false);
+      expect(openings).toHaveLength(0);
+      ledger.recordSessionCreated({ acpSessionId: 'mock-thread-stream', userId: 'u', lane: 'coach', runtimeId: 'codex-acp' });
+      expect((await send('mock-thread-stream')).ok).toBe(true);
+      expect(openings).toMatchObject([{ resumeThreadId: 'mock-thread-stream', restorePolicy: 'restore-only' }]);
+    } finally {
+      await gateway.activeTurns.shutdown();
+    }
+  });
+
+  it('never reassigns an existing transcript when the adapter returns a colliding thread', async () => {
+    const { gateway, ledger, releases, send } = fixture();
+    const id = 'mock-thread-stream';
+    ledger.recordSessionCreated({ acpSessionId: id, userId: 'other', lane: 'coach', runtimeId: 'codex-native' });
+    ledger.recordTurn(id, { user: 'before', agent: 'original', source: 'agent' });
+    const before = ledger.getTranscriptItems(id);
+    try {
+      expect((await send()).ok).toBe(false);
+      expect(ledger.getTranscriptItems(id)).toEqual(before);
+      expect(releases).toEqual([{ preserveThread: true }]);
+      expect(gateway.sessionManager.getAgentSession('isolated', 'coach') ?? null).toBeNull();
+    } finally {
+      await gateway.activeTurns.shutdown();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { normalizeAgentRuntimeId } from '../router/runtime-catalog.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BusinessError } from '@lexdistill/shared';
@@ -164,10 +165,11 @@ export class AcpConversationLedger {
     }
   }
 
-  public owns(threadId: string, userId: string, lane: string): boolean {
+  public owns(threadId: string, userId: string, lane: string, runtimeId: string): boolean {
     this.ensureLoaded();
     const entry = this.conversations.get(threadId);
-    return entry?.userId === userId && entry.lane === lane;
+    return entry?.userId === userId && entry.lane === lane &&
+      normalizeAgentRuntimeId(entry.runtimeId) === normalizeAgentRuntimeId(runtimeId);
   }
 
   public has(acpSessionId: string): boolean {

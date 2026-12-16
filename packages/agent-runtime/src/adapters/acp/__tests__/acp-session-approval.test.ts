@@ -192,6 +192,19 @@ describe('AcpAgentSession approval', () => {
     }
   });
 
+  it('closes without archiving an unverified thread, even for a temporary session', async () => {
+    const calls: string[] = [];
+    const session = new AcpAgentSession('probe', HANDLE.sessionId, {
+      ...HANDLE,
+      close: async () => { calls.push('close'); return { ok: true }; },
+      delete: async () => { calls.push('delete'); return { ok: true }; },
+    }, [], undefined, token => { calls.push(token); }, { ephemeral: true });
+    session.attachMcpTokens(['revoke']);
+    expect((await session.close({ preserveThread: true })).ok).toBe(true);
+    expect((await session.close()).ok).toBe(true);
+    expect(calls).toEqual(['revoke', 'close']);
+  });
+
   it('close 按 ephemeral 分流 delete/close，容忍 ACP_UNSUPPORTED 并清理适配器会话表', async () => {
     const calls: string[] = [];
     let capturedOnPermission: ((payload: AcpPermissionPayload) => Promise<AcpPermissionResolution>) | undefined;

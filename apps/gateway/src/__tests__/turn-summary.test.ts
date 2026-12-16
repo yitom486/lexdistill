@@ -280,7 +280,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
   });
 
   it('场景1 建会话失败：Agent createSession 失败 → fallback + 结构化 failure', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'session-create-fail' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'session-create-fail' }), memoryAcpLedgerBackend());
     const sessionId = createWsSession(server);
     const envelopes: WsEnvelope[] = [];
     const res = await server.handleClientMessage(makeTurnEnvelope(sessionId), (e) =>
@@ -306,7 +306,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
   });
 
   it('场景2 流中失败：Agent 流式 ERROR → fallback + STREAM failure', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'stream-error' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'stream-error' }), memoryAcpLedgerBackend());
     const sessionId = createWsSession(server);
     const envelopes: WsEnvelope[] = [];
     const res = await server.handleClientMessage(makeTurnEnvelope(sessionId), (e) =>
@@ -332,7 +332,8 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
     );
     const server = new GatewayServer(
       repo,
-      makeMockAdapter({ scenario: 'stream-error', streamError })
+      makeMockAdapter({ scenario: 'stream-error', streamError }),
+      memoryAcpLedgerBackend()
     );
     const sessionId = createWsSession(server);
     const envelopes: WsEnvelope[] = [];
@@ -391,7 +392,7 @@ describe('P3-C Gateway 回合执行摘要（4 场景端到端）', () => {
   });
 
   it('场景4 用户中断：CLIENT_TURN_INTERRUPT → INTERRUPTED + INTERRUPTED failure', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'interruptible' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'interruptible' }), memoryAcpLedgerBackend());
     const sessionId = createWsSession(server);
     const envelopes: WsEnvelope[] = [];
 
@@ -455,7 +456,7 @@ describe('关键词模板已删除：触发词不再截获回合，一律经 Age
   }
 
   it('含“例句”脚手架的拼装 prompt 直达 Agent（streamed），不再被模板截获', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }), memoryAcpLedgerBackend());
     const sessionId = createWsSession(server);
     const envelopes: WsEnvelope[] = [];
     const res = await server.handleClientMessage(makeTutorEnvelope(sessionId), (e) =>
@@ -487,7 +488,7 @@ describe('client.tool.result：客户端工具回执只确认、永不报错', (
   }
 
   it('正常回执 → TOOL_RESULT_ACK，不再报 E_UNSUPPORTED_EVENT', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }), memoryAcpLedgerBackend());
     const res = await server.handleClientMessage(
       makeToolResultEnvelope({ callId: 'call_1', toolName: 'ui.present', ok: true })
     );
@@ -500,7 +501,7 @@ describe('client.tool.result：客户端工具回执只确认、永不报错', (
   });
 
   it('畸形回执同样确认（永不抛错中断回合）', async () => {
-    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }));
+    const server = new GatewayServer(repo, makeMockAdapter({ scenario: 'success' }), memoryAcpLedgerBackend());
     const res = await server.handleClientMessage(makeToolResultEnvelope({}));
     expect(isOk(res)).toBe(true);
   });

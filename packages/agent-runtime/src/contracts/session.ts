@@ -58,7 +58,7 @@ export interface AgentSession {  /** 实际注入的原生工具声明，由 Ada
   interrupt(): Promise<Result<void, BusinessError>>;
 
   /**
-   * 关闭会话
+   * 关闭会话。未确认线程归属时仅解除绑定，禁止删除或归档原线程。
    */
-  close(): Promise<Result<void, BusinessError>>;
+  close(options?: { preserveThread?: boolean }): Promise<Result<void, BusinessError>>;
 }
