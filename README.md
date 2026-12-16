@@ -14,6 +14,8 @@ LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FS
 
 顶层协作原则见 [`AGENTS.md`](./AGENTS.md)。
 
+[用户指南](./docs/user-guide/README.md) · [做第一张闪卡](./docs/user-guide/start.md) · [复习和订正错题](./docs/user-guide/review.md)
+
 ## 仓库结构
 
 ```text

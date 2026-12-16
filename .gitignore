@@ -4,6 +4,7 @@
 
 # Agent workspace droppings (machine-local session tokens/ports; never commit)
 .agents/
+.tele_bot_uploads/
 
 # Dependencies
 node_modules/

@@ -259,6 +259,7 @@
 | 2026-12-16 / Codex / UI3 | UI3g 已更新交互设计与架构说明。候选代码通过本地门禁，独立预览服务已退出。 | 按序通过定向 21 文件 83 项、bunx tsc -b --force、git diff --check、bun run test:all（337 文件 1803 通过、18 跳过、0 失败）、Web 构建、冻结安装 762 项无变化和厂商扫描。 | 保留 Web 分块超过 500 kB 警告。待 Linux CI。后续安装态测真实模型断连与设备撤权，不将受控测试视为实机验收。 |
 | 2026-12-16 / Codex / UI3 | UI3h 候选代码 `0f937ae` 在独立 Gateway、临时文件库和已登录 ChatGPT 上以 codex-native 调用 gpt-6-luna low。只使用一份合成英语过去时答案。 | 原生 HTTP 200，19934 ms，返回 70 分并记录错题。关闭 Gateway 和数据库后重建两者，禁用模型调用，重放得到逐字段相同的 200 回执、错题共 1 条，重放模型调用数 0。另造中断待定记录返回 E_WRITING_UNCONFIRMED，同编号改答案返回 E_WRITING_CONFLICT。 | 仅验证这一份答案的端到端链路与持久化，未验证评分准确率。待 GitHub Actions、安装后 WebView 和真实音频设备验收。 |
 | 2026-12-16 / Codex / UI3 | UI3i 代码 `0f937ae` 已通过 [Linux CI](https://github.com/yitom486/lexdistill/actions/runs/49793559199)。实测结束后隔离端口已释放，临时库、浏览器配置和探针已清理。 | 远端工作区 337 文件 1803 通过、18 跳过、0 失败。类型检查、厂商扫描、Web 构建、Gateway 编译与独立启动检查均通过，Tauri Rust 10 项通过。 | 此后仅回写台账。UI2、UI3 仍需在安装态实测，S1 继续验证三平台升级及资产恢复。未合并 master，未发布。 |
+| 2026-12-16 / Codex / UI3 | UI3j 将主工作区已有的四份使用指南同步到 `docs/user-guide/`，在 README 补入口，忽略 `.tele_bot_uploads/`。保留候选分支的架构说明。 | 四份指南与原件逐字节一致，9 个本地链接均有目标，`git check-ignore` 命中会话附件，`git diff --check` 通过。仅文档与忽略规则变动，未做安装态验收。 | 后续继续在安装态验证 UI2、UI3，并检查 S1 升级及学习资产恢复。 |
 | YYYY-MM-DD / 负责人 / 任务 ID | 修改路径或提交 | 命令、结果、未验证范围或阻塞原因 | 下一个具体动作 |
 
 ### I0 验收
