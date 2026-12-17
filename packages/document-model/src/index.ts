@@ -15,3 +15,5 @@ export * from './toc.js';
 export * from './chapter-source.js';
 export * from './textbook-learning-content.js';
 export * from './textbook-content-operations.js';
+export * from './printed-answer.js';
+export * from './printed-layout.js';

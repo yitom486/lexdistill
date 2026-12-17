@@ -12,6 +12,7 @@ import { PlanIntentBanner } from './PlanIntentBanner.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { useQuestionsQuery } from '../queries/cards-mistakes-questions.js';
 import { useGenerateAdaptiveQuizMutation } from '../queries/useAgentMutations.js';
+import { writingScope } from '../stores/writing-session.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { toQuizQuestionItem } from '../lib/quiz-question.js';
@@ -23,7 +24,9 @@ export function AdaptiveQuizWorkbench({ onOpenTutor }: { onOpenTutor: (context: 
   const generate = useGenerateAdaptiveQuizMutation();
   const presented = useStudySessionStore(s => s.presentedQuiz);
   const planIntent = useStudySessionStore(s => s.planIntent);
-  const [mode, setMode] = useState('OBJECTIVE');
+  const [mode, setMode] = useState(() =>
+    useStudySessionStore.getState().writingResume === writingScope(userId, shell.track, 'quiz')
+      ? 'SUBJECTIVE' : 'OBJECTIVE');
   const [round, setRound] = useState(0);
   const objective = (presented?.questions ?? []).filter(q =>
     ['MULTIPLE_CHOICE', 'FILL_IN_BLANK', 'SENTENCE_REORDER'].includes(q.type) && inferLanguageFromSkillId(q.testedSkillId) === shell.track);

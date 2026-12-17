@@ -5,6 +5,7 @@
  * （与 tauri.conf.json `bundle.externalBin` 的 `binaries/lexdistill-gateway` 对应；
  * 运行时由桌面壳经 STUDY_STUDIO_DB / GATEWAY_PORT 环境变量指定库路径与端口）。
  */
+import { inlineImportPool } from './inline-import-pool.js';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { preparePdfRuntime } from '../src/infrastructure/pdf-runtime/pdf-runtime-provision.js';
@@ -195,13 +196,15 @@ async function createInlineCodemodePlugin() {
 }
 
 const inlineCodemode = await createInlineCodemodePlugin();
+const pool = inlineImportPool();
 
 const result = await Bun.build({
   entrypoints: [
     Bun.fileURLToPath(new URL('../src/sidecar.ts', import.meta.url)),
     createRequire(import.meta.url).resolve('jsdom/lib/jsdom/living/xhr/xhr-sync-worker.js'),
   ],
-  plugins: [inlineCssTreePatchPlugin, inlineCodemode.plugin],
+  plugins: [inlineCssTreePatchPlugin, inlineCodemode.plugin, pool.plugin],
+  define: { __LEXDISTILL_BUNDLED_ENGINE__: 'true' },
   // jsdom resolves ./xhr-sync-worker.js relative to the compiled entry point.
   naming: { entry: '[name].[ext]' },
   compile: { outfile },
@@ -212,6 +215,7 @@ if (!result.success) {
   for (const log of result.logs) console.error(log);
   process.exit(1);
 }
+if (!pool.wasEmbedded()) throw new Error('AgentPools 原生扩展未打包。');
 if (!inlineCodemode.wasPatched()) {
   console.error('[build-sidecar] codemode-wasm 模块未被内联插件命中，拒绝产出失效 sidecar');
   process.exit(1);

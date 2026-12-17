@@ -1,54 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
-import { createStore, useStore } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { useStore } from 'zustand';
+import { createReadingRound, initialReadingRound, type ReadingRound } from '../../stores/reading-session.js';
 import { toast } from 'sonner';
 import type { ReadingPassageSet } from '@lexdistill/protocol';
 import { sound } from '../../utils/audio.js';
 import { useSubmitReadingPracticeMutation } from '../../queries/reading-news-queries.js';
 import { fireSuccessConfetti } from '../magicui/index.js';
 
-type Round = {
-  round: number;
-  stepIndex: number;
-  selected: string | null;
-  submitted: boolean;
-  answers: string[];
-  awaiting: boolean;
-};
-
-function initial(round: number): Round {
-  return { round, stepIndex: 0, selected: null, submitted: false, answers: [], awaiting: false };
-}
-
-function restore(value: unknown, set: ReadingPassageSet, empty: Round) {
-  const saved = value as Round;
-  const questions = set.questions;
-  const valid = (choice: string, i: number) => questions[i]?.options.some(option => option.key === choice);
-  if (saved?.round !== empty.round || !Number.isInteger(saved.stepIndex) || !questions[saved.stepIndex] ||
-      !Array.isArray(saved.answers) || saved.answers.length < saved.stepIndex || !saved.answers.every(valid) ||
-      (saved.selected !== null && !valid(saved.selected, saved.stepIndex)) ||
-      typeof saved.submitted !== 'boolean' || typeof saved.awaiting !== 'boolean' ||
-      (saved.submitted && saved.answers[saved.stepIndex] !== saved.selected) ||
-      (saved.awaiting && (!saved.submitted || saved.stepIndex !== questions.length - 1 || saved.answers.length !== questions.length))) {
-    return empty;
-  }
-  return saved;
-}
-
 export function useReadingRound(set: ReadingPassageSet | undefined, userId: string, scope: string) {
   const submit = useSubmitReadingPracticeMutation(userId);
   // 同篇重新拉取时仍以本轮开始时的轮次提交，不能因后台刷新追加一轮。
-  const store = useMemo(() => createStore<Round>()(persist(
-    () => initial((set?.lastAttempt?.round ?? 0) + 1), {
-      name: 'lexdistill-reading:' + scope,
-      merge: (saved, empty) => set && saved ? restore(saved, set, empty) : empty,
-    },
-  )), [scope]);
+  const store = useMemo(() => createReadingRound(scope, set), [scope]);
   const current = useRef(store);
   current.current = store;
   const state = useStore(store);
   const [writeError, setWriteError] = useState(false);
-  const save = (change: Partial<Round>) => {
+  const save = (change: Partial<ReadingRound>) => {
     try {
       store.setState(change);
       setWriteError(!store.persist);
@@ -98,7 +65,7 @@ export function useReadingRound(set: ReadingPassageSet | undefined, userId: stri
           sound.playSuccess();
         }
         toast.success(`本篇成绩已保存：${receipt.score}/${totalQuestions} 题正确。`);
-        save(initial(receipt.round + 1));
+        save(initialReadingRound(receipt.round + 1));
         try { store.persist?.clearStorage(); } catch { setWriteError(true); }
       },
       onSettled() { sending.current = false; },

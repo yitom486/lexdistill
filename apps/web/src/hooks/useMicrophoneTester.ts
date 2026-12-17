@@ -1,6 +1,9 @@
+import { describeMicError } from '../lib/mic-error.js';
 import { useInputDevices } from './useInputDevices.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAudioInputStore } from '../stores/useAudioInputStore.js';
+
+export const MIC_TEST_SECONDS = 30;
 
 export type MicPermissionState = 'idle' | 'requesting' | 'granted' | 'denied' | 'unsupported';
 export interface UseMicrophoneTesterResult {
@@ -29,6 +32,7 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
   const mounted = useRef(true);
   const requestEpoch = useRef(0);
   const requesting = useRef(false);
+  const deadline = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -37,9 +41,14 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
   const stopTest = useCallback(() => {
     requestEpoch.current++;
     requesting.current = false;
+    if (deadline.current !== null) window.clearTimeout(deadline.current);
+    deadline.current = null;
     if (animFrameIdRef.current !== null) cancelAnimationFrame(animFrameIdRef.current);
     animFrameIdRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
     streamRef.current = null;
     void audioContextRef.current?.close().catch(() => {});
     audioContextRef.current = null;
@@ -64,6 +73,12 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
     }
     requesting.current = true;
     setPermissionState('requesting');
+    const interrupt = (message: string) => {
+      if (!current()) return;
+      stopTest();
+      setErrorMessage(message);
+    };
+    deadline.current = window.setTimeout(() => interrupt('等待麦克风授权超时，请重试。'), 20_000);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : true,
@@ -73,26 +88,32 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      window.clearTimeout(deadline.current);
+      deadline.current = window.setTimeout(() => {
+        if (current()) stopTest();
+      }, MIC_TEST_SECONDS * 1000);
       streamRef.current = stream;
+      stream.getTracks().forEach((track) => {
+        track.onended = () => interrupt('麦克风连接已断开，请检查设备后重试。');
+      });
       setPermissionState('granted');
       const Constructor = window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new Constructor();
       audioContextRef.current = ctx;
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.3;
+      analyser.fftSize = 2048;
       ctx.createMediaStreamSource(stream).connect(analyser);
       analyserRef.current = analyser;
       setIsTesting(true);
       void refreshDevices();
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      const data = new Float32Array(analyser.fftSize);
       const updateLevel = () => {
         if (!current() || !analyserRef.current) return;
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (const value of data) sum += value;
-        setInputLevel(Math.min(100, Math.round((sum / data.length / 96) * 100)));
+        analyser.getFloatTimeDomainData(data);
+        let peak = 0;
+        for (const value of data) peak = Math.max(peak, Math.abs(value));
+        setInputLevel(Math.min(100, Math.round(peak * 100)));
         animFrameIdRef.current = requestAnimationFrame(updateLevel);
       };
       animFrameIdRef.current = requestAnimationFrame(updateLevel);
@@ -103,13 +124,14 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
       const name = err instanceof Error ? err.name : '';
       const denied = name === 'NotAllowedError' || name === 'SecurityError';
       setPermissionState(denied ? 'denied' : permissionGranted ? 'granted' : 'idle');
-      setErrorMessage(denied
-        ? '麦克风权限已被拒绝，请在系统或应用设置中允许麦克风权限。'
-        : name === 'NotFoundError' || name === 'OverconstrainedError'
-          ? '未找到所选麦克风，请刷新设备或改用系统默认。'
-          : name === 'NotReadableError'
-            ? '麦克风暂时无法使用，可能被其他应用占用。'
-            : '无法启动麦克风测试，请检查设备后重试。');
+      const missing = name === 'NotFoundError' || name === 'OverconstrainedError';
+      if (missing && selectedDeviceId) {
+        setErrorMessage('未找到所选麦克风，请刷新设备或改用系统默认。');
+      } else if (missing || denied || name === 'NotReadableError' || name === 'AbortError') {
+        setErrorMessage(describeMicError(err));
+      } else {
+        setErrorMessage('无法启动麦克风测试，请检查设备后重试。');
+      }
     } finally {
       if (current()) requesting.current = false;
     }
@@ -118,7 +140,12 @@ export function useMicrophoneTester(): UseMicrophoneTesterResult {
   useEffect(() => {
     mounted.current = true;
     if (!navigator.mediaDevices?.enumerateDevices) setPermissionState('unsupported');
+    const hide = () => { if (document.hidden) stopTest(); };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', stopTest);
     return () => {
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', stopTest);
       mounted.current = false;
       stopTest();
     };

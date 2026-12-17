@@ -224,7 +224,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
               </h3>
               <InputDeviceLabel />
               <p className="mt-2 text-sm leading-6 text-ink-mute">
-                朗读「{currentWord.kanji}」。录音仅在本机分析，分析后释放。换词会清除对照数据。
+                朗读「{currentWord.kanji}」。本机分析约 60–400 Hz 的音高，分析后释放录音。换词会清除对照数据。
               </p>
             </div>
 
@@ -237,9 +237,9 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
             <div className="space-y-2">
               {recorder.isRecording ? (
                 <div className="space-y-2">
-                  {recorder.phase === 'recording' && <Progress value={recorder.recordingProgress} />}
+                  {recorder.phase === 'recording' && <Progress value={recorder.recordingProgress} aria-label="跟读录音进度" />}
                   <p className="text-xs text-center text-selection-ink font-semibold">
-                    {recorder.phase === 'requesting' ? '正在等待麦克风权限…' : recorder.phase === 'analyzing' ? '正在分析录音…' : `正在录音，请朗读：${currentWord.kana}`}
+                    {recorder.phase === 'requesting' ? '正在准备麦克风，请按提示授权…' : recorder.phase === 'analyzing' ? '正在分析录音…' : `正在录音，请朗读：${currentWord.kana}`}
                   </p>
                   <Button size="sm" variant="outline" onClick={recorder.cancelRecording}>取消本次录音</Button>
                 </div>
@@ -254,6 +254,7 @@ export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
               )}
             </div>
 
+            {recorder.notice && <p role="status" className="text-sm text-ink-muted">{recorder.notice}</p>}
             {recorder.error && <p role="alert" className="text-sm text-ink-rose-600">{recorder.error}</p>}
             {recorder.evalResult && (
               <PitchEvalScorecard result={recorder.evalResult} />

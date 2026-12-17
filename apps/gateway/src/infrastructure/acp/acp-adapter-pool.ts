@@ -1,3 +1,4 @@
+import { importTiming } from './import-timing.js';
 import { createRuntimeClient, sessionConfig } from './client.js';
 import {
   DEFAULT_RUNTIME_REGISTRY,
@@ -11,7 +12,7 @@ import { AcpAdapter } from '@lexdistill/agent-runtime';
 import type { AcpAdapterOptions } from '@lexdistill/agent-runtime';
 import { nativeMcpCallbacks } from './native-mcp.js';
 import { SESSION_MCP_SERVER_NAME, type SessionToolBridge } from '../../runtime/mcp/session-tool-bridge.js';
-import { getAgentRuntimeOptions, type AgentRuntimeOptions } from '../../runtime/router/runtime-options.js';
+import { RuntimeOptionsCache, type AgentRuntimeOptions } from '../../runtime/router/runtime-options.js';
 
 export interface AcpAdapterPoolDeps {
   bridge: SessionToolBridge;
@@ -46,7 +47,17 @@ export class AcpAdapterPool {
   private readonly adapters = new Map<string, AcpAdapter>();
   private readonly specTokens = new Map<unknown, string>();
 
-  constructor(private readonly deps: AcpAdapterPoolDeps) {}
+  private readonly options: RuntimeOptionsCache;
+
+  constructor(private readonly deps: AcpAdapterPoolDeps) {
+    this.options = new RuntimeOptionsCache({
+      createClient: id => (deps.createClient ?? createRuntimeClient)(id, deps.workspaceRoot ?? process.cwd()),
+    });
+  }
+
+  invalidateProviderOptions() {
+    this.options.invalidateProvider();
+  }
 
   public get(runtimeId: string): AcpAdapter {
     const normalized = resolveAgentRuntimeId(runtimeId);
@@ -65,9 +76,8 @@ export class AcpAdapterPool {
    */
   public getRuntimeOptions(runtimeId: string, opts?: { model?: string }): Promise<AgentRuntimeOptions> {
     const normalized = resolveAgentRuntimeId(runtimeId);
-    return getAgentRuntimeOptions(normalized, {
-      createClient: id => (this.deps.createClient ?? createRuntimeClient)(id, this.deps.workspaceRoot ?? process.cwd()),
-    }, opts);
+    const start = performance.now();
+    return this.options.get(normalized, opts).finally(() => importTiming('options', start));
   }
 
   /** 运行时配额探针（无官方探针或查询失败返回 null，不伪造额度）。 */
@@ -131,7 +141,7 @@ export class AcpAdapterPool {
   }
 
   public async closeAll(reason = 'pool closed'): Promise<void> {
-    const results = await Promise.allSettled([...this.adapters.values()].map(adapter => adapter.shutdown(reason)));
+    const results = await Promise.allSettled([this.options.close(), ...Array.from(this.adapters.values(), adapter => adapter.shutdown(reason))]);
     this.adapters.clear();
     this.specTokens.clear();
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);

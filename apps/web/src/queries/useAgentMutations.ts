@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ObjectiveAnswerResultSchema,
   QuizGradingResultSchema,
+  type AssessmentModel,
   type ObjectiveAnswerInput,
   type QuizGradingResult,
 } from '@lexdistill/protocol';
@@ -9,9 +10,12 @@ import { useGatewayStore } from '../stores/useGatewayStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
+import { practiceHistoryKey } from './assessment.js';
 import { QUERY_KEYS } from './query-keys.js';
 
 export interface SubjectiveGradePayload {
+  selection: AssessmentModel | undefined;
+  verifyOnly: boolean;
   requestId: string;
   questionId: string;
   prompt: string;
@@ -19,7 +23,7 @@ export interface SubjectiveGradePayload {
   userSubmission: string;
   testedSkillId: string;
   contextSentence?: string;
-  language?: 'ja' | 'en' | 'ko';
+  language: 'ja' | 'en' | 'ko';
 }
 
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -92,6 +96,16 @@ export function useGenerateAdaptiveQuizMutation() {
   });
 }
 
+function legacyWritingOptions() {
+  const prefs = usePreferencesStore.getState();
+  const runtimeId = prefs.agentRuntimeId;
+  return {
+    runtimeId,
+    model: prefs.runtimeModels[runtimeId] || prefs.coachModelId,
+    effort: prefs.runtimeEfforts[runtimeId] || prefs.coachEffort,
+  };
+}
+
 /** 主观题真 AI 批改（走 TextbookGrading preview 通道；无模型配置大声报错） */
 export function useGradeSubjectiveMutation() {
   const queryClient = useQueryClient();
@@ -99,18 +113,21 @@ export function useGradeSubjectiveMutation() {
 
   return useMutation({
     retry: false,
-    mutationFn: async (payload: SubjectiveGradePayload): Promise<QuizGradingResult> => {
-      const prefs = usePreferencesStore.getState();
-      const runtimeId = prefs.agentRuntimeId;
-      const model = (runtimeId ? prefs.runtimeModels[runtimeId] : undefined) || prefs.coachModelId || undefined;
-      const effort = (runtimeId ? prefs.runtimeEfforts[runtimeId] : undefined) || prefs.coachEffort || undefined;
+    networkMode: 'always',
+    mutationFn: async (payload: SubjectiveGradePayload): Promise<QuizGradingResult | null> => {
+      const { selection, verifyOnly, ...submission } = payload;
+      if (!selection && !verifyOnly) throw new Error('请先选择批改模型。');
+      // 旧草稿没有保存当时的选择。只能按旧格式核对本地指纹，不能据此发起模型调用。
+      const { runtimeId, model, effort } = selection
+        ? { runtimeId: selection.runtimeId, model: selection.modelId, effort: selection.effort }
+        : legacyWritingOptions();
       const response = await fetch(
-        `${GATEWAY_BASE_URL}/api/practice/${encodeURIComponent(userId)}/grade-subjective`,
+        `${GATEWAY_BASE_URL}/api/practice/${encodeURIComponent(userId)}/grade-subjective${verifyOnly ? '/receipt' : ''}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ...payload,
+            ...submission,
             ...(runtimeId ? { runtimeId } : {}),
             ...(model ? { model } : {}),
             ...(effort ? { effort } : {}),
@@ -121,6 +138,8 @@ export function useGradeSubjectiveMutation() {
         throw new Error(await readErrorMessage(response, '批改服务暂时不可用，请稍后重试。'));
       }
       const data: unknown = await response.json();
+      if (verifyOnly && data && typeof data === 'object' && 'status' in data && data.status === 'absent'
+        && 'requestId' in data && data.requestId === payload.requestId) return null;
       const parsed = QuizGradingResultSchema.safeParse(data);
       if (!parsed.success || (data as { requestId?: unknown }).requestId !== payload.requestId ||
           parsed.data.questionId !== payload.questionId || parsed.data.userSubmission !== payload.userSubmission.trim()) {
@@ -128,7 +147,9 @@ export function useGradeSubjectiveMutation() {
       }
       return parsed.data;
     },
-    onSuccess: (result) => {
+    onSuccess: (result, { language }) => {
+      if (!result) return;
+      void queryClient.invalidateQueries({ queryKey: practiceHistoryKey({ userId, language }) });
       if (result.mistakeRecorded) {
         void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
         void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });

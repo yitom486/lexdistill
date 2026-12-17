@@ -1,16 +1,12 @@
-import { useState } from 'react';
 import { ArrowRight, Check, GraduationCap } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LearnerLevel, TargetLanguageCode } from '@lexdistill/protocol';
-import { sound } from '../utils/audio.js';
+import type { LearnerProfile } from '@lexdistill/protocol';
+import { useStartingPoint } from './user-profile/useStartingPoint.js';
+import { Switch } from './ui/switch.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
-import { fetchLanguageProfile } from '../queries/language-profile.js';
-import { invalidateAllLearningQueries } from '../queries/query-keys.js';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog.js';
 import { Button } from './ui/button.js';
-import { STUDY_GOAL_TRACK_GROUPS, LEARNER_LEVELS } from '../config/learner-profile-options.js';
+import { findTrackGroup, STUDY_GOAL_TRACK_GROUPS, LEARNER_LEVELS } from '../config/learner-profile-options.js';
 
 export function shouldShowOnboarding(state: {
   fresh: boolean;
@@ -30,53 +26,22 @@ export function OnboardingDialog() {
   if (!shouldShowOnboarding({ fresh, isFetched, dismissed: false, onboardingCompleted })) return null;
 
   // 仅在本次启动已取得有效档案后初始化草稿，后台刷新不覆盖选择。
-  return <StartingPoint key={profile.userId} language={profile.targetLanguage} level={profile.learnerLevel} />;
+  return <StartingPoint key={profile.userId} profile={profile} />;
 }
 
-function StartingPoint({ language, level }: { language: TargetLanguageCode; level: LearnerLevel }) {
-  const [track, setTrack] = useState(language);
-  const [selectedLevel, setLevel] = useState(level);
-  const userId = useUserProfileStore(s => s.profile.userId);
-  const updateProfile = useUserProfileStore(s => s.updateProfile);
-  const setActiveTab = useStudySessionStore(s => s.setActiveTab);
-  const finish = usePreferencesStore(s => s.completeOnboarding);
-  const client = useQueryClient();
-  const save = useMutation({
-    retry: false,
-    mutationFn: async (destination: 'TODAY' | 'RADAR') => {
-      change.reset();
-      const saved = await updateProfile({ targetLanguage: track, learnerLevel: selectedLevel });
-      if (!saved) throw new Error('学习档案保存失败，请检查学习服务连接后重试。');
-      return destination;
-    },
-    onSuccess: async destination => {
-      await invalidateAllLearningQueries(client);
-      finish();
-      setActiveTab(destination);
-      sound.playCorrect();
-    },
-  });
-
-  const change = useMutation({
-    retry: false,
-    mutationFn: (lang: TargetLanguageCode) => fetchLanguageProfile(client, userId, lang),
-    onSuccess: saved => {
-      setTrack(saved.targetLanguage);
-      setLevel(saved.learnerLevel);
-    },
-  });
-  const busy = save.isPending || change.isPending;
-
+function StartingPoint({ profile }: { profile: LearnerProfile }) {
+  const { track, draft, edit, selectTrack, save, change, busy, finish } = useStartingPoint(profile);
+  const { learnerLevel: selectedLevel, studyGoal } = draft;
   return (
     <Dialog open onOpenChange={open => { if (!open && !save.isPending) finish(); }}>
-      <DialogContent showCloseButton={!save.isPending} className="gap-5">
+      <DialogContent showCloseButton={!save.isPending} className="max-w-xl gap-4">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
             <GraduationCap className="size-5 text-accent-ink" />
             选择学习起点
           </DialogTitle>
           <DialogDescription className="text-sm">
-            先按自己的感受选择，之后可在「设置 → 学习档案」里调整。
+            选择想学的语言和目标，之后可以在「今日学习」里调整。
           </DialogDescription>
         </DialogHeader>
         <fieldset disabled={busy}>
@@ -85,11 +50,7 @@ function StartingPoint({ language, level }: { language: TargetLanguageCode; leve
             {STUDY_GOAL_TRACK_GROUPS.map(t => (
               <Button key={t.lang} aria-pressed={track === t.lang}
                 variant="outline"
-                className="h-11 text-sm aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink" onClick={() => {
-                  if (t.lang === track || busy) return;
-                  save.reset();
-                  change.mutate(t.lang);
-                }}>
+                className="h-11 text-sm aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink" onClick={() => selectTrack(t.lang)}>
                 {t.label}
                 {track === t.lang && <Check aria-hidden className="size-4" />}
               </Button>
@@ -97,15 +58,38 @@ function StartingPoint({ language, level }: { language: TargetLanguageCode; leve
           </div>
         </fieldset>
         <fieldset disabled={busy}>
-          <legend className="mb-2 text-sm font-semibold">当前水平</legend>
-          <div className="grid gap-2">
+          <legend className="mb-2 text-sm font-semibold">主要目标</legend>
+          <div className="flex flex-wrap gap-2">
+            {findTrackGroup(track).goals.map(goal => (
+              <Button key={goal.id} variant="outline" size="sm" aria-pressed={studyGoal === goal.id}
+                className="aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink"
+                onClick={() => edit({ studyGoal: goal.id })}>
+                {goal.label}{studyGoal === goal.id && <Check aria-hidden className="size-4" />}
+              </Button>
+            ))}
+          </div>
+          {studyGoal !== 'DAILY_CONVERSATION' && (
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <Switch aria-label="同时练习日常交流" checked={draft.conversationGoal}
+                onCheckedChange={conversationGoal => edit({ conversationGoal })} />
+              同时练习日常交流
+            </label>
+          )}
+          {studyGoal !== draft.savedGoal && draft.hasExamDetails && (
+            <p role="status" className="mt-2 text-sm text-ink-soft">保存新目标将清除原考试目标分和日期。</p>
+          )}
+        </fieldset>
+        <fieldset disabled={busy}>
+          <legend className="mb-2 text-sm font-semibold">当前水平（自评）</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
             {LEARNER_LEVELS.map(l => (
               <Button key={l.id} aria-pressed={selectedLevel === l.id}
                 variant="outline"
-                onClick={() => setLevel(l.id)}
-                className="aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink h-auto justify-start whitespace-normal py-3 text-left text-sm">
-                <span className="w-14 shrink-0">{l.label}</span>
-                <span className="flex-1 font-normal text-ink-soft">{l.sub}</span>
+                onClick={() => edit({ learnerLevel: l.id })}
+                className="aria-pressed:border-action aria-pressed:bg-selection aria-pressed:text-selection-ink h-auto items-start justify-start whitespace-normal px-3 py-2.5 text-left text-sm">
+                <span className="min-w-0 flex-1">{l.label}
+                  <span className="mt-1 block text-xs font-normal text-ink-soft">{l.sub}</span>
+                </span>
                 {selectedLevel === l.id && <Check aria-hidden className="size-4" />}
               </Button>
             ))}

@@ -17,11 +17,11 @@
 
 ### 模型接入边界
 
-Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
+Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。请保留官方 CLI 的完整安装目录，含 `codex-code-mode-host` 等配套程序。仅复制主二进制文件可能导致启用 Code Mode 的会话失败。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
 
 原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。
 
-会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。对话只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入既有审批流程。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，30 秒内可确认匹配的迟到 DELETE。
+会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。对话只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入既有审批流程。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，120 秒内可确认匹配的迟到 DELETE。该摘要不允许工具调用、重连或读取历史，确认也不会延长时限。
 
 真实验证使用已登录 ChatGPT 的额度。仅在用户授权范围内显式运行，常规门禁不自动发模型请求。验证使用合成数据、临时目录及独立台账，不向模型提供用户学习库。恢复模式会留下可恢复的 CLI 会话历史。
 
@@ -31,28 +31,43 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 | resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
 | cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
 | vocabulary 或 row | 同上 | 固定词汇讲解只写所选全局词或教材行，读回版本、讲解及完整闪卡 |
+| lesson | 同上 | 两条日语追问分别核对新闻和教材原文证据、追问或变式题 |
 | audio | [native-luna-audio](../apps/gateway/src/__tests__/native-luna-audio.test.ts) | 仅读取会话能力，切换模型再切回，不发 prompt |
 | voice 或 voice-stop | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 明确选 gpt-6.3-astra，合成随机五位数并核对回答，或在首段中断。需要 Linux、Python 3、Flite SLT |
 | voice-dialog | 同上 | 同一临时原生线程连续发两段不同的随机数字，校验两段顺序、模型、线程和本地记录，依赖与 voice 相同 |
+| chapter-pair / chapter-cancel | [native-luna-chapter](../apps/gateway/src/modules/library/__tests__/native-luna-chapter.test.ts) | 单工作槽处理两章，验证旧地址失效与重开幂等，或首次工具暂存后取消并重开验证零写入 |
 | chapter | [native-luna-chapter](../apps/gateway/src/modules/library/__tests__/native-luna-chapter.test.ts) | 单章事务、端点回收及重复打开不重发 |
+| assessment | [native-luna-assessment](../apps/gateway/src/__tests__/native-luna-assessment.test.ts) | 合成大纲的单选缺口、回执重放和小测授权复盘，独立临时会话 |
+| pdf-exam | 同上 | 只发送合成试卷第二页的渲染图，核对选项、答案 B、原卷引文、待审和回执重放 |
+| material | 同上 | 合成阅读材料、逐字引用、待审核与回执重放 |
+| event-pairs | 同上 | [三语同文对照](../apps/gateway/src/__tests__/evaluation/event-pairs.ts)共六次独立盲答，逐题核对明确时刻与缺少依据，保留待审 |
+| quality-panel | 同上 | 英日韩合成题 12 次独立盲答，逐题核对回执并保留待审。按[评测说明](learning-evaluation.md)另核对判断结果 |
+| blind-check | 同上 | 隔离库插入故意错键的待审题，模型盲答与原键分歧，不能批准，同请求重放只读回执 |
+| material-batch | 同上 | 两段合成材料一次生成，核对顺序、逐段引文与回执，另人工复核语义 |
+| assessment-cancel | 同上 | 收到首个文本增量后取消，核对引擎中断、回执和待审题为零 |
+| pdf-exam-cancel-sidecar | [smoke-sidecar](../apps/gateway/scripts/smoke-sidecar.ts) | 在合成试卷的识别请求发出后调用取消端点，检查原请求错误码、停止回执、重新预览与零待审记录 |
+| pdf-exam-series-sidecar | [smoke-sidecar](../apps/gateway/scripts/smoke-sidecar.ts) | 同一网关分别预览和授权第二、三页，核对两个独立结果、幂等与分段耗时 |
+| pdf-exam-sidecar | [smoke-sidecar](../apps/gateway/scripts/smoke-sidecar.ts) | 用编译网关的 AgentPools 租约识别合成试卷第二页，核对待审答案、页组、重放和备份 |
+| material-sidecar | [smoke-sidecar](../apps/gateway/scripts/smoke-sidecar.ts) | 编译网关接收合成原文，核对待审版本、引用、网址、回执和备份 |
+| assessment-sidecar | [smoke-sidecar](../apps/gateway/scripts/smoke-sidecar.ts) | 对已编译网关发 HTTP 请求，核对填空待审、回执重放、授权复盘和在线快照 |
 
-例如 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。使用其他模式时同时替换模式与测试文件名。
+例如 `LEXDISTILL_LUNA_PROBE=resume bun test --timeout 250000 native-luna-probe.test.ts`。其余测试文件同时替换模式和文件名。随包验证使用 `LEXDISTILL_LUNA_PROBE=assessment-sidecar bun run smoke:sidecar`，先构建当前平台二进制。
 
 固定词汇讲解对已验证的原生 ChatGPT 和 OpenCode 开放。桌面生成按钮通过 `vocabularyTarget` 指定全局词及语种，或仅指定教材行。网关验证用户与目标，绑定上下文任务和会话。只有所选目标的提交成功才确认生成完成，普通追问无需写入。原生实测覆盖 gpt-6-luna low，未逐一验证其他模型。
 
 恢复历史线程前，网关按当前连接的用户、实际通道及规范化运行时核对会话台账。选定续接时使用 restore-only，要求 SDK 确认恢复且返回原线程 ID。若新建时引擎返回已归属其他用户、通道或运行时的线程，网关撤权、解除绑定，保留原线程与学习记录。
 
-交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材每个任务使用独立 SDK 客户端，每个 Worker 使用独立会话，仅预授权该 Worker 端点声明的工具。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
+交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材任务独占 SDK 客户端。每个工作槽只在一章内保留会话与工具修复上下文。换章时先确认旧会话释放，再轮换 MCP 服务、传输和随机地址，只有当前轮获准的工具可以执行。旧地址在任务运行中也会失效。取消等待原请求最多五秒，迟到成功、静默或中断失败均不能当作取消确认。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
 
 ### 自由导师单轮原音
 
-[选项探测](../apps/gateway/src/runtime/router/runtime-options.ts)按运行时和模型缓存 10 分钟。切换后从 setConfigOption 回执读取新选项，handle.configOptions 可能仍是打开时的快照。以 handle.capabilities.audioPromptSupport 判定原音输入，只有 supported 显示录音入口。unknown、unsupported、transport-unavailable 分别提示未确认、模型不支持、运行时无法转发。[回合处理器](../apps/gateway/src/runtime/handlers/turn-handlers.ts)和 ACP 适配器在实际发送前再次检查会话。拒绝时不转写、不重发随附文字、不自动换模型。
+[选项探测](../apps/gateway/src/runtime/router/runtime-options.ts)由各网关独立持有，同一运行时和模型只发起一次在途探测。正常结果缓存 10 分钟，错误保留 5 秒。保存或移除自定义供应商会同时作废该供应商的在途结果和缓存。网关关闭等待探针断开。切换后从 setConfigOption 回执读取新选项，handle.configOptions 可能仍是打开时的快照。以 handle.capabilities.audioPromptSupport 判定原音输入，只有 supported 显示录音入口。unknown、unsupported、transport-unavailable 分别提示未确认、模型不支持、运行时无法转发。[回合处理器](../apps/gateway/src/runtime/handlers/turn-handlers.ts)和 ACP 适配器在实际发送前再次检查会话。拒绝时不转写、不重发随附文字、不自动换模型。
 
-[录音控制器](../apps/web/src/lib/coach-recorder.ts)使用所选麦克风，授权等待 20 秒，采集 29 秒自动结束，为编码尾帧留余量。结束即停止音轨，处理限时 5 秒。Gateway 只接受 coach 通道 FREE_COACH 的[规范 WAV](../apps/gateway/src/runtime/handlers/coach-audio.ts)，限 30 秒、16 kHz、单声道 PCM16，不接受显式任务或工具。用户确认后随输入框文字发送。录音丢弃、隐藏、换设备、换模型、换会话或断连后不保留待发录音。LexDistill 对话台账仅保存原音标记、文本和回答。外部运行时、CLI 及服务商的留存范围另计。导师回答为文字，朗读由现有 TTS 播放。中断先停播，再等待模型停止确认。
+[录音控制器](../apps/web/src/lib/coach-recorder.ts)使用所选麦克风，授权等待 20 秒。首帧后按样本数采集，29 秒自动结束。手动结束立即释放输入，1 秒内须收到采样结果。录音结束后离线重采样和编码限时 5 秒。Gateway 只接受 coach 通道 FREE_COACH 的[规范 WAV](../apps/gateway/src/runtime/handlers/coach-audio.ts)，限 30 秒、16 kHz、单声道 PCM16，不接受显式任务或工具。用户确认后随输入框文字发送。录音丢弃、隐藏、换设备、换模型、换会话或断连后不保留待发录音。LexDistill 对话台账仅保存原音标记、文本和回答。外部运行时、CLI 及服务商的留存范围另计。导师回答为文字，朗读由现有 TTS 播放。中断先停播，再等待模型停止确认。
 
 2026-12-16 用已登录的 ChatGPT 原生会话测得 gpt-6-luna 不支持原音，切到 gpt-6.3-astra 后支持，切回又不支持。Astra 单轮正确返回合成数字，首段 9845 ms，完成 9950 ms。另一次首段 9775 ms 发中断，11819 ms 收到 INTERRUPTED，只有一个文本增量。计时从 Gateway 收到请求开始，无单轮费用回执。以上样本不用于判定发音质量或承诺延迟。
 
-本地运行 `bun scripts/ops/verify-coach-recorder.ts` 需要 google-chrome，使用临时配置、虚拟麦克风和回环地址，校验实际编码及两次音轨释放，不请求模型。该测试不覆盖 Tauri WebView 和实体音频设备。
+本地运行 `bun scripts/ops/verify-coach-recorder.ts` 需要 google-chrome，使用临时配置、虚拟麦克风和回环地址，校验手动结束、取消、自动截止、实际 WAV 长度及三次音轨释放，不请求模型。该测试不覆盖 Tauri WebView 和实体音频设备。
 
 ### 连续追问与录音隐私
 
@@ -60,8 +75,16 @@ Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的
 
 - 导师录音发送前可用“丢弃录音”清除。确认后原音交给所示运行时，文字输入、回答及其中可能包含的转述可进入对话历史。停止回合或清屏不撤回已发内容，也不删除服务商、CLI 或已有文字记录。
 - [日语声调练习](../apps/web/src/components/pitch-coach/usePitchRecorder.ts)的录音仅用于本地分析，分析后释放。对照只在页面内存保留最近两次有效测量，点击“清除音高对照”、换词、换设备或卸载即清除。整词 TTS 仅提供读音参考，未验证最小对立词声调。
-- [信号分析](../apps/web/src/lib/pitch-analyze.ts)从第一至最后一个有效窗等分采样时段，列出基频中位数。整体及分段有效窗占比不足 30%，或任一段少于两个有效窗时不显示对照。该阈值用于过滤稀疏信号，未校准为发音评分。没有音节边界、噪声分类或教师评测依据，不能推断流畅度、英语音素和重音、日语长短音、促音或声调是否正确。
+- [信号分析](../apps/web/src/lib/pitch-analyze.ts)采用固定版本 [Pitchy 4.1.0](https://github.com/ianprime0509/pitchy) 的 McLeod 方法。对去直流的 40 ms 窗以 20 ms 步进，先估周期，再过滤低清晰度、不足两周期和约 60–400 Hz 之外的信号。边界保留 0.1 Hz 插值余量。避免只在频带内找峰导致 440 Hz 被读成约 220 Hz。从第一至最后一个有效窗等分采样时段，列出基频中位数。整体及分段有效窗占比不足 30%，或任一段少于两个有效窗时不显示对照。该阈值用于过滤稀疏信号，未校准为发音评分。没有音节边界、噪声分类或教师评测依据，不能推断流畅度、英语音素和重音、日语长短音、促音或声调是否正确。
 - 后续对照需要经授权且带教师标注的同一批录音，逐条关联目标读音、起止时间、错误类型及教师判定。按语种和现象分开记录一致数、误报、漏报与无法判定数。合成信号仅验证采样和计算，不计入教师对照。
+
+### Linux 桌面录音
+
+[WebKitGTK 授权处理](../apps/desktop/src-tauri/src/microphone_linux.rs)只处理本应用主窗口的纯音频请求。摄像、屏幕、非本地文档、页面加载中和重复请求直接拒绝。对话框默认拒绝，15 秒内须主动允许，返回后重新核对文档和可见性。WebKit 可能在同一窗口复用许可。每次采集仍由用户主动发起。设备测试等待上限 20 秒，采集最长 30 秒，切设备、离页、隐藏或设备断开时释放。
+
+[录音入口](../apps/web/src/lib/mic-recorder.ts)为每次请求创建原生采样率的上下文和同源 [AudioWorklet](../apps/web/public/mic-pcm.worklet.js)。加载需要[安全上下文](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletNode)。处理器按[实际输入帧数](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process)写入限长的单声道缓冲，输出静音。5 秒内须有首包，超时、音频节点失败、设备断开和损坏数据不出结果。跟读直接分析原始样本，助教离线转换为 16 kHz 再封装 WAV。设备测试按[时域波形](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode/getFloatTimeDomainData)的绝对峰值占满幅百分比显示。不能访问采样模块时返回错误，不改变用户选项或重试采集。
+
+早期安装实验中，WebKitGTK 2.50.4 的 MP4 管线产生 0 字节，即使增装 libav 仍然失败。WebKitGTK 2.52.6 的 WebM 路径需要额外转码插件。上述录音路径均已移除。安装包声明 GStreamer 运行依赖，参见[工程手册](engineering-runbook.md#linux-录音复核)。安装态合成输入与模型原音验证是两个独立步骤。2026-12-17 的 ChatGPT Native 探测中 Luna 不支持原音，Astra 支持。运行时以本次实际探测为准。
 
 ## 一、统一领域接口
 
@@ -129,11 +152,16 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 ## 五、上游学习者画像注入状态与多视角路线图
 
-> **当前策略（Paused）**：在多视角学习者画像方案定型并完成验证前，对话/批改通路暂停向 AI 模型上送学习者画像字段（`ContextBuilder.build` / `buildTurnSnapshot`、`TextbookGrading` 与 Web 端快照构建器均固定传递 `learnerLevel: 'UNKNOWN'`，不再注入 `learnerDigest` 与 `topWeaknesses`）。
+普通聊天和教材批改保持 `learnerLevel: 'UNKNOWN'`，不自动填入 `learnerDigest` 或 `topWeaknesses`。见[学习者模型](learner-model.md)。以下入口各自决定数据范围。
 
-后续恢复与演进计划（待基础链路与可观测性就绪后实施，详见 [learner-model.md](learner-model.md)）：
-1. 通过按需 **Multi-Lens（多视角）画像视角** 替代单一大 JSON 上下文注入（例如仅在对应意图按需组装：能力轨迹视角、近期错因聚合视角、教材/当前单元掌握度视角、学习偏好与节奏视角）。
-2. 各 AI 能力仅声明其所需视角（最小权限与最少 Token 注入），由宿主校验轨道归属后再决定是否附带。
+- 普通学情分析的被动读取只走本地规则。旧分析 API 指定 `refresh=1` 才使用学习摘要请求模型。缓存按仓库、学员、语种、日期、目标与统计内容、运行时和模型核对。返回旧报告和本地建议时标明来源，读取失败不能填成零。显式刷新与题库回合一起在网关退出时停止并等待释放。取消、超时、停止或释放未确认时直接报告错误。
+- [大纲补题](../apps/gateway/src/modules/learning-progress/assessment/generation.ts) 只传目标语种和本批位置的考点、题型、级别。题库内容、来源、大纲标题和作答留在本机。模型须遵守 JSON 结构、题量、原文引用及题型限制。程序不能保证语义正确，使用者逐题审核后才能入卷。
+- [单选题盲答](../apps/gateway/src/modules/learning-progress/assessment/blind-check.ts)按当前学员和语种从待审版本重建输入。确认后新建无工具回合，仅传语种、原文、题干和选项。参考答案、解析、标注、个人档案和题目来源留在本机。模型只返回选项字母或问题类别，本机比较参考答案。分歧禁止批准，结论一致仍需人工确认。运行中的任务可显式取消。
+- [自选原文](../apps/gateway/src/modules/learning-progress/assessment/material.ts)在本次确认后额外传递选段。来源名称、网址和权限字段留在本机。原文按不可信数据处理，引用必须逐字存在，模型不得替换原文。一次确认 1 至 5 段，总计最多 8000 字符。按顺序每段一道阅读细节题，答案语义由使用者审核。读取网址或本机预览都不派发模型。
+- [分项定向练习](../apps/gateway/src/modules/learning-progress/assessment/focus.ts)按当前语种核对分项代表题，重建[分项汇总](learner-model.md#给助教的内容)。本机预览包含传给模型的全部学习字段。按学员与语种签发独立的五分钟单次授权，可撤销。发送前与落库前复核轨道、分项证据及待审冲突。教学重点由本机按样本数和答对比例确定，回复须引用该字段。题干和选项使用目标语，方法、下一步和解析使用中文。对未用引号隔开的日文假名、韩文或完全缺少汉字的讲解报错，整批不入库。字符检查不能判定内容是否通顺或含义是否正确。按补题任务处理取消和状态查询，建议不存正文、不重放。只保存通过校验的一道待审题及任务元数据。该操作不会重置英语小测复盘时间。
+- [英语阅读复盘](../apps/gateway/src/modules/learning-progress/assessment/coach.ts) 先查当前轨道和已交卷题目，预览意图、语种、目标类别、技能、作答条件及有记录的汇总数据。按本次请求核对[一次性授权](../apps/gateway/src/modules/learning-progress/application/coach-previews.ts)，五分钟有效，可撤回。发送前及接收时重查目标和作答版本。原文、原答、笔记、账号、卷号与授权令牌都不进入模型提示。回复仅可引用已提供的证据分组。回执保留生成时间等元数据，建议正文不写入学习库，撤回不能收回已发送的数据。
+
+补题和复盘共用[独立文本回合](../apps/gateway/src/modules/learning-progress/application/isolated-text.ts)，选择用户指定的运行时、模型和思考深度，每次创建临时会话，不挂应用工具，不复用聊天记录。回合上限 120 秒，停止与关闭各等待最多 10 秒，迟到的创建结果仍须关闭。流结束而未确认完成、取消或关闭未确认均不接收内容。[请求登记](../apps/gateway/src/modules/learning-progress/assessment/model-requests.ts) 允许按原身份核对状态，进程退出后遗留的运行记录到 150 秒视为未确认，不自动重发。补题可重放已完成的版本号回执，复盘不可重放正文。
 
 ## Pi 组件评估
 
@@ -141,7 +169,7 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 - O1 复用 OpenTelemetry。Agent 追踪使用独立的本地 SQLite 导出器，不进入 OTLP 队列。设置 `LEXDISTILL_AGENT_TRACING=0` 可关闭。受控试验中的 Pi Telemetry 1.10.0 内存记录保留了异常原文，需要额外脱敏与容量控制，未引入。
 - D1 暂不采用 Pi Durable 1.10.0。官方静态入口编译后可在无全局 Node 环境运行，但外部调用发出后强退，允许一次重试会产生第二次请求。禁用重试只能保留中断状态。SQLite v002 将章节回执与学习内容一起提交，重启后保留未决请求。
-- H1 未触发。Chord 只作为 Pi Durable 的隔离试验依赖。产品仍由 Gateway 管理任务，单章提炼超时立即撤销章节权限，最多等 1 秒确认同一请求已取消，未确认则停止复用该 Worker。
+- H1 未触发。Chord 只作为 Pi Durable 的隔离试验依赖。产品仍由 Gateway 管理任务，单章提炼超时立即撤销章节权限，最多等 5 秒确认同一请求已取消，未确认则停止复用该 Worker。
 
 **以下是 2026-12-15 的选型记录。** 本机 Pi 源码快照为 [356d346e4](https://github.com/earendil-works/pi/tree/356d346e48a8c88f59e92981b20ffe30245cc39f/packages)，三个官方包的本机清单均为 1.7.0。下表的 npm 版本来自本次独立查询，供复核。正式采用时仍需按通过验证的版本固定依赖。
 
@@ -162,6 +190,20 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 ### D1 · 一章教材的恢复对照
 
 2026-12-16 结论为继续使用 Gateway 和 SQLite，不引入第二个执行器。Pi Durable 1.10.0 的独立编译试验中，发出请求后进程退出，允许一次重试时共发送两次，关闭重试时保留 interrupted。两种产品路径都需要自己的计费确认逻辑。现有 Gateway 仍是唯一状态所有者，未出现 H1 要求的共享写入场景。
+
+#### 智能导入的自动启动条件
+
+新本地 PDF 的「智能导入」会发起一次目录识别。目录和正文分别使用当前偏好。手动模式仍可选择目录页范围。网关在识别前和后台启动前分别按当前用户和文件指纹检查已导入教材。
+
+- 仅支持可从 PDF 文字层独立比对的目录。目录标记之后的标题与印刷页号需要依次匹配。标题重复、特殊章节、无效层级或漏项都需要人工核对。
+- 偏移来自模型的页码对应值，缺失时以目录末页作候选。至少要有两个任务切分面，第一章紧接目录。各章起点须严格递增，明确标注的结束页须与下一章边界或文件末页匹配。逐一核对物理首页的首行文字。此检查不证明原书目录已列出所有正文或附录。
+- 识别和检查本身不保存教材。自动启动携带网关签发的目录凭据，禁止指定旧文档或强制覆盖。网关重启后凭据失效。停止识别会中止请求并丢弃晚到结果，已发生的模型用量仍可能计费。进入正文阶段后沿用后台任务的取消与回执机制。
+
+#### 连续导入的资源与限流边界
+
+- [章节驱动](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 复用 SDK 连接。一个工作槽同一时刻只处理一章，章内修正沿用会话。换章先释放旧会话，再换 MCP 地址及会话。关闭结果不明的槽停止接单。
+- [PDF 队列](../apps/gateway/src/modules/library/application/pdf-import/pdf-chapter-queue.ts) 只预取 queueCapacity 份切片，正在处理的章节另计。共用源 PDF 的复制操作串行。轮到本章才逐页检查及备图，备图失败清理未派发文件。换章确认释放后删除上一章文件，最后一章和未领取的切片随任务回收。该上限按章计，单章页数、源文档与渲染仍会影响内存。
+- [调度器](../apps/gateway/src/modules/library/application/agentpool-textbook-runner.ts) 只在当前导入任务内停止派发。明确的 RPC 429、原生失败回合的额度错误或同会话同回合的终止限流通知与失败请求匹配时生效。忽略其他回合、SDK 正在重试的通知和错误正文中的数字。尚未发送的章节不再发起新请求，已经发出的其他章节可正常收尾。不能确认的请求保留待确认。
 
 #### 章节请求与回执
 
@@ -190,3 +232,26 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 ### H1 · 何时需要直接接入 Chord
 
 仅在 D1 出现确切跨进程需求时启动。先为一个任务指定唯一拥有者，比较独立 worker 中断、客户端断开重连、主机退出、版本不同、越权访问时的行为。若需要同时写两套业务状态、替换现有客户端协议或强制所有教学模块依赖 Chord，就暂停扩展并记录原因。
+
+### AgentPools 0.1.11 评估（2026-12-17）
+
+核对 [Rust 主库](https://github.com/yitom486/agentpools/tree/v0.1.11)、[acp-engine 适配器](https://docs.rs/agentpools-acp-engine/0.1.11/agentpools_acp_engine/) 和 [Node 类型](https://github.com/yitom486/agentpools/blob/v0.1.11/bindings/node/api.d.ts)。本机 9e434a9 与上游 Cargo.toml 一致，npm 最新版本同为 0.1.11。Rust 核心与适配器 28 项离线测试通过，含受控 sidecar。这次 0.1.11 基线评估只覆盖离线测试。后续候选实测见下文。
+
+- 当前网关已有 ACP 适配器池。题目生成、独立解题和跨学习者的请求须使用各自的会话。AgentPools 默认释放租约会保留工作会话，复用盲答工作线程时可能看到原键。禁止将出题会话直接交给解题任务。仅共享进程时仍需明确重置会话，核对取消确认、失败清理与请求回执。
+- [共享进程的取消路径](https://github.com/yitom486/agentpools/blob/v0.1.11/crates/agentpools-acp-engine/src/shared_process.rs#L585-L634)在发出取消后，原请求返回与取消等待到期均可能返回 `Cancelled`。后者不能证明执行已经停止。应先在上游区分停止已确认与未确认，隔离未确认的租约，并测试同进程其他任务不受连带影响。不能把该状态直接映射为本项目的取消成功。
+- Dawnsight 的 `apps/desktop/src-tauri/src/agent_pool.rs` 可参考其按任务创建池、固定模型与推理深度、限制队列的做法。未来优先在同一本教材的连续章节上试验。评测同一组材料的排队、耗时、峰值内存、取消释放、隔离和进程故障影响。确认收益和跨平台安装后再决定是否替换现有调度层。
+- 本轮保持 `@yitom/acp-client` 与 `codex-native`，未新增运行时依赖。
+
+### AgentPools 0.2.0 与原生试卷识别
+
+[上游 v0.2.0](https://github.com/yitom486/agentpools/actions/runs/50017816577) 已发布。网关锁定 npm 主包与五个平台包。构建时由 [inline-import-pool](../apps/gateway/scripts/inline-import-pool.ts) 核对版本并静态嵌入当前平台扩展。运行时仅原生试卷调用 [pdfImportAdapter](../apps/gateway/src/infrastructure/acp/import-pool.ts)，以当前网关可执行文件的 `--acp-engine` 入口启动锁定的 `@yitom/acp-client` 0.4.9。引擎入口只处理标准输入输出协议，不启动 HTTP 和学习库。开发态由 Bun 直接启动同一 SDK 入口。
+
+每次只给一个原生工作进程一组预览过的页图。开启临时会话、只读沙箱并禁用应用工具，按选择设置并核对模型和思考深度。仅完整结束且资源释放成功的结果进入后续验证。截止时间由 `runIsolatedText` 负责，中断需原请求返回取消事件。引擎崩溃、晚到成功与无回执均不自动重试。人工审核、页组恢复与幂等仍归题库服务。其他运行时、教材章节、聊天和出题保留各自路径。批量并发尚未启用。
+
+#### 批量调度与独立引擎预检记录
+
+教材切片、PDF 本机预览、结构化 CSV 和 JSON 校验不需要模型池。教材章节可各持一个新会话，在章内保留工具提交与修复上下文。独立试卷页组、出题和盲答各自使用新会话。应用拥有预览授权、任务归属、幂等、事务和人工审核。只对同权限同配置的独立单轮请求使用专用池的 `askFreshBatch`，多轮任务使用 `acquireFresh` 并等待 `finish()`。中断以原请求的停止原因为准，回执缺失、晚到成功和关闭错误均须保留，禁止自动重发。
+
+网关目录执行 `bun run engine:build <新目录>`，从项目锁定的 `@yitom/acp-client/sidecar` 编译独立引擎并生成 `engine.json`。校验平台、版本、摘要后将可执行文件作为 acpEngine 的 program，显式指定 `engineRuntime=codex-native`。摘要用于检出构建不一致，发布还要验证签名。
+
+Linux x64 上独立编译的 Bun 程序加载候选 Node 扩展，用 0.4.9 引擎、gpt-6-luna low 和临时只读会话，双路并行输入含不同随机码的合成短文和单选题。第三项询问之前的码，预期 NONE。三项顺序与内容相符，退出时排队、活动、关闭错误和异常工作线程均为零。受控验证中，主动取消一个批次不影响相邻批次。如果共享进程整体退出，两项在途请求都会报错，系统不会自动重发，下一项会新建会话。Linux x64 另测官方打包工具生成的本机目标依赖，离线安装两个 tgz 后由独立编译的 Bun 再次验证三条合成任务。这组数据来自正式发布前的独立引擎。各平台的桌面安装、内存和批量吞吐仍须分别验证。

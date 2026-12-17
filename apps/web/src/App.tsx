@@ -55,11 +55,10 @@ export function App() {
   const cardsQuery = useCardsQuery();
   const mistakesQuery = useMistakesQuery();
   const metricsQuery = useLearnerProfileQuery();
-  const mistakes = mistakesQuery.data ?? [];
   const addCards = useAddCardsMutation();
   const startLessonQuiz = useStartLessonQuiz();
 
-  const unresolvedMistakesCount = mistakes.filter((m) => !m.isResolved).length;
+  const unresolvedMistakesCount = mistakesQuery.data?.filter(m => !m.isResolved).length;
   const commandActions = useCommandActions(unresolvedMistakesCount);
 
   const freeCoachVisible = isTutorOpen && tutorSurface === 'free';

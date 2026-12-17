@@ -10,6 +10,9 @@
  * 改名时两处同改，门禁 `textbook-mcp-catalog.test.ts` 锁六工具全量。
  */
 
+import { readTools, type ReadTool } from '../tools/chapter-reader.js';
+export const TEXTBOOK_MCP_READ_TOOLS = Object.keys(readTools) as ReadTool[];
+
 export type TextbookMcpWriteToolName =
   | 'write_grammar'
   | 'write_vocabulary'
@@ -33,20 +36,21 @@ export interface TextbookWorkerMcpServerSpec {
   type: 'http';
   url: string;
   default_tools_approval_mode: 'approve';
-  tools: Record<TextbookMcpWriteToolName, { approval_mode: 'approve' }>;
+  tools: Record<TextbookMcpWriteToolName | ReadTool | 'inventory_pages', { approval_mode: 'approve' }>;
 }
 
 /**
  * 按 Worker 生成独立 MCP 端点声明：名称按 Worker 唯一（`lingua-textbook-w${i}`），
- * 六个写入工具全部预授权 approve；approvalPolicy 仍由调用方保持默认 never。
+ * 清点和六个写入工具全部预授权 approve；approvalPolicy 仍由调用方保持默认 never。
  */
 export function buildTextbookWorkerMcpServer(
   workerIndex: number,
   gatewayBaseUrl: string,
   taskPath: string,
 ): TextbookWorkerMcpServerSpec {
-  const tools = {} as Record<TextbookMcpWriteToolName, { approval_mode: 'approve' }>;
-  for (const name of TEXTBOOK_MCP_WRITE_TOOLS) tools[name] = { approval_mode: 'approve' };
+  const tools = {} as TextbookWorkerMcpServerSpec['tools'];
+  for (const name of [...TEXTBOOK_MCP_READ_TOOLS, ...TEXTBOOK_MCP_WRITE_TOOLS]) tools[name] = { approval_mode: 'approve' };
+  tools.inventory_pages = { approval_mode: 'approve' };
   return {
     name: `lexdistill-textbook-w${workerIndex}`,
     type: 'http',

@@ -54,10 +54,10 @@ export function buildTocExtractionPromptForEmbeddedImages(
   const order = imageLabels.map((label, index) => `第${index + 1}张图＝${label || '未标注页'}`).join('；');
   const blocks = pageTexts.map(entry => `【原PDF第${entry.originalPage}页】\n${entry.text}`).join('\n\n');
   return [
-    `下面是原 PDF 指定页的页面图片（共${imageLabels.length}张，按顺序对应：${order}。只依据这些图片找实际目录并按阅读顺序提交树状目录，看清排版缩进与视觉层级）。文件可能还包含封面、前言和正文，不把这些都当目录。没有目录时明确说明，不猜目录。`,
+    `下面是原 PDF 指定页的页面图片（共${imageLabels.length}张，按顺序对应：${order}。合并本次提供的文字页与图片页，按原 PDF 页码找实际目录并按阅读顺序提交树状目录，看清排版缩进与视觉层级）。文件可能还包含封面、前言和正文，不把这些都当目录。没有目录时明确说明，不猜目录。`,
     ...CORE_LINES,
     ...(input.title ? [`教材：${input.title}`] : []),
     ...(input.language ? [`语种：${input.language}`] : []),
-    ...(blocks ? [`目录候选文字（辅助，以图片为准）：\n${blocks}`] : []),
+    ...(blocks ? [`目录候选文字（无图页须阅读文字，同页冲突时以图片为准）：\n${blocks}`] : []),
   ].join('\n\n');
 }

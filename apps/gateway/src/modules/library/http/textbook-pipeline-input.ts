@@ -1,3 +1,5 @@
+import { checkNewSmartSource, smartProof } from '../application/smart-outline.js';
+import type { ContentRepository } from '../ports.js';
 import { z } from 'zod';
 import { TextbookPipelineSettingsSchema, TocEntrySchema } from '@lexdistill/document-model';
 import { BusinessError, err, ok, type Result } from '@lexdistill/shared';
@@ -5,6 +7,7 @@ import { readLocalPdfFile } from '../application/pdf-import/local-file.js';
 import type { TextbookPipelineInput } from '../application/textbook-pipeline.js';
 
 const PipelineRequestSchema = TextbookPipelineSettingsSchema.extend({
+  smartToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   traceId: z.string().min(1).optional(),
   documentId: z.string().optional(),
   title: z.string().min(1),
@@ -28,6 +31,7 @@ export async function parsePipelineInput(
   userId: string,
   raw: unknown,
   host: Pick<TextbookPipelineInput, 'mcpRegistry' | 'telemetryStore' | 'gatewayBaseUrl' | 'poolDriver' | 'onChapterScope'>,
+  repo?: ContentRepository,
 ): Promise<Result<TextbookPipelineInput, BusinessError>> {
   if (!userId) return err(new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION'));
   const parsed = PipelineRequestSchema.safeParse(raw);
@@ -53,6 +57,16 @@ export async function parsePipelineInput(
       '请提供章节文本切片 (lessonJobs) 或教材文件 (filePath / pdfBase64)',
       'VALIDATION',
     ));
+  }
+  if (body.smartToken) {
+    if (!repo || !pdf || !body.filePath || body.documentId !== undefined || body.forceOverwrite || body.pdfBase64 || body.lessonJobs) {
+      return err(new BusinessError('E_SMART_SOURCE', '智能导入仅适用于未导入的本地 PDF。', 'VALIDATION'));
+    }
+    const source = await checkNewSmartSource(repo, userId, pdf);
+    if (!source.ok) return source;
+    if (smartProof(userId, source.value, body.tocEntries) !== body.smartToken) {
+      return err(new BusinessError('E_SMART_CHANGED', '文件或目录已变化，请重新识别。', 'VALIDATION'));
+    }
   }
   return ok({
     userId,

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { VocabularyEntrySchema, VocabularyCollectionSchema, type VocabularyEntry, type VocabularyScope } from '@lexdistill/protocol';
+import { DailyPickResponseSchema, type DailyPickResponse, VocabularyEntrySchema, VocabularyCollectionSchema, type VocabularyEntry, type VocabularyScope } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -73,16 +73,7 @@ export interface DailyPickParams {
   courseUnitId?: string | undefined;
 }
 
-export interface DailyPickResult {
-  words: import('./wordlists.js').WordlistWord[];
-  pick: {
-    bankId: string | null;
-    requested: number;
-    returned: number;
-    unlockedJlptMax: 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
-    skippedLocked: number;
-  };
-}
+export type DailyPickResult = DailyPickResponse;
 
 export async function postDailyPick(
   userId: string,
@@ -116,7 +107,14 @@ export async function postDailyPick(
     throw new Error(parsed.success ? parsed.data.error.userMessage : '抽取词汇失败，请重试');
   }
 
-  return raw as DailyPickResult;
+  const parsed = DailyPickResponseSchema.safeParse(raw);
+  if (!parsed.success || (!params.courseUnitId && parsed.data.pick.bankId !== params.bankId)
+    || (params.lang === 'ja') !== (parsed.data.pick.unlockedJlptMax !== null)
+    || (params.lang !== 'ja' && parsed.data.words.some(w => w.jlpt !== undefined))
+    || parsed.data.pick.returned !== parsed.data.words.length || parsed.data.pick.requested !== params.count) {
+    throw new Error('抽词结果与本次请求不一致，请重新加载。');
+  }
+  return parsed.data;
 }
 
 export function useDailyPickMutation(userIdOverride?: string) {

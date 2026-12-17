@@ -26,7 +26,7 @@ export function TocRecognitionPanel(props: TocRecognitionPanelProps) {
           {runtimeLabel} · {modelLabel}
         </p>
       </div>
-      <Button disabled={!flow.hasSource || pending} onClick={flow.handleLlmExtractToc}><Sparkles className="h-4 w-4" />{flow.extractLlm.isPending ? '正在识别目录…' : '识别目录'}</Button>
+      <Button disabled={!flow.hasSource || pending} onClick={flow.handleLlmExtractToc}><Sparkles className="h-4 w-4" />{flow.extractLlm.isPending ? '正在识别目录…' : flow.scanned ? '重新识别目录' : '识别目录'}</Button>
     </div>
     <TocLiveProgress
       userId={flow.userId}
@@ -44,7 +44,7 @@ export function TocRecognitionPanel(props: TocRecognitionPanelProps) {
             <input aria-label="目录起始页" inputMode="numeric" value={flow.start} disabled={pending} onChange={event => { flow.setStart(event.target.value); flow.clearScan(); }} placeholder="起始页" className="w-24 rounded-lg border border-line bg-surface p-2 text-ink text-sm" />
             <span>–</span>
             <input aria-label="目录结束页" inputMode="numeric" value={flow.end} disabled={pending} onChange={event => { flow.setEnd(event.target.value); flow.clearScan(); }} placeholder="结束页" className="w-24 rounded-lg border border-line bg-surface p-2 text-ink text-sm" />
-            <Button size="sm" variant="outline" disabled={pending} onClick={flow.useDefaultRange}>使用前 30 页</Button>
+            <Button size="sm" variant="outline" disabled={pending} onClick={flow.useDefaultRange}>自动定位目录</Button>
           </div>
         </div>
         <TextbookModelSettings

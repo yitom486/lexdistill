@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CourseRouteSnapshot, UnitRouteItem, DailyStudyPlan, DailyTaskProgress, SkillMetric } from '@lexdistill/learner-core';
-import type { LearningAnalysisReport } from '@lexdistill/protocol';
+import type { CourseRouteSnapshot, UnitRouteItem, DailyStudyPlan, SkillMetric } from '@lexdistill/learner-core';
+import { LearningAnalysisReportSchema } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { usePreferencesStore } from '../stores/usePreferencesStore.js';
+import { coachScopeOf, usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 
 /** P1-2 拆分：画像 / 计划 / 分析组（自 原聚合层 逐行平移，仅改 import）。 */
@@ -45,11 +45,11 @@ export function useDailyPlanQuery(userIdOverride?: string, date?: string, langOv
 
   return useQuery<DailyStudyPlan | null>({
     queryKey: [...QUERY_KEYS.DAILY_PLAN, userId, date ?? 'today', targetLanguage],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
         const url = new URL(`${GATEWAY_BASE_URL}/api/learning/plan/${encodeURIComponent(userId)}`);
         url.searchParams.set('lang', targetLanguage);
         if (date) url.searchParams.set('date', date);
-        const res = await fetch(url.toString());
+        const res = await fetch(url.toString(), { signal });
         if (!res.ok) throw new Error('今日学习计划读取失败，请重试。');
         return (await res.json()) as DailyStudyPlan;
     },
@@ -128,80 +128,53 @@ export function useCompletePlanStepMutation(userIdOverride?: string) {
   });
 }
 
-/**
- * P4-C：AI 学习分析查询。
- * 模型不可用时 Gateway 回退上次可信分析或本地规则建议，前端始终拿到一份报告。
- * 做题/闪卡评分/错题攻克后失效该查询，触发重算。
- */
-export function useLearningAnalysisQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+function useAnalysisScope(override?: string, lang?: string) {
+  const profile = useUserProfileStore(s => s.profile);
+  const userId = override ?? profile.userId;
+  const language = normalizeTrackLanguage(lang ?? profile.targetLanguage);
+  const runtimeId = usePreferencesStore(s => coachScopeOf(s, language).runtimeId || s.agentRuntimeId);
+  const model = usePreferencesStore(s => coachScopeOf(s, language).modelId);
+  const key = [...QUERY_KEYS.LEARNING_ANALYSIS, userId, language, runtimeId, model,
+    profile.studyGoal, profile.conversationGoal, profile.examDate, profile.examTargetScore, profile.updatedAt];
+  return { key, userId, language, runtimeId, model };
+}
 
-  return useQuery<LearningAnalysisReport | null>({
-    queryKey: [...QUERY_KEYS.LEARNING_ANALYSIS, userId, targetLanguage],
-    queryFn: async () => {
-      try {
-        // 分析走所选运行时（服务端缓存命中时本参数无影响）。
-        const runtimeId = usePreferencesStore.getState().agentRuntimeId;
-        const qs = runtimeId ? `?runtimeId=${encodeURIComponent(runtimeId)}` : '';
-        const res = await fetch(`${GATEWAY_BASE_URL}/api/learning/analysis/${userId}${qs}`);
-        if (res.ok) {
-          return (await res.json()) as LearningAnalysisReport;
-        }
-      } catch (e) {
-        logger.debug('[useLearningAnalysisQuery] Failed to load learning analysis', e);
-      }
-      return null;
-    },
-    staleTime: 1000 * 60 * 10,
+async function requestAnalysis(scope: ReturnType<typeof useAnalysisScope>, refresh: boolean, signal?: AbortSignal) {
+  const { language, userId, runtimeId, model } = scope;
+  const query = new URLSearchParams({ lang: language });
+  if (refresh) {
+    query.set('refresh', '1');
+    if (runtimeId) query.set('runtimeId', runtimeId);
+    if (model) query.set('model', model);
+  }
+  const res = await fetch(`${GATEWAY_BASE_URL}/api/learning/analysis/${encodeURIComponent(userId)}?${query}`, signal ? { signal } : {});
+  if (!res.ok) throw new Error('学情读取失败，请稍后重试。');
+  const parsed = LearningAnalysisReportSchema.safeParse(await res.json());
+  if (!parsed.success || parsed.data.language !== language || parsed.data.userId !== userId) {
+    throw new Error('学情报告与当前学员或语种不符，请重新读取。');
+  }
+  return parsed.data;
+}
+
+/** 被动请求只能触发本地规则，无模型调用。 */
+export function useLearningAnalysisQuery(userId?: string, langOverride?: string) {
+  const scope = useAnalysisScope(userId, langOverride);
+  return useQuery({
+    queryKey: scope.key,
+    queryFn: ({ signal }) => requestAnalysis(scope, false, signal),
+    staleTime: 0,
+    retry: false,
   });
 }
 
-/** 强制刷新分析（带 refresh=1 重新请求模型）。 */
-export function useRefreshLearningAnalysisMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
+/** 显式触发才使用个人选择的模型，迟到结果只放回原来的查询。 */
+export function useRefreshLearningAnalysisMutation(userId?: string) {
+  const client = useQueryClient();
+  const scope = useAnalysisScope(userId);
   return useMutation({
-    mutationFn: async () => {
-      const runtimeId = usePreferencesStore.getState().agentRuntimeId;
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/learning/analysis/${userId}?refresh=1${runtimeId ? `&runtimeId=${encodeURIComponent(runtimeId)}` : ''}`);
-      if (!res.ok) throw new Error('刷新分析失败，请稍后重试。');
-      return (await res.json()) as LearningAnalysisReport;
-    },
-    onSuccess: (report) => {
-      queryClient.setQueryData([...QUERY_KEYS.LEARNING_ANALYSIS, userId, report.language], report);
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LEARNING_ANALYSIS });
-    },
-  });
-}
-
-/**
- * 学习者历史足迹打卡热力图查询 (真实 SQLite 数据源)
- */
-export function useActivityHistoryQuery(
-  days = 28,
-  userId = DEFAULT_USER_ID,
-  targetLanguage?: string
-) {
-  return useQuery<DailyTaskProgress[]>({
-    queryKey: [...QUERY_KEYS.ACTIVITY_HISTORY, userId, days, targetLanguage ?? 'all'],
-    queryFn: async () => {
-      // R06：失败直接抛出（热力图区分成功空与读取失败）；其余不变
-      const url = new URL(`${GATEWAY_BASE_URL}/api/task/history/${userId}`);
-      url.searchParams.set('days', String(days));
-      if (targetLanguage) url.searchParams.set('lang', targetLanguage);
-      const res = await fetch(url.toString());
-      if (!res.ok) {
-        logger.debug('[useActivityHistoryQuery] history request failed', res.status);
-        throw new Error('学习足迹读取失败，请重试。');
-      }
-      const list = (await res.json()) as DailyTaskProgress[];
-      if (!Array.isArray(list)) {
-        logger.debug('[useActivityHistoryQuery] unexpected history payload');
-        throw new Error('学习足迹读取失败，请重试。');
-      }
-      return list;
-    },
-    staleTime: 1000 * 30,
+    mutationFn: async () => ({ key: scope.key, report: await requestAnalysis(scope, true) }),
+    retry: false,
+    onSuccess: ({ key, report }) => { client.setQueryData(key, report); },
   });
 }
 

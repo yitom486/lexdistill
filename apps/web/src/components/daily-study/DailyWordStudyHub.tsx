@@ -1,37 +1,42 @@
 import React, { useState, useMemo } from 'react';
 import { toast } from 'sonner';
-import type { VocabularyEntry } from '@lexdistill/protocol';
+import type { TargetLanguageCode, VocabularyEntry } from '@lexdistill/protocol';
 import { unitsForTrack, selectCourseWords } from '@lexdistill/learner-core';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useWordlistsQuery, type WordlistWord } from '../../queries/wordlists.js';
 import { useVocabularyQuery, useDailyPickMutation, BankLockedError } from '../../queries/vocabulary.js';
 import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-queries.js';
 import { useMarkCardStudiedMutation, useCardsQuery } from '../../queries/cards-mistakes-questions.js';
-import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { sound } from '../../utils/audio.js';
 import { DailyStudySetup, type StudySourceOption } from './DailyStudySetup.js';
 import { DailyStudyStage } from './DailyStudyStage.js';
 import { DailyStudyComplete } from './DailyStudyComplete.js';
 
 interface DailyWordStudyHubProps {
-  language: string;
+  language: TargetLanguageCode;
   onGoToReview: () => void;
   courseUnitId?: string | undefined;
 }
 
-export function DailyWordStudyHub({ language, onGoToReview, courseUnitId }: DailyWordStudyHubProps) {
-  const unit = unitsForTrack(language as 'ja' | 'en' | 'ko').find(u => u.id === courseUnitId);
+export function DailyWordStudyHub(props: DailyWordStudyHubProps) {
+  const { userId, targetLanguage, dailyGoalNewWords } = useUserProfileStore(s => s.profile);
+  if (targetLanguage !== props.language) return <p role="alert">档案语种与当前词库不一致，请重新打开生词精学。</p>;
+  return <WordStudySession key={JSON.stringify([userId, targetLanguage, props.courseUnitId])}
+    {...props} userId={userId} dailyGoal={dailyGoalNewWords} />;
+}
+
+function WordStudySession({ language, onGoToReview, courseUnitId, userId, dailyGoal }:
+  DailyWordStudyHubProps & { userId: string; dailyGoal: number }) {
+  const unit = unitsForTrack(language).find(u => u.id === courseUnitId);
   const wordRule = unit?.evidence.type === 'words-studied' ? unit.evidence : undefined;
   const [mode, setMode] = useState<'setup' | 'studying' | 'complete'>('setup');
   const [selectedSourceId, setSelectedSourceId] = useState<string>(wordRule?.group ?? 'ja-n5-core');
-  const [batchSize, setBatchSize] = useState<10 | 20>(10);
   const [isRandom, setIsRandom] = useState(true);
   const [sessionWords, setSessionWords] = useState<WordlistWord[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [lockMessage, setLockMessage] = useState<string | null>(null);
 
-  const userId = useUserProfileStore(s => s.profile.userId) || DEFAULT_USER_ID;
   const wordlistsQuery = useWordlistsQuery(userId, language);
   const vocabularyQuery = useVocabularyQuery(language);
   const cardsQuery = useCardsQuery();
@@ -65,7 +70,7 @@ export function DailyWordStudyHub({ language, onGoToReview, courseUnitId }: Dail
     collected: unitWords.filter(w => w.collected).length }] : sources;
 
   // 抽取词汇并启动学习会话
-  const handleStart = async () => {
+  const handleStart = async (count: number) => {
     const group = groups.find((g) => g.id === activeSourceId);
     if (!group) {
       toast.error('当前词库不存在');
@@ -75,10 +80,9 @@ export function DailyWordStudyHub({ language, onGoToReview, courseUnitId }: Dail
     setLockMessage(null);
 
     try {
-      const trackLang = (language === 'en' || language === 'ko' ? language : 'ja') as 'ja' | 'en' | 'ko';
       const result = await dailyPickMutation.mutateAsync({
-        lang: trackLang,
-        count: wordRule?.entryIds?.length ?? batchSize,
+        lang: language,
+        count,
         order: courseUnitId ? 'sequential' : isRandom ? 'random' : 'sequential',
         bankId: activeSourceId,
         ...(courseUnitId ? { courseUnitId } : {}),
@@ -118,7 +122,7 @@ export function DailyWordStudyHub({ language, onGoToReview, courseUnitId }: Dail
       id: currentWord.entryId,
       word: currentWord.headword,
       reading: currentWord.reading ?? '',
-      language: (language === 'en' || language === 'ko' ? language : 'ja') as 'ja' | 'en' | 'ko',
+      language,
       meaning: currentWord.meanings.join('；'),
       level: currentWord.jlpt ?? null,
       collected: currentWord.collected,
@@ -205,15 +209,16 @@ export function DailyWordStudyHub({ language, onGoToReview, courseUnitId }: Dail
 
   return (
     <DailyStudySetup
+      key={dailyGoal}
       sources={unitSources}
-      unitWordCount={unit ? Math.min(wordRule?.entryIds?.length ?? batchSize, unitWords.length) : undefined}
+      unitWordCount={unit ? Math.min(wordRule?.entryIds?.length ?? 10, unitWords.length) : undefined}
       selectedSourceId={activeSourceId}
       onSelectSource={(id) => {
         setSelectedSourceId(id);
         setLockMessage(null);
       }}
-      batchSize={batchSize}
-      onSelectBatchSize={setBatchSize}
+      dailyGoal={dailyGoal}
+      onGoToReview={onGoToReview}
       isRandom={isRandom}
       onToggleRandom={() => setIsRandom((v) => !v)}
       onStart={handleStart}

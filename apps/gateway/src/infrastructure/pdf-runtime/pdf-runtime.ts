@@ -81,6 +81,7 @@ export interface EmbeddedOutlineResult {
 
 /** 版式条目最小形状（只取判标题需要的字段，不绑 SDK 类型）。 */
 export interface LayoutTextItemLike {
+  itemType?: 'Text' | 'Image' | 'Link' | 'FormField';
   text: string;
   page: number;
   x: number;

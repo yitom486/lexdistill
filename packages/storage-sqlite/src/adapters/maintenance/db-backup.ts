@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
-import { copyFile, rename, stat, unlink } from 'node:fs/promises';
-import { rmSync, type Stats } from 'node:fs';
+import { lstat, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { constants, copyFileSync, rmSync, statSync, type Stats } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import {
   ok,
@@ -14,8 +14,8 @@ import {
 /**
  * 整库只读快照导出（P5-1）。
  * - 一致性：WAL 库先 `wal_checkpoint(TRUNCATE)`（busy 即 retryable err），
- *   再拷贝主库文件——WAL 写入不碰主文件，拷贝即检查点时刻的一致快照；
- *   不用 VACUUM（本批禁令），不动源库；
+ *   在短写锁内确认没有新增 WAL 并复制主库，防止并发检查点写入；
+ *   不执行迁移或 VACUUM；
  * - 路径先验：非法路径在任何 IO 前拒绝（取消保存零副作用）；
  * - 临时文件＋原子替换：同目录 tmp 写→校验→rename，失败清 tmp，目标无半成品；
  * - 校验：只读打开＋`integrity_check`＋migrations 表可读，三者缺一即失败。
@@ -42,12 +42,34 @@ function isValidFilePath(p: string): boolean {
   return true;
 }
 
+const journals = ['-wal', '-shm', '-journal'];
+
+async function entry(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// 保存对话框只授权替换目标本身，不能替换源库的别名、日志或拼接另一份库的旧 WAL。
+async function safeDestination(source: string, target: string, sourceStat: Stats) {
+  const dest = await entry(target);
+  if (dest && (!dest.isFile() || (dest.dev === sourceStat.dev && dest.ino === sourceStat.ino))) return false;
+  const sourceName = await realpath(source);
+  const targetName = join(await realpath(dirname(target)), basename(target));
+  for (const suffix of journals) {
+    if (targetName.toLowerCase() === (sourceName + suffix).toLowerCase() || await entry(target + suffix)) return false;
+  }
+  return true;
+}
+
 export async function exportDatabaseSnapshot(
   deps: { sqlite: Database },
   input: ExportDatabaseSnapshotInput
 ): Promise<Result<DatabaseSnapshotInfo, BusinessError>> {
-  const sourcePath = input.sourcePath.trim();
-  const targetPath = input.targetPath.trim();
+  const { sourcePath, targetPath } = input;
   // 零副作用前置校验：非法路径直接拒绝，不建 tmp、不碰目标。
   if (!isValidFilePath(sourcePath) || !isValidFilePath(targetPath)) {
     return err(new BusinessError('E_INVALID_INPUT', '备份源或目标路径非法', 'VALIDATION'));
@@ -62,12 +84,11 @@ export async function exportDatabaseSnapshot(
     return err(new BusinessError('E_INVALID_INPUT', '源数据库不是常规文件', 'VALIDATION'));
   }
   try {
-    await stat(dirname(targetPath));
+    if (!(await safeDestination(sourcePath, targetPath, sourceStat))) {
+      return err(new BusinessError('E_INVALID_INPUT', '请选择新的备份文件，避开原库和已有数据库日志。', 'VALIDATION'));
+    }
   } catch {
-    return err(new BusinessError('E_INVALID_INPUT', '目标目录不存在', 'VALIDATION'));
-  }
-  if (dirname(targetPath) === dirname(sourcePath) && basename(targetPath) === basename(sourcePath)) {
-    return err(new BusinessError('E_INVALID_INPUT', '目标路径与源库相同', 'VALIDATION'));
+    return err(new BusinessError('E_INVALID_INPUT', '无法检查备份目录。', 'VALIDATION'));
   }
 
   // WAL 检查点：忙即 retryable 失败，不拷贝半截状态。
@@ -88,42 +109,28 @@ export async function exportDatabaseSnapshot(
 
   // 同目录 tmp（同文件系统，rename 原子）。
   const tmpPath = join(dirname(targetPath), `.${basename(targetPath)}.${generateId('snap')}.tmp`);
+  let created = false;
   try {
-    await copyFile(sourcePath, tmpPath);
-  } catch (error) {
-    return err(
-      translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshotCopy' })
-    );
-  }
-  let tables: number;
-  try {
-    tables = validateTemporarySnapshot(tmpPath);
-  } catch (error) {
-    await unlink(tmpPath).catch(() => {});
-    return err(
-      translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshotValidate' })
-    );
-  }
-  try {
+    // 锁只覆盖复制，校验与替换不占用写锁。检查点和取锁之间有写入时请用户重试。
+    const copied = deps.sqlite.transaction(() => {
+      if (statSync(sourcePath + '-wal', { throwIfNoEntry: false })?.size) return false;
+      copyFileSync(sourcePath, tmpPath, constants.COPYFILE_EXCL);
+      created = true;
+      return true;
+    }).immediate();
+    if (!copied) return err(new BusinessError('E_DB_BUSY', '备份时数据库忙，请稍后重试。', 'DATABASE', true));
+    const tables = validateTemporarySnapshot(tmpPath);
+    const { size: bytes } = await stat(tmpPath);
+    if (!(await safeDestination(sourcePath, targetPath, sourceStat))) {
+      return err(new BusinessError('E_INVALID_INPUT', '备份目标已变化，请选择新文件。', 'VALIDATION'));
+    }
     await rename(tmpPath, targetPath);
+    created = false;
+    return ok({ sourcePath, targetPath, bytes, tables });
   } catch (error) {
-    await unlink(tmpPath).catch(() => {});
-    return err(
-      translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshotCommit' })
-    );
-  }
-  try {
-    const out = await stat(targetPath);
-    return ok({
-      sourcePath,
-      targetPath,
-      bytes: out.size,
-      tables,
-    });
-  } catch (error) {
-    return err(
-      translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshotStat' })
-    );
+    return err(translateToBusinessError(error, { category: 'DATABASE', action: 'exportSnapshot' }));
+  } finally {
+    if (created) await unlink(tmpPath).catch(() => {});
   }
 }
 

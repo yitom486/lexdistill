@@ -1,3 +1,5 @@
+import { PitchDetector } from 'pitchy';
+
 /** 本地跟读信号分析。模板只说明目标高低，未经教师标注校验，不生成发音成绩。 */
 export interface PitchContourPoint {
   timeSec: number;
@@ -10,11 +12,36 @@ export interface PitchAnalyzeOptions {
   hopSec?: number | undefined;
   minHz?: number | undefined;
   maxHz?: number | undefined;
-  /** 归一化自相关的 voicing 门限（0-1）。 */
+  /** McLeod 检测结果的清晰度门限（0-1）。 */
   clarityThreshold?: number | undefined;
 }
 
-/** 单窗归一化自相关基频估计；无 voicing 返回 null（不臆造频率）。 */
+function detectorFor(size: number, rate: number, min: number, max: number, threshold: number) {
+  if (![size, rate, min, max, threshold].every(Number.isFinite) || size < 16 || rate <= 0 ||
+      min <= 0 || max <= min || max >= rate / 2 || threshold < 0 || threshold > 1) return null;
+  const detector = PitchDetector.forFloat32Array(size);
+  const centered = new Float32Array(size);
+  return (frame: Float32Array): number | null => {
+    const mean = frame.reduce((sum, value) => sum + value, 0) / size;
+    let energy = 0;
+    for (let i = 0; i < size; i++) {
+      const value = frame[i]! - mean;
+      centered[i] = value;
+      energy += value * value;
+    }
+    if (!Number.isFinite(energy) || energy < 1e-8) return null;
+
+    // Find the period first. Restricting the peak search to the configured band
+    // can turn an out-of-range 440 Hz input into a convincing 220 Hz reading.
+    const [hz, clarity] = detector.findPitch(centered, rate);
+    // Up to 0.1 Hz of interpolation error at the inclusive boundaries (8 kHz, 40 ms).
+    // Keep the estimate intact. Only the evidence table rounds to whole Hz.
+    if (!Number.isFinite(hz) || !Number.isFinite(clarity) || clarity < threshold ||
+        hz < min - 0.1 || hz > max + 0.1 || hz * size < 2 * rate) return null;
+    return hz;
+  };
+}
+
 export function estimateWindowF0(
   frame: Float32Array,
   sampleRate: number,
@@ -22,35 +49,7 @@ export function estimateWindowF0(
   maxHz = 400,
   clarityThreshold = 0.45
 ): number | null {
-  const n = frame.length;
-  if (n < 16 || sampleRate <= 0) return null;
-  const mean = frame.reduce((sum, value) => sum + value, 0) / n;
-  let energy = 0;
-  for (let i = 0; i < n; i++) {
-    const v = frame[i]! - mean;
-    energy += v * v;
-  }
-  if (!Number.isFinite(energy) || energy < 1e-8) return null;
-
-  const minLag = Math.max(2, Math.floor(sampleRate / maxHz));
-  const maxLag = Math.min(n - 1, Math.ceil(sampleRate / minHz));
-  if (maxLag <= minLag) return null;
-
-  let bestLag = -1;
-  let bestCorr = -Infinity;
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let corr = 0;
-    for (let i = 0; i + lag < n; i++) {
-      corr += (frame[i]! - mean) * (frame[i + lag]! - mean);
-    }
-    const normalized = corr / energy;
-    if (normalized > bestCorr) {
-      bestCorr = normalized;
-      bestLag = lag;
-    }
-  }
-  if (bestLag < 0 || bestCorr < clarityThreshold) return null;
-  return sampleRate / bestLag;
+  return detectorFor(frame.length, sampleRate, minHz, maxHz, clarityThreshold)?.(frame) ?? null;
 }
 
 /** 整段 PCM → f0 轮廓（逐窗 hop，无 voicing 记 null）。 */
@@ -64,15 +63,18 @@ export function estimatePitchContour(
   const minHz = options?.minHz ?? 60;
   const maxHz = options?.maxHz ?? 400;
   const clarity = options?.clarityThreshold ?? 0.45;
+  if (!Number.isFinite(windowSec) || !Number.isFinite(hopSec) || windowSec <= 0 || hopSec <= 0) return [];
   const windowSize = Math.max(16, Math.floor(sampleRate * windowSec));
   const hopSize = Math.max(8, Math.floor(sampleRate * hopSec));
   const out: PitchContourPoint[] = [];
-  if (samples.length < windowSize || sampleRate <= 0) return out;
+  if (samples.length < windowSize || !Number.isFinite(hopSize)) return out;
+  const detect = detectorFor(windowSize, sampleRate, minHz, maxHz, clarity);
+  if (!detect) return out;
   for (let start = 0; start + windowSize <= samples.length; start += hopSize) {
-    const frame = samples.slice(start, start + windowSize);
+    const frame = samples.subarray(start, start + windowSize);
     out.push({
       timeSec: start / sampleRate,
-      freqHz: estimateWindowF0(frame, sampleRate, minHz, maxHz, clarity),
+      freqHz: detect(frame),
     });
   }
   return out;

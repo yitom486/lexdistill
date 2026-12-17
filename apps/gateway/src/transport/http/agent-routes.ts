@@ -177,10 +177,12 @@ export function createAgentRoutes(deps: GatewayDeps) {
       return formatBusinessErrorResponse(c,
         new BusinessError('E_INVALID_INPUT', saved.error.message, 'VALIDATION'), 'AGENT_PROVIDER_SAVE');
     }
+    deps.server.acpAdapterPool.invalidateProviderOptions();
     return c.json({ provider: saved.value });
   })
   .delete('/api/agent/provider', async (c) => {
     await clearAcpProvider();
+    deps.server.acpAdapterPool.invalidateProviderOptions();
     return c.json({ ok: true });
   })
   .all('/mcp/session/:token', async (c) => {

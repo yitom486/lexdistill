@@ -77,28 +77,26 @@ export function ChatComposer(props: ChatComposerProps) {
   );
 
   const modelChoices = runtimeOptions.data?.models ?? [];
-  const modelValue = modelChoices.some((m) => m.value === coachModelId) ? coachModelId : '__auto__';
-  const resolvedModelLabel =
-    modelValue === '__auto__'
-      ? '运行时默认'
-      : (modelChoices.find((m) => m.value === coachModelId)?.label ?? coachModelId);
+  const selected = modelChoices.find((m) => m.value === coachModelId);
+  const modelValue = coachModelId || '__auto__';
+  const resolvedModelLabel = coachModelId ? selected?.label ?? `${coachModelId}（待确认）` : '运行时默认';
   const probeError = runtimeOptions.data?.error;
-  const blocked = audioBlockReason(runtimeOptions.isFetching || runtimeOptions.isError || probeError || (coachModelId && modelValue === '__auto__')
+  const blocked = audioBlockReason(runtimeOptions.isFetching || runtimeOptions.isError || probeError || (coachModelId && !selected)
     ? 'unknown' : runtimeOptions.data?.audioPromptSupport);
   const effortChoices = runtimeOptions.data?.efforts ?? [];
 
-  const capabilityHint = runtimeCaps.supportsHistory
-    ? '历史与排队需在线连接 · 用量暂不可用'
-    : '历史、排队与用量不可用';
-  // 就绪时网关消息多为英文诊断串，只在不可用时展示
-  const hint =
-    agentStatus && !agentStatus.available && agentStatus.message
-      ? `${capabilityHint} · ${agentStatus.message}`
-      : capabilityHint;
+  const configurationHint = runtimeCaps.configured === false
+    ? '请在设置中检查所选助手的安装和登录。'
+    : runtimeOptions.isError || probeError || (coachModelId && !selected && !runtimeOptions.isFetching)
+      ? '暂时无法确认所选模型，请检查设置。'
+      : null;
+  const hint = configurationHint || (agentStatus && !agentStatus.available
+    ? '本机服务尚未就绪。'
+    : runtimeCaps.supportsHistory ? '本机历史 · 排队需连接' : '当前助手不支持历史和排队');
 
   return (
     <footer className="shrink-0 p-3 pt-1.5">
-      {props.voiceScope && !busy && (blocked
+      {props.voiceScope && !busy && !configurationHint && (blocked
         ? <p className="mb-2 text-xs text-ink-muted">{blocked}</p>
         : <CoachVoiceInput key={JSON.stringify([props.voiceScope, runtimeId, coachModelId, coachEffort])}
             destination={agentRuntimeLabel(runtimeId) + ' · ' + resolvedModelLabel}
@@ -149,6 +147,9 @@ export function ChatComposer(props: ChatComposerProps) {
                   <SelectItem value="__auto__" className={chatMenuItem}>
                     运行时默认
                   </SelectItem>
+                  {coachModelId && !selected && (
+                    <SelectItem value={coachModelId} disabled className={chatMenuItem}>{resolvedModelLabel}</SelectItem>
+                  )}
                   {modelChoices.map((m) => (
                     <SelectItem key={m.value} value={m.value} className={chatMenuItem}>
                       {m.label}

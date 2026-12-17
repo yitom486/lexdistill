@@ -48,6 +48,10 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
   const runtimeOptions = useAgentRuntimeOptionsQuery(effectiveRuntimeId, true);
   const models = useMemo(() => runtimeOptions.data?.models ?? [], [runtimeOptions.data]);
   const modelsLoading = runtimeOptions.isPending;
+  const savedModel = usePreferencesStore(s => s.runtimeModels[effectiveRuntimeId] ||
+    (effectiveRuntimeId === s.agentRuntimeId ? s.coachModelId : ''));
+  const chosenModel = model || savedModel || models[0]?.value || '';
+  const modelReady = !runtimeOptions.isError && models.some(item => item.value === chosenModel);
   const suggestion = useGenerationSuggestionQuery(userId, track);
   const preferredService = useTtsStore(s => s.preferredService);
   const ttsModelId = useTtsStore(s => s.modelId);
@@ -68,8 +72,7 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
   const start = async () => {
     setError(null);
     try {
-      const chosenModel = model || models[0]?.value || '';
-      if (!chosenModel) throw new Error('暂无可用出题模型，请检查所选运行时的模型配置。');
+      if (!modelReady) throw new Error('暂无可用出题模型，请检查所选运行时的模型配置。');
       if (!voicesReady) throw new Error('听力需要语音偏好中的服务、模型与男女声：请先在语音设置中配置。');
       const resolved = await resolvePreset.mutateAsync({
         presetId, language: track, targetLevel: level, modelId: chosenModel,
@@ -107,7 +110,7 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-2 text-sm text-ink">Agent 运行时
           <AgentRuntimeSelect
-            value={runtimeId}
+            value={effectiveRuntimeId}
             onValueChange={(value) => { if (value) { setRuntimeId(value); setModel(''); } }}
             disabled={busy}
           />
@@ -126,8 +129,8 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
         </label>
         <label className="space-y-2 text-sm text-ink">出题模型
           <Select value={model || '__default__'} onValueChange={value => value && setModel(value === '__default__' ? '' : value)} disabled={busy || modelsLoading}>
-            <SelectTrigger aria-label="出题模型"><SelectValue>{model || models[0]?.label || '选择模型'}</SelectValue></SelectTrigger>
-            <SelectContent><SelectItem value="__default__">自动选择</SelectItem>
+            <SelectTrigger aria-label="出题模型"><SelectValue>{models.find(item => item.value === chosenModel)?.label || chosenModel || '选择模型'}</SelectValue></SelectTrigger>
+            <SelectContent><SelectItem value="__default__">{savedModel ? '跟随已选模型' : '运行时首选模型'}</SelectItem>
               {models.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
             </SelectContent>
           </Select>
@@ -147,7 +150,11 @@ export function TaskSetupPanel({ userId, track, onStarted }: {
         </p>
       )}
       {presetsQuery.isError && <p role="alert" className="text-xs text-ink-rose-600">{presetsQuery.error.message}</p>}
-      <Button onClick={() => void start()} disabled={busy || modelsLoading || !preset} aria-label="开始出题">
+      {!modelsLoading && !modelReady && <p role="alert" className="text-sm text-destructive">
+        {runtimeOptions.isError ? '读取模型目录失败，请检查运行时。' : '当前模型不可用，请重新选择出题模型。'}
+        <Button size="sm" variant="ghost" onClick={() => void runtimeOptions.refetch()}>重试</Button>
+      </p>}
+      <Button onClick={() => void start()} disabled={busy || modelsLoading || !modelReady || !preset} aria-label="开始出题">
         {busy ? '正在启动…' : modelsLoading ? '模型加载中…' : '开始出题'}
       </Button>
     </div>

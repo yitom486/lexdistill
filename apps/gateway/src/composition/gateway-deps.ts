@@ -12,6 +12,8 @@ import type { GenerationRunManager } from '../modules/question-generation/run-ma
  * 含 GatewayServer/Repository/端口，不得进入 protocol 或包 public surface。
  */
 export interface GatewayDeps {
+  /** Only selected when the verified model belongs to this import runtime. */
+  pdfImportAdapter?: import('@lexdistill/agent-runtime').AgentAdapter;
   repo: DrizzleLearnerRepository;
   server: GatewayServer;
   /** 健康检查回显用端口；仅展示，不决定监听 */

@@ -11,6 +11,7 @@ import { useTextbookLessonSlotsQuery, lessonSlotsToTocCandidates } from '../../q
 import { useImportDocumentMutation } from '../../queries/textbook-library.js';
 import { useStartPipelineJobMutation } from '../../queries/pipeline-jobs.js';
 import { QUERY_KEYS } from '../../queries/query-keys.js';
+import { useSmartTextbookImport } from './useSmartTextbookImport.js';
 import { usePipelineJobStore } from '../../stores/usePipelineJobStore.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 
@@ -130,28 +131,42 @@ export function useTextbookImportFlow(source: TextbookImportSource) {
 
   const beginRescan = () => { setRescanOutline(true); setEntries(null); setStep(2); };
 
-  const start = () => {
-    if (startMutation.isPending || outlineMutation.isPending || activeJob?.status === 'running') return;
-    if (!path || !entries?.length) { source.setParseError('请先选择本地 PDF 并确认目录'); return; }
-    if (entries.some((entry) => (entry.physicalPage ?? 0) < 1 || !Number.isSafeInteger(entry.physicalPage))) {
-      source.setParseError('请先核对目录条目对应的 PDF 实际页码'); return;
-    }
-    const poolSize = Number(pipelinePoolSize);
-    const config = TextbookPipelineSettingsSchema.safeParse({ ...pipelineSettings, poolSize });
+  const config = TextbookPipelineSettingsSchema.safeParse({ ...pipelineSettings, poolSize: Number(pipelinePoolSize) });
+  const launch = (outline: TocEntry[], smartToken?: string) => {
     if (!config.success) { source.setParseError('提取并发、队列容量或重试预算不符合允许范围'); return; }
-    const tocEntries = tocFromCandidates(entries).map((entry, index) => ({ ...entry, sortOrder: index + 1 }));
+    const documentId = targetDocument?.documentId ??
+      (outlineMutation.variables?.filePath === path ? outlineMutation.data?.documentId : undefined);
+    const tocEntries = outline.map((entry, index) => ({ ...entry, sortOrder: index + 1 }));
     source.setParseError(null);
     startMutation.mutate({
-      traceId: crypto.randomUUID(),
-      ...(targetDocument ? { documentId: targetDocument.documentId } : outlineMutation.variables?.filePath === path && outlineMutation.data ? { documentId: outlineMutation.data.documentId } : {}),
+      traceId: smartToken ? traceId : crypto.randomUUID(),
+      ...(smartToken ? { smartToken } : documentId ? { documentId } : {}),
       title: targetDocument?.title ?? filename.replace(/\.[^/.]+$/, ''),
-      filePath: path, tocEntries, forceOverwrite, language: pipelineLanguage, ...config.data, ...(pipelineModel ? { model: pipelineModel } : {}),
+      filePath: path, tocEntries, forceOverwrite: smartToken ? false : forceOverwrite, language: pipelineLanguage,
+      ...config.data, ...(pipelineModel ? { model: pipelineModel } : {}),
       ...(pipelineEffort ? { effort: pipelineEffort } : {}),
       runtimeId: effectivePipelineRuntimeId,
     }, {
       onSuccess: () => { setStep(3); toast.success('教材提炼已启动，已完成课次会保留'); },
       onError: (error) => source.setParseError(error.message),
     });
+  };
+  const smart = useSmartTextbookImport({
+    path, traceId, language: pipelineLanguage,
+    enabled: config.success && inspection.data?.status === 'not_imported' && !inspection.isFetching && !inspection.isError &&
+      !targetDocument && !entries && !startMutation.isPending && !outlineMutation.isPending && activeJob?.status !== 'running',
+    onReady: result => launch(result.entries, result.token),
+    onReview: () => setStep(2),
+    onError: source.setParseError,
+  });
+
+  const start = () => {
+    if (startMutation.isPending || outlineMutation.isPending || activeJob?.status === 'running') return;
+    if (!path || !entries?.length) { source.setParseError('请先选择本地 PDF 并确认目录'); return; }
+    if (entries.some((entry) => (entry.physicalPage ?? 0) < 1 || !Number.isSafeInteger(entry.physicalPage))) {
+      source.setParseError('请先核对目录条目对应的 PDF 实际页码'); return;
+    }
+    launch(tocFromCandidates(entries));
   };
 
   const importDocument = () => {
@@ -173,6 +188,6 @@ export function useTextbookImportFlow(source: TextbookImportSource) {
     path, filename, sourceKey, traceId, step, setStep, entries, setEntries, activeJob, inspection, displayDocument,
     targetDocument, slots, forceOverwrite, setForceOverwrite, startMutation, documentMutation,
     outlineMutation, rescanOutline, confirmOutline, beginRescan,
-    browse, reuseOutline, start, importDocument, recheck,
+    browse, reuseOutline, start, importDocument, recheck, smart, pipelineLanguage, pipelineModel, validConfig: config.success,
   };
 }

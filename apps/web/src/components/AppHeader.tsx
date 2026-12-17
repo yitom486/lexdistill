@@ -49,7 +49,7 @@ export function AppHeader({ onOpenMobileNav }: AppHeaderProps) {
           <Button variant="ghost" aria-label="快捷搜索" onClick={() => { sound.playClick(); openSearch(true); }}
             className="size-9 px-0 font-normal text-ink-ghost @min-[37rem]/bar:w-full @min-[37rem]/bar:max-w-[22rem] @min-[37rem]/bar:justify-start @min-[37rem]/bar:rounded-lg @min-[37rem]/bar:bg-surface-dim @min-[37rem]/bar:px-3">
             <Search className="size-4 shrink-0" />
-            <span className="hidden flex-1 truncate text-left text-[13px] @min-[37rem]/bar:block">搜索课文、题目或指令</span>
+            <span className="hidden flex-1 truncate text-left text-[13px] @min-[37rem]/bar:block">搜索页面或指令</span>
             <kbd className="hidden rounded border border-line bg-surface px-1.5 font-mono text-[11px] @min-[43rem]/bar:block">{shortcut}</kbd>
           </Button>
         </div>

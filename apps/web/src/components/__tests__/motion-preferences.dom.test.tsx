@@ -244,20 +244,26 @@ it('级联列表：减少动态效果开/关到达同一真实终态', async () 
   const doc = dom!.dom.window.document;
   const originalFetch = globalThis.fetch;
   const report = {
-    userId: 'u1', language: 'ja', source: 'local-rules',
+    userId: 'u1', language: 'en', source: 'local-rules', generatedAt: '2026-12-01T00:00:00Z',
     summary: '保持节奏',
     suggestions: [
       { kind: 'WEAKNESS', title: '助词', detail: '多练' },
       { kind: 'PLAN', title: '计划', detail: '每日' },
     ],
   };
-  const fetchFn = (async () => Response.json(report)) as unknown as typeof fetch;
+  const urls: string[] = [];
+  const fetchFn = (async (url: string) => {
+    urls.push(String(url));
+    return Response.json(report);
+  }) as unknown as typeof fetch;
   globalThis.fetch = fetchFn;
   try {
     media.setMatches(false);
     const client = makeClient();
     await act(async () => { dom!.root.render(<QueryClientProvider client={client}><LearningAnalysisPanel userId="u1" /></QueryClientProvider>); });
     await waitFor(() => !!doc.body.textContent?.includes('助词'));
+    expect(urls[0]).toContain('lang=en');
+    expect(urls[0]).not.toContain('refresh=1');
     const textMotion = doc.body.textContent;
     // 减少动态效果下重挂载：终态文本必须一致（动效设置不改变业务内容）
     await act(async () => { media.setMatches(true); });

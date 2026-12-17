@@ -31,22 +31,63 @@ export interface AgentRuntimeOptions {
 }
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const cache = new Map<string, { at: number; value: AgentRuntimeOptions }>();
+type ProbeDeps = {
+  createClient: (runtimeId: string) => AcpClient | Promise<AcpClient>;
+  disconnectClient?: ((client: AcpClient) => Promise<void>) | undefined;
+};
+
+const stale = (): AgentRuntimeOptions => ({
+  models: [], efforts: [], error: '运行时配置已改变或网关正在关闭，请重新获取模型列表。',
+});
+
+/** One gateway owns the probes, never a learner session. Invalidation also fences late completions. */
+export class RuntimeOptionsCache {
+  private readonly entries = new Map<string, { result: Promise<AgentRuntimeOptions>; expires: number }>();
+  private readonly pending = new Set<Promise<AgentRuntimeOptions>>();
+  private closed = false;
+
+  constructor(private readonly deps: ProbeDeps) {}
+
+  get(runtimeId: string, opts?: { model?: string }): Promise<AgentRuntimeOptions> {
+    if (this.closed) return Promise.resolve(stale());
+    const key = runtimeId + '\n' + (opts?.model?.trim() ?? '');
+    const now = Date.now();
+    for (const [id, entry] of this.entries) if (entry.expires <= now) this.entries.delete(id);
+    const cached = this.entries.get(key);
+    if (cached) return cached.result;
+    const result = getAgentRuntimeOptions(runtimeId, this.deps, opts).then(value => {
+      const current = this.entries.get(key);
+      if (current?.result !== result) return stale();
+      // Suppress bursts of failed launches without locking out a newly signed-in user for ten minutes.
+      current.expires = Date.now() + (value.error ? 5_000 : CACHE_TTL_MS);
+      return value;
+    }).catch(error => {
+      if (this.entries.get(key)?.result === result) this.entries.delete(key);
+      throw error;
+    }).finally(() => this.pending.delete(result));
+    this.entries.set(key, { result, expires: Infinity });
+    this.pending.add(result);
+    return result;
+  }
+
+  invalidateProvider() {
+    for (const key of this.entries.keys()) if (key.startsWith('custom\n')) this.entries.delete(key);
+  }
+
+  async close() {
+    this.closed = true;
+    this.entries.clear();
+    const results = await Promise.allSettled(this.pending);
+    if (results.some(r => r.status === 'rejected')) throw new Error('模型选项探测未确认释放。');
+  }
+}
 
 export async function getAgentRuntimeOptions(
   runtimeId: string,
-  deps: {
-    createClient: (runtimeId: string) => AcpClient | Promise<AcpClient>;
-    disconnectClient?: ((client: AcpClient) => Promise<void>) | undefined;
-  },
+  deps: ProbeDeps,
   opts?: { model?: string },
 ): Promise<AgentRuntimeOptions> {
-  // 档位是按模型的：opencode 类 Agent 在切模型后才动态下发 effort（级联），
-  // 故缓存键带模型，探针按需先设模型再读刷新表（如下游 ACP Studio 同款）。
   const wantedModel = opts?.model?.trim() || '';
-  const cacheKey = wantedModel ? `${runtimeId}\n${wantedModel}` : runtimeId;
-  const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
   let value: AgentRuntimeOptions;
   let client: AcpClient | null = null;
   try {
@@ -82,14 +123,8 @@ export async function getAgentRuntimeOptions(
   } finally {
     if (client) {
       if (deps.disconnectClient) await deps.disconnectClient(client);
-      else await client.disconnect('runtime options probed').catch(() => undefined);
+      else await client.disconnect('runtime options probed');
     }
   }
-  cache.set(cacheKey, { at: Date.now(), value });
   return value;
-}
-
-/** 仅测试使用。 */
-export function clearRuntimeOptionsCacheForTest(): void {
-  cache.clear();
 }

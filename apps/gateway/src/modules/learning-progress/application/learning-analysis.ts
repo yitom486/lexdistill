@@ -1,10 +1,12 @@
-import { resolveAgentFirstMessage, type AgentAdapter } from '@lexdistill/agent-runtime';
+import { createHash } from 'node:crypto';
+import { runIsolatedText } from './isolated-text.js';
+import type { AgentAdapter } from '@lexdistill/agent-runtime';
 import { buildAnalysisSnapshot as buildAnalysisSnapshotUseCase } from '@lexdistill/learning';
-import { type LearnerRepository } from '@lexdistill/learner-core';
+import type { LearnerRepository, TargetLanguage } from '@lexdistill/learner-core';
 import type {
   LearningAnalysisReport,
 } from '@lexdistill/protocol';
-import { ok, err, isOk, type Result, BusinessError, translateToBusinessError, generateId } from '@lexdistill/shared';
+import { ok, err, isOk, type Result, BusinessError, translateToBusinessError } from '@lexdistill/shared';
 import {
   buildLocalRuleReport,
   generateLearningAnalysisReport,
@@ -20,7 +22,7 @@ export type { AnalysisSnapshot } from '@lexdistill/ai-content';
  * 不变量：
  * - AI 结论不能直接覆盖分数/FSRS/掌握度——分析会话不注入任何写工具（tools 为空），
  *   模型只能返回结构化建议文本；任何状态变更仍由领域命令执行。
- * - 模型不可用时回退「上次可信分析（缓存）」或「本地规则建议」。
+ * - 普通模型故障可用带来源的缓存或本地建议。取消、超时及未确认停止或释放必须原样返回。
  * - 缓存带过期；过期后下次请求触发重算。换 Adapter 不改 Web/learner-core（本服务只依赖 AgentAdapter 接口）。
  */
 
@@ -28,15 +30,20 @@ const DEFAULT_TTL_MS = 1000 * 60 * 30; // 30 分钟
 
 interface CacheEntry {
   report: LearningAnalysisReport;
+  fingerprint: string;
   expiresAt: number;
 }
-const analysisCache = new Map<string, CacheEntry>();
+// 同一进程可打开多个库。只在同一仓储内复用结果，关闭后允许回收。
+let analysisCache = new WeakMap<LearnerRepository, Map<string, CacheEntry>>();
 
 export interface RunLearningAnalysisOptions {
   adapter: AgentAdapter;
   repo: LearnerRepository;
   userId: string;
+  language?: TargetLanguage | undefined;
+  runtimeId?: string | undefined;
   ttlMs?: number | undefined;
+  signal?: AbortSignal | undefined;
   forceRefresh?: boolean | undefined;
   model?: string | undefined;
 }
@@ -44,27 +51,24 @@ export interface RunLearningAnalysisOptions {
 /**
  * M7-10 组装不可变学习快照（兼容签名：供分析与本地规则回退共用）。
  * 映射逻辑已迁入 `@lexdistill/learning`；此处只做 port 配接（Repository 调用）、
- * 时间注入与底层异常翻译。容错语义不变：profile 失败原样返回，
- * 到期卡/错题失败计数为 0。
+ * 时间注入与底层异常翻译。任何必需证据读取失败都中止。
  */
 export async function buildAnalysisSnapshot(
   repo: LearnerRepository,
-  userId: string
+  userId: string,
+  language?: TargetLanguage
 ): Promise<Result<AnalysisSnapshot, BusinessError>> {
   try {
     return await buildAnalysisSnapshotUseCase(
       {
-        getProfileSnapshot: () => repo.getProfileSnapshot(userId),
-        getDueCardsCount: async (language) => {
-          const res = await repo.getDueCards(userId, 200, { dueOnly: true, language });
-          return isOk(res) ? ok(res.value.length) : res;
-        },
+        getProfileSnapshot: () => repo.getProfileSnapshot(userId, language),
+        getDueCardsCount: (track) => repo.countDueCards(userId, track),
         getUnresolvedMistakesCount: async (language) => {
           const res = await repo.getMistakes(userId, { resolved: false, language });
           return isOk(res) ? ok(res.value.length) : res;
         },
       },
-      { userId, assembledAt: new Date().toISOString() }
+      { userId, language, assembledAt: new Date().toISOString() }
     );
   } catch (error) {
     return err(
@@ -73,38 +77,47 @@ export async function buildAnalysisSnapshot(
   }
 }
 
+const cancelled = () => err(new BusinessError('E_TEXT_CANCELLED', '学情分析请求已取消。', 'AGENT_RUNTIME'));
+
 /** 运行学习分析：缓存 → AI → 回退（缓存/本地规则）。 */
 export async function runLearningAnalysis(
   opts: RunLearningAnalysisOptions
 ): Promise<Result<LearningAnalysisReport, BusinessError>> {
   const { adapter, repo, userId, ttlMs = DEFAULT_TTL_MS, forceRefresh, model } = opts;
 
-  // 1. 未过期缓存命中
-  if (!forceRefresh) {
-    const entry = analysisCache.get(userId);
-    if (entry && entry.expiresAt > Date.now()) {
-      return ok({ ...entry.report, source: 'cached' });
-    }
-  }
-
-  // 2. 组装快照
-  const snapshotRes = await buildAnalysisSnapshot(repo, userId);
+  if (opts.signal?.aborted) return cancelled();
+  const snapshotRes = await buildAnalysisSnapshot(repo, userId, opts.language);
+  if (opts.signal?.aborted) return cancelled();
   if (!isOk(snapshotRes)) return snapshotRes;
   const snapshot = snapshotRes.value;
+  const { assembledAt, ...facts } = snapshot;
+  const key = JSON.stringify([userId, snapshot.targetLanguage]);
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([adapter.id, opts.runtimeId, model, assembledAt.slice(0, 10), facts]))
+    .digest('hex');
+  const cache = analysisCache.get(repo) ?? new Map<string, CacheEntry>();
+  analysisCache.set(repo, cache);
+  const entry = cache.get(key);
+  const matching = entry?.fingerprint === fingerprint ? entry : undefined;
+  if (!forceRefresh && matching && matching.expiresAt > Date.now()) {
+    return ok({ ...matching.report, source: 'cached' });
+  }
 
-  // 3. 请求模型
-  const aiRes = await runAiAnalysis(adapter, snapshot, model);
+  const aiRes = await runAiAnalysis(adapter, snapshot, ttlMs, model, opts.signal);
+  if (!isOk(aiRes) && ['E_TEXT_STOP_UNCONFIRMED', 'E_TEXT_CLEANUP', 'E_TEXT_TIMEOUT', 'E_TEXT_CANCELLED'].includes(aiRes.error.code)) {
+    return aiRes;
+  }
+  if (opts.signal?.aborted) return cancelled();
   if (isOk(aiRes)) {
     const report = aiRes.value;
-    analysisCache.set(userId, { report, expiresAt: Date.now() + ttlMs });
+    // 迟到的旧请求不得覆盖同一轨道上较新的报告。
+    if (cache.get(key) === entry) {
+      cache.set(key, { report, fingerprint, expiresAt: Date.parse(report.expiresAt ?? report.generatedAt) });
+    }
     return ok(report);
   }
 
-  // 4. 回退：上次可信分析（即便过期）→ 本地规则
-  const stale = analysisCache.get(userId);
-  if (stale) {
-    return ok({ ...stale.report, source: 'cached' });
-  }
+  if (matching) return ok({ ...matching.report, source: 'cached' });
   // 本地规则时间戳由 Gateway 提供（ai-content 不读时钟）。
   return ok(buildLocalRuleReport(snapshot, new Date().toISOString()));
 }
@@ -112,7 +125,9 @@ export async function runLearningAnalysis(
 async function runAiAnalysis(
   adapter: AgentAdapter,
   snapshot: AnalysisSnapshot,
-  model?: string
+  ttlMs: number,
+  model?: string,
+  signal?: AbortSignal
 ): Promise<Result<LearningAnalysisReport, BusinessError>> {
   // 文本生成 port 的 Gateway 实现：ai-content 传入的 systemPrompt/message/tools
   // 在此原样落到 AgentAdapter（session 创建 → 流式收集 → 关闭全在 port 内）。
@@ -121,40 +136,13 @@ async function runAiAnalysis(
     message: string;
     tools: [];
   }): Promise<Result<string, BusinessError>> => {
-    const sessionId = generateId('analysis');
-    const sessionRes = await adapter.createSession({
-      sessionId,
-      userId: snapshot.userId,
-      systemPrompt: input.systemPrompt,
-      // 不注入任何工具：AI 只能返回建议文本，无法直接改学习状态
-      tools: input.tools,
-      ...(model ? { model } : {}),
-    });
-    if (!isOk(sessionRes)) {
-      return sessionRes;
-    }
-    const session = sessionRes.value;
     try {
-      let text = '';
-      // ACP 无 systemPrompt 通道：身份随首消息前置；其他通路走原生通道，不加料。
-      const sendMessage = resolveAgentFirstMessage(session, input.systemPrompt, input.message);
-      for await (const ev of session.send({ message: sendMessage })) {
-        if (ev.type === 'TEXT_DELTA') {
-          text += ev.delta;
-        } else if (ev.type === 'ERROR') {
-          return err(ev.error);
-        } else if (ev.type === 'COMPLETED') {
-          if (ev.finalOutput) text = ev.finalOutput;
-          break;
-        }
-      }
-      return ok(text);
-    } catch (error) {
-      return err(
-        translateToBusinessError(error, { category: 'AGENT_RUNTIME', action: 'runAiAnalysis' })
-      );
-    } finally {
-      void session.close().catch(() => {});
+      return ok(await runIsolatedText({
+        select: () => adapter, userId: snapshot.userId, model, signal,
+        systemPrompt: input.systemPrompt, message: input.message,
+      }));
+    } catch (cause) {
+      return err(translateToBusinessError(cause, { category: 'AGENT_RUNTIME', action: 'runAiAnalysis' }));
     }
   };
   // 内容用例（解析/报告装配）走 ai-content；时间戳与模型名由 Gateway 提供。
@@ -163,7 +151,7 @@ async function runAiAnalysis(
     {
       snapshot,
       generatedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + DEFAULT_TTL_MS).toISOString(),
+      expiresAt: new Date(Date.now() + ttlMs).toISOString(),
       ...(model ? { model } : {}),
     }
   );
@@ -171,5 +159,5 @@ async function runAiAnalysis(
 
 /** 仅供测试重置缓存。 */
 export function __resetAnalysisCacheForTest(): void {
-  analysisCache.clear();
+  analysisCache = new WeakMap();
 }

@@ -12,6 +12,7 @@
 import {
   type TextbookContentKind,
 } from '@lexdistill/document-model';
+import { PdfInventory } from '../tools/pdf-inventory.js';
 import { LessonContentBuffer, type BufferedContentReceipt } from '../tools/lesson-content-buffer.js';
 import type { ContentRepository, CommitLessonKnowledgeOutput } from '../ports.js';
 import { BusinessError, err, ok, translateToBusinessError, type Result } from '@lexdistill/shared';
@@ -23,6 +24,9 @@ export interface McpChapterAssignment {
   lessonId: string;
   assignmentId: string;
   allowAiExercises: boolean;
+  reader?: import('../tools/chapter-reader.js').ChapterReader;
+  inventory?: PdfInventory;
+  repairBuffer?: LessonContentBuffer;
   replaceContent?: boolean;
   signal?: AbortSignal;
   toolRepairRetries?: number;
@@ -102,7 +106,20 @@ export class McpTextbookSubmission {
     private readonly repo: ContentRepository,
     private readonly assignment: McpChapterAssignment,
     private readonly scopeActive: () => boolean,
-  ) {}
+  ) {
+    this.buffer = assignment.repairBuffer;
+    this.candidate = !!this.buffer;
+  }
+
+  get closed() { return this.sealedFlag; }
+
+  takeRepairBuffer() {
+    if (!this.sealedFlag || this.error?.code !== 'E_PDF_INCOMPLETE' || this.guard()) return;
+    const buffer = this.buffer;
+    this.buffer = undefined;
+    buffer?.renewReferences();
+    return buffer;
+  }
 
   private get scope() {
     return { userId: this.assignment.userId, documentId: this.assignment.documentId, chapterId: this.assignment.lessonId };
@@ -128,7 +145,7 @@ export class McpTextbookSubmission {
   }
 
   async execute(
-    kind: TextbookContentKind,
+    kind: TextbookContentKind | 'inventory',
     input: unknown,
     rpcId: RpcId | null,
   ): Promise<Result<BufferedContentReceipt, BusinessError>> {
@@ -138,7 +155,7 @@ export class McpTextbookSubmission {
   }
 
   private async executeInner(
-    kind: TextbookContentKind,
+    kind: TextbookContentKind | 'inventory',
     input: unknown,
     rpcId: RpcId | null,
   ): Promise<Result<BufferedContentReceipt, BusinessError>> {
@@ -172,7 +189,20 @@ export class McpTextbookSubmission {
       const cancelled = this.guard();
       if (cancelled) return err(cancelled);
       // 字段校验（含 superRefine）在 LessonContentBuffer 内，与原生路径同一套。
-      const value = this.buffer.apply(kind, input, this.assignment.allowAiExercises);
+      const inventory = this.assignment.inventory;
+      let value: BufferedContentReceipt;
+      if (kind === 'inventory') {
+        if (!inventory) throw new BusinessError('E_NO_PDF', '当前章节没有 PDF。', 'VALIDATION');
+        inventory.record(input, this.buffer);
+        const { expected, missing, extra, issues, matches } = inventory.report(this.buffer);
+        value = { status: 'view', kind, items: [{ accepted: true,
+          next: missing.length ? '清单已接收。missing 是尚待写入的项目，请用对应 write 工具提交，勿重报清单。' : '请核对实际内容及多余项和疑点。',
+          expected, missing, extra, issues, matches }] };
+      } else {
+        inventory?.requirePlan();
+        value = this.buffer.apply(kind, input, this.assignment.allowAiExercises);
+        if (inventory) value.progress = inventory.progress(this.buffer);
+      }
       result = ok(value);
       this.rejected.delete(`${kind}:${action}`);
       if (value.status === 'staged') this.candidate = true;
@@ -209,6 +239,18 @@ export class McpTextbookSubmission {
     }
     if (this.rejected.size) {
       return err(this.error ?? new BusinessError('E_CONTENT_FORMAT_INVALID', '仍有未修正的内容操作', 'VALIDATION', true));
+    }
+    if (this.assignment.inventory) {
+      try {
+        const report = this.assignment.inventory.verify(this.buffer);
+        this.assignment.monitor?.record('validation', 'verified', report, this.binding());
+      } catch (cause) {
+        this.error = translateToBusinessError(cause, 'verifyPdfInventory');
+        this.assignment.monitor?.record('validation', 'rejected', {
+          code: this.error.code, message: this.error.userMessage, details: this.error.internalDetails,
+        }, this.binding());
+        return err(this.error);
+      }
     }
     const scope = taskId ? { ...this.scope, taskId, attemptId: this.assignment.assignmentId } : this.scope;
     const result = await this.repo.commitTextbookLesson(scope, this.buffer.changes);

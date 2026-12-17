@@ -1,7 +1,8 @@
+import { printedAnswerState } from '../library/printed-answer-state.js';
 import { and, desc, eq, max } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { ChapterManifestSchema, TextbookLearningContentSchema } from '@lexdistill/document-model';
-import { ExerciseSnapshotSchema, ExerciseGradeSchema, TextbookExerciseAttemptSchema, type ExerciseSnapshot, type ExerciseGrade, type SubmitTextbookExercise, type TextbookExerciseAttempt } from '@lexdistill/protocol';
+import { printedLayout, PrintedKeySchema, type PrintedKey, ChapterManifestSchema, TextbookLearningContentSchema } from '@lexdistill/document-model';
+import { type PrintedRef, ExerciseSnapshotSchema, ExerciseGradeSchema, TextbookExerciseAttemptSchema, type ExerciseSnapshot, type ExerciseGrade, type SubmitTextbookExercise, type TextbookExerciseAttempt } from '@lexdistill/protocol';
 import { BusinessError, generateId, nowIso } from '@lexdistill/shared';
 import type { DrizzleDb } from '../../connection.js';
 import { documents, textbookExerciseItems, textbookKnowledge, practicePlanRuns, practiceItemAttempts, quizAttempts, aiArtifactRuns } from '../../schema.js';
@@ -34,12 +35,13 @@ function loadInTx(tx: Tx, userId: string, documentId: string, chapterId: string,
     const row = tx.select().from(textbookExerciseItems).where(and(eq(textbookExerciseItems.id, exerciseId), eq(textbookExerciseItems.documentId, documentId), eq(textbookExerciseItems.chapterId, chapterId))).get();
     if (!row || !chapter) throw new BusinessError('E_EXERCISE_NOT_FOUND', '本章没有这道练习题', 'VALIDATION');
     const exercise = TextbookLearningContentSchema.shape.exercises.element.parse({ id: row.id, type: row.type, prompt: row.prompt, source: row.source,
+      ...printedAnswerState(row,doc.sourceFingerprint),
       difficultyTier: row.difficultyTier, difficultyReason: row.difficultyReason,
       ...(row.answerJson ? { answer: JSON.parse(row.answerJson) } : {}), ...(row.optionsJson ? { options: JSON.parse(row.optionsJson) } : {}),
       ...(row.leftJson ? { left: JSON.parse(row.leftJson) } : {}), ...(row.rightJson ? { right: JSON.parse(row.rightJson) } : {}),
       ...(row.gradingNotes ? { gradingNotes: row.gradingNotes } : {}), ...(row.explanation ? { explanation: row.explanation } : {}) });
     const knowledge = tx.select({ title: textbookKnowledge.title, explanation: textbookKnowledge.explanation }).from(textbookKnowledge).where(and(eq(textbookKnowledge.documentId, documentId), eq(textbookKnowledge.chapterId, chapterId))).all();
-    return ExerciseSnapshotSchema.parse({ documentId, chapterId, chapterTitle: chapter.title, language: doc.language, exercise, knowledge, rubricVersion: 'textbook-grade-v1' });
+    return ExerciseSnapshotSchema.parse({ documentId, chapterId, chapterTitle: chapter.title, language: doc.language, exercise, knowledge, rubricVersion: exercise.printedKey ? 'printed-slots-v1' : 'textbook-grade-v1' });
 }
 export function prepareTextbookAttempt(db: DrizzleDb, userId: string, input: SubmitTextbookExercise): TextbookExerciseAttempt {
   return db.transaction(tx => {
@@ -58,6 +60,7 @@ export function prepareTextbookAttempt(db: DrizzleDb, userId: string, input: Sub
     }
     if (!input.documentId || !input.chapterId || !input.exerciseId) throw new BusinessError('E_INVALID_INPUT', '请指定教材、章节和题目', 'VALIDATION');
     const snapshot = loadInTx(tx, userId, input.documentId, input.chapterId, input.exerciseId);
+    if (snapshot.exercise.printedKey === null) throw new BusinessError('E_PRINTED_KEY_REQUIRED', '原书填空题的答案尚未核对，未记录本次成绩。', 'VALIDATION');
     const previous = input.previousAttemptId ? owned(tx, userId, input.previousAttemptId) : undefined;
     if (previous) {
       const before = ExerciseSnapshotSchema.parse(JSON.parse(previous.questionSnapshotJson!));
@@ -78,6 +81,7 @@ export function claimTextbookGrade(db: DrizzleDb, userId: string, id: string, gr
   return db.transaction(tx => {
     const row = owned(tx, userId, id);
     if (row.status === 'GRADED') return false;
+    requireVerifiedSnapshot(tx,userId,ExerciseSnapshotSchema.parse(JSON.parse(row.questionSnapshotJson!)));
     tx.update(practiceItemAttempts).set({ status: 'GRADING', gradingRunId, gradingErrorCode: null }).where(eq(practiceItemAttempts.id, id)).run();
     return true;
   });
@@ -90,6 +94,7 @@ export function settleTextbookGrade(db: DrizzleDb, userId: string, id: string, a
     if (row.status === 'GRADED') return map(tx, row);
     const snapshot = ExerciseSnapshotSchema.parse(JSON.parse(row.questionSnapshotJson!));
     const now = nowIso();
+    if (grading) requireVerifiedSnapshot(tx,userId,snapshot);
     if (audit) tx.insert(aiArtifactRuns).values({ id: audit.id, userId, action: 'textbook.grade', adapter: audit.adapter, model: audit.model,
       inputSnapshotHash: createHash('sha256').update(audit.inputSnapshot).digest('hex'), promptVersion: snapshot.rubricVersion, schemaVersion: 'exercise-grade-v1',
       status: grading ? 'completed' : 'failed', errorCode: errorCode ?? null, createdAt: now, completedAt: now }).onConflictDoNothing().run();
@@ -115,5 +120,52 @@ export function textbookExerciseHistory(db: DrizzleDb, userId: string, documentI
       const parsed = ExerciseSnapshotSchema.safeParse(attempt.questionSnapshotJson ? JSON.parse(attempt.questionSnapshotJson) : null);
       return parsed.success && parsed.data.documentId === documentId;
     }).map(({ attempt }) => map(tx, attempt));
+  });
+}
+
+function requireVerifiedSnapshot(tx: Tx, userId: string, snapshot: ExerciseSnapshot) {
+  const { exercise, documentId, chapterId } = snapshot;
+  if (exercise.type !== 'FILL_BLANK' || exercise.source !== 'TEXTBOOK') return;
+  const current = loadInTx(tx, userId, documentId, chapterId, exercise.id);
+  if (current.exercise.printedKey === null ||
+      JSON.stringify(current.exercise.printedKey) !== JSON.stringify(exercise.printedKey)) {
+    throw new BusinessError('E_PRINTED_KEY_REQUIRED', '原作答缺少已核对的答案，请核对后重新作答。', 'VALIDATION');
+  }
+}
+
+function printedContext(tx: Tx, userId: string, ref: PrintedRef) {
+  const { documentId, chapterId, exerciseId } = ref;
+  const { exercise, chapterTitle } = loadInTx(tx, userId, documentId, chapterId, exerciseId);
+  const doc = tx.select({ fingerprint:documents.sourceFingerprint, chapters:documents.chaptersJson })
+    .from(documents).where(and(eq(documents.id, documentId), eq(documents.userId, userId))).get();
+  if (!doc?.fingerprint || exercise.printedKey !== null) {
+    throw new BusinessError('E_PRINTED_KEY_SCOPE', '此题无需核对或已核对，请刷新练习。', 'VALIDATION');
+  }
+  const chapters = ChapterManifestSchema.parse(JSON.parse(doc.chapters!));
+  const basis = createHash('sha256').update(JSON.stringify([
+    userId, documentId, chapterId, chapterTitle, doc.fingerprint, exercise,
+  ])).digest('hex');
+  return { exercise, chapterTitle, fingerprint:doc.fingerprint, chapters, basis };
+}
+
+export function readPrintedContext(db: DrizzleDb, userId: string, ref: PrintedRef) {
+  return db.transaction(tx => printedContext(tx, userId, ref));
+}
+
+export function confirmPrintedKey(db: DrizzleDb, userId: string, ref: PrintedRef, basis: string, input: PrintedKey) {
+  return db.transaction(tx => {
+    const current = printedContext(tx, userId, ref);
+    const key = PrintedKeySchema.parse(input);
+    const layout = printedLayout(current.chapterTitle,current.exercise.prompt);
+    const answer = current.exercise.answer;
+    if (current.basis !== basis || current.fingerprint !== key.fingerprint ||
+        key.slots.length !== (Array.isArray(answer) ? answer.length : 1) ||
+        !layout || layout.count !== key.slots.length || key.slots.some((slot,i) => slot.number !== layout.first+i)) {
+      throw new BusinessError('E_PRINTED_KEY_STALE', '题目或答案已变化，请重新核对。', 'VALIDATION');
+    }
+    tx.update(textbookExerciseItems).set({ printedKeyJson:JSON.stringify(key) })
+      .where(and(eq(textbookExerciseItems.id, ref.exerciseId), eq(textbookExerciseItems.documentId, ref.documentId),
+        eq(textbookExerciseItems.chapterId, ref.chapterId))).run();
+    return key;
   });
 }

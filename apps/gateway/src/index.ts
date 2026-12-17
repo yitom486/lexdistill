@@ -1,3 +1,4 @@
+import { importEngine, pdfImportAdapter } from './infrastructure/acp/import-pool.js';
 import { createGateway } from './bootstrap/create-gateway.js';
 import { createApp } from './transport/http/create-app.js';
 import { startGateway } from './bootstrap/start-gateway.js';
@@ -27,7 +28,10 @@ export const gatewayServer = gateway.server;
  * Hono 应用（全栈 RPC 类型安全契约 GatewayAppType 与统一错误拦截闭环）。
  * 路由按领域拆分在 transport/http 与各 modules 子目录，行为与拆分前一致。
  */
-export const app = createApp({ repo: drizzleRepo, server: gatewayServer, port: PORT, generation: gateway.generation });
+export const app = createApp({
+  repo: drizzleRepo, server: gatewayServer, port: PORT, generation: gateway.generation,
+  pdfImportAdapter: pdfImportAdapter(importEngine()),
+});
 
 export type GatewayAppType = typeof app;
 

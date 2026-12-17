@@ -5,11 +5,14 @@ import { bootDomBackend } from './generation-dom-harness.js';
 const runIt = it as unknown as (name: string, ms: number, fn: () => Promise<void>) => void;
 
 async function flow() {
-  const h = await bootDomBackend();
+  const h = await bootDomBackend(true);
   try {
+    expect(h.doc.querySelector('aside')?.textContent).toContain('AI 出题');
+    await h.click('AI 出题');
     await h.waitFor(() => Boolean(h.doc.querySelector('button[aria-label="开始出题"]')));
     expect(h.doc.body.textContent).toContain('A1');
     await h.waitFor(() => h.doc.body.textContent?.includes('Test') === true);
+    expect(h.resolvePosts).toHaveLength(0);
     await h.click('开始出题');
     await h.waitFor(() => h.doc.body.textContent?.includes('She ___ a student.') === true);
     expect(h.doc.body.textContent).toContain('已完成');
@@ -41,6 +44,16 @@ async function flow() {
     const progress = await h.repo.getDailyTaskProgress(h.userId);
     if (!isOk(progress)) throw progress.error;
     expect((progress.value as { quizzesCount: number }).quizzesCount).toBeGreaterThanOrEqual(3);
+    for (const [track, level] of [['ja', 'N5'], ['ko', 'TOPIK_1']] as const) {
+      await h.setTrack(track);
+      await h.waitFor(() => h.doc.body.textContent?.includes(level) === true);
+      expect(h.doc.body.textContent).not.toContain('She ___ a student.');
+      expect(h.doc.querySelector('button[aria-label="打开任务 A1"]')).toBeNull();
+    }
+    await h.setTrack('en');
+    await h.waitFor(() => Boolean(h.doc.querySelector('button[aria-label="打开任务 A1"]')));
+    await h.click('打开任务 A1');
+    await h.waitFor(() => h.doc.body.textContent?.includes('回答正确') === true);
   } finally {
     await h.cleanup();
   }

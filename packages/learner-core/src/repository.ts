@@ -109,6 +109,9 @@ export interface LearnerRepository {
   // 技能雷达
   saveSkillMetric(userId: string, metric: SkillMetric): Promise<Result<void, BusinessError>>;
 
+  // 只读统计，不能截断到列表上限或写入演示卡。
+  countDueCards(userId: string, language: string): Promise<Result<number, BusinessError>>;
+
   // FSRS 卡片
   getDueCards(
     userId: string,

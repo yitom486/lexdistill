@@ -100,6 +100,13 @@ describe('P2 bank answers share the practice record owners', () => {
       answer({ submissionId: 's-wrong', taskId: f.taskId, paperId: f.paperId, questionId: f.ids['mc']!, userAnswer: 'B' }));
     expect(isOk(wrong) && wrong.value.isCorrect).toBe(false);
     expect(f.repo.getRawDb().query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 6 });
+    const history = f.repo.practiceHistory(binding.userId, 'en');
+    expect(history.observations).toBe(6);
+    expect(history.groups.every(g => g.source === 'generated')).toBe(true);
+    expect(history.entries.filter(e => e.seen === 'repeat')).toHaveLength(2);
+    expect(history.entries.filter(e => e.seen === 'first-recorded')).toHaveLength(4);
+    expect(history.entries.every(e => e.assistance === 'unknown')).toBe(true);
+    expect(f.repo.practiceHistory('other', 'en').observations).toBe(0);
     const mistakes = await f.repo.getMistakes(binding.userId, { language: 'en' });
     expect(isOk(mistakes)).toBe(true);
     if (isOk(mistakes)) {
@@ -192,6 +199,13 @@ describe('P2 bank answers share the practice record owners', () => {
     // 待批改不写判分记录与错题，不泄露参考答案。
     expect(f.repo.getRawDb().query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 1 });
     expect(JSON.stringify(pending.value)).not.toContain('hello');
+    const history = f.repo.practiceHistory(binding.userId, 'en');
+    expect(history.observations).toBe(4);
+    const ungraded = history.entries.filter(e => e.grading === 'ungraded');
+    expect(ungraded).toHaveLength(3);
+    expect(ungraded.every(e => e.correct === null && e.seen === 'unknown')).toBe(true);
+    expect(history.groups[0]).toMatchObject({ ungraded: 3, firstRecorded: { correct: 0, total: 0 } });
+    expect(JSON.stringify(history)).not.toContain('hola');
     const replay = await f.repo.submitBankSubjectiveAnswer(binding.userId,
       answer({ submissionId: 'sub-pending', taskId: f.taskId, paperId: f.paperId, questionId: f.ids['translation']!, userAnswer: 'hola' }));
     expect(replay).toEqual(pending);
@@ -215,6 +229,9 @@ describe('P2 bank answers share the practice record owners', () => {
     expect(replay.value).toMatchObject({ status: 'GRADING_FAILED', persistedToDb: true });
     expect(replay.value).not.toHaveProperty('isCorrect');
     expect(replay.value).not.toHaveProperty('score');
+    expect(f.repo.practiceHistory(binding.userId, 'en').entries).toMatchObject([
+      { grading: 'grading-failed', correct: null, seen: 'unknown' },
+    ]);
     expect(f.repo.getRawDb().query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 0 });
   });
 

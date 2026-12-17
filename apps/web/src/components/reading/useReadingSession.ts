@@ -3,13 +3,14 @@ import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { toast } from 'sonner';
-import type { ReadingPassageSet } from '@lexdistill/protocol';
+import { readingScope } from '../../stores/reading-session.js';
+import { useReadingPosition } from './useReadingPosition.js';
 import { sound, speechStudio } from '../../utils/audio.js';
 import { openLookupPopup } from '../../lib/lookup-popup-bus.js';
 import { normalizeSelectionText, type LookupLanguage } from '../../lib/selection-text.js';
 import { toPlainReadingText } from '../../utils/plain-text.js';
 import { useReadingRound } from './useReadingRound.js';
-import { useReadingSetsQuery, useGenerateReadingSetMutation } from '../../queries/reading-news-queries.js';
+import { useGenerateReadingSetMutation } from '../../queries/reading-news-queries.js';
 import { useAddAnnotationMutation } from '../../queries/textbook-annotations.js';
 import { useAddCardsMutation } from '../../queries/cards-mistakes-questions.js';
 
@@ -20,7 +21,6 @@ export interface SelectionAnchor {
 }
 
 interface ReadingSessionInput {
-  origin: 'ai' | 'news';
   readingLanguage: 'JA' | 'EN' | 'KO';
   passageRef: React.RefObject<HTMLDivElement | null>;
 }
@@ -30,16 +30,14 @@ interface ReadingSessionInput {
  * 只做交互编排；篇目来源、批改与持久化归 query/mutation。生成与批改无 abort
  * 通道，迟到回执用 epoch 隔离，不覆盖用户已切换的新上下文。
  */
-export function useReadingSession({ origin, readingLanguage, passageRef }: ReadingSessionInput) {
+export function useReadingSession({ readingLanguage, passageRef }: ReadingSessionInput) {
   const userId = useUserProfileStore(s => s.profile.userId) || DEFAULT_USER_ID;
-  const setsQuery = useReadingSetsQuery(origin, readingLanguage, userId);
+  const { origin, setOrigin, setsQuery, combinedSets, activeSet, setActiveSetId, positionError } =
+    useReadingPosition(userId, readingLanguage);
   const generateMutation = useGenerateReadingSetMutation(userId);
   const addAnnotationMutation = useAddAnnotationMutation();
   const addCardsMutation = useAddCardsMutation();
 
-  const combinedSets: ReadingPassageSet[] = useMemo(() => setsQuery.data ?? [], [setsQuery.data]);
-
-  const [activeSetId, setActiveSetId] = useState<string>('');
   const mounted = useRef(false);
   const liveSetKey = useRef('');
   const annotationLocked = useRef(false);
@@ -65,14 +63,6 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     setSelectionRange(null);
   }, [origin, readingLanguage, userId]);
 
-  // A refetch for the same passage must not advance an in-flight round.
-  useEffect(() => {
-    if (combinedSets.some(set => set.id === activeSetId)) return;
-    setActiveSetId(combinedSets[0]?.id ?? '');
-  }, [combinedSets, activeSetId]);
-
-  const activeSet: ReadingPassageSet | undefined =
-    combinedSets.find((s) => s.id === activeSetId) ?? combinedSets[0];
   liveSetKey.current = `${userId}:${origin}:${readingLanguage}:${activeSet?.id ?? ''}`;
 
   const plainBody = useMemo(
@@ -84,7 +74,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
     return () => useStudySessionStore.getState().clearReadingQuote();
   }, [userId, readingLanguage, origin, activeSet?.id]);
 
-  const round = useReadingRound(activeSet, userId, JSON.stringify([userId, origin, readingLanguage, activeSet?.id]));
+  const round = useReadingRound(activeSet, userId, readingScope(userId, origin, readingLanguage, activeSet?.id));
 
   // 朗读文章
   const handleTogglePlayAudio = () => {
@@ -250,6 +240,7 @@ export function useReadingSession({ origin, readingLanguage, passageRef }: Readi
 
   return {
     userId,
+    origin, setOrigin, positionError,
     setsQuery,
     combinedSets,
     activeSet,

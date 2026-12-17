@@ -405,6 +405,10 @@ it('设置分区可以直接定位到档案、语音、词典、模型和应用�
       await act(async () => root.render(<QueryClientProvider client={client}><SystemSettingsPage /></QueryClientProvider>));
       expect(doc.body.textContent).toContain('检查更新');
       expect(doc.body.textContent).toContain('备份学习数据库');
+      expect(doc.body.textContent).toContain('试卷草稿请先保存到学习库');
+      expect(doc.body.textContent).toContain('本机暂存');
+      expect(doc.body.textContent).toContain('Anki 图片和音频原件');
+      expect(doc.body.textContent).toContain('另存媒体目录');
       expect(doc.body.textContent).not.toContain('当前已是最新版本');
     } finally {
       Reflect.deleteProperty(dom.window, '__TAURI_INTERNALS__');

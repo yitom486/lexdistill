@@ -68,6 +68,8 @@ it('radar states come from real queries: fail, empty, mixed, ready, stale', asyn
   };
   let releaseHistory!: () => void;
   let holdHistory = true;
+  let history: unknown[] = [];
+  const activityRequests: string[] = [];
   const historyWait = new Promise<void>((resolve) => { releaseHistory = resolve; });
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request) => {
@@ -90,9 +92,13 @@ it('radar states come from real queries: fail, empty, mixed, ready, stale', asyn
         if (mode.mistakes === 'fail') return fail();
         return Response.json(mode.mistakes === 'empty' ? [] : MISTAKES);
       }
+      if (hit('/api/task/activity/')) {
+        activityRequests.push(url);
+        return fail();
+      }
       if (hit('/api/task/history')) {
         if (holdHistory) await historyWait;
-        return mode.profile === 'fail' ? fail() : Response.json([]);
+        return mode.profile === 'fail' ? fail() : Response.json(history);
       }
       if (hit('/api/level/')) return mode.profile === 'fail' ? fail() : Response.json({ level: 'BEGINNER', hint: '已定级' });
       if (hit('/api/encountered-terms')) return mode.cards === 'fail' ? fail() : Response.json([]);
@@ -180,6 +186,42 @@ it('radar states come from real queries: fail, empty, mixed, ready, stale', asyn
     expect(doc.body.textContent).toContain('档位可能不是最新');
     expect(doc.body.textContent).toContain('相遇词可能不是最新');
     expect(doc.body.textContent).toContain('足迹可能不是最新');
+
+    const { useUserProfileStore: users } = await import('../../../stores/useUserProfileStore.js');
+    const { profile, dailyTask } = users.getState();
+    const day = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+    const past = { ...dailyTask, userId: profile.userId, language: profile.targetLanguage,
+      activityDate: day(27), readingCount: 2, listeningMinutes: 9, intensityLevel: 0 };
+    mode.profile = 'empty'; mode.cards = 'empty'; mode.mistakes = 'empty';
+    history = [past];
+    await resetTo();
+    await waitFor(() => !!doc.querySelector('button[aria-label*="阅读 2 篇"]'));
+    const dates = [...doc.querySelectorAll<HTMLButtonElement>('button[aria-label*="："]')];
+    expect(dates.filter(b => b.disabled)).toHaveLength(0);
+    expect(dates[0]?.getAttribute('aria-label')).toContain(day(27));
+    expect(dates[0]?.getAttribute('aria-label')).toContain('阅读 2 篇');
+    expect(dates.at(-1)?.textContent).toBe('今');
+    await act(async () => dates[0]?.click());
+    const report = () => doc.querySelector('[role="status"][aria-label$="学习战报"]');
+    expect(report()?.textContent).toContain('听力 9 分钟');
+    expect(report()?.textContent).not.toContain('当日暂未记录学习足迹');
+    expect(doc.body.textContent).toContain('学习 1 天');
+    await act(async () => dates.at(-1)?.click());
+    const add = [...doc.querySelectorAll('button')].find(b => b.textContent?.includes('答题+1'))!;
+    await act(async () => { add.click(); add.click(); });
+    await waitFor(() => !!doc.body.textContent?.includes('补记未确认'));
+    expect(activityRequests).toHaveLength(1);
+    expect(users.getState().dailyTask).toEqual(dailyTask);
+    expect(users.getState().profile).toEqual(profile);
+    for (const invalid of [{ ...past, userId: 'another' }, { ...past, language: 'ko' },
+      { ...past, readingCount: -1 }, { ...past, activityDate: 'bad' }]) {
+      history = [invalid];
+      await resetTo();
+      await settle();
+      await waitFor(() => !!doc.body.textContent?.includes('学习足迹读取失败'));
+      expect(report()).toBeNull();
+    }
+    history = [];
 
     // 3. 一坏两好：错题失败不污染闪卡与画像；下一步跳过失败源
     mode.profile = 'ok'; mode.cards = 'ok'; mode.mistakes = 'fail';

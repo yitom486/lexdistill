@@ -28,6 +28,7 @@ import {
 } from '@lexdistill/shared';
 import { type LearnerRepository } from '@lexdistill/learner-core';
 import {
+  AssessmentTurns,
   handleProfileGet,
   handleProfileUpdate,
   handleTaskProgressGet,
@@ -131,6 +132,7 @@ export class GatewayServer {
   public readonly learnerRepo: LearnerRepository;
   private readonly learningProgressWsDependencies: LearningProgressWebSocketDependencies;
   public readonly activeTurns: ActiveTurns;
+  public readonly assessmentTurns = new AssessmentTurns();
   public readonly pipelineJobs = new TextbookPipelineJobRegistry();
 
   constructor(

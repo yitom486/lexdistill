@@ -3,7 +3,7 @@
  * 运行时 badge 由 AppSidebar 注入，勿在 TSX 内再写死菜单树。
  */
 import type { NavigationTab } from '../stores/useStudySessionStore.js';
-import type { TrackLanguage } from '../learning/learning-shell.js';
+import type { LearningShellConfig, TrackLanguage } from '../learning/learning-shell.js';
 
 /** 角标：仅允许动态业务量化指标；静态调试文案已在 Phase 2 清扫 */
 export type SidebarBadgeSpec =
@@ -58,6 +58,7 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroupDef[] = [
     id: 'study', label: '学习', defaultOpen: true,
     items: [
       { id: 'QUIZ', label: '自适应做题', icon: 'Zap', badge: { kind: 'quizProgress' } },
+      { id: 'ASSESSMENT', label: '题库与测验', icon: 'ClipboardList' },
       { id: 'GENERATION', label: 'AI 出题', icon: 'Sparkles' },
       { id: 'READING', label: '阅读理解', icon: 'Newspaper' },
       { id: 'WRITING', label: '写作翻译', icon: 'PenLine' },
@@ -80,6 +81,13 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroupDef[] = [
     items: [{ id: 'RADAR', label: '我的学情', icon: 'TrendingUp' }],
   },
 ];
+
+export function visibleSidebarGroups(shell: LearningShellConfig) {
+  return SIDEBAR_NAV_GROUPS.map(group => ({
+    ...group,
+    items: group.items.filter(item => (!item.tracks || item.tracks.includes(shell.track)) && shell.allowedTabs.includes(item.id)),
+  })).filter(group => group.items.length > 0);
+}
 
 export interface SidebarRuntimeCounts {
   quizProgress?: string | undefined;

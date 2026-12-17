@@ -11,7 +11,7 @@ import { Button } from './ui/button.js';
 
 const SOURCE_LABEL: Record<LearningAnalysisReport['source'], { text: string; tone: string }> = {
   ai: { text: 'AI 分析', tone: 'bg-wash-blue-500o10 text-ink-blue-600 dark:text-ink-blue-400' },
-  cached: { text: '上次可信分析', tone: 'bg-wash-amber-500o10 text-accent-ink' },
+  cached: { text: '同一份记录的旧报告', tone: 'bg-wash-amber-500o10 text-accent-ink' },
   'local-rules': { text: '本地规则建议', tone: 'bg-wash-emerald-500o10 text-ink-emerald-600-emerald-400' },
 };
 
@@ -33,12 +33,15 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
   // R10：减少动态效果时级联延迟归零，列表直接呈现终态
   const reduceMotion = useMotionPreference();
 
-  const report = data ?? null;
+  const report = isError ? null : data ?? null;
   const source = report?.source ?? 'local-rules';
 
   const handleRefresh = () => {
     refresh.mutate(undefined, {
-      onSuccess: () => toast.success('已重新生成学习分析'),
+      onSuccess: ({ report }) => {
+        if (report.source === 'ai') toast.success('已生成学习建议');
+        else toast.info(report.source === 'cached' ? '模型未生成新建议，展示同一份学习记录的旧报告。' : '模型未生成建议，展示本地规则结果。');
+      },
       onError: () => toast.error('刷新分析失败，请稍后重试'),
     });
   };
@@ -60,10 +63,10 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
           size="sm"
           onClick={handleRefresh}
           disabled={refresh.isPending}
-          aria-label="重新生成学习分析"
+          aria-label="把本语种学习统计和目标发送给所选模型，生成建议"
         >
           <RefreshCw className={`h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} />
-          <span className="ml-1">刷新</span>
+          <span className="ml-1">发送学习统计给 AI 分析</span>
         </Button>
       </header>
 

@@ -1,6 +1,7 @@
 import { audioSupport, type AudioPromptSupport } from '@lexdistill/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { z } from 'zod';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 
 export const AGENT_QUERY_KEYS = {
@@ -68,14 +69,13 @@ export interface AgentSessionDto {
   ephemeral: boolean;
 }
 
-export interface AgentSessionItemDto {
-  turnId: string;
-  type: string;
-  text?: string;
-  id?: string;
-  toolName?: string;
-  arguments?: Record<string, unknown>;
-}
+const transcriptSchema = z.object({
+  items: z.array(z.object({
+    turnId: z.string().min(1),
+    type: z.enum(['user_message', 'assistant_message']),
+    text: z.string(),
+  })),
+});
 
 export interface AgentQueuedSubmissionDto {
   id: string;
@@ -126,21 +126,24 @@ export function useAgentSessionsQuery(enabled = true) {
   });
 }
 
-/** thread/items/list — 恢复气泡 */
-export function useAgentSessionItemsQuery(sessionId: string | null, enabled = true) {
-  return useQuery<AgentSessionItemDto[]>({
+/** 回放来自本机台账，不要求模型在线。中止切换前的请求，不把坏响应当成空会话。 */
+export function useAgentSessionItemsQuery(sessionId: string | null) {
+  return useQuery({
     queryKey: [...AGENT_QUERY_KEYS.SESSION_ITEMS, sessionId],
-    enabled: Boolean(sessionId) && enabled,
-    queryFn: async () => {
+    enabled: Boolean(sessionId),
+    networkMode: 'always',
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (!sessionId) throw new Error('未选择会话');
       const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(sessionId!)}/items?limit=100`
+        `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(sessionId)}/items?limit=100`,
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }
       );
-      if (!res.ok) return [];
-      const data = (await res.json()) as { items?: AgentSessionItemDto[] };
-      return Array.isArray(data.items) ? data.items : [];
+      if (!res.ok) throw new Error(`读取会话失败（${res.status}）`);
+      return transcriptSchema.parse(await res.json()).items;
     },
-    staleTime: 1000 * 10,
-    retry: 1,
   });
 }
 
@@ -292,6 +295,13 @@ export function useAgentRuntimeQuotaQuery(runtimeId: string, enabled = false) {
   });
 }
 
+const RuntimeOptionsSchema = z.object({
+  audioPromptSupport: z.unknown().optional(),
+  models: z.array(z.object({ value: z.string().min(1), label: z.string().min(1) })),
+  efforts: z.array(z.string().min(1)),
+  error: z.string().optional(),
+});
+
 /** 运行时真实选项（模型/思考深度；按模型级联：档位表随模型变，model 变化即重拉）。 */
 export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, model?: string) {
   const scopedModel = model?.trim() || '';
@@ -301,12 +311,14 @@ export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, m
     queryFn: async () => {
       const url = `${GATEWAY_BASE_URL}/api/agent/runtimes/${encodeURIComponent(runtimeId)}/options${scopedModel ? `?model=${encodeURIComponent(scopedModel)}` : ''}`;
       const res = await fetch(url);
-      if (!res.ok) return { models: [], efforts: [] };
-      const data = (await res.json()) as Partial<AgentRuntimeOptionsDto>;
+      if (!res.ok) throw new Error('无法读取运行时模型选项。');
+      const parsed = RuntimeOptionsSchema.safeParse(await res.json());
+      if (!parsed.success) throw new Error('运行时模型选项格式异常。');
+      const data = parsed.data;
       return {
         audioPromptSupport: audioSupport(data.audioPromptSupport),
-        models: Array.isArray(data.models) ? data.models : [],
-        efforts: Array.isArray(data.efforts) ? data.efforts : [],
+        models: data.models,
+        efforts: data.efforts,
         ...(typeof data.error === 'string' ? { error: data.error } : {}),
       };
     },

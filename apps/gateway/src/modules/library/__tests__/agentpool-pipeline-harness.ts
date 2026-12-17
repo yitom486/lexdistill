@@ -36,6 +36,7 @@ export function stubPoolDriver(overrides?: Partial<Pick<HarnessDriver, 'ask' | '
       held.add(agentIndex);
       return { agentIndex };
     }),
+    renew: async () => {},
     ask: overrides?.ask ?? baseAsk,
     drainEvents: overrides?.drainEvents ?? (() => [{ kind: 'turn_ended', turnId: 'test-turn', atMs: Date.now() }]),
     cancel: () => undefined,

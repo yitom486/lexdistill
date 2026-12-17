@@ -42,7 +42,13 @@ if (process.env['LINGUA_R08_REVIEW_CHILD'] !== '1') {
     expect(mic.permissionState).toBe('idle');
     expect(mic.errorMessage).toContain('未找到');
     await act(async () => { await mic.refreshDevices(); });
-    expect(mic.errorMessage).toContain('未找到');
+    expect(mic.errorMessage).toContain('未找到可用麦克风');
+    expect(mic.errorMessage).not.toContain('改用系统默认');
+    await act(async () => { mic.setSelectedDeviceId('one'); });
+    await act(async () => { await mic.startTest(); });
+    expect(mic.selectedDeviceId).toBe('one');
+    expect(mic.errorMessage).toContain('未找到所选麦克风');
+    await act(async () => { mic.setSelectedDeviceId(''); });
   });
 
   it('pending permission is single-flight; cancel and unmount stop late tracks without AudioContext', async () => {
@@ -63,6 +69,116 @@ if (process.env['LINGUA_R08_REVIEW_CHILD'] !== '1') {
       expect(stops).toBe(1);
       expect(contexts).toBe(0);
       if (!unmount) expect(mic.isTesting).toBe(false);
+    }
+  });
+
+  it('device tests expire, release late permission and close the meter on disconnect or hiding', async () => {
+    let release!: (value: unknown) => void;
+    let stopped = 0;
+    let closed = 0;
+    let pending = true;
+    const track = { onended: null as (() => void) | null, stop: () => { stopped++; } };
+    const stream = { getTracks: () => [track] };
+    await mountMic({ enumerateDevices: async () => [], getUserMedia: () =>
+      pending ? new Promise((resolve) => { release = resolve; }) : Promise.resolve(stream) });
+    const timers = new Map<number, () => void>();
+    const prev = { timeout: window.setTimeout, clear: window.clearTimeout, raf: globalThis.requestAnimationFrame,
+      caf: globalThis.cancelAnimationFrame, ctx: window.AudioContext };
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: class {
+      createAnalyser() { return { frequencyBinCount: 1 }; }
+      createMediaStreamSource() { return { connect() {} }; }
+      async close() { closed++; }
+    } });
+    window.setTimeout = ((fn: () => void, ms: number) => {
+      if (ms !== 20000 && ms !== 30000) return prev.timeout.call(window, fn, ms);
+      timers.set(ms, fn);
+      return ms;
+    }) as typeof window.setTimeout;
+    window.clearTimeout = ((id: number) => { if (!timers.delete(id)) prev.clear.call(window, id); }) as typeof window.clearTimeout;
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+      let first!: Promise<void>;
+      await act(async () => { first = mic.startTest(); });
+      expect(timers.has(20000)).toBe(true);
+      await act(async () => { timers.get(20000)!(); });
+      expect(mic.permissionState).toBe('idle');
+      expect(mic.errorMessage).toContain('超时');
+      pending = false;
+      await act(async () => { await mic.startTest(); });
+      await act(async () => { release(stream); await first; });
+      expect(stopped).toBe(1);
+      expect(mic.isTesting).toBe(true);
+      expect(timers.has(20000)).toBe(false);
+      const oldDisconnect = track.onended!;
+      await act(async () => { oldDisconnect(); });
+      expect(mic.errorMessage).toContain('断开');
+      expect(track.onended).toBeNull();
+      expect(mic.isTesting).toBe(false);
+      expect(timers.size).toBe(0);
+      await act(async () => { await mic.startTest(); oldDisconnect(); });
+      expect(mic.isTesting).toBe(true);
+      await act(async () => { timers.get(30000)!(); });
+      expect(mic.isTesting).toBe(false);
+      await act(async () => { await mic.startTest(); });
+      await act(async () => { window.dispatchEvent(new window.Event('pagehide')); });
+      expect(mic.isTesting).toBe(false);
+      expect(timers.size).toBe(0);
+      expect(stopped).toBe(4);
+      expect(closed).toBe(3);
+    } finally {
+      await act(async () => { dom.root.render(null); });
+      window.setTimeout = prev.timeout;
+      window.clearTimeout = prev.clear;
+      globalThis.requestAnimationFrame = prev.raf;
+      globalThis.cancelAnimationFrame = prev.caf;
+      Object.defineProperty(window, 'AudioContext', { configurable: true, value: prev.ctx });
+    }
+  });
+
+  it('displays the absolute input peak as a fraction of full scale, including quiet audio', async () => {
+    await fresh();
+    const { AudioInputSettings } = await import('../../audio/AudioInputSettings.js');
+    const track = { stop() {} };
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      enumerateDevices: async () => [],
+      getUserMedia: async () => ({ getTracks: () => [track] }),
+    } });
+    const prev = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame, ctx: window.AudioContext };
+    let next!: FrameRequestCallback;
+    let sample = -0.1;
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: class {
+      createAnalyser() {
+        return {
+          fftSize: 256, frequencyBinCount: 128,
+          getFloatTimeDomainData(values: Float32Array) { values.fill(0); values[3] = sample; },
+          getByteFrequencyData(values: Uint8Array) { values.fill(0); },
+        };
+      }
+      createMediaStreamSource() { return { connect() {} }; }
+      async close() {}
+    } });
+    globalThis.requestAnimationFrame = (callback) => { next = callback; return 1; };
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+      await act(async () => { dom.root.render(<AudioInputSettings />); });
+      const start = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('测试麦克风'));
+      expect(start).toBeTruthy();
+      await act(async () => { start!.click(); });
+      for (const [signal, expected] of [[-0.1, 10], [0.25, 25], [-1.3, 100], [0, 0]] as const) {
+        sample = signal;
+        await act(async () => { next(0); });
+        const meter = document.querySelector('[role="meter"][aria-label="麦克风输入峰值"]');
+        expect(meter?.getAttribute('aria-valuenow')).toBe(String(expected));
+        expect((meter?.firstElementChild as HTMLElement).style.width).toBe(expected + '%');
+      }
+      await act(async () => { start!.click(); });
+      expect(document.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('未开启测试');
+    } finally {
+      await act(async () => { dom.root.render(null); });
+      globalThis.requestAnimationFrame = prev.raf;
+      globalThis.cancelAnimationFrame = prev.caf;
+      Object.defineProperty(window, 'AudioContext', { configurable: true, value: prev.ctx });
     }
   });
 

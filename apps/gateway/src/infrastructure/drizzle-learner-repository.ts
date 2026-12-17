@@ -1,3 +1,5 @@
+import { assessment } from '../modules/learning-progress/assessment/assessment.js';
+import { practiceHistory } from '../modules/learning-progress/persistence/practice-history.js';
 import { examBoard, examReview, submitExam } from '../modules/learning-progress/persistence/exam-practice.js';
 import type { ExamCommand, ExamGoal, WarmupCommand } from '@lexdistill/protocol';
 import { updateDailyWarmup } from '../modules/learning-progress/persistence/daily-warmup.js';
@@ -10,7 +12,9 @@ import { readBankGradingContext, settleBankSubjectiveGrade } from '../modules/pr
 import { suggestPreset } from '../modules/question-generation/suggest.js';
 import { SqliteQuestionGenerationRepository } from '@lexdistill/storage-sqlite';
 import type { BankAnswerSubmit, BankGradeSubmit, ObjectiveAnswerInput } from '@lexdistill/protocol';
-import { prepareTextbookAttempt, getTextbookAttempt, claimTextbookGrade, settleTextbookGrade, textbookExerciseHistory } from '@lexdistill/storage-sqlite';
+import type { PrintedKey } from '@lexdistill/document-model';
+import type { PrintedRef } from '@lexdistill/protocol';
+import { readPrintedContext, confirmPrintedKey, prepareTextbookAttempt, getTextbookAttempt, claimTextbookGrade, settleTextbookGrade, textbookExerciseHistory } from '@lexdistill/storage-sqlite';
 import type { ExerciseGrade, SubmitTextbookExercise } from '@lexdistill/protocol';
 import type { TextbookGradeAudit, TextbookPracticeRepository } from '@lexdistill/learner-core';
 import { MASTERED_STABILITY_DAYS } from '@lexdistill/learner-core';
@@ -219,6 +223,7 @@ import {
   completeDailyPlanStep as completeDailyPlanStepDomain,
 } from '../modules/learning-progress/persistence/activity-plan.js';
 import {
+  countDueCards as countDueCardsDomain,
   getDueCards as getDueCardsDomain,
   getFlashcard as getFlashcardDomain,
   saveCard as saveCardDomain,
@@ -387,6 +392,12 @@ export class DrizzleLearnerRepository
   private textbookCommand<T>(command: () => T, fallbackMessage = '作答记录保存或读取失败，请重试'): Promise<Result<T, BusinessError>> {
     try { return Promise.resolve(ok(command())); }
     catch (cause) { return Promise.resolve(err(cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'DATABASE', fallbackMessage }))); }
+  }
+  public readPrintedContext(userId: string, ref: PrintedRef) {
+    return this.textbookCommand(() => readPrintedContext(this.db, userId, ref));
+  }
+  public confirmPrintedKey(userId: string, ref: PrintedRef, basis: string, key: PrintedKey) {
+    return this.textbookCommand(() => confirmPrintedKey(this.db, userId, ref, basis, key));
   }
   public prepareTextbookAttempt(userId: string, input: SubmitTextbookExercise) { return this.textbookCommand(() => prepareTextbookAttempt(this.db, userId, input)); }
   public getTextbookAttempt(userId: string, id: string) { return this.textbookCommand(() => getTextbookAttempt(this.db, userId, id)); }
@@ -1100,6 +1111,14 @@ export class DrizzleLearnerRepository
   /**
    * 实现已下沉 domains/activity-plan.ts，此处仅委托。
    */
+  public assessment(userId: string, language: Parameters<typeof practiceHistory>[2]) {
+    return assessment(this.deps, { userId, language });
+  }
+
+  public practiceHistory(userId: string, language: Parameters<typeof practiceHistory>[2], limit = 30, offset = 0) {
+    return practiceHistory(this.deps, userId, language, limit, offset);
+  }
+
   public examBoard(userId: string, goal: ExamGoal) {
     return examBoard(this.deps, userId, goal);
   }
@@ -1143,6 +1162,10 @@ export class DrizzleLearnerRepository
     metric: SkillMetric
   ): Promise<Result<void, BusinessError>> {
     return saveSkillMetricDomain(this.deps, userId, metric);
+  }
+
+  public countDueCards(userId: string, language: string) {
+    return countDueCardsDomain(this.deps, userId, language);
   }
 
   // ==================== H 卡片/题库/错题/复习提交（→ modules/review + practice + learning-progress） ====================

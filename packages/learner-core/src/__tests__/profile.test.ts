@@ -20,6 +20,13 @@ describe('Learner Core - Profile & Mistake Logic', () => {
     status: 'NORMAL',
   };
 
+  it('records a first answer without treating a single success or error as ability', () => {
+    for (const correct of [false, true]) {
+      const first = recordSkillAttempt({ ...sampleMetric, totalAttempts: 0, correctAttempts: 0 }, correct);
+      expect(first).toMatchObject({ status: 'NORMAL', totalAttempts: 1, correctAttempts: Number(correct) });
+    }
+  });
+
   it('should mark skill as WEAKNESS on 2 consecutive errors', () => {
     const error1 = recordSkillAttempt(sampleMetric, false);
     expect(error1.consecutiveErrors).toBe(1);
@@ -46,8 +53,8 @@ describe('Learner Core - Profile & Mistake Logic', () => {
 
   it('should build profile snapshot separating strengths and weaknesses', () => {
     const metrics: SkillMetric[] = [
-      { ...sampleMetric, id: 'm1', status: 'STRENGTH' },
-      { ...sampleMetric, id: 'm2', status: 'WEAKNESS' },
+      { ...sampleMetric, id: 'm1', status: 'STRENGTH', proficiency: 1, totalAttempts: 5, correctAttempts: 5 },
+      { ...sampleMetric, id: 'm2', status: 'WEAKNESS', consecutiveErrors: 2, correctAttempts: 0, proficiency: 0 },
       { ...sampleMetric, id: 'm3', status: 'NORMAL' },
     ];
 

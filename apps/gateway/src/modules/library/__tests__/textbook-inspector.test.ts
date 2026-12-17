@@ -3,9 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { TextbookInspectionResultSchema } from '@lexdistill/protocol';
 import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
 import { createPdfImportRoutes } from '../http/pdf-import-routes.js';
-import { requiredContent } from './textbook-pipeline-fixtures.js';
+import { submitSmokePage } from './textbook-pipeline-fixtures.js';
 import { harnessInjection, type ChapterScript } from './agentpool-pipeline-harness.js';
-import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { pinProcessToTestRuntime } from './pdf-test-runtime.js';
 
 pinProcessToTestRuntime();
@@ -14,25 +13,13 @@ const fixture = new URL('./fixtures/smoke-native-2lessons.pdf', import.meta.url)
 const repos: DrizzleLearnerRepository[] = [];
 afterEach(() => { for (const repo of repos.splice(0)) repo.getRawDb().close(); });
 
-let rpcSeq = 0;
-async function submitScope(scope: McpChapterScope, kind: 'grammar' | 'vocabulary' | 'exercises' | 'articles', raw: unknown) {
-  const result = await scope.submission.execute(kind, raw, `inspect-${++rpcSeq}`);
-  if (!result.ok) throw result.error;
-}
-async function submitLesson(scope: McpChapterScope, lessonId: string) {
-  await submitScope(scope, 'grammar', requiredContent.grammar);
-  await submitScope(scope, 'vocabulary', requiredContent.vocabulary);
-  await submitScope(scope, 'exercises', requiredContent.exercises);
-  await submitScope(scope, 'articles', { items: [{ text: `${lessonId}正文第一段` }] });
-}
-
 describe('教材检测：真实指纹、内容统计、补课与重复导入', () => {
   it('部分导入明确报告；补齐后按真实状态报告已完成；改名识别、同名不同文件和其他用户不匹配', async () => {
     const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
     let partial = true;
     const scripts = new Map<string, ChapterScript>([
-      ['l1', async (scope) => { await submitLesson(scope, 'l1'); }],
-      ['l2', async (scope) => { if (!partial) await submitLesson(scope, 'l2'); }],
+      ['l1', async (scope) => { await submitSmokePage(scope, 1); }],
+      ['l2', async (scope) => { if (!partial) await submitSmokePage(scope, 2); }],
     ]);
     const harness = harnessInjection(repo, scripts);
     const app = createPdfImportRoutes({ repo, server: {} as never, port: 0 });

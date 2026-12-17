@@ -157,27 +157,8 @@ it('keeps voice opt-in, drops late permission and releases the selected mic on s
   const { useAudioInputStore } = await import('../../../stores/useAudioInputStore.js');
   const device = useAudioInputStore.getState().preferredDeviceId;
   const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
-  const recorder = Object.getOwnPropertyDescriptor(globalThis, 'MediaRecorder');
-  const decoder = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext');
-  class Recorder {
-    state = 'inactive';
-    start() { this.state = 'recording'; }
-    ondataavailable?: (event: { data: Blob }) => void;
-    onstop?: () => Promise<void>;
-    stop() {
-      this.state = 'inactive';
-      queueMicrotask(() => {
-        this.ondataavailable?.({ data: new Blob(['sample']) });
-        void this.onstop?.();
-      });
-    }
-  }
-  Object.defineProperty(globalThis, 'MediaRecorder', { configurable: true, value: Recorder });
-  Object.defineProperty(globalThis, 'OfflineAudioContext', { configurable: true, value: class {
-    async decodeAudioData() {
-      return { length: 2, sampleRate: 16000, numberOfChannels: 1, getChannelData: () => [0.5, -0.5] };
-    }
-  } });
+  const { installMicFixture } = await import('../../../lib/__tests__/mic-fixture.js');
+  const fixture = installMicFixture(16000);
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: request } });
   useAudioInputStore.setState({ preferredDeviceId: 'preferred' });
   const render = async (model: string, scope?: string) => {
@@ -212,6 +193,8 @@ it('keeps voice opt-in, drops late permission and releases the selected mic on s
     await render('supported', 'ja');
     await start();
     expect(doc.body.textContent).toContain('结束录音');
+    expect(fixture.module).toBe('/mic-pcm.worklet.js');
+    expect(fixture.maxFrames).toBe(29 * 16000);
     await render('supported');
     expect(stop).toHaveBeenCalledTimes(2);
     request.mockImplementationOnce(async () => { throw Object.assign(new Error('denied'), { name: 'NotAllowedError' }); });
@@ -239,11 +222,9 @@ it('keeps voice opt-in, drops late permission and releases the selected mic on s
     expect(stop).toHaveBeenCalledTimes(5);
   } finally {
     await act(async () => { dom!.root.render(null); });
-    for (const [obj, key, value] of [[navigator, 'mediaDevices', previous], [globalThis, 'MediaRecorder', recorder],
-      [globalThis, 'OfflineAudioContext', decoder]] as const) {
-      if (value) Object.defineProperty(obj, key, value);
-      else Reflect.deleteProperty(obj, key);
-    }
+    fixture.restore();
+    if (previous) Object.defineProperty(navigator, 'mediaDevices', previous);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
     useAudioInputStore.setState({ preferredDeviceId: device });
     client.clear();
   }

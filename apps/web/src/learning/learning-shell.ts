@@ -52,7 +52,7 @@ export const LEARNING_SHELL_CONFIGS: Record<TrackLanguage, LearningShellConfig> 
   en: {
     track: 'en',
     trackName: '英语',
-    allowedTabs: ['TODAY', 'PRACTICE_PLAN', 'QUIZ', 'CARDS', 'READING', 'WRITING', 'SHADOWING', 'MISTAKES', 'RADAR'],
+    allowedTabs: ['TODAY', 'PRACTICE_PLAN', 'QUIZ', 'CARDS', 'READING', 'WRITING', 'SHADOWING', 'ASSESSMENT', 'GENERATION', 'MISTAKES', 'RADAR'],
     featureFlags: {
       kanaStudio: false,
       hangulStudio: false,
@@ -79,6 +79,7 @@ export const LEARNING_SHELL_CONFIGS: Record<TrackLanguage, LearningShellConfig> 
       'TODAY',
       'PRACTICE_PLAN',
       'QUIZ',
+      'ASSESSMENT', 'GENERATION',
       'CARDS',
       'READING',
       'WRITING',
@@ -111,7 +112,7 @@ export const LEARNING_SHELL_CONFIGS: Record<TrackLanguage, LearningShellConfig> 
   ko: {
     track: 'ko',
     trackName: '韩语',
-    allowedTabs: ['TODAY', 'PRACTICE_PLAN', 'QUIZ', 'CARDS', 'READING', 'WRITING', 'SHADOWING', 'HANGUL', 'MISTAKES', 'RADAR'],
+    allowedTabs: ['TODAY', 'PRACTICE_PLAN', 'QUIZ', 'CARDS', 'READING', 'WRITING', 'SHADOWING', 'HANGUL', 'ASSESSMENT', 'GENERATION', 'MISTAKES', 'RADAR'],
     featureFlags: {
       kanaStudio: false,
       hangulStudio: true,
@@ -121,13 +122,13 @@ export const LEARNING_SHELL_CONFIGS: Record<TrackLanguage, LearningShellConfig> 
       koreanInterim: true,
     },
     copy: {
-      levelSchemeLabel: 'TOPIK (interim 预研)',
+      levelSchemeLabel: 'TOPIK（试用）',
       emptySkillsHint: '暂无韩语技能评测记录 · 做题后将按 TOPIK 考点构建画像',
       targetWeaknessLabel: 'TOPIK 核心词汇与句式',
-      readingEmptyHint: '韩语篇目骨架已接入 · 空列表时可点生成；完整 TOPIK 题库仍在筹备',
+      readingEmptyHint: '暂无韩语篇目，可生成阅读练习。',
       quizEmptyHint: '暂无韩语示范题 · 可点「AI 针对弱项出题」从内容模板组卷',
       interimBanner:
-        '韩语轨道为 TOPIK interim，学习材料仍在扩充。',
+        '韩语内置材料仍在补充，可在「题库与测验」导入有权使用的 TOPIK 练习题。',
     },
     comingSoonModules: [],
     defaultReadingLang: 'KO',

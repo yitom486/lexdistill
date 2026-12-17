@@ -55,7 +55,7 @@ jobs:
       - name: Typecheck
         run: |
           bun run typecheck
-          bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts apps/gateway/scripts/smoke-sidecar.ts
+          bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts apps/gateway/scripts/smoke-sidecar.ts apps/gateway/scripts/build-acp-engine.ts apps/gateway/scripts/inline-import-pool.ts
 
       - name: Scan frontend for vendor SDK leaks
         run: bun run scan:vendor

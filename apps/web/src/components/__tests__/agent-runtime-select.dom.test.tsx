@@ -111,7 +111,7 @@ it('能力开关 fail-open：后端未返回时全开（= 现状）', async () =
   ));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(caps ?? {}).toEqual({
-    supportsHistory: true, supportsSessionTools: true,
+    supportsHistory: true, supportsSessionTools: true, configured: null,
   });
   client.clear();
 });
@@ -152,9 +152,9 @@ it('ACP 运行时：下拉显示已选模型名，脚注写历史/队列走台�
   }
   // 下拉显示用户真实选择，而非一律“运行时默认”
   expect(doc.body.textContent).toContain('6.1 Sol');
-  // 脚注如实：历史与排队需在线，用量暂不可用（R07 去“网关台账”内部术语）
-  expect(doc.body.textContent).toContain('历史与排队需在线连接');
-  expect(doc.body.textContent).toContain('用量暂不可用');
+  // 历史由本机读取，排队需连接。
+  expect(doc.body.textContent).toContain('本机历史');
+  expect(doc.body.textContent).toContain('排队需连接');
   client.clear();
   usePreferencesStore.setState({ coachModelId: '', coachEffort: '' });
 });

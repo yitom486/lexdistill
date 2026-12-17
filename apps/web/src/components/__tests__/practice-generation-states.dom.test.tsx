@@ -217,6 +217,115 @@ it('阅读：加载/失败重试/成功空分离，作答计分与成绩回写�
   }
 }, 60000);
 
+it('恢复阅读位置时按学员和语种返回原来源、篇目、题目，不自动交卷', async () => {
+  const { root, dom: page } = await freshDom();
+  mockInfra([]);
+  const { ReadingComprehensionWorkbench } = await import('../ReadingComprehensionWorkbench.js');
+  const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
+  const profile = users.getState().profile;
+  const doc = page.window.document;
+  const previous = globalThis.fetch;
+  const { fetchFn, calls } = makeFetch(url => {
+    if (!url.includes('/reading/sets/')) return Response.json([]);
+    const params = new URL(url, 'http://localhost').searchParams;
+    const language = params.get('lang');
+    const origin = params.get('origin');
+    const row = (id: string) => readingSet({ id, language, origin, title: id, body: id + ' 正文' });
+    return Response.json(origin === 'news' ? [row('新闻甲'), row('新闻乙')] : [row('本地甲'), row('本地乙')]);
+  });
+  const click = async (label: string) => act(async () => {
+    const button = [...doc.querySelectorAll('button')].find(b => b.textContent?.includes(label));
+    expect(button).toBeDefined();
+    button!.click();
+  });
+  const mount = async () => {
+    const client = makeClient();
+    await act(async () => root.render(<QueryClientProvider client={client}><ReadingComprehensionWorkbench /></QueryClientProvider>));
+    await waitFor(() => !!doc.querySelector('[aria-label="阅读原文"]'));
+    return client;
+  };
+  const body = () => doc.querySelector('[data-manual-lookup] p')?.textContent;
+  globalThis.fetch = fetchFn;
+  try {
+    const first = await mount();
+    await click('本地乙');
+    await click('今日新闻');
+    await waitFor(() => body() === '新闻甲 正文');
+    await click('新闻乙');
+    await click('正解');
+    await click('提交本题');
+    await click('下一题');
+    await click('誤答');
+    expect(body()).toBe('新闻乙 正文');
+    await act(async () => root.render(null));
+    first.clear();
+
+    const second = await mount();
+    expect(body()).toBe('新闻乙 正文');
+    expect(doc.body.textContent).toContain('第二問');
+    expect(doc.querySelector('[aria-label="选择答案"] [aria-pressed="true"]')?.textContent).toContain('誤答');
+    await click('本地练习');
+    await waitFor(() => body() === '本地乙 正文');
+    await act(async () => users.setState({ profile: { ...profile, userId: 'other-reader' } }));
+    await waitFor(() => body() === '本地甲 正文');
+    await act(async () => users.setState({ profile: { ...profile, targetLanguage: 'ko' } }));
+    await waitFor(() => body() === '本地甲 正文');
+    await act(async () => users.setState({ profile }));
+    await waitFor(() => body() === '本地乙 正文');
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(0);
+    second.clear();
+  } finally {
+    await act(async () => root.render(null));
+    users.setState({ profile });
+    globalThis.fetch = previous;
+  }
+}, 20000);
+
+it('阅读列表刷新保留当前篇目，原篇移除时不串答，存储失败仍可切篇', async () => {
+  const { dom: page, root } = await freshDom();
+  mockInfra([]);
+  const { ReadingComprehensionWorkbench } = await import('../ReadingComprehensionWorkbench.js');
+  const doc = page.window.document;
+  const previous = globalThis.fetch;
+  const client = makeClient();
+  const storage = page.window.Storage.prototype;
+  const write = storage.setItem;
+  let ids = ['甲', '乙'];
+  const { fetchFn } = makeFetch(url => Response.json(url.includes('/reading/sets/')
+    ? ids.map(id => readingSet({ id, title: id, body: id })) : []));
+  globalThis.fetch = fetchFn;
+  const refresh = async (next: string[]) => {
+    ids = next;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['learner', 'reading'] }); });
+    await settle();
+  };
+  const body = () => doc.querySelector('[data-manual-lookup] p')?.textContent;
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><ReadingComprehensionWorkbench /></QueryClientProvider>));
+    await waitFor(() => body() === '甲');
+    await act(async () => doc.querySelector<HTMLButtonElement>('[aria-label="选择答案"] button')!.click());
+    await refresh(['丙', '甲', '乙']);
+    expect(body()).toBe('甲');
+    expect(doc.querySelector('[aria-label="选择答案"] [aria-pressed="true"]')).not.toBeNull();
+    await refresh(['丙', '乙']);
+    expect(body()).toBe('丙');
+    expect(doc.querySelector('[aria-label="选择答案"] [aria-pressed="true"]')).toBeNull();
+    storage.setItem = () => { throw new Error('quota'); };
+    await act(async () => doc.querySelector<HTMLButtonElement>('button[aria-current="false"]')!.click());
+    expect(body()).toBe('乙');
+    expect(doc.body.textContent).toContain('无法保存本机阅读位置');
+    storage.setItem = write;
+    await act(async () => doc.querySelector<HTMLButtonElement>('button[aria-current="false"]')!.click());
+    expect(body()).toBe('丙');
+    expect(doc.body.textContent).not.toContain('无法保存本机阅读位置');
+  } finally {
+    storage.setItem = write;
+    await act(async () => root.render(null));
+    client.clear();
+    globalThis.fetch = previous;
+  }
+}, 20000);
+
 it('阅读重开后可以听读、查看错项、追问并单独完成换题复测', async () => {
   await freshDom();
   mockInfra([]);
@@ -367,6 +476,10 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
   const toasts: string[] = [];
   mockInfra(toasts);
   const { SubjectiveWritingWorkbench } = await import('../SubjectiveWritingWorkbench.js');
+  const { usePreferencesStore: prefs } = await import('../../stores/usePreferencesStore.js');
+  const baseline = prefs.getState();
+  prefs.setState({ agentRuntimeId: 'codex-native', runtimeModels: { 'codex-native': 'chosen-test-model' },
+    runtimeEfforts: { 'codex-native': 'low' } });
   const doc = dom!.dom.window.document;
   const originalFetch = globalThis.fetch;
   try {
@@ -374,6 +487,8 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     let gradeHeld = false;
     let gradeFail = false;
     let gradeCalls = 0;
+    const requests: Record<string, unknown>[] = [];
+    const checks: Record<string, unknown>[] = [];
     const attempts: string[] = [];
     const tracks: string[] = [];
     let mismatched = false;
@@ -387,9 +502,19 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
           { id: 'w2', category: '翻译', chinesePrompt: '他吃饭。', contextHint: '动词', testedSkillId: 's2', standardAnswer: '彼はご飯を食べます。', grammarFocus: 'を' },
         ] });
       }
+      if (url.endsWith('/agent/runtimes')) return Response.json({ runtimes: [] });
+      if (url.includes('/options')) return Response.json({
+        models: [{ value: 'first', label: '未选择的模型' }, { value: 'chosen-test-model', label: '测试模型' }], efforts: ['low', 'medium'],
+      });
+      if (url.endsWith('/grade-subjective/receipt')) {
+        const request = JSON.parse(String(init?.body));
+        checks.push(request);
+        return Response.json({ status: 'absent', requestId: request.requestId });
+      }
       if (url.includes('/api/practice/') && url.includes('/grade-subjective') && init?.method === 'POST') {
         gradeCalls += 1;
         const request = JSON.parse(String(init.body));
+        requests.push(request);
         attempts.push(request.requestId);
         tracks.push(request.language);
         if (gradeFail) {
@@ -415,18 +540,30 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     const client = makeClient();
     await act(async () => { dom!.root.render(<QueryClientProvider client={client}><SubjectiveWritingWorkbench /></QueryClientProvider>); });
     await waitFor(() => !!doc.body.textContent?.includes('暂无写作题干'));
+    const generateButton = () => [...doc.querySelectorAll('button')].find(button => button.textContent === '生成新题干');
+    const generate = async () => {
+      // Mutation callbacks can finish before the pending button is replaced.
+      await waitFor(() => generateButton()?.disabled === false);
+      await act(async () => { generateButton()!.click(); });
+    };
     // 生成失败：toast 错误，无题干
-    await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成新题干') as HTMLButtonElement).click(); });
-    await waitFor(() => toasts.some((t) => t.includes('生成写作题干失败') || t.includes('暂时无法生成')));
+    await generate();
+    await waitFor(() => toasts.some((t) => t.includes('生成写作题干失败') || t.includes('暂时无法生成'))
+      && doc.body.textContent!.includes('暂无写作题干'));
     expect(doc.body.textContent).toContain('暂无写作题干');
     genMode = 'empty';
-    await act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent === '生成新题干')!.click(); });
+    await generate();
     await waitFor(() => toasts.some(message => message.includes('没有可用的写作题干')));
     expect(toasts.some(message => message.includes('写入练习队列'))).toBe(false);
     // 生成成功后作答并批改：迟到回执隔离（切题后释放旧回执，不覆盖新题）
     genMode = 'ok';
-    await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '生成新题干') as HTMLButtonElement).click(); });
+    await generate();
     await waitFor(() => !!doc.body.textContent?.includes('我是学生'));
+    await waitFor(() => doc.querySelector('[aria-label="本次模型"]')?.textContent?.includes('测试模型') === true
+      && doc.querySelector('[aria-label="本次思考深度"]')?.textContent?.includes('low') === true);
+    expect(doc.querySelector('[aria-label="本次模型"]')?.textContent).toContain('测试模型');
+    expect(doc.querySelector('[aria-label="本次思考深度"]')?.textContent).toContain('low');
+    await waitFor(() => !doc.body.textContent?.includes('正在确认模型选项'));
     gradeHeld = true;
     const area = doc.querySelector('#subjective-answer') as HTMLTextAreaElement;
     await act(async () => {
@@ -439,6 +576,13 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     // 切到第二题再释放旧回执：旧回执必须被丢弃
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '题目 2') as HTMLButtonElement).click(); });
     expect((doc.querySelector('#subjective-answer') as HTMLTextAreaElement).value).toBe('');
+    const { useUserProfileStore: owner } = await import('../../stores/useUserProfileStore.js');
+    const { QUERY_KEYS } = await import('../../queries/query-keys.js');
+    const scope = [...QUERY_KEYS.ASSESSMENT, owner.getState().profile.userId];
+    const history = [...scope, 'en', 'history', 0];
+    const otherLanguage = [...scope, 'ja', 'history', 0];
+    const reading = [...scope, 'en', 'profile'];
+    for (const key of [history, otherLanguage, reading]) client.setQueryData(key, {});
     releaseGrade(Response.json({
       requestId: attempts[0], questionId: 'w1',
       isCorrect: true,
@@ -448,10 +592,12 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
       explanation: '很好',
       mistakeRecorded: false,
     }));
-    await settle();
-    await settle();
+    await waitFor(() => client.getQueryState(history)?.isInvalidated === true);
     expect(doc.body.textContent).not.toContain('综合评分');
     expect(gradeCalls).toBe(1);
+    expect(client.getQueryState(history)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherLanguage)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(reading)?.isInvalidated).toBe(false);
     await waitFor(() => !doc.body.textContent?.includes('批改中'));
     const switchTo = async (i: number) => act(async () => {
       [...doc.querySelectorAll('button')].find(b => b.textContent === '题目 ' + i)!.click();
@@ -469,18 +615,23 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
       nextArea.dispatchEvent(new dom!.dom.window.Event('input', { bubbles: true }));
     });
     const grade = [...doc.querySelectorAll('button')].find((b) => b.textContent === '提交批改') as HTMLButtonElement;
+    await waitFor(() => !grade.disabled);
     await act(async () => { grade.click(); grade.click(); });
-    await waitFor(() => toasts.includes('受控批改失败'));
+    await waitFor(() => toasts.includes('受控批改失败') && doc.body.textContent!.includes('结果未确认'));
     expect(gradeCalls).toBe(2);
     expect(nextArea.value).toBe('彼はご飯を食べます。');
     expect(doc.body.textContent).toContain('结果未确认');
     expect(attempts[0]).not.toBe(attempts[1]);
     expect(attempts[1]).toBeTruthy();
+    expect(requests[1]).toMatchObject({ runtimeId: 'codex-native', model: 'chosen-test-model', effort: 'low' });
+    prefs.setState({ runtimeModels: { 'codex-native': 'first' }, runtimeEfforts: { 'codex-native': 'medium' } });
     await act(async () => dom!.root.render(null));
     await act(async () => dom!.root.render(<QueryClientProvider client={client}><SubjectiveWritingWorkbench /></QueryClientProvider>));
     const current = () => doc.querySelector<HTMLTextAreaElement>('#subjective-answer');
     expect(current()?.value).toBe('彼はご飯を食べます。');
     expect(doc.body.textContent).toContain('结果未确认');
+    expect(doc.body.textContent).toContain('chosen-test-model');
+    expect(doc.body.textContent).toContain('仅核对回执');
     const retry = () => act(async () => {
       [...doc.querySelectorAll('button')].find(b => b.textContent === '核对并重试')!.click();
     });
@@ -493,6 +644,7 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
     await retry();
     await waitFor(() => !!doc.body.textContent?.includes('综合评分'));
     expect(gradeCalls).toBe(4);
+    expect(requests.slice(1)).toEqual([requests[1]!, requests[1]!, requests[1]!]);
     expect(tracks).toEqual(['en', 'en', 'en', 'en']);
     expect(attempts.slice(1)).toEqual([attempts[1]!, attempts[1]!, attempts[1]!]);
     expect(doc.body.textContent).not.toContain('已录入错题本');
@@ -510,11 +662,59 @@ it('主观：空态/生成失败/批改失败保答案/迟到回执隔离', asyn
       field.dispatchEvent(new dom!.dom.window.Event('input', { bubbles: true }));
     });
     expect(doc.body.textContent).not.toContain('综合评分');
-    await act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent === '生成新题干')!.click(); });
+    await generate();
     expect(doc.body.textContent).toContain('保留当前题组');
     expect(current()?.value).toBe('new draft');
+    await act(async () => dom!.root.render(null));
+    const { createWritingSession, writingScope } = await import('../../stores/writing-session.js');
+    const store = createWritingSession(writingScope(profile.userId, profile.targetLanguage, 'quiz'));
+    const legacyId = crypto.randomUUID();
+    const items = store.getState().items;
+    store.setState({ index: 1, items: [items[0]!, { prompt: items[1]!.prompt, text: 'old draft', requestId: legacyId }] });
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><SubjectiveWritingWorkbench /></QueryClientProvider>); });
+    expect(doc.body.textContent).not.toContain('核对并重试');
+    expect(doc.body.textContent).toContain('仅核对回执');
+    await act(async () => {
+      [...doc.querySelectorAll('button')].find(b => b.textContent === '仅核对回执')!.click();
+    });
+    await waitFor(() => !!doc.body.textContent?.includes('未找到原回执'));
+    expect(checks[0]?.['requestId']).toBe(legacyId);
+    expect(current()?.value).toBe('old draft');
+    expect(gradeCalls).toBe(4);
+    expect(doc.body.textContent).toContain('提交批改');
+    await act(async () => prefs.setState({ runtimeModels: {}, runtimeEfforts: {}, coachModelId: '' }));
+    await settle();
+    const submit = () => [...doc.querySelectorAll('button')].find(b => b.textContent === '提交批改') as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    expect(doc.body.textContent).toContain('请选择本次使用的模型');
+    await act(async () => prefs.setState({ runtimeModels: { 'codex-native': 'chosen-test-model' }, runtimeEfforts: { 'codex-native': 'low' } }));
+    await waitFor(() => !submit().disabled);
+    await act(async () => {
+      const input = current()!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(input, 'fresh draft');
+      input.dispatchEvent(new dom!.dom.window.Event('input', { bubbles: true }));
+    });
+    const storage = dom!.dom.window.Storage.prototype;
+    const original = storage.setItem;
+    try {
+      storage.setItem = function(key: string, value: string) {
+        if (key.startsWith('lexdistill-writing:')) throw new Error('quota full');
+        original.call(this, key, value);
+      };
+      await act(async () => { submit().click(); });
+      await settle();
+      expect(gradeCalls).toBe(4);
+      expect(current()?.value).toBe('fresh draft');
+      expect(doc.body.textContent).not.toContain('结果未确认');
+      expect(doc.body.textContent).toContain('答案尚未发送');
+      expect(doc.body.textContent).toContain('提交批改');
+    } finally {
+      storage.setItem = original;
+    }
+    await act(async () => dom!.root.render(null));
     client.clear();
   } finally {
+    prefs.setState({ coachModelId: baseline.coachModelId, agentRuntimeId: baseline.agentRuntimeId, runtimeModels: baseline.runtimeModels, runtimeEfforts: baseline.runtimeEfforts });
     globalThis.fetch = originalFetch;
   }
 }, 60000);
@@ -596,7 +796,8 @@ it('出题任务：列表失败可重试；取消期禁用重复提交', async (
       if (url.includes('/api/generation/tasks/')) {
         if (listMode === 'hold') await gate;
         if (listMode === 'error') return Response.json({ error: { userMessage: '任务列表读取失败' } }, { status: 500 });
-        return Response.json([{ taskId: 't1', targetLevel: 'N5', status: 'ACTIVE', paperCount: 0 }]);
+        expect(new URL(url).searchParams.get('lang')).toBe('ja');
+        return Response.json([{ taskId: 't1', language: 'ja', targetLevel: 'N5', status: 'ACTIVE', paperCount: 0 }]);
       }
       if (url.includes('/api/generation/presets')) return Response.json([]);
       if (url.includes('/api/generation/suggest/')) return Response.json(null);

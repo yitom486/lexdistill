@@ -63,7 +63,7 @@ export function TextbookImporterModal({
                   教材导入
                 </DialogTitle>
                 <DialogDescription className="text-xs text-ink-muted">
-                  选取教材、对齐目录物理页码，调动 Agent 并发池进行多会话结构化提炼入库。
+                  选择教材，自动核对目录并按章节整理学习内容。
                 </DialogDescription>
               </div>
             </div>
@@ -84,7 +84,7 @@ export function TextbookImporterModal({
               ) : (
                 <>
                   <Maximize2 className="w-3.5 h-3.5" />
-                  <span>宽屏大视界</span>
+                  <span>全屏查看</span>
                 </>
               )}
             </Button>

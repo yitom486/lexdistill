@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
@@ -9,11 +10,6 @@ import {
   defaultAcpLedgerBackend,
   memoryAcpLedgerBackend,
 } from '../runtime/acp-history/acp-conversation-ledger.js';
-
-function ledgerServer(): GatewayServer {
-  const repo = new DrizzleLearnerRepository(':memory:');
-  return new GatewayServer(repo, undefined, memoryAcpLedgerBackend());
-}
 
 describe('AcpConversationLedger', () => {
   it('建会话＋回合记录：列表/回放 DTO 与旧 thread 同形', () => {
@@ -87,9 +83,10 @@ describe('AcpConversationLedger', () => {
   });
 
   it('文件后端往返：索引＋transcript 落盘可读回', () => {
-    const filePath = join(tmpdir(), `lexdistill-ledger-test-${Date.now()}.json`);
-    process.env.LEXDISTILL_ACP_LEDGER_PATH = filePath;
+    const root = mkdtempSync(join(tmpdir(), 'lexdistill-ledger-test-'));
+    const original = process.env.LEXDISTILL_ACP_LEDGER_PATH;
     try {
+      process.env.LEXDISTILL_ACP_LEDGER_PATH = join(root, 'ledger.json');
       const writer = new AcpConversationLedger(defaultAcpLedgerBackend());
       writer.recordSessionCreated({ acpSessionId: 'acp-f', userId: 'u', lane: 'learning', runtimeId: 'custom' });
       writer.recordTurn('acp-f', { user: '背单词', agent: '好' });
@@ -98,15 +95,31 @@ describe('AcpConversationLedger', () => {
       expect(reader.listConversations()[0]).toMatchObject({ id: 'acp-f' });
       expect(reader.getTranscriptItems('acp-f')?.length).toBe(2);
     } finally {
-      delete process.env.LEXDISTILL_ACP_LEDGER_PATH;
-      delete process.env.LINGUA_ACP_LEDGER_PATH;
+      if (original === undefined) delete process.env.LEXDISTILL_ACP_LEDGER_PATH;
+      else process.env.LEXDISTILL_ACP_LEDGER_PATH = original;
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
 
 describe('GatewayServer ACP 归属路由', () => {
+  let repo: DrizzleLearnerRepository;
+  let server: GatewayServer;
+  beforeEach(() => {
+    repo = new DrizzleLearnerRepository(':memory:');
+    server = new GatewayServer(repo, undefined, memoryAcpLedgerBackend());
+  });
+  afterEach(async () => {
+    try {
+      await server.activeTurns.shutdown();
+      await server.acpAdapterPool.closeAll();
+      await server.telemetry.shutdown();
+    } finally {
+      repo.getRawDb().close();
+    }
+  });
+
   it('历史只走台账；未知 id（含旧 thread）报不存在', async () => {
-    const server = ledgerServer();
     server.acpLedger.recordSessionCreated({
       acpSessionId: 'acp-9', userId: 'u', lane: 'coach', runtimeId: 'codex-acp',
     });
@@ -120,7 +133,6 @@ describe('GatewayServer ACP 归属路由', () => {
   });
 
   it('回放/改名/归档按归属路由', async () => {
-    const server = ledgerServer();
     server.acpLedger.recordSessionCreated({
       acpSessionId: 'acp-8', userId: 'u', lane: 'coach', runtimeId: 'codex-acp',
     });
@@ -139,7 +151,6 @@ describe('GatewayServer ACP 归属路由', () => {
   });
 
   it('队列按归属路由：ACP 走网关队列（旧 DTO 同形）', async () => {
-    const server = ledgerServer();
     server.acpLedger.recordSessionCreated({
       acpSessionId: 'acp-7', userId: 'u', lane: 'coach', runtimeId: 'codex-acp',
     });

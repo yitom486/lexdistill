@@ -1,23 +1,24 @@
 import { describe, expect, it } from 'bun:test';
 import type { AcpClient } from '@yitom/acp-client';
-import { clearRuntimeOptionsCacheForTest, getAgentRuntimeOptions } from '../runtime/router/runtime-options.js';
+import { RuntimeOptionsCache, getAgentRuntimeOptions } from '../runtime/router/runtime-options.js';
 import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
 import { AcpAdapterPool } from '../infrastructure/acp/acp-adapter-pool.js';
 import { ok } from '@lexdistill/shared';
 
 describe('getAgentRuntimeOptions', () => {
   it('未知运行时如实返回空＋error，不抛；二次命中缓存', async () => {
-    clearRuntimeOptionsCacheForTest();
-    const first = await getAgentRuntimeOptions('no-such-runtime', {
-      createClient: () => { throw new Error('未知或未注册的 ACP 运行时模板'); },
+
+    let calls = 0;
+    const cache = new RuntimeOptionsCache({
+      createClient: () => { calls++; throw new Error('未知或未注册的 ACP 运行时模板'); },
     });
+    const first = await cache.get('no-such-runtime');
     expect(first.models).toEqual([]);
     expect(first.efforts).toEqual([]);
     expect(typeof first.error).toBe('string');
-    const second = await getAgentRuntimeOptions('no-such-runtime', {
-      createClient: () => { throw new Error('不应第二次创建客户端'); },
-    });
-    expect(second).toEqual(first);
+    expect(await cache.get('no-such-runtime')).toEqual(first);
+    expect(calls).toBe(1);
+    await cache.close();
   });
 });
 
@@ -47,7 +48,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   }) as unknown as AcpClient;
 
   it('configId＋连字符 effort 方言命中（旧手搓 id 精确匹配会漏）', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const result = await getAgentRuntimeOptions('dialect-a', {
       createClient: () => fakeClient([
         { configId: 'model', name: 'Model', options: [{ value: '6.1 Sol', name: '6.1 Sol' }] },
@@ -60,7 +61,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   });
 
   it('id 字段变体＋category 定位命中', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const result = await getAgentRuntimeOptions('dialect-b', {
       createClient: () => fakeClient([
         { id: 'model', options: [{ value: 'm1' }] },
@@ -72,7 +73,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   });
 
   it('空 configOptions 如实回空列表（非失败，无 error）', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const result = await getAgentRuntimeOptions('dialect-c', {
       createClient: () => fakeClient([]),
     });
@@ -82,7 +83,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   });
 
   it('方括号变体：档位来自候选＋effortsVariant 标记（发前不误杀）', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const result = await getAgentRuntimeOptions('dialect-d', {
       createClient: () => fakeClient([
         {
@@ -96,7 +97,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   });
 
   it('按模型级联：设模型后读刷新表（OpenCode effort 案）', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const initial = [
       { configId: 'model', category: 'model', currentValue: 'base-a', options: [{ value: 'base-a' }, { value: 'base-b' }] },
     ];
@@ -129,7 +130,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
   });
 
   it('跨运行时模型防污染：请求不存在的模型时不抛异常、保留真实模型列表、拒绝展示其他模型的档位', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const initial = [
       { configId: 'model', category: 'model', currentValue: 'base-a', options: [{ value: 'base-a' }, { value: 'base-b' }] },
       { configId: 'effort', category: 'thought_level', options: [{ value: 'medium' }] },
@@ -160,7 +161,7 @@ describe('getAgentRuntimeOptions 方言委托', () => {
 
 describe('AcpAdapterPool.getRuntimeOptions custom', () => {
   it('未配置 时如实回空＋error，不 spawn（离线可跑）', async () => {
-    clearRuntimeOptionsCacheForTest();
+
     const bridge = new SessionToolBridge({
       execute: async () => ok(null),
       resolveBaseUrl: () => 'http://127.0.0.1:9',
@@ -175,7 +176,7 @@ describe('AcpAdapterPool.getRuntimeOptions custom', () => {
 });
 
 it('returns capability after model selection and never upgrades missing evidence', async () => {
-  clearRuntimeOptionsCacheForTest();
+
   const createClient = () => {
     let selected = '';
     return {
@@ -191,4 +192,71 @@ it('returns capability after model selection and never upgrades missing evidence
     const result = await getAgentRuntimeOptions('audio-test', { createClient }, { model });
     expect(result.audioPromptSupport).toBe(model || 'unknown');
   }
+});
+
+function probePool(label: string, gate = Promise.resolve()) {
+  let created = 0;
+  let disconnected = 0;
+  const bridge = new SessionToolBridge({ execute: async () => ok(null), resolveBaseUrl: () => 'http://127.0.0.1:9' });
+  const pool = new AcpAdapterPool({ bridge, createClient: async () => {
+    const call = ++created;
+    await gate;
+    return {
+      connect: async () => ({ ok: true }),
+      createSession: async () => ({ ok: true, value: {
+        configOptions: [{ configId: 'model', options: [{ value: 'a', name: label + call }, { value: 'b' }] }],
+        setConfigOption: async () => ({ ok: true }),
+      }}),
+      disconnect: async () => { disconnected++; },
+    } as unknown as AcpClient;
+  }});
+  return { pool, counts: () => [created, disconnected] };
+}
+
+it('shares only identical concurrent model probes within the same gateway', async () => {
+  const a = probePool('first');
+  const b = probePool('second');
+  try {
+    const get = (model: string) => a.pool.getRuntimeOptions('codex-native', { model });
+    const [first, same] = await Promise.all([get('a'), get('a')]);
+    expect(a.counts()).toEqual([1, 1]);
+    expect(same).toEqual(first);
+    expect(await get('a')).toEqual(first);
+    await get('b');
+    expect(a.counts()).toEqual([2, 2]);
+    const other = await b.pool.getRuntimeOptions('codex-native', { model: 'a' });
+    expect(other.models[0]?.label).toBe('second1');
+  } finally { await Promise.all([a.pool.closeAll(), b.pool.closeAll()]); }
+});
+
+it('drains an outstanding model probe and discards its result on shutdown', async () => {
+  const gate = Promise.withResolvers<void>();
+  const a = probePool('closing', gate.promise);
+  const request = a.pool.getRuntimeOptions('codex-native');
+  let closed = false;
+  const shutdown = a.pool.closeAll().then(() => { closed = true; });
+  await Bun.sleep(1);
+  const premature = closed;
+  gate.resolve();
+  const result = await request;
+  await shutdown;
+  expect(premature).toBe(false);
+  expect(result.error).toBeDefined();
+  expect(result.models).toEqual([]);
+  expect(a.counts()).toEqual([1, 1]);
+});
+
+it('rejects stale provider results without evicting the replacement probe', async () => {
+  const gate = Promise.withResolvers<void>();
+  const a = probePool('credential', gate.promise);
+  const old = a.pool.getRuntimeOptions('custom');
+  a.pool.invalidateProviderOptions();
+  const fresh = a.pool.getRuntimeOptions('custom');
+  gate.resolve();
+  try {
+    expect((await old).models).toEqual([]);
+    expect((await fresh).models[0]?.label).toBe('credential2');
+    expect(await a.pool.getRuntimeOptions('custom')).toEqual(await fresh);
+    expect(a.counts()).toEqual([2, 2]);
+  } finally { await a.pool.closeAll(); }
 });

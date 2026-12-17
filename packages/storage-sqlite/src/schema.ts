@@ -35,7 +35,7 @@ export const textbookExerciseItems = sqliteTable('textbook_exercise_items', {
   ...textbookContentColumns(), type: text('type').notNull(), prompt: text('prompt').notNull(), optionsJson: text('options_json'),
   leftJson: text('left_json'), rightJson: text('right_json'), answerJson: text('answer_json'), explanation: text('explanation'),
   difficultyTier: integer('difficulty_tier'), difficultyReason: text('difficulty_reason'),
-  gradingNotes: text('grading_notes'), source: text('source').notNull(),
+  gradingNotes: text('grading_notes'), source: text('source').notNull(), printedKeyJson: text('printed_key_json'),
 }, table => [index('idx_textbook_exercises_chapter').on(table.documentId, table.chapterId, table.ord)]);
 export const textbookMaterials = sqliteTable('textbook_materials', {
   documentId: text('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }), chapterId: text('chapter_id').notNull(), text: text('text').notNull(), updatedAt: text('updated_at').notNull(),
@@ -847,3 +847,66 @@ export const writingReceipts = sqliteTable('writing_receipts', {
   gradeJson: text('grade_json'),
   completed: integer('completed', { mode: 'boolean' }).notNull().default(false),
 }, table => [primaryKey({ columns: [table.userId, table.requestId] })]);
+
+export const writingGradeContext = sqliteTable('writing_grade_context', {
+  userId: text('user_id').notNull(),
+  requestId: text('request_id').notNull(),
+  language: text('language').notNull(),
+  skillId: text('skill_id').notNull(),
+  gradedAt: text('graded_at').notNull(),
+  modelId: text('model_id').notNull(),
+  rubricVersion: text('rubric_version').notNull(),
+  integrityHash: text('integrity_hash').notNull(),
+}, table => [primaryKey({ columns: [table.userId, table.requestId] })]);
+
+const assessmentOwner = () => ({
+  userId: text('user_id').notNull(), language: text('language').notNull(),
+});
+
+export const readingMaterials = sqliteTable('reading_materials', {
+  id: text('id').primaryKey(), ...assessmentOwner(), sourceKey: text('source_key').notNull(),
+  materialKey: text('material_key').notNull(), revision: integer('revision').notNull(), label: text('label').notNull(),
+  url: text('url'), rights: text('rights').notNull(), category: text('category').notNull(),
+  body: text('body').notNull(), createdAt: text('created_at').notNull(),
+});
+
+export const assessmentVersions = sqliteTable('assessment_versions', {
+  id: text('id').primaryKey(), ...assessmentOwner(), itemKey: text('item_key').notNull(),
+  materialKey: text('material_key').notNull(), skillId: text('skill_id').notNull(),
+  contentJson: text('content_json').notNull(), state: text('state').notNull(), createdAt: text('created_at').notNull(),
+});
+
+export const assessmentOrigins = sqliteTable('assessment_origins', {
+  id: text('id').primaryKey(), ...assessmentOwner(), sourceKey: text('source_key').notNull(),
+  externalId: text('external_id').notNull(), revision: integer('revision').notNull(), versionId: text('version_id').notNull(),
+  provenanceJson: text('provenance_json').notNull(), createdAt: text('created_at').notNull(),
+});
+
+export const assessmentPapers = sqliteTable('assessment_papers', {
+  id: text('id').primaryKey(), ...assessmentOwner(), requestId: text('request_id').notNull(),
+  requestJson: text('request_json').notNull(), mode: text('mode').notNull(),
+  openedAt: text('opened_at').notNull(), scorer: text('scorer').notNull(),
+  revision: integer('revision').notNull().default(0), draftJson: text('draft_json'),
+  submissionJson: text('submission_json'), submittedAt: text('submitted_at'),
+});
+
+export const assessmentPaperItems = sqliteTable('assessment_paper_items', {
+  paperId: text('paper_id').notNull(), ordinal: integer('ordinal').notNull(),
+  ...assessmentOwner(), originId: text('origin_id').notNull(),
+}, row => [primaryKey({ columns: [row.paperId, row.ordinal] })]);
+
+export const assessmentModelRequests = sqliteTable('assessment_model_requests', {
+  ...assessmentOwner(), requestId: text('request_id').notNull(), action: text('action').notNull(),
+  requestHash: text('request_hash').notNull(), token: text('token').notNull(),
+  runtimeId: text('runtime_id').notNull(), modelId: text('model_id').notNull(), effort: text('effort'),
+  status: text('status').notNull(), startedAt: text('started_at').notNull(), finishedAt: text('finished_at'),
+  resultJson: text('result_json'),
+}, table => [primaryKey({ columns: [table.userId, table.language, table.requestId] })]);
+export const assessmentPdfRanges = sqliteTable('assessment_pdf_ranges', {
+  ...assessmentOwner(), requestId: text('request_id').notNull(), digest: text('digest').notNull(),
+  firstPage: integer('first_page').notNull(), lastPage: integer('last_page').notNull(),
+}, table => [primaryKey({ columns: [table.userId, table.language, table.requestId] })]);
+export const assessmentReviews = sqliteTable('assessment_reviews', {
+  ...assessmentOwner(), requestId: text('request_id').notNull(), versionId: text('version_id').notNull(),
+  action: text('action').notNull(), createdAt: text('created_at').notNull(),
+}, table => [primaryKey({ columns: [table.userId, table.language, table.requestId] })]);

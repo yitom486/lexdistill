@@ -1,6 +1,17 @@
 import type { SkillMetric, SkillStatus, LearnerProfileSnapshot, TargetLanguage } from './types.js';
 import { nowIso } from '@lexdistill/shared';
 
+/** 旧汇总没有题目身份。仅作为练习提醒，绝不等同于独立新题能力。 */
+export function practiceStatus(metric: Pick<SkillMetric, 'totalAttempts' | 'consecutiveErrors' | 'proficiency'>): SkillStatus {
+  const { totalAttempts, consecutiveErrors, proficiency } = metric;
+  if (totalAttempts < 2 || !Number.isSafeInteger(totalAttempts)) return 'NORMAL';
+  if (consecutiveErrors >= 2) return 'WEAKNESS';
+  if (totalAttempts < 5) return 'NORMAL';
+  if (proficiency < 0.6) return 'WEAKNESS';
+  if (proficiency >= 0.85 && consecutiveErrors === 0) return 'STRENGTH';
+  return 'NORMAL';
+}
+
 /**
  * 根据最新一次练习表现更新技能指标
  */
@@ -17,13 +28,7 @@ export function recordSkillAttempt(
   const penalty = consecutiveErrors >= 2 ? consecutiveErrors * 0.08 : 0;
   const proficiency = Math.max(0, Math.min(1, Number((ratio - penalty).toFixed(2))));
 
-  // 评估状态
-  let status: SkillStatus = 'NORMAL';
-  if (consecutiveErrors >= 2 || proficiency < 0.6) {
-    status = 'WEAKNESS';
-  } else if (proficiency >= 0.85 && totalAttempts >= 5 && consecutiveErrors === 0) {
-    status = 'STRENGTH';
-  }
+  const status = practiceStatus({ totalAttempts, consecutiveErrors, proficiency });
 
   return {
     ...current,
@@ -45,8 +50,9 @@ export function buildProfileSnapshot(
   overallLevel: string,
   metrics: SkillMetric[]
 ): LearnerProfileSnapshot {
-  const strengths = metrics.filter((m) => m.status === 'STRENGTH');
-  const weaknesses = metrics.filter((m) => m.status === 'WEAKNESS');
+  const allMetrics = metrics.map(m => ({ ...m, status: practiceStatus(m) }));
+  const strengths = allMetrics.filter((m) => m.status === 'STRENGTH');
+  const weaknesses = allMetrics.filter((m) => m.status === 'WEAKNESS');
 
   return {
     userId,
@@ -54,7 +60,7 @@ export function buildProfileSnapshot(
     overallLevel,
     strengths,
     weaknesses,
-    allMetrics: metrics,
+    allMetrics,
     updatedAt: nowIso(),
   };
 }

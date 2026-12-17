@@ -34,6 +34,18 @@ describe('usePreferencesStore: Anti-tearing Theme Transition', () => {
       expect(canAnimateThemeSwitch(mockDoc, mockWin)).toBe(false);
     });
 
+    it('avoids native snapshots on the crashing Linux WebKit build only', () => {
+      const doc = { startViewTransition() {} } as unknown as Document;
+      const canAnimate = (userAgent: string) => canAnimateThemeSwitch(doc, {
+        navigator: { userAgent }, matchMedia: () => ({ matches: false }),
+      } as unknown as Window);
+      const gtk = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15';
+      expect(canAnimate(gtk)).toBe(false);
+      expect(canAnimate(gtk.replace('Ubuntu; Linux x86_64', 'Linux aarch64'))).toBe(false);
+      expect(canAnimate(gtk.replace('X11; Ubuntu; Linux x86_64', 'Macintosh; Intel Mac OS X'))).toBe(true);
+      expect(canAnimate('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/139.0 Safari/537.36')).toBe(true);
+    });
+
     it('returns false when user prefers reduced motion', () => {
       const mockDoc = {
         startViewTransition: () => {},

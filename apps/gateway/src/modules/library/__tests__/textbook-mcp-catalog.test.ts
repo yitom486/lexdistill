@@ -26,7 +26,11 @@ describe('textbook-mcp-catalog（教材 MCP 中央目录）', () => {
     for (const tool of TEXTBOOK_MCP_WRITE_TOOLS) {
       expect(a.tools[tool]).toEqual({ approval_mode: 'approve' });
     }
-    expect(Object.keys(a.tools).length).toBe(6);
+    expect(a.tools.inventory_pages).toEqual({ approval_mode: 'approve' });
+    for (const name of ['get_outline', 'read_pages', 'search_content', 'inspect_saved_content']) {
+      expect(a.tools).toHaveProperty(name, { approval_mode: 'approve' });
+    }
+    expect(Object.keys(a.tools).length).toBe(11);
   });
 
   it('网关基址末尾斜杠归一，端点路径原样拼接', () => {

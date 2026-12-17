@@ -8,6 +8,8 @@ import { NEWS_TOPICS } from '@lexdistill/protocol';
 import { useNewsTopicsQuery } from '../queries/reading-news-queries.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
 import { PlanIntentBanner } from './PlanIntentBanner.js';
+import { readingScope } from '../stores/reading-session.js';
+import { useReadingLayout } from './reading/useReadingLayout.js';
 import { useReadingSession } from './reading/useReadingSession.js';
 import { ReadingToolbar } from './reading/ReadingToolbar.js';
 import { PassagePanel } from './reading/PassagePanel.js';
@@ -30,7 +32,6 @@ export function ReadingComprehensionWorkbench({
   const furiganaEnabled = usePreferencesStore((s) => s.furiganaEnabled);
   const toggleFurigana = usePreferencesStore((s) => s.toggleFurigana);
 
-  const [origin, setOrigin] = useState<'ai' | 'news'>('ai');
   // 阅读内容由当前学习轨道决定，不在工作台内提供跨语言切换。
   const readingLanguage = shell.defaultReadingLang;
   const [aiDifficulty, setAiDifficulty] = useState('2');
@@ -39,13 +40,15 @@ export function ReadingComprehensionWorkbench({
   // TanStack Query 服务端状态对接
   const { data: newsTopics = NEWS_TOPICS } = useNewsTopicsQuery();
   const passageRef = useRef<HTMLDivElement | null>(null);
-  const session = useReadingSession({ origin, readingLanguage, passageRef });
+  const session = useReadingSession({ readingLanguage, passageRef });
+  const questionRef = useReadingLayout(passageRef,
+    readingScope(session.userId, session.origin, readingLanguage, session.activeSet?.id));
 
   // 切换篇目来源
   const switchOrigin = (next: 'ai' | 'news') => {
     sound.playClick();
     session.stopAudio();
-    setOrigin(next);
+    session.setOrigin(next);
   };
 
   const setsQuery = session.setsQuery;
@@ -58,7 +61,7 @@ export function ReadingComprehensionWorkbench({
       <PlanIntentBanner />
       <ReadingToolbar
         session={session}
-        origin={origin}
+        origin={session.origin}
         onSwitchOrigin={switchOrigin}
         readingLanguage={readingLanguage}
         aiDifficulty={aiDifficulty}
@@ -69,6 +72,7 @@ export function ReadingComprehensionWorkbench({
         subtitle={subtitle}
       />
 
+      {session.positionError && <p role="alert" className="text-sm text-ink-mute">无法保存本机阅读位置，重新打开时可能需要手动选择篇目。</p>}
       {setsQuery.isPending ? (
         <p role="status" className="py-10 text-center text-sm text-ink-ghost">
           正在读取篇目…
@@ -96,7 +100,7 @@ export function ReadingComprehensionWorkbench({
               onToggleFurigana={toggleFurigana}
             />
           }
-          right={<ReadingQuestionPanel session={session} {...(onOpenTutor ? { onOpenTutor } : {})} />}
+          right={<ReadingQuestionPanel questionRef={questionRef} session={session} {...(onOpenTutor ? { onOpenTutor } : {})} />}
         />
         </>
       )}

@@ -18,6 +18,7 @@ import type {
   CourseRouteSnapshot,
 } from '@lexdistill/learner-core';
 import {
+  alignDailyPlanLevel,
   buildDailyPlanStepTemplates,
   parseCompletedStepIds,
   parseDailyPlanStepTemplates,
@@ -665,15 +666,16 @@ export async function hydrateDailyStudyPlan(
     ? parseDailyPlanStepTemplates(safeJsonParse(existing.stepsJson))
     : null;
 
-  if (existing && parsedTemplates && !parsedTemplates.some((s) => s.trailStageId) &&
-      !(profile.learnerLevel === 'NOVICE' && parsedTemplates.some((s) => s.kind === 'READING' || s.kind === 'QUIZ' || s.kind === 'GRAMMAR'))) {
+  if (existing && parsedTemplates && !parsedTemplates.some((s) => s.trailStageId)) {
     planId = existing.id;
     createdAt = existing.createdAt;
-    templates = parsedTemplates;
+    templates = targetDate === getTodayString() ? alignDailyPlanLevel(parsedTemplates, signals) : parsedTemplates;
     completedStepIds = parseCompletedStepIds(safeJsonParse(existing.completedStepIdsJson));
     // P5-E3：run 晚于冻结模板创建时，幂等追加练习计划步骤并持久化（只追加、不改序）
     if (practiceSignal && !templates.some((s) => s.id === PRACTICE_PLAN_STEP_ID)) {
       templates = appendPracticePlanStep(templates, practiceSignal.totalItems);
+    }
+    if (templates !== parsedTemplates) {
       await deps.db
         .update(dailyStudyPlans)
         .set({ stepsJson: JSON.stringify(templates) })
@@ -731,21 +733,28 @@ export async function hydrateDailyStudyPlan(
     if (skill.skillId.startsWith('jp.kana.') || skill.skillId.startsWith('ko.hangul.')) skillQuizzes[skill.skillId] = Math.max(1, skillQuizzes[skill.skillId] ?? 0);
   }
 
-  return ok({
-    warmup: getDailyWarmup(deps, planId, profile, targetDate),
-    ...summarizeDailyStudyPlan(planId, userId, language, targetDate, createdAt, templates, {
-      quizzesCount: progressRes.value.quizzesCount,
-      alphabetCount: language === 'ko' ? activityRows[0]?.hangulCount ?? 0 : activityRows[0]?.kanaCount ?? 0,
-      skillQuizzes,
-      cardsReviewedCount: progressRes.value.cardsReviewedCount,
-      readingCount: progressRes.value.readingCount,
-      mistakesResolvedCount: progressRes.value.mistakesResolvedCount,
-      unresolvedMistakesCount: mistakesRes.value.length,
-      completedStepIds,
-      practicePlan: practiceSignal,
-      courseUnits: Object.fromEntries((courseRoute?.units ?? []).map((item) => [
-        item.unit.id, { done: item.status === 'mastered', progressText: item.progress },
-      ])),
-    }),
+  const plan = summarizeDailyStudyPlan(planId, userId, language, targetDate, createdAt, templates, {
+    quizzesCount: progressRes.value.quizzesCount,
+    alphabetCount: language === 'ko' ? activityRows[0]?.hangulCount ?? 0 : activityRows[0]?.kanaCount ?? 0,
+    skillQuizzes,
+    cardsReviewedCount: progressRes.value.cardsReviewedCount,
+    readingCount: progressRes.value.readingCount,
+    mistakesResolvedCount: progressRes.value.mistakesResolvedCount,
+    unresolvedMistakesCount: mistakesRes.value.length,
+    completedStepIds,
+    practicePlan: practiceSignal,
+    courseUnits: Object.fromEntries((courseRoute?.units ?? []).map((item) => [
+      item.unit.id, { done: item.status === 'mastered', progressText: item.progress },
+    ])),
   });
+  plan.warmup = getDailyWarmup(deps, planId, profile, targetDate);
+  if (profile.learnerLevel === 'INTERMEDIATE' || profile.learnerLevel === 'ADVANCED') {
+    if (profile.studyGoal === 'DAILY_CONVERSATION') {
+      if (plan.warmup.goal === profile.studyGoal) plan.focus = { kind: 'conversation' };
+    } else {
+      const reading = plan.steps.find(step => step.id === 'step_reading' && !step.done);
+      if (reading) plan.focus = { kind: 'step', stepId: reading.id };
+    }
+  }
+  return ok(plan);
 }

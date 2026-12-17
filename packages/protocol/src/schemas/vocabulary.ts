@@ -61,7 +61,8 @@ export const DailyPickResponseSchema = z.object({
     bankId: z.string(),
     requested: z.number().int(),
     returned: z.number().int(),
-    unlockedJlptMax: JlptLevelSchema,
+    // 非日语不估计或继承 JLPT 等级。
+    unlockedJlptMax: JlptLevelSchema.nullable(),
     skippedLocked: z.number().int(),
   }),
 });

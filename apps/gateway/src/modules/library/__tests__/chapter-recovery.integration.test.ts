@@ -171,8 +171,9 @@ it('keeps the committed receipt when the final task checkpoint fails', async () 
   }
 });
 
-for (const confirmed of [true, false]) {
-  it('records cancellation only when confirmed by the same ask, confirmed=' + confirmed, async () => {
+for (const mode of ['confirmed', 'delayed', 'late-success', 'silent']) {
+  it('records cancellation only when confirmed by the same ask, mode=' + mode, async () => {
+    const confirmed = mode === 'confirmed' || mode === 'delayed';
     const repo = new DrizzleLearnerRepository(':memory:');
     const controller = new AbortController();
     const started = deferred(), release = deferred();
@@ -182,7 +183,11 @@ for (const confirmed of [true, false]) {
       await release.promise;
       return { text: '', stopReason: confirmed ? 'cancelled' : 'end_turn' };
     } });
-    driver.cancel = () => { cancels++; if (confirmed) release.resolve(); };
+    driver.cancel = () => {
+      cancels++;
+      if (mode === 'delayed') setTimeout(() => release.resolve(), 1250);
+      else if (mode !== 'silent') release.resolve();
+    };
     const harness = harnessInjection(repo, new Map([['a', async scope => {
       await submitRequired((raw, kind) => scope.submission.execute(kind, raw, kind));
     }]]), driver);

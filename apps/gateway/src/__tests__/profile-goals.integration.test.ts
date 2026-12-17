@@ -15,34 +15,62 @@ function setup(repo: DrizzleLearnerRepository) {
   });
 }
 
+it('does not turn one answer or an old strong label into an ability judgment during reads', async () => {
+  const repo = new DrizzleLearnerRepository(':memory:');
+  try {
+    for (const correct of [false, true]) {
+      await repo.saveSkillMetric('few', { id: 'en.skill.' + String(correct), dimension: 'READING', name: '旧练习',
+        proficiency: Number(correct), totalAttempts: 1, correctAttempts: Number(correct),
+        consecutiveErrors: Number(!correct), status: correct ? 'STRENGTH' : 'WEAKNESS' });
+    }
+    const res = await repo.getProfileSnapshot('few', 'en');
+    if (!res.ok) throw res.error;
+    expect(res.value.weaknesses).toEqual([]);
+    expect(res.value.strengths).toEqual([]);
+    expect(res.value.allMetrics.map(m => m.status)).toEqual(['NORMAL', 'NORMAL']);
+    expect(repo.getRawDb().query("SELECT count(*) AS n FROM skill_metrics WHERE user_id='few' AND status!='NORMAL'").get()).toEqual({ n: 2 });
+  } finally { repo.getRawDb().close(); }
+});
+
+async function writeLegacySnapshot(file: string, backup: string) {
+  const old = new Database(file, { create: true });
+  try {
+    old.run('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    old.run("INSERT INTO schema_migrations VALUES(1,'v1-clean-baseline','t')");
+  } finally { old.close(); }
+  const initial = new DrizzleLearnerRepository(file);
+  const db = initial.getRawDb();
+  try {
+    db.run(`INSERT INTO learner_profiles(user_id,target_language,study_goal,overall_level,total_quizzes_answered,
+      daily_goal_new_words,word_level_filter_json,updated_at) VALUES('learner','ja','DAILY_CONVERSATION','N4',31,7,'["N4"]','t')`);
+    db.run(`INSERT INTO learner_language_profiles(user_id,language,study_goal,overall_level,updated_at)
+      VALUES ('learner','en','CET4','A2','t'), ('other','ja','JLPT_N3','N5','t')`);
+    // Recreate the previous release's two profile tables before reopening.
+    for (const { name } of db.query<{ name: string }, []>("PRAGMA table_info('learner_language_profiles')").all()) {
+      if (['conversation_goal','exam_target_score','exam_date'].includes(name)) db.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + name);
+    }
+    db.run('ALTER TABLE daily_study_plans DROP COLUMN warmup_json');
+    for (const table of ['assessment_pdf_ranges','reading_materials','writing_grade_context','assessment_reviews','assessment_model_requests','assessment_paper_items','assessment_papers','assessment_origins','assessment_versions']) {
+      db.run('DROP TABLE ' + table);
+    }
+    db.run('DROP TABLE writing_receipts');
+    db.run('DROP TABLE exam_attempts');
+    db.run('DROP TABLE reading_attempts');
+    db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+    db.run('DELETE FROM schema_migrations WHERE version > 2');
+    const snapshot = await exportDatabaseSnapshot({ sqlite: db }, { sourcePath: file, targetPath: backup });
+    if (!snapshot.ok) throw snapshot.error;
+  } finally { db.close(); }
+}
+
 it('restores a main-only profile and keeps each language, score, date and evidence independent', async () => {
   const root = mkdtempSync(join(tmpdir(), 'lex-goals-'));
   const file = join(root, 'learning.db');
   const backup = join(root, 'backup.db');
-  const old = new Database(file, { create: true });
-  old.run('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
-  old.run("INSERT INTO schema_migrations VALUES(1,'v1-clean-baseline','t')");
-  old.close();
-  const initial = new DrizzleLearnerRepository(file);
-  const db = initial.getRawDb();
-  db.run(`INSERT INTO learner_profiles(user_id,target_language,study_goal,overall_level,total_quizzes_answered,
-    daily_goal_new_words,word_level_filter_json,updated_at) VALUES('learner','ja','DAILY_CONVERSATION','N4',31,7,'["N4"]','t')`);
-  db.run(`INSERT INTO learner_language_profiles(user_id,language,study_goal,overall_level,updated_at)
-    VALUES ('learner','en','CET4','A2','t'), ('other','ja','JLPT_N3','N5','t')`);
-  // Recreate the previous release's two profile tables before reopening.
-  for (const { name } of db.query<{ name: string }, []>("PRAGMA table_info('learner_language_profiles')").all()) {
-    if (['conversation_goal','exam_target_score','exam_date'].includes(name)) db.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + name);
-  }
-  db.run('ALTER TABLE daily_study_plans DROP COLUMN warmup_json');
-  db.run('DROP TABLE writing_receipts');
-  db.run('DROP TABLE exam_attempts');
-  db.run('DROP TABLE reading_attempts');
-  db.run('DELETE FROM schema_migrations WHERE version > 2');
-  const snapshot = await exportDatabaseSnapshot({ sqlite: db }, { sourcePath: file, targetPath: backup });
-  db.close();
-  if (!snapshot.ok) throw snapshot.error;
-  let repo = new DrizzleLearnerRepository(file);
+  let repo: DrizzleLearnerRepository | undefined;
   try {
+    await writeLegacySnapshot(file, backup);
+    repo = new DrizzleLearnerRepository(file);
     const update = setup(repo);
     const original = await repo.getLearnerProfile('learner');
     expect(original.ok && original.value).toMatchObject({ studyGoal: 'DAILY_CONVERSATION', conversationGoal: true,
@@ -70,8 +98,8 @@ it('restores a main-only profile and keeps each language, score, date and eviden
     expect(restored).toEqual(original);
     expect(repo.getRawDb().query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
   } finally {
-    repo.getRawDb().close();
-    rmSync(root, { recursive: true, force: true });
+    try { repo?.getRawDb().close(); }
+    finally { rmSync(root, { recursive: true, force: true }); }
   }
 });
 

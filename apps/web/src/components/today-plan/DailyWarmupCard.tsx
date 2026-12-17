@@ -1,16 +1,21 @@
 import type { DailyStudyPlan } from '@lexdistill/learner-core';
 import { isExamGoal } from '@lexdistill/protocol';
 import { findStudyGoalOption } from '../../config/learner-profile-options.js';
+import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useWarmupAction } from '../../queries/daily-warmup.js';
 import { Zap, Pause, Shuffle } from 'lucide-react';
 import { Button } from '../ui/button.js';
 
 export function DailyWarmupCard({ plan }: { plan: DailyStudyPlan }) {
   const action = useWarmupAction(plan);
+  const profile = useUserProfileStore(s => s.profileLoaded ? s.profile : null);
   const session = plan.warmup;
   if (!session) return null;
   const { current, paused, minutes, history, goal } = session;
   const label = findStudyGoalOption(goal, plan.language)?.label;
+  const retained = profile?.userId === plan.userId && profile.targetLanguage === plan.language &&
+    (history.length > 0 || paused || session.resumed) && (profile.studyGoal !== goal ||
+      session.conversation !== (profile.studyGoal === 'DAILY_CONVERSATION' || !!profile.conversationGoal));
   const latest = history.at(-1);
   const busy = action.isPending;
   const reason = current?.kind === 'conversation' ? '按日常交流目标，选出场景中合适的回应。'
@@ -31,6 +36,7 @@ export function DailyWarmupCard({ plan }: { plan: DailyStudyPlan }) {
       <p className="text-xs leading-relaxed text-ink-ghost">
         {label}{session.conversation && goal !== 'DAILY_CONVERSATION' ? ' ＋ 日常交流' : ''} · 本地原创练习，不计考试成绩
       </p>
+      {retained && <p className="text-sm text-ink-soft">本次短练习已开始，保留原目标和进度。明天按新目标安排。</p>}
       {latest && (
         <div role="status" className="rounded-lg bg-surface p-3 text-sm text-ink">
           <strong>{latest.correct ? '回答正确' : '再看一下'}</strong> · {latest.feedback}

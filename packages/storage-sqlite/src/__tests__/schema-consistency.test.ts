@@ -105,6 +105,12 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         { version: 5, name: 'reading-attempts' },
         { version: 6, name: 'exam-attempts' },
         { version: 7, name: 'writing-receipts' },
+        { version: 8, name: 'assessment' },
+        { version: 9, name: 'assessment-review' },
+        { version: 10, name: 'writing-grade-context' },
+        { version: 11, name: 'reading-materials' },
+        { version: 12, name: 'assessment-pdf-ranges' },
+        { version: 13, name: 'textbook-printed-key' },
       ]);
     } finally {
       fresh.close();
@@ -139,6 +145,10 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
       initSchema(old);
       old.run('PRAGMA journal_mode = WAL');
       old.run('PRAGMA wal_autocheckpoint = 0');
+      for (const table of ['assessment_pdf_ranges','reading_materials','writing_grade_context','assessment_reviews','assessment_model_requests','assessment_paper_items','assessment_papers','assessment_origins','assessment_versions']) {
+        old.run('DROP TABLE ' + table);
+      }
+      old.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
       old.run('DROP TABLE writing_receipts');
       old.run('DROP TABLE exam_attempts');
       old.run('DROP TABLE reading_attempts');

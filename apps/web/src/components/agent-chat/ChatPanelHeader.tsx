@@ -1,5 +1,4 @@
 import {
-  KeyRound,
   Plus,
   Trash2,
   X,
@@ -7,12 +6,9 @@ import {
 import { ChatPanelHeader as ChatPanelHeaderShell, ChatStatusBadge } from '@yitom/chat-ui';
 import { Button } from '../ui/button.js';
 import { AgentRuntimeSelect } from '../AgentRuntimeSelect.js';
-import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
-import { useAgentContextUsageStore } from '../../stores/useAgentContextUsageStore.js';
 import { useSelectedRuntimeCaps } from '../../hooks/useSelectedRuntimeCaps.js';
 import { DEFAULT_AGENT_RUNTIME_ID, agentRuntimeLabel } from '../../config/agent-runtimes.js';
 import type {
-  AgentStatusDto,
   AgentSessionDto,
 } from '../../queries/useAgentQueries.js';
 import type { AgentTurnHealth } from './chat-shared.js';
@@ -23,7 +19,7 @@ import { ChatHistoryPopover } from './ChatHistoryPopover.js';
 interface ChatPanelHeaderProps {
   connected: boolean;
   agentAvailable: boolean;
-  agentStatus?: AgentStatusDto | undefined;
+  usagePercent: number | null;
   agentTurnHealth: AgentTurnHealth;
   lastCoachPrompt: string | null;
   busy: boolean;
@@ -47,15 +43,8 @@ interface ChatPanelHeaderProps {
   archiveThread: {
     mutate: (id: string, opts?: { onSuccess?: () => void }) => void;
   };
-  clearDisplay: () => void;
+  clearDisplay: (() => void) | undefined;
   onClose?: (() => void) | undefined;
-}
-
-/** 上下文用量百分比（本轮结束时透传；无数据返回 null）。 */
-function useContextUsagePercent(): number | null {
-  const usage = useAgentContextUsageStore(state => state.usage);
-  if (!usage || !(usage.size > 0)) return null;
-  return Math.min(100, Math.round((usage.used / usage.size) * 100));
 }
 
 /** 本轮健康度 → 状态胶囊。四档语义在包里统一，宿主只做映射。 */
@@ -79,7 +68,7 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
   const {
     connected,
     agentAvailable,
-    agentStatus,
+    usagePercent,
     agentTurnHealth,
     lastCoachPrompt,
     busy,
@@ -102,16 +91,15 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
     onClose,
   } = props;
   const copy = getTutorTrackCopy(track);
-  const runtimeCaps = useSelectedRuntimeCaps();
-  const agentRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
-  const usagePercent = useContextUsagePercent();
+  const runtimeCaps = useSelectedRuntimeCaps(runtimeId);
+  const { configured } = runtimeCaps;
   const showTurnMessage =
     agentTurnHealth.state === 'fallback' || agentTurnHealth.state === 'failed';
 
   // 两行封顶：标题行只放状态胶囊，说明行合并轨道与上下文用量
   const subtitleBase = showTurnMessage
     ? (agentTurnHealth.message ?? '')
-    : `${copy.headerHint}${agentRuntimeId && agentRuntimeId !== DEFAULT_AGENT_RUNTIME_ID ? ` · ${agentRuntimeLabel(agentRuntimeId)}` : ''}${coachThreadId ? ' · 当前会话已保留' : ''}`;
+    : `${copy.headerHint}${runtimeId && runtimeId !== DEFAULT_AGENT_RUNTIME_ID ? ` · ${agentRuntimeLabel(runtimeId)}` : ''}${coachThreadId ? ' · 当前会话已保留' : ''}`;
   const subtitle = usagePercent == null ? subtitleBase : `${subtitleBase} · 上下文 ${usagePercent}%`;
 
   return (
@@ -120,23 +108,13 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
       status={
         <>
           <ChatStatusBadge
-            tone={connected ? 'positive' : 'neutral'}
-            label={connected ? '已连接' : '未连接'}
+            tone={connected && agentAvailable ? 'positive' : 'neutral'}
+            label={!connected ? '本机未连接' : agentAvailable ? '本机已连接' : '本机服务待确认'}
           />
-          {agentAvailable ? (
-            <ChatStatusBadge
-              tone="positive"
-              icon={<KeyRound className="size-3" />}
-              label="助手就绪"
-              {...(agentStatus?.message ? { title: agentStatus.message } : {})}
-            />
-          ) : (
-            <ChatStatusBadge
-              tone="warning"
-              label="助手未就绪"
-              {...(agentStatus?.message ? { title: agentStatus.message } : {})}
-            />
-          )}
+          <ChatStatusBadge
+            tone={configured === true ? 'positive' : configured === false ? 'warning' : 'neutral'}
+            label={configured === true ? '已检测到配置' : configured === false ? '未检测到配置' : '配置待确认'}
+          />
           {turnHealthBadge(agentTurnHealth, agentTurnHealth.state === 'fallback' || agentTurnHealth.state === 'failed' ? agentTurnHealth.message : undefined)}
           {showTurnMessage && lastCoachPrompt ? (
             <button
@@ -200,6 +178,7 @@ export function ChatPanelHeader(props: ChatPanelHeaderProps) {
             className="size-7 text-ink-ghost hover:bg-surface-stone-100-stone-900 hover:text-ink"
             title="清屏（保留当前会话）"
             aria-label="清屏"
+            disabled={!clearDisplay}
             onClick={clearDisplay}
           >
             <Trash2 className="size-3.5" />

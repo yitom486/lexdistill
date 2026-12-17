@@ -73,7 +73,8 @@ export function useUserProfileForm() {
         displayName: displayName.trim() || '学习者', studyGoal, learnerLevel, targetLanguage: goalTrack,
         conversationGoal, examTargetScore: isExamGoal(studyGoal) && score !== '' ? Number(score) : null,
         examDate: isExamGoal(studyGoal) && examDate ? examDate : null,
-        dailyGoalQuizzes, dailyGoalCards, dailyGoalNewWords, wordLevelFilter: wordLevels,
+        dailyGoalQuizzes, dailyGoalCards, dailyGoalNewWords,
+        ...(goalTrack === 'ja' ? { wordLevelFilter: wordLevels } : {}),
       });
       if (!saved) throw new Error('档案未保存，请检查目标分数、考试日期和网关连接。');
     },

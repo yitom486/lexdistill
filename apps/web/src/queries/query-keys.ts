@@ -31,6 +31,7 @@ export const QUERY_KEYS = {
   ACTIVITY_HISTORY: ['learner', 'activityHistory'] as const,
   PRACTICE_TEMPLATES: ['learner', 'practiceTemplates'] as const,
   PRACTICE_RUN: ['learner', 'practiceRun'] as const,
+  ASSESSMENT: ['learner', 'assessment'] as const,
   GENERATION_TASKS: ['learner', 'generationTasks'] as const,
   GENERATION_TASK: ['learner', 'generationTask'] as const,
   GENERATION_RUN: ['learner', 'generationRun'] as const,
@@ -44,8 +45,11 @@ export const QUERY_KEYS = {
  * 集中失效全部学习域 Query（在切换轨道或批量更新后使用）
  */
 export async function invalidateAllLearningQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  // The initial Today request can still be in flight when onboarding saves.
+  await queryClient.cancelQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ASSESSMENT }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.QUESTIONS }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES }),

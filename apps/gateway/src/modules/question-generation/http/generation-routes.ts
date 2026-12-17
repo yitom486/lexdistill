@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { validator } from 'hono/validator';
 import { BusinessError, isOk } from '@lexdistill/shared';
-import { BankAnswerSubmitSchema, CreateGenerationTaskSchema } from '@lexdistill/protocol';
+import { BankAnswerSubmitSchema, CreateGenerationTaskSchema, TargetLanguageSchema } from '@lexdistill/protocol';
 import { listPresets, resolvePreset } from '../presets.js';
 import type { GenerationTaskService } from '../service.js';
 import type { GenerationRunManager } from '../run-manager.js';
@@ -47,7 +47,9 @@ export function createGenerationRoutes(deps: GatewayDeps) {
         } catch (e) { return formatBusinessErrorResponse(c, e, 'createGenerationTask'); }
       })
     .get('/api/generation/tasks/:userId', async c => {
-      try { return c.json(tasksOf(deps).listUserTasks(c.req.param('userId'))); }
+      const lang = TargetLanguageSchema.optional().safeParse(c.req.query('lang'));
+      if (!lang.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '无效的学习语种。', 'VALIDATION'));
+      try { return c.json(tasksOf(deps).listUserTasks(c.req.param('userId'), lang.data)); }
       catch (e) { return formatBusinessErrorResponse(c, e, 'listGenerationTasks'); }
     })
     .get('/api/generation/presets', async c => {

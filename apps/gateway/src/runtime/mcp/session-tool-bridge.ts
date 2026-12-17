@@ -108,6 +108,8 @@ function releaseKey(token: string, sessionId: string): string {
 }
 
 const BRIDGE_TTL_MS = 30 * 60 * 1000;
+// A native CLI may release its HTTP connection over a minute after a turn is stopped.
+const DELETE_RECEIPT_TTL_MS = 120_000;
 
 /** zod shape 提取（与 textbook-mcp-server 同规则：ZodEffects 取内层，跨包 instanceof 不可靠）。 */
 function zodShapeOf(tool: ToolDefinition): Record<string, z.ZodTypeAny> {
@@ -354,7 +356,7 @@ export class SessionToolBridge {
         if (expiry > now && this.released.size < 64) break;
         this.released.delete(key);
       }
-      this.released.set(releaseKey(token, sessionId), now + 30_000);
+      this.released.set(releaseKey(token, sessionId), now + DELETE_RECEIPT_TTL_MS);
     }
   }
 

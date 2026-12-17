@@ -42,6 +42,7 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
 }
 
 interface GatewayResources {
+  assessmentTurns?: { shutdown(): Promise<void> };
   pipelineJobs: { shutdown(): Promise<void> };
   activeTurns: { shutdown(): Promise<void> };
   acpAdapterPool: { closeAll(): Promise<void> };
@@ -61,7 +62,10 @@ export async function shutdownGateway(stopListening: () => void | Promise<void>,
   await Promise.all([
     attempt(stopListening),
     attempt(() => gateway.pipelineJobs.shutdown()),
-    attempt(() => gateway.activeTurns.shutdown()).then(() => attempt(() => gateway.acpAdapterPool.closeAll())),
+    Promise.all([
+      attempt(() => gateway.activeTurns.shutdown()),
+      attempt(() => gateway.assessmentTurns?.shutdown()),
+    ]).then(() => attempt(() => gateway.acpAdapterPool.closeAll())),
   ]);
   await attempt(() => gateway.telemetry.shutdown());
   if (failures.length) throw new AggregateError(failures, '网关资源未全部释放。');

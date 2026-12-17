@@ -1,118 +1,42 @@
-import { useEffect, useRef } from 'react';
-import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
-import {
-  mapThreadItemsToBubbles,
-  stripTranscriptNoise,
-} from '../../lib/chat-transcript.js';
+import { useEffect, useState } from 'react';
+import { mapThreadItemsToBubbles, stripTranscriptNoise } from '../../lib/chat-transcript.js';
 import { buildTutorFreeGreeting } from '../../copy/tutor-track-copy.js';
 import type { TrackLanguage } from '../../learning/learning-shell.js';
+import { useAgentSessionItemsQuery } from '../../queries/useAgentQueries.js';
+import { sound } from '../../utils/audio.js';
 import type { ChatMessage } from './chat-shared.js';
 
-import type { AgentSessionItemDto } from '../../queries/useAgentQueries.js';
-
-interface CoachBootOptions {
-  track: TrackLanguage;
-  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  coachThreadId: string;
-  threadItems: AgentSessionItemDto[];
-  threadItemsFetched: boolean;
-  supportsHistory: boolean;
-}
-
-/**
- * 自由导师消息启动：偏好水合后问候/恢复提示 + 历史 thread 映射为气泡。
- * 与发送/队列/审批生命周期无关，只负责初始与恢复展示。
- */
-export function useCoachBootMessages({
-  track,
-  setMessages,
-  coachThreadId,
-  threadItems,
-  threadItemsFetched,
-  supportsHistory,
-}: CoachBootOptions) {
-  const bootedRef = useRef(false);
-  /** 当前问候语所用的语种轨道；null 表示显示的不是开场问候（如会话恢复中）。 */
-  const greetingTrackRef = useRef<TrackLanguage | null>(null);
-
-  // 偏好水合后再决定问候语 / 恢复提示，避免先闪 greeting 再被 thread items 覆盖
+/** 只在进入会话时读一次本地记录。首轮收到的 threadId 和后续缓存刷新都不能接管当前消息。 */
+export function useCoachMessages(track: TrackLanguage, coachThreadId: string) {
+  const [restoreId, setRestoreId] = useState(coachThreadId);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => restoreId
+    ? []
+    : [{ id: 'open', role: 'assistant', text: buildTutorFreeGreeting(track) }]);
+  const history = useAgentSessionItemsQuery(restoreId || null);
   useEffect(() => {
-    if (bootedRef.current) return;
-    const boot = () => {
-      if (bootedRef.current) return;
-      bootedRef.current = true;
-      const threadId = usePreferencesStore.getState().coachThreadId;
-      if (threadId && supportsHistory) {
-        greetingTrackRef.current = null;
-        setMessages([
-          {
-            id: 'resume',
-            role: 'system',
-            text: '正在恢复上次会话…',
-          },
-        ]);
-      } else {
-        greetingTrackRef.current = track;
-        setMessages([
-          {
-            id: 'open',
-            role: 'assistant',
-            text: buildTutorFreeGreeting(track),
-          },
-        ]);
-      }
-    };
-    if (usePreferencesStore.persist.hasHydrated()) {
-      boot();
-      return;
-    }
-    return usePreferencesStore.persist.onFinishHydration(boot);
-  }, [track, setMessages, supportsHistory]);
+    if (!restoreId || history.isFetching || !history.isSuccess) return;
+    const restored = mapThreadItemsToBubbles(history.data).map((bubble) => ({
+      ...bubble,
+      text: bubble.role === 'user' ? stripTranscriptNoise(bubble.text) : bubble.text,
+    }));
+    setMessages(restored.length ? restored : [
+      { id: 'empty', role: 'system', text: '本次会话还没有可显示的消息。' },
+    ]);
+    setRestoreId('');
+  }, [restoreId, history.isFetching, history.isSuccess, history.data]);
 
-  // 切换目标语种：只重写「还停在开场问候」的那条，已发生的对话不受影响。
-  // 缺这一步时，先开英语再切日语，顶栏已是日语导师而问候仍是英语文案。
-  useEffect(() => {
-    const shownTrack = greetingTrackRef.current;
-    if (shownTrack === null || shownTrack === track) return;
-    greetingTrackRef.current = track;
-    setMessages((prev) => {
-      const only = prev.length === 1 ? prev[0] : undefined;
-      if (!only || only.role !== 'assistant' || only.streaming) return prev;
-      if (!only.id.startsWith('open')) return prev;
-      return [
-        {
-          id: `open_${Date.now()}`,
-          role: 'assistant',
-          text: buildTutorFreeGreeting(track),
-        },
-      ];
-    });
-  }, [track, setMessages]);
-
-  // 选中 / 恢复历史会话：把 items 映射成聊天气泡
-  useEffect(() => {
-    if (!coachThreadId) return;
-    if (threadItems.length) {
-      const mapped: ChatMessage[] = mapThreadItemsToBubbles(threadItems).map((b) => ({
-        ...b,
-        text: b.role === 'user' ? stripTranscriptNoise(b.text) : b.text,
-      }));
-      if (mapped.length) setMessages((prev) => prev.some((message) => message.streaming) ? prev : mapped);
-      return;
-    }
-    if (threadItemsFetched) {
-      setMessages((prev) => {
-        if (prev.length === 1 && prev[0]?.id === 'resume') {
-          return [
-            {
-              id: `open_${Date.now()}`,
-              role: 'assistant',
-              text: buildTutorFreeGreeting(track),
-            },
-          ];
-        }
-        return prev;
-      });
-    }
-  }, [coachThreadId, threadItems, threadItemsFetched, track, setMessages]);
+  const clearDisplay = () => {
+    sound.playClick();
+    setMessages([{
+      id: 'wipe',
+      role: 'system',
+      text: coachThreadId ? '已清屏（会话仍保留，发送消息将续写当前会话）' : '已清屏',
+    }]);
+  };
+  return {
+    messages, setMessages, clearDisplay,
+    restoring: Boolean(restoreId),
+    failed: history.isError && !history.isFetching,
+    retry: () => void history.refetch(),
+  };
 }

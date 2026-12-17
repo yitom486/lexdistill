@@ -44,6 +44,8 @@ describe('agentpool 失败隔离与关闭', () => {
         return { agentIndex: 0 };
       }) as never,
     });
+    const renewals: number[] = [];
+    driver.renew = async lease => { renewals.push(lease.agentIndex); };
     const harness = harnessInjection(repo, scripts, driver);
     const failed: string[] = [];
     const saved: string[] = [];
@@ -71,6 +73,7 @@ describe('agentpool 失败隔离与关闭', () => {
     });
     expect(failed).toEqual([]);
     expect(saved).toEqual(['a', 'b']);
+    expect(renewals).toEqual([0]);
     expect(outcome.driverCloseFailed).toBe(false);
     expect(driver.finishes).toHaveLength(1);
   });

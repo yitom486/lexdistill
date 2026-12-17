@@ -83,7 +83,7 @@ async function click(text: string) {
   if (!button) throw new Error(`缺少按钮：${text}`);
   await act(async () => { button.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
 }
-async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[]) {
+async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[], smartResponse?: (signal?: AbortSignal | null) => Promise<unknown>) {
   dom = await setupDom(true);
   // Base UI 的 DOM 能力检测必须发生在 jsdom 环境就绪之后。
   ({ TocRecognitionPanel } = await import('../../toc/TocRecognitionPanel.js'));
@@ -105,6 +105,14 @@ async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[]) {
     if (url.endsWith('/map-pdf') && tocEndPage !== undefined) { mapCalls++; return Response.json({
       detectedTocRange: { startPage: tocEndPage - 2, endPage: tocEndPage, reason: '测试目录探测' },
     }); }
+    if (url.includes('/extract-toc-llm')) {
+      const { firstResponseTimeoutMs, stallTimeoutMs, wallTimeoutMs } = usePreferencesStore.getState().pipelineSettings;
+      expect(JSON.parse(String(init?.body)).timeouts).toEqual({ firstResponseTimeoutMs, stallTimeoutMs, wallTimeoutMs });
+    }
+    if (url.endsWith('/extract-toc-llm?smart=1') && smartResponse) {
+      llmCalls++;
+      return Response.json({ tocEndPage, entries: recognizedEntries, smart: await smartResponse(init?.signal) });
+    }
     if (url.endsWith('/extract-toc-llm') && tocEndPage !== undefined) {
       llmCalls++;
       const body = JSON.parse(String(init?.body)) as { endPage: number };
@@ -453,4 +461,67 @@ it('keeps an uncertain request until confirmed and never restarts extraction aut
   await tickUntil(() => !document.body.textContent?.includes('核对待确认请求'));
   expect(disposition).toEqual({ taskId: 'task', attemptId: 'attempt', chapterId: 'a', acceptDuplicateCost: true });
   expect(submitted).toBeUndefined();
+});
+
+describe('智能导入桌面入口', () => {
+  const printed: TocEntry[] = [
+    { id: 'a', title: 'Lesson One', level: 'lesson', startPage: 1, endPage: 2 },
+    { id: 'b', title: 'Lesson Two', level: 'lesson', startPage: 3 },
+  ];
+  const smart = {
+    kind: 'ready', token: 'a'.repeat(64), entries: [
+      { ...printed[0], startPage: 2, endPage: 3 }, { ...printed[1], startPage: 4, endPage: 4 },
+    ],
+  };
+  async function open(smartResponse: (signal?: AbortSignal | null) => Promise<unknown>) {
+    await prepare(1, printed, smartResponse);
+    act(() => dom!.root.render(<QueryClientProvider client={client!}><DesktopImporterHarness /></QueryClientProvider>));
+    await tickUntil(() => [...document.querySelectorAll('button')].some(b => !b.disabled && b.textContent?.includes('智能导入')));
+    expect(document.body.textContent).toContain('专业导入');
+    expect(llmCalls).toBe(0);
+    await click('智能导入');
+  }
+  it('uses verified physical pages once with existing runtime preferences and no separate save', async () => {
+    await open(async () => smart);
+    await tickUntil(() => Boolean(submitted));
+    expect(llmCalls).toBe(1);
+    expect(submitted).toMatchObject({ smartToken: smart.token, filePath: selectedPath, forceOverwrite: false,
+      runtimeId: 'codex-native', model: 'user-selected-model', effort: 'low', tocEntries: smart.entries });
+    expect(submitted?.documentId).toBeUndefined();
+    expect(savedOutline).toBeUndefined();
+  });
+  it('shows the unconfirmed draft and requires review without a second model call', async () => {
+    await open(async () => ({ kind: 'review', reason: '正文页需要核对' }));
+    await tickUntil(() => document.body.textContent?.includes('正文页需要核对') === true);
+    expect(document.body.textContent).toContain('Lesson Two');
+    expect(submitted).toBeUndefined();
+    expect(savedOutline).toBeUndefined();
+    await click('确认目录草稿');
+    await tickUntil(() => Boolean(savedOutline));
+    expect(savedOutline?.tocEntries[0]).toMatchObject({ startPage: 2, endPage: 3 });
+    await tickUntil(() => [...document.querySelectorAll('button')].some(b => b.textContent?.includes('调整正文页码')));
+    await click('调整正文页码');
+    const first = document.querySelector('input[aria-label="第一条目录对应的 PDF 页"]');
+    if (!(first instanceof HTMLInputElement)) throw new Error('缺少手动映射');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(first, '4');
+      first.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('确认页码对应并换算');
+    await click('保存目录调整');
+    await tickUntil(() => savedOutline?.tocEntries[0]?.startPage === 4);
+    expect(savedOutline?.tocEntries[0]?.endPage).toBe(5);
+    expect(llmCalls).toBe(1);
+    expect(submitted).toBeUndefined();
+  });
+  it('cancels recognition and ignores late model success', async () => {
+    const waiting = Promise.withResolvers<unknown>();
+    let signal: AbortSignal | null | undefined;
+    await open(async current => { signal = current; return waiting.promise; });
+    await click('停止识别');
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { waiting.resolve(smart); await new Promise(resolve => setTimeout(resolve, 15)); });
+    expect(submitted).toBeUndefined();
+    expect(savedOutline).toBeUndefined();
+  });
 });

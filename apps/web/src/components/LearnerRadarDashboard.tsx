@@ -8,13 +8,14 @@ import { sound } from '../utils/audio.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
-import { summarizeLearningEvidence, type SkillMetric } from '@lexdistill/learner-core';
+import { practiceStatus, summarizeLearningEvidence, type SkillMetric } from '@lexdistill/learner-core';
 import type { StudyCardItem, MistakeNotebookItem } from '../models/learning.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from './ui/tabs.js';
 import { Button } from './ui/button.js';
 import { Progress } from './ui/progress.js';
 import { Badge } from './ui/badge.js';
 import { NextStepStrip, type NextStep } from './learner-dashboard/NextStepStrip.js';
+import { EvidenceReports } from './assessment/EvidenceReports.js';
 import { EvidenceOverview } from './learner-dashboard/EvidenceOverview.js';
 import { sourceKind } from './learner-dashboard/source-view.js';
 
@@ -76,7 +77,7 @@ export function LearnerRadarDashboard({
   } else if (cardsView === 'ready' && dueCards > 0) {
     nextStep = { text: `${dueCards} 张闪卡到期待复习`, cta: '去复习闪卡', tab: 'CARDS' };
   } else if ((metricsView === 'ready' || metricsView === 'empty') && evidence.status === 'unassessed') {
-    nextStep = { text: '从一次自适应做题开始建立画像', cta: '去做题', tab: 'QUIZ' };
+    nextStep = { text: '自适应练习还没有记录，可从一道题开始', cta: '去做题', tab: 'QUIZ' };
   } else if (metricsView === 'ready' && cardsView === 'ready' && mistakesView === 'ready') {
     nextStep = { text: '保持节奏，今日复习见今日计划', cta: '去今日学习', tab: 'TODAY' };
   }
@@ -109,12 +110,13 @@ export function LearnerRadarDashboard({
 
       {/* 下一步：真实证据支撑的单个动作 */}
       <NextStepStrip step={nextStep} />
+      <EvidenceReports key={`${profile.userId}:${shell.track}`} scope={{ userId: profile.userId, language: shell.track }} />
 
       {/* 学情证据：正确率主卡 + 闪卡/错题独立状态 */}
       <EvidenceOverview
         metricsView={metricsView}
         metricsStale={metricsStale}
-        practiceSummary={metrics === undefined ? '练习记录尚未读取，未测能力保持未知' : evidence.attempts > 0 ? `${evidence.correct}/${evidence.attempts} 次答对 · ${evidence.observedSkillCount} 个已练技能；不代表整体水平` : '尚无有效练习记录，未测能力保持未知'}
+        practiceSummary={metrics === undefined ? '练习记录尚未读取，未测能力保持未知' : evidence.attempts > 0 ? `${evidence.correct}/${evidence.attempts} 次答对 · ${evidence.observedSkillCount} 个已练技能；不代表整体水平` : '常规练习暂无有效记录，未测能力保持未知'}
         practicePercent={practicePercent}
         observedSkillCount={evidence.observedSkillCount}
         onRefetchMetrics={() => void metricsQuery.refetch()}
@@ -211,8 +213,9 @@ export function LearnerRadarDashboard({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {visibleMetrics.map((metric: SkillMetric) => {
               const isAssessed = metric.totalAttempts > 0;
-              const isWeak = isAssessed && metric.proficiency < 0.6;
-              const isStrong = isAssessed && metric.proficiency >= 0.85;
+              const signal = practiceStatus(metric);
+              const isWeak = signal === 'WEAKNESS';
+              const isStrong = signal === 'STRENGTH';
 
               return (
                 <div
@@ -227,19 +230,19 @@ export function LearnerRadarDashboard({
                       variant={isStrong ? 'emerald' : isWeak ? 'destructive' : 'gold'}
                       className="rounded font-mono"
                     >
-                      {isAssessed ? `${Math.round(metric.proficiency * 100)}%` : '待练习'}
+                      {isAssessed ? `答对 ${metric.correctAttempts}/${metric.totalAttempts}` : '待练习'}
                     </Badge>
                   </div>
 
                   {isAssessed && <Progress
-                    value={metric.proficiency * 100}
+                    value={metric.correctAttempts / metric.totalAttempts * 100}
                     indicatorClassName={
                       isStrong ? 'bg-tone-emerald-500' : isWeak ? 'bg-tone-rose-500' : 'bg-gold-warm'
                     }
                   />}
 
                   <div className="flex justify-between items-center text-xs text-ink-faint pt-1">
-                    <span>总练习 {metric.totalAttempts} 次 · 连续错误 {metric.consecutiveErrors} 次</span>
+                    <span>{metric.totalAttempts === 1 ? '仅练习一次，换一道题再观察' : `总练习 ${metric.totalAttempts} 次 · 连续错误 ${metric.consecutiveErrors} 次`}</span>
                     {isWeak && (
                       <Button
                         variant="link"

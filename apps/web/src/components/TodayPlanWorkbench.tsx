@@ -1,12 +1,15 @@
 import { CalendarDays } from 'lucide-react';
 import { toast } from 'sonner';
 import type { DailyPlanStep } from '@lexdistill/learner-core';
+import { TodayPracticeCard } from './today-plan/TodayPracticeCard.js';
+import { ResumePractice } from './today-plan/ResumePractice.js';
 import { PlanStep } from './today-plan/PlanStep.js';
 import { NumberTicker } from './magicui/index.js';
 import { CourseRouteBanner } from './CourseRouteBanner.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { ExamPracticeCard } from './exam/ExamPracticeCard.js';
 import { DailyWarmupCard } from './today-plan/DailyWarmupCard.js';
+import { TodayGoal } from './today-plan/TodayGoal.js';
 import { PlanSyncNote } from './today-plan/PlanSyncNote.js';
 import { Button } from './ui/button.js';
 import { Progress } from './ui/progress.js';
@@ -54,7 +57,10 @@ export function TodayPlanWorkbench() {
   const completed = plan?.completedCount ?? 0;
   const total = plan?.totalCount ?? 0;
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const nextStep = plan?.steps.find((step) => !step.done);
+  const focus = plan?.focus;
+  const suggested = focus?.kind === 'step' ? plan?.steps.find(step => step.id === focus.stepId && !step.done) : undefined;
+  const conversationFirst = focus?.kind === 'conversation' && !!plan?.warmup?.current;
+  const nextStep = conversationFirst ? undefined : suggested ?? plan?.steps.find(step => !step.done);
 
   const otherSteps = plan?.steps.filter(step => step !== nextStep) ?? [];
   const actions = { onStart: startStep, onMark: markDone, pending: completeStep.isPending };
@@ -79,6 +85,7 @@ export function TodayPlanWorkbench() {
             <span className="text-sm text-ink-ghost">{emptyPlan ? '今日暂无安排' : '计划暂未读取'}</span>
           )}
         </div>
+        <TodayGoal hasCourse={!!plan?.steps.some(step => step.courseUnitId)} />
         <PlanSyncNote refreshing={refreshing} stale={stale} onRetry={() => void refetch()} />
         {nextStep && <PlanStep primary step={nextStep} {...actions} />}
         {total > 0 && completed === total && !nextStep && <p role="status">今天的计划已完成。</p>}
@@ -90,6 +97,9 @@ export function TodayPlanWorkbench() {
           </div>
         )}
       </header>
+      <ResumePractice />
+      {plan && plan.userId === profile.userId && plan.language === profile.targetLanguage &&
+        <TodayPracticeCard key={plan.id} scope={{ userId: plan.userId, language: plan.language }} />}
       <div className={plan?.warmup ? 'grid items-start gap-5 @min-[52rem]/work:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : 'space-y-5'}>
         {plan?.warmup && <DailyWarmupCard key={plan.id} plan={plan} />}
         <div className="min-w-0 space-y-5">
@@ -103,7 +113,7 @@ export function TodayPlanWorkbench() {
               </ol>
             </section>
           )}
-          <CourseRouteBanner featuredUnitId={nextStep?.courseUnitId} className="rounded-2xl border border-line-hairline bg-surface p-5" />
+          <CourseRouteBanner featuredUnitId={plan?.steps.find(step => step.courseUnitId && !step.done)?.courseUnitId} className="rounded-2xl border border-line-hairline bg-surface p-5" />
         </div>
       </div>
       <ExamPracticeCard userId={profile.userId} goal={profile.studyGoal} />

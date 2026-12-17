@@ -8,7 +8,9 @@
 
 当前语种由主档案指示，语种行保留自己的历史水平、考试目标、日常交流设置、可选目标分与考试日期。[档案更新](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 在同一事务内更新语种行与主表镜像。v003 保留原 studyGoal，仅将原来选择日常会话的档案开启交流目标。未设置的分数和日期保持空值，换考试时清除上一考试的分数和日期。旧版备份首次打开按版本前向升级。
 
-[离线短练习](../apps/gateway/src/modules/learning-progress/domain/daily-warmup.ts) 作为当日计划的一部分，按用户、语种、日期及计划 ID 保存到 v004 的 warmup_json。每题约 2 分钟，默认两题。学习者可选择 2、4、6 分钟。已答题目保留，不允许将总时长缩短至已完成题数以下。换题只替换当前未答题，暂停期间只能继续。网关核对版本、题目和选项后判定答案并保存反馈。重复提交或过期界面不会增加进度。
+[首次引导](../apps/web/src/components/user-profile/useStartingPoint.ts) 按语种保留未提交的草稿，确认时只提交当前选择。核对保存回执后，取消旧计划查询并刷新学习数据。对于已预加载的今日计划，[网关](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts) 调用[学习核心](../packages/learner-core/src/daily-plan.ts) 调整与入门水平和字母条件有关的步骤，沿用计划 ID、已完成记录、课程单元和独立练习计划。返回的 focus 仅表示首页优先展示的活动。自评不会写入单元掌握度。
+
+[离线短练习](../apps/gateway/src/modules/learning-progress/domain/daily-warmup.ts) 作为当日计划的一部分，按用户、语种、日期及计划 ID 保存到 v004 的 warmup_json。每题约 2 分钟，默认两题。学习者可选择 2、4、6 分钟。已答题目保留，不允许将总时长缩短至已完成题数以下。换题只替换当前未答题，暂停期间只能继续。快照可选字段 resumed 标识曾经继续过的练习，防止首答前换目标并继续后刷新导致原题被替换。网关核对版本、题目和选项后判定答案并保存反馈。重复提交或过期界面不会增加进度。
 
 题目来自本地原创材料。交流与备考同时启用时交替安排情境回应和阅读理解。交流题考察情境选择，不能据此判定口语能力。阅读题不提供考试估分。短练习结果独立保存，不修改课程掌握度、教材位置和正式考试记录。
 
@@ -22,6 +24,31 @@
 
 [原创题库](../apps/gateway/src/modules/learning-progress/domain/exam-practice.ts)维护版本化题号、目标技能、题干、标准答案与判定依据。题面、量表或答案变更时使用新题号。网关按语种档案复核目标，严格校验提交。客观题的答案和解析只随交卷回执返回。SQLite v006 的 exam_attempts 以用户、考试、题号、轮次为联合主键，立即事务中原样重放返回已有回执，异答或跳轮拒绝。[历史读取](../apps/gateway/src/modules/learning-progress/persistence/exam-practice.ts)按原快照展示各轮题面、作答、依据和时间，不用新题重判旧练习。重选原目标后仍能复盘。
 
+### 题库、测验和学情
+
+[题库接口](../apps/gateway/src/modules/learning-progress/http/assessment-routes.ts)在 `/api/assessment/:userId/:lang` 下按学员与语种确定仓库。所有开卷、存草稿、交卷、审核、争议和模型任务由 Gateway 核验。学习库是单机本地存储，分学员查询不能充当网络身份认证。不要把本机网关开放给其他设备。
+
+- [v008](../packages/storage-sqlite/src/migrations/v008-assessment.ts) 的 `assessment_versions` 存题目内容，`assessment_origins` 追加来源与修订。开卷时 `assessment_papers` 冻结请求、大纲和判分版本，`assessment_paper_items` 按顺序引用来源。每次读取先[核对冻结快照](../apps/gateway/src/modules/learning-progress/assessment/paper-snapshot.ts)，未交卷接口不返回答案和解析。原答、逐题得分依据和学习活动在同一事务提交。
+- [导入](../apps/gateway/src/modules/learning-progress/assessment/import.ts) 预览和提交使用相同解析和冲突检查。有修改时需匹配本次预览，整批写入或全部拒绝。外部题目用所属文件、题号与内容追溯，原有出题任务继续保留自己的提交语义。来源字段不会触发请求。用户点「读取网址」时，[独立读取入口](../apps/gateway/src/modules/learning-progress/assessment/source.ts)校验公开 HTTPS 域名、每跳解析的 IPv4 地址、证书主机名和媒体类型，返回可编辑的 UTF-8 文本和最终网址。连接使用检查过的地址，最多三次重定向，网络限时 15 秒，响应上限 1 MiB。
+- [原文库](../apps/gateway/src/modules/learning-progress/assessment/archive.ts)使用 [v011](../packages/storage-sqlite/src/migrations/v011-reading-materials.ts) 的 `reading_materials`。显式保存完整正文，按学员、语种、名称和网址归档，在立即事务内追加版本。列表仅读元数据，读取正文时重算内容和材料指纹。备份随学习库恢复。保存与生成两步独立，不回填旧题的来源全文。
+- [原文出题](../apps/gateway/src/modules/learning-progress/assessment/material.ts)将学员、语种、原文、来源与题型绑定到预览。沿用独立模型回合和原有题目版本表。原文来自已确认输入，模型只提供题目、答案、解析和原文引文。预览绑定选段顺序，一次派发，按位置匹配引用，整批事务保存。material-v1 每题记录对应选段的来源摘要。题目逐条审核，再按普通 AI 题规则入卷。
+- [AI 草稿校验](../apps/gateway/src/modules/learning-progress/assessment/draft-quality.ts)用于生成、待审展示、盲答前置条件与批准。仅对比题面可见内容，保留原文大小写，不改写已有题目或评分。明确答案标记、空占位答案、只有标点的引文会阻止生成。引文仍须按对应选段逐字核对。错误不触发第二次模型请求。
+- [本地错配检查](../apps/gateway/src/modules/learning-progress/assessment/choice-quality.ts)复用在 AI 出题写入与待审批准前，限定英语、日语和韩语阅读单选中可明确识别的时间或地点直接问句。历史题不回写。独立盲答复用 v009 的 questions 互斥和请求回执，token 取含学员、语种和内容的题目版本摘要。生成使用独立的预览摘要。盲答结论随待审题返回，批准在写事务内重新检查，不产生作答证据。
+- [今日加练](../apps/gateway/src/modules/learning-progress/assessment/today-practice.ts)单独读取当前档案的推荐与已开卷状态，复用分项选题、原卷快照和判分。首页独立查询，不向助教计划工具附带题源，不改冻结模板。开卷复核当前语种、UTC 日、推荐令牌和顺序，重复请求取原卷。
+- [分项推荐](../apps/gateway/src/modules/learning-progress/assessment/next-practice.ts)在只读快照内挑选同组未开卷材料，预览不返回题干或答案。确认时在开卷写事务内重算推荐并核对令牌与题目顺序。
+- [智能教材导入](../apps/gateway/src/modules/library/application/smart-outline.ts) 复用目录识别及后台提取。网关用原 PDF 的文字核对完整目录和任务首页，限定新教材，发回绑定用户、文件指纹和物理页目录的校验凭据。后台启动时重新读取文件并校验，沿用原有事务建立目录及章节检查点。疑点进入人工核对，未确认草稿不写入学习库。
+- [原生试卷识别](../apps/gateway/src/infrastructure/acp/import-pool.ts) 由网关组合层注入。每次授权的页组独占一个 AgentPools 工作进程和临时会话。网关以 `--acp-engine` 子命令运行随包 SDK，不在子进程中建库或监听。启动、模型、取消或释放无法确认时不采用结果，不切换模型或自动补发。教材继续经 [SDK 章节驱动](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 使用 MCP 工具。同章纠错保留会话，跨章仅复用连接和工作槽。会话释放失败时停止该工作槽。教材任务独立控制限流与派发，已派发的回执仍归各自章节。按用户设置预取切片，文件归任务工作目录所有，换章确认释放后回收。
+- [PDF 试卷](../apps/gateway/src/modules/learning-progress/assessment/pdf-exam.ts) 先在本机渲染所选页。一次性预览授权绑定学习者、语种、整份原件摘要、来源、权限和选定页图。模型只接收选定页图及识别所需指令。模型声称识别完整仍需人工核对。页码、格式、重复题或答案出处校验失败时整批回滚。数据库保存题目、出处、答案证据和请求回执，不保存试卷原件或预览图。
+- [v012](../packages/storage-sqlite/src/migrations/v012-assessment-pdf-ranges.ts) 为新试卷识别请求记录原件 SHA-256 和页码范围，外键关联同学员、同语种的请求。旧记录保留且不推断页组。[页组恢复](../apps/gateway/src/modules/learning-progress/assessment/pdf-progress.ts) 按原请求状态计算可续页，登记时在同一事务复核重叠。仅未确认的中断允许显式核对后再发起，核对版本须匹配所选页和全部冲突请求。失败和已确认取消的请求可重新预览。
+- [大纲匹配](../apps/gateway/src/modules/learning-progress/assessment/coverage.ts) 对不同材料做最大匹配。已审核版本才可入卷，具体要求和不限级别的要求共享题池。预览、补题和组卷共用[位置匹配规则](../packages/learning/src/practice/syllabus-slots.ts)。匹配结果变动后需重新检查。AI 一次最多补五个缺口，结果进入待审区。
+- [v009](../packages/storage-sqlite/src/migrations/v009-assessment-review.ts) 的 `assessment_model_requests` 在模型调用前登记请求，成功时与新题一起写入回执。`assessment_reviews` 记录批准、弃用、暂停统计与恢复决定。暂停按版本生效，不改原答和卷面分。原卷可核对历史，审核时须重新校验冲突。
+- [作答依据](../apps/gateway/src/modules/learning-progress/persistence/practice-history.ts) 和[英语阅读小测](../apps/gateway/src/modules/learning-progress/assessment/reading-profile.ts) 按需从权威记录重算。前者跨来源汇总，后者只采用内置小测的已确认版本。算法和可解释范围见[学习者模型](learner-model.md)，模型可见的字段与授权见[运行时边界](agent-runtime.md#五上游学习者画像注入状态与多视角路线图)。
+
+- [分项定向练习](../apps/gateway/src/modules/learning-progress/assessment/focus.ts)按本机作答证据实时重建最小摘要，网关限定学习轨道和授权范围，桌面只传定位与一次性确认。生成沿用隔离的题库任务与待审题事务，不另建画像副本，不迁移旧记录。
+- [错题跟踪](../packages/learning-algorithms/src/mistake-follow-up.ts)按已交卷的有效题目版本计算，使用完整历史，分页只裁剪明细。分项页沿用既有开卷命令，题库重练仍要通过版本、状态和归属校验。下一组推荐在开卷事务内同时核对新材料与错题记录。题源定位字段不进入阅读复盘指纹或模型提示。
+
+- [换材料验证](../packages/learning-algorithms/src/practice-stage.ts)复用跨日重做记录、独立首答分组和整卷取样规则。网关按当前学员和语种读取原文库指纹及最早保存时间，交卷时已有同文的记录不计入换材料成绩。推荐令牌纳入重做依据和新材料结果。按本机记录重算，不改原有试卷、学习档位或模型权限。
+
 ### 阅读与教材复测
 
 [阅读来源](../apps/gateway/src/modules/curriculum/persistence/curriculum-content.ts)按用户隔离。默认账号只共享内置示例。历史分类键 ai 仍供路由使用，本地练习标为 local_template。抓取新闻后仅保存公开摘要、日期、出处和配题。只有本次抓取确实显示更长正文时才标记原文摘录。外部新闻源全部失败时不生成篇目。
@@ -34,7 +61,11 @@
 
 [写作接口](../apps/gateway/src/modules/practice/http/textbook-practice-routes.ts)沿用教材预览批改。桌面端为每份提交生成 UUID，核对返回的请求号、题号与答案。相同请求的[本地回执](../apps/gateway/src/modules/practice/persistence/writing-receipts.ts)由 SQLite v007 的 `writing_receipts` 保存。主键由学员和请求号组成，输入指纹约束题目、语种、答案和本次传入的模型设置。旧调用者省略请求号时由服务端生成，无法靠重复发送无编号请求去重。
 
-批改前先占用请求号。明确失败可释放占用，执行中断且结果未知时继续保留。模型返回后先存评分，再用短事务写错题和完成标记，事务失败后可只补写本地事实。已完成的请求返回原结果，不重复调用模型或覆盖用户之后的错题复习进度。与正式教材作答、阅读交卷和考试专项各自独立。
+[写作工作室](../apps/web/src/components/subjective/useSubjectiveGrading.ts)在派发前将请求号和所选运行时、模型、推理深度一起保存到本机草稿。无法保存请求号时不发起批改。单独的 `POST /api/practice/:userId/grade-subjective/receipt` 可核对本地结果并补齐错题，不能启动模型。旧草稿缺少模型设置时按旧格式尝试匹配指纹。匹配失败时不能当作未提交。
+
+批改前先占用请求号。明确失败可释放占用，执行中断且结果未知时继续保留。模型返回后核对所选模型、量规与评分时间，在同一事务中保存评分和 [v010](../packages/storage-sqlite/src/migrations/v010-writing-grade-context.ts) 的 `writing_grade_context`，再用短事务写错题和完成标记，事务失败后可只补写本地事实。已完成的请求返回原结果，不重复调用模型或覆盖用户之后的错题复习进度。与正式教材作答、阅读交卷和考试专项各自独立。
+
+学情只收录已经完成、具备语种、考点、评分时间、模型和量规的写作。读取时将上下文与原回执指纹、评分内容一并核验。校验值可发现本地数据不一致，不能证明评分准确或抵御有意伪造。旧回执缺少元数据，原样保留。学情返回模型分和来源，不返回答卷、评语、参考表达及请求号。
 
 ## 一、系统上下文架构 (C4 Context Diagram)
 

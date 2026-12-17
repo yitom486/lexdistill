@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'bun:test';
+import { describe, expect, it, beforeEach, afterEach } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -175,6 +175,10 @@ describe('apkg import notes', () => {
     repo = new DrizzleLearnerRepository(':memory:');
     mediaRoot = await fsp.mkdtemp(join(tmpdir(), 'ss-apkg-media-'));
   });
+  afterEach(async () => {
+    try { repo.getRawDb().close(); }
+    finally { if (mediaRoot) await fsp.rm(mediaRoot, { recursive: true, force: true }); }
+  });
 
   it('搬家：去重/空正面/媒体入库/牌组标签', async () => {
     const bytes = buildApkgBytes();
@@ -208,7 +212,7 @@ describe('apkg import notes', () => {
     expect(hello?.back).toBe('world');
     expect(hello?.tags).toContain('Anki 导入：Default');
     // 重复导入：全去重
-    const again = await repo.importApkgNotes(bytes, { userId: 'u1', language: 'ja' });
+    const again = await repo.importApkgNotes(bytes, { userId: 'u1', language: 'ja', mediaRoot });
     expect(isOk(again)).toBe(true);
     if (!isOk(again)) return;
     expect(again.value.created).toBe(0);
@@ -227,7 +231,7 @@ describe('apkg import notes', () => {
     if (!isOk(filtered)) return;
     expect(filtered.value.created).toBe(1);
     const badLang = await repo.importApkgNotes(bytes, {
-      userId: 'u1',
+      userId: 'u1', mediaRoot,
       // @ts-expect-error 非法语种直测收窄
       language: 'fr',
     });

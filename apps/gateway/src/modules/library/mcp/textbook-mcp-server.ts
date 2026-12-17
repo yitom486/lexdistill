@@ -1,11 +1,11 @@
 /**
  * 教材 MCP 服务（标准 @modelcontextprotocol/sdk，不自写协议）。
  *
- * 挂载：Hono `POST|GET|DELETE /mcp/textbook/:taskToken/w/:workerIndex`，
+ * 挂载：Hono `POST|GET|DELETE /mcp/textbook/:taskToken/w/:workerIndex/:key`，
  * 每个任务每个 Worker 一个独立端点 + 独立 McpServer/transport 实例。
  * 任务结束即删实例，其后请求 404；取消即撤销作用域，残留调用被拒绝。
  *
- * 工具清单只映射正文六类内容工具；模型侧看到的工具名以 MCP 声明为准
+ * 工具清单映射 PDF 清点和正文六类内容工具；模型侧看到的工具名以 MCP 声明为准
  *（`write_grammar` 等），与原生 `library.*` 名称解耦。
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -18,10 +18,14 @@ import {
 } from '@lexdistill/document-model';
 import { BusinessError, err, translateToBusinessError, type Result } from '@lexdistill/shared';
 import type { BufferedContentReceipt } from '../tools/lesson-content-buffer.js';
+import { readTools, type ReadTool } from '../tools/chapter-reader.js';
+import { inventorySchema } from '../tools/pdf-inventory.js';
 import { McpChapterScope, type McpChapterAssignment } from './textbook-mcp-scope.js';
 import type { ContentRepository } from '../ports.js';
 
-const TOOL_NAMES: Record<TextbookContentKind, string> = {
+type ToolKind = TextbookContentKind | 'inventory';
+const TOOL_NAMES: Record<ToolKind, string> = {
+  inventory: 'inventory_pages',
   grammar: 'write_grammar',
   vocabulary: 'write_vocabulary',
   exercises: 'write_exercises',
@@ -30,10 +34,11 @@ const TOOL_NAMES: Record<TextbookContentKind, string> = {
   material: 'write_material',
 };
 
-const TOOL_DESCRIPTIONS: Record<TextbookContentKind, string> = {
+const TOOL_DESCRIPTIONS: Record<ToolKind, string> = {
+  inventory: 'PDF 专用。写入前先逐页清点原文。每项给一段能在该条内容中找到的原文，不能以数量或题号代替。groups 为空数组可查缺项。',
   grammar: '提交本章知识点、用法或发音知识（title/explanation/examples）。只填写内容。',
   vocabulary: '提交本章词汇（word/reading/meaning/level 等；可选 usage 本课用法、contextNote 本课取义说明）。只填写内容。',
-  exercises: '提交本章练习（type/prompt/answer 等）。只填写内容，新增练习标注 source=AI。',
+  exercises: '提交本章练习（type/prompt/answer 等）。选择题 answer 填完整选项文字，PDF 原题逐题在 explanation 说明具体依据。只填写内容，新增练习标注 source=AI。',
   articles: '提交本章完整文章或会话（text/translation）。若内容为会话对白，正文按每行「说话人：台词」标准格式保留角色名（如「ミラー：...」），译文按对应的「说话人：译文」逐行对齐，以便系统进行角色切片与双角色朗读。没有文章不用调用。',
   sentences: '提交本章可独立学习的句子或单句对白。若为对话，可填写 speaker（说话人姓名或身份）。没有句子不用调用。',
   material: '提交本章的一份整理材料（text）。没有材料不用调用。',
@@ -47,6 +52,8 @@ export interface McpTextbookEndpointDeps {
 }
 
 interface WorkerEndpoint {
+  path: string;
+  ready: Promise<boolean>;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
   /** 当前章节作用域；只在 ask 间隙切换。 */
@@ -75,19 +82,47 @@ export class TextbookMcpRegistry {
     const workers: WorkerEndpoint[] = [];
     const workerPaths: string[] = [];
     for (let index = 0; index < workerCount; index++) {
-      const server = new McpServer({ name: 'lexdistill-textbook', version: '1.0.0' });
-      // 有状态会话：同一 Worker 的多次 MCP 请求共用一个 transport，必须启用
-      // sessionIdGenerator，否则无状态复用会导致消息 ID 碰撞，客户端建连后
-      // 拿不到稳定会话，tools/list 永远到不了。
-      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
-      const entry: WorkerEndpoint = { server, transport, current: null, assignment: null };
-      this.registerTools(entry, taskToken, index);
-      workers.push(entry);
-      workerPaths.push(`/mcp/textbook/${taskToken}/w/${index}`);
+      const worker = this.createWorker(taskToken, index);
+      workers.push(worker);
+      workerPaths.push(worker.path);
     }
     this.tasks.set(taskToken, { userId, documentId, workers, revoked: false });
-    void serverConnectAll(workers);
     return { taskToken, workerPaths };
+  }
+
+  private createWorker(taskToken: string, index: number): WorkerEndpoint {
+    const server = new McpServer({ name: 'lexdistill-textbook', version: '1.0.0' });
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
+    const path = `/mcp/textbook/${taskToken}/w/${index}/${randomUUID()}`;
+    const entry: WorkerEndpoint = {
+      server, transport, path, current: null, assignment: null,
+      // The SDK requires all tool capabilities to be registered before connecting.
+      ready: Promise.resolve().then(() => server.connect(transport)).then(() => true, () => false),
+    };
+    this.registerTools(entry, taskToken, index);
+    return entry;
+  }
+
+  workerPath(taskToken: string, index: number) {
+    return this.tasks.get(taskToken)?.workers[index]?.path;
+  }
+
+  async renewWorker(taskToken: string, index: number) {
+    const task = this.tasks.get(taskToken);
+    const old = task?.workers[index];
+    if (!task || !old || task.revoked) throw new BusinessError('E_MCP_MISSING', '章节端点已失效。', 'AGENT_RUNTIME');
+    old.current?.revoke();
+    // Remove the old URL before awaiting transport shutdown. No old request can reach the new scope.
+    const next = this.createWorker(taskToken, index);
+    task.workers[index] = next;
+    await old.ready;
+    await old.server.close();
+    if (!await next.ready) throw new BusinessError('E_MCP_MISSING', '新章节端点连接失败。', 'AGENT_RUNTIME');
+    if (task.revoked || task.workers[index] !== next) {
+      await next.server.close();
+      throw new BusinessError('E_MCP_MISSING', '章节端点已撤销。', 'AGENT_RUNTIME');
+    }
+    return next.path;
   }
 
   /** ask 间隙把某 Worker 切到新章节作用域；旧作用域同时撤销。 */
@@ -111,20 +146,31 @@ export class TextbookMcpRegistry {
     return worker?.current ?? undefined;
   }
 
-  revokeTask(taskToken: string): void {
+  async revokeTask(taskToken: string): Promise<void> {
     const task = this.tasks.get(taskToken);
     if (!task) return;
     task.revoked = true;
     for (const worker of task.workers) worker.current?.revoke();
     this.tasks.delete(taskToken);
+    const releases = await Promise.allSettled(task.workers.map(async worker => {
+      await worker.ready;
+      await worker.server.close();
+    }));
+    if (releases.some(result => result.status === 'rejected')) {
+      throw new BusinessError('E_MCP_CLOSE', '教材工具端点未确认释放。', 'AGENT_RUNTIME');
+    }
   }
 
   /** Hono 入口：按路径定位端点实例并委托 SDK transport。 */
   async handleRequest(taskToken: string, workerIndex: number, req: Request): Promise<Response> {
     const task = this.tasks.get(taskToken);
     const worker = task && !task.revoked ? task.workers[workerIndex] : undefined;
-    if (!worker) return Response.json({ error: '未知的教材任务端点' }, { status: 404 });
+    if (!worker || new URL(req.url).pathname !== worker.path) return Response.json({ error: '未知的教材任务端点' }, { status: 404 });
     try {
+      if (!await worker.ready) return Response.json({ error: '教材工具连接失败' }, { status: 503 });
+      if (task?.revoked || task?.workers[workerIndex] !== worker) {
+        return Response.json({ error: '未知的教材任务端点' }, { status: 404 });
+      }
       return await worker.transport.handleRequest(req);
     } catch (cause) {
       const error = cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'TOOL_EXECUTION', fallbackMessage: '教材工具服务异常' });
@@ -133,10 +179,49 @@ export class TextbookMcpRegistry {
   }
 
   private registerTools(entry: WorkerEndpoint, taskToken: string, workerIndex: number): void {
-    for (const kind of Object.keys(TOOL_NAMES) as TextbookContentKind[]) {
+    for (const name of Object.keys(readTools) as ReadTool[]) {
+      const tool = readTools[name];
+      entry.server.registerTool(name, {
+        description: tool.description, inputSchema: tool.schema.shape as Record<string, z.ZodTypeAny>,
+      }, async (args: Record<string, unknown>, extra: { signal: AbortSignal }) => {
+        const scope = entry.current;
+        const snapshot = scope?.snapshot();
+        const failed = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
+        const active = () => {
+          const task = this.tasks.get(taskToken);
+          return task && !task.revoked && task.workers[workerIndex] === entry && entry.current === scope &&
+            scope && snapshot && scope.isCurrent(snapshot) && !scope.submission.closed &&
+            !scope.assignment.signal?.aborted && !extra.signal.aborted;
+        };
+        if (!scope || !active()) return failed('章节端点已失效。');
+        try {
+          const content: Array<{ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }> = [];
+          if (name === 'inspect_saved_content') {
+            const { kind, offset = 0 } = readTools.inspect_saved_content.schema.parse(args);
+            const result = await scope.submission.execute(kind, { action: 'read' }, null);
+            if (!result.ok) return failed(result.error.userMessage);
+            const { items, progress } = result.value;
+            content.push({ type: 'text', text: JSON.stringify({ kind, offset, total: items.length,
+              items: items.slice(offset, offset + 10), progress }) });
+          } else {
+            const { reader, signal } = scope.assignment;
+            if (!reader) return failed('本章没有可查阅的原书。');
+            const { png, ...info } = await reader.read(name, args, signal ? AbortSignal.any([extra.signal, signal]) : extra.signal);
+            content.push({ type: 'text', text: JSON.stringify(info) });
+            if (png) content.push({ type: 'image', mimeType: 'image/png', data: Buffer.from(png).toString('base64') });
+          }
+          if (!active()) return failed('章节端点已失效。');
+          this.deps.onToolCall?.({ taskToken, workerIndex, tool: name, lessonId: scope.assignment.lessonId });
+          return { content };
+        } catch {
+          return failed('本次查阅失败，请检查页码、工具参数、剩余预算或 PDF 组件。');
+        }
+      });
+    }
+    for (const kind of Object.keys(TOOL_NAMES) as ToolKind[]) {
       // 操作 schema 带 superRefine（ZodEffects）：取内层 object 的 shape 做模型可见声明，
       // 跨包实例时避免 instanceof z.ZodEffects 失效；完整校验仍在 handler 内用原 schema 执行。
-      const operation = TextbookContentOperationSchemas[kind];
+      const operation = kind === 'inventory' ? inventorySchema : TextbookContentOperationSchemas[kind];
       const inner =
         '_def' in operation &&
         (operation._def as { typeName?: string }).typeName === 'ZodEffects' &&
@@ -149,6 +234,9 @@ export class TextbookMcpRegistry {
         TOOL_NAMES[kind],
         { description: TOOL_DESCRIPTIONS[kind], inputSchema: shape },
         async (args: Record<string, unknown>, extra?: { requestId?: unknown; signal?: AbortSignal }) => {
+          if (this.tasks.get(taskToken)?.workers[workerIndex] !== entry) {
+            return { content: [{ type: 'text' as const, text: '章节端点已失效。' }], isError: true };
+          }
           const outcome = await this.executeTool(taskToken, workerIndex, kind, args, extra);
           if (!outcome.ok) {
             return { content: [{ type: 'text' as const, text: outcome.error.userMessage }], isError: true };
@@ -162,7 +250,7 @@ export class TextbookMcpRegistry {
   private async executeTool(
     taskToken: string,
     workerIndex: number,
-    kind: TextbookContentKind,
+    kind: ToolKind,
     args: Record<string, unknown>,
     extra?: { requestId?: unknown; signal?: AbortSignal },
   ): Promise<Result<BufferedContentReceipt, BusinessError>> {
@@ -189,15 +277,5 @@ export class TextbookMcpRegistry {
     }
     this.deps.onToolCall?.({ taskToken, workerIndex, tool: TOOL_NAMES[kind], lessonId: scope.assignment.lessonId });
     return result;
-  }
-}
-
-async function serverConnectAll(workers: WorkerEndpoint[]): Promise<void> {
-  for (const worker of workers) {
-    try {
-      await worker.server.connect(worker.transport);
-    } catch {
-      // 连接失败在首次 handleRequest 时按端点错误返回，不提前抛。
-    }
   }
 }

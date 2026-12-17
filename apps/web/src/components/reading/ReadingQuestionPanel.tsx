@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { ReadingRecap } from './ReadingRecap.js';
 import { motion } from 'framer-motion';
 import { CheckCircle2, XCircle, Bot, ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react';
@@ -10,11 +11,12 @@ import type { ReadingSession } from './useReadingSession.js';
 
 interface QuestionPanelProps {
   session: ReadingSession;
+  questionRef: RefObject<HTMLDivElement | null>;
   onOpenTutor?: ((ctx: AiTutorContext) => void) | undefined;
 }
 
 /** 右侧题目自测区（纯展示）：进度、选项、解析、导航与导师追问。 */
-export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProps) {
+export function ReadingQuestionPanel({ session, questionRef, onOpenTutor }: QuestionPanelProps) {
   const { activeSet, question, totalQuestions, progressPct, stepIndex, selected, submitted, score, plainBody } = session;
   if (!activeSet || !question) {
     return (
@@ -24,7 +26,7 @@ export function ReadingQuestionPanel({ session, onOpenTutor }: QuestionPanelProp
     );
   }
   return (
-    <div className="h-full rounded-2xl border border-line-hairline bg-surface flex flex-col overflow-hidden">
+    <div ref={questionRef} className="h-full rounded-2xl border border-line-hairline bg-surface flex flex-col overflow-hidden">
       <div className="px-4 py-3 border-b border-line-hairline space-y-2">
         <div className="flex items-center justify-between text-xs text-ink-stone-500">
           <span className="font-mono">

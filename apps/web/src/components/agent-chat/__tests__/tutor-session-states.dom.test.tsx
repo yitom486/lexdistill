@@ -224,7 +224,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   expect(online.getCaptured().agentOptions.lane).toBe('coach');
   await act(async () => { holder.current.interrupt(); });
   await act(async () => {
-    online.getCaptured().onComplete({ status: 'FAILED', finalOutput: '', failure: { userMessage: '引擎未确认停止。' } });
+    online.getCaptured().onComplete({ status: 'FAILED', source: 'agent', finalOutput: '', failure: { userMessage: '引擎未确认停止。' } });
   });
   expect(stateOf().health).toEqual({ state: 'failed', message: '引擎未确认停止。' });
   await act(async () => { holder.current.startQueuedTurn(); });
@@ -487,20 +487,178 @@ it('自由导师列表：来源标签走尾部插槽，滚动交给通用列表'
   client.clear();
 });
 
-it('历史刷新不覆盖正在生成的自由导师回复', async () => {
+it('首轮拿到会话 ID 和刷新历史不覆盖正在生成或已中断的回复', async () => {
   await freshDom();
-  const { useCoachBootMessages } = await import('../use-coach-boot.js');
-  const holder: { current: any } = { current: null };
-  function Harness({ items }: { items: any[] }) {
-    const [messages, setMessages] = useState<any[]>([]);
-    useCoachBootMessages({ track: 'ja', setMessages, coachThreadId: 'history', threadItems: items, threadItemsFetched: true, supportsHistory: true });
-    useEffect(() => { holder.current = { messages, setMessages }; });
+  const { useCoachMessages } = await import('../use-coach-boot.js');
+  const { AGENT_QUERY_KEYS } = await import('../../../queries/useAgentQueries.js');
+  const client = makeClient();
+  const holder: { current?: ReturnType<typeof useCoachMessages> } = {};
+  function Harness({ threadId }: { threadId: string }) {
+    holder.current = useCoachMessages('ja', threadId);
     return null;
   }
-  await act(async () => { dom!.root.render(<Harness items={[]} />); });
-  await act(async () => { holder.current.setMessages([{ id: 'current', role: 'assistant', text: '正在生成', streaming: true }]); });
-  await act(async () => { dom!.root.render(<Harness items={[{ type: 'agentMessage', turnId: 'old', text: '历史旧结果' }]} />); });
-  expect(holder.current.messages[0].text).toBe('正在生成');
+  const render = async (threadId: string) => {
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><Harness threadId={threadId} /></QueryClientProvider>); });
+  };
+  try {
+    await render('');
+    for (const streaming of [true, false]) {
+      const text = streaming ? '正在生成' : '本轮已中断。';
+      await act(async () => { holder.current!.setMessages([{ id: 'local', role: 'assistant', text, streaming }]); });
+      await render('history');
+      await act(async () => {
+        client.setQueryData([...AGENT_QUERY_KEYS.SESSION_ITEMS, 'history'],
+          [{ type: 'assistant_message', turnId: 'old', text: '历史旧结果' }]);
+      });
+      expect(holder.current!.restoring).toBe(false);
+      expect(holder.current!.messages[0]?.text).toBe(text);
+    }
+  } finally {
+    await act(async () => { dom!.root.render(null); });
+    client.clear();
+  }
+});
+
+it('自由导师切回缓存过的语种可恢复历史，读取失败可重试，空记录不冒充问候', async () => {
+  await freshDom();
+  mockInfra();
+  mock.module('../../../hooks/useAgentGateway.js', () => ({
+    useAgentGateway: () => ({ isConnected: false, sendTurnStream: () => false, interruptTurn: () => {}, connect: () => {} }),
+  }));
+  const { AgentChatPanel } = await import('../../AgentChatPanel.js');
+  const { usePreferencesStore } = await import('../../../stores/usePreferencesStore.js');
+  const { useUserProfileStore } = await import('../../../stores/useUserProfileStore.js');
+  const doc = dom!.dom.window.document;
+  const profile = useUserProfileStore.getState().profile;
+  const scopes = usePreferencesStore.getState().coachScopes;
+  const originalFetch = globalThis.fetch;
+  const client = makeClient();
+  const fetched: string[] = [];
+  let response: (signal?: AbortSignal | null) => Response | Promise<Response> = () => Response.json({ items: [{ turnId: 'one', type: 'assistant_message', text: '只在英语显示的记录' }] });
+  globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).includes('/items?')) {
+      fetched.push(String(url));
+      return response(init?.signal);
+    }
+    return Response.json({ available: false, runtimes: [] });
+  }, { preconnect: originalFetch.preconnect });
+  const flush = async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)); });
+  };
+  const select = async (targetLanguage: 'ja' | 'en') => {
+    await act(async () => { useUserProfileStore.setState({ profile: { ...profile, targetLanguage } }); });
+    await flush();
+  };
+  const retry = async () => {
+    const button = doc.querySelector<HTMLButtonElement>('[role=alert] button');
+    expect(button?.textContent).toContain('重新读取');
+    await act(async () => { button?.click(); });
+    await flush();
+  };
+  try {
+    usePreferencesStore.getState().setCoachScope('en', { threadId: 'english' });
+    usePreferencesStore.getState().setCoachScope('ja', { threadId: '' });
+    await select('en');
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><AgentChatPanel /></QueryClientProvider>); });
+    await flush();
+    expect(doc.body.textContent).toContain('只在英语显示的记录');
+    await select('ja');
+    expect(doc.body.textContent).not.toContain('只在英语显示的记录');
+    expect(doc.body.textContent).not.toContain('正在恢复');
+    await select('en');
+    expect(doc.body.textContent).toContain('只在英语显示的记录');
+    expect(doc.body.textContent).not.toContain('正在恢复');
+    await select('ja');
+    response = () => new Response(null, { status: 502 });
+    await select('en');
+    expect(doc.body.textContent).toContain('无法读取');
+    expect(doc.body.textContent).not.toContain('只在英语显示的记录');
+    response = () => Response.json({ items: [{ text: '损坏' }] });
+    await retry();
+    expect(doc.body.textContent).toContain('无法读取');
+    response = () => Response.json({ items: [] });
+    await retry();
+    expect(doc.body.textContent).toContain('没有可显示的消息');
+    await select('ja');
+    const late = Promise.withResolvers<Response>();
+    const reads: AbortSignal[] = [];
+    response = signal => {
+      if (signal) reads.push(signal);
+      return late.promise;
+    };
+    await select('en');
+    expect(doc.body.textContent).toContain('正在恢复');
+    await act(async () => { doc.querySelector<HTMLButtonElement>('button[aria-label="新对话"]')?.click(); });
+    expect(reads[0]?.aborted).toBe(true);
+    late.resolve(Response.json({ items: [{ turnId: 'late', type: 'assistant_message', text: '迟到的历史' }] }));
+    await flush();
+    expect(doc.body.textContent).not.toContain('迟到的历史');
+    expect(doc.body.textContent).not.toContain('正在恢复');
+    expect(usePreferencesStore.getState().coachScopes['en']?.threadId).toBe('');
+    expect(fetched.length).toBe(6);
+    expect(fetched.every(url => url.includes('/english/items?'))).toBe(true);
+  } finally {
+    await act(async () => { dom!.root.render(null); });
+    await client.cancelQueries();
+    client.clear();
+    useUserProfileStore.setState({ profile });
+    usePreferencesStore.setState({ coachScopes: scopes });
+    globalThis.fetch = originalFetch;
+  }
+});
+
+it('本机连接和所选模型配置分开显示，未确认的偏好不冒充默认模型', async () => {
+  await freshDom();
+  mockInfra();
+  mock.module('../../../hooks/useAgentGateway.js', () => ({
+    useAgentGateway: () => ({ isConnected: true, sendTurnStream: () => false, interruptTurn: () => {}, connect: () => {} }),
+  }));
+  const { AgentChatPanel } = await import('../../AgentChatPanel.js');
+  const { usePreferencesStore: prefs } = await import('../../../stores/usePreferencesStore.js');
+  const { useUserProfileStore } = await import('../../../stores/useUserProfileStore.js');
+  const { AGENT_QUERY_KEYS: keys } = await import('../../../queries/useAgentQueries.js');
+  const state = prefs.getState();
+  const language = useUserProfileStore.getState().profile.targetLanguage;
+  const doc = dom!.dom.window.document;
+  const originalFetch = globalThis.fetch;
+  const client = makeClient();
+  const runtime = (configured: boolean | null) => ({
+    id: 'codex-native', label: 'ChatGPT', hint: '', configured, capabilities: { supportsHistory: true },
+  });
+  const other = { id: 'opencode', label: 'OpenCode', hint: '', configured: true, capabilities: { supportsHistory: false } };
+  globalThis.fetch = Object.assign(async (url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.endsWith('/runtimes')) return Response.json({ runtimes: [runtime(false), other] });
+    if (path.includes('/options')) return Response.json({ models: [], efforts: [], error: '暂时无法读取模型。' });
+    return Response.json({ available: true, sessions: [], items: [] });
+  }, { preconnect: originalFetch.preconnect });
+  const flush = async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  };
+  try {
+    prefs.setState({ agentRuntimeId: 'opencode' });
+    state.setCoachScope(language, { runtimeId: 'codex-native', modelId: 'gpt-6-luna', threadId: '' });
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><AgentChatPanel /></QueryClientProvider>); });
+    await flush();
+    expect(doc.body.textContent).not.toContain('助手就绪');
+    expect(doc.body.textContent).toContain('未检测到配置');
+    expect(doc.body.textContent).not.toContain('无历史面板');
+    expect(doc.body.textContent).not.toContain('OpenCode');
+    expect(doc.querySelector('[aria-label="选择模型"]')?.textContent).toContain('gpt-6-luna');
+    expect(doc.body.textContent).not.toContain('可继续文字对话');
+    for (const configured of [null, true]) {
+      await act(async () => { client.setQueryData(keys.RUNTIMES, [runtime(configured), other]); });
+      await flush();
+      expect(doc.body.textContent).toContain(configured ? '已检测到配置' : '配置待确认');
+      expect(doc.body.textContent).not.toContain('助手就绪');
+    }
+  } finally {
+    await act(async () => { dom!.root.render(null); });
+    await client.cancelQueries();
+    client.clear();
+    prefs.setState({ coachScopes: state.coachScopes, agentRuntimeId: state.agentRuntimeId });
+    globalThis.fetch = originalFetch;
+  }
 });
 
 it('打开导师不改写运行时默认或尚未确认的思考偏好', async () => {

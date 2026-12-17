@@ -1,6 +1,6 @@
 import type { AgentAdapter, AgentImageAttachment } from '@lexdistill/agent-runtime';
 import { BusinessError, err, generateId, ok, logger, translateToBusinessError, type Result } from '@lexdistill/shared';
-import { TextbookPipelineSettingsSchema, type TocEntry } from '@lexdistill/document-model';
+import { DEFAULT_TEXTBOOK_PIPELINE_SETTINGS, type TextbookPipelineSettings, type TocEntry } from '@lexdistill/document-model';
 import { buildTocExtractionPrompt, buildTocExtractionPromptForEmbeddedImages, buildTocExtractionPromptForEmbeddedText } from './prompts/toc-extraction-prompt.js';
 import { LibraryProposeTocTool, type ProposedToc } from '../tools/library-propose-toc-tool.js';
 import type { ImportMonitor } from './import-monitor.js';
@@ -9,6 +9,7 @@ import { awaitModelActivity } from './model-activity-deadline.js';
 
 export interface ExtractTocWithLlmInput {
   userId: string; title?: string | undefined; language?: string | undefined;
+  timeouts?: Pick<TextbookPipelineSettings, 'firstResponseTimeoutMs' | 'stallTimeoutMs' | 'wallTimeoutMs'>;
   pdfFile: PdfTaskFile; model?: string | undefined; effort?: string | undefined;
   adapter: AgentAdapter; proposalTool: LibraryProposeTocTool; traceId?: string;
   monitor?: ImportMonitor; signal?: AbortSignal;
@@ -103,7 +104,8 @@ export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<
       message,
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
     })[Symbol.asyncIterator]();
-    const budgets = TextbookPipelineSettingsSchema.parse({});
+    const budgets = input.timeouts ?? DEFAULT_TEXTBOOK_PIPELINE_SETTINGS;
+    const wall = setTimeout(() => controller.abort(new BusinessError('E_AGENT_WALL_TIMEOUT', '目录识别超过总时限，已停止本次请求。', 'AGENT_RUNTIME', true)), budgets.wallTimeoutMs);
     let first = true, completed = false, deadline = Date.now() + budgets.firstResponseTimeoutMs;
     try {
       while (true) {
@@ -125,6 +127,7 @@ export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<
         ...(parentIndex !== undefined ? { parentId: `toc-${parentIndex + 1}` } : {}),
       })) });
     } finally {
+      clearTimeout(wall);
       input.proposalTool.end(sessionId);
       controller.signal.removeEventListener('abort', interrupt);
       void iterator.return?.().catch(cause => logger.warn('目录响应流收尾失败', { cause: String(cause) }));

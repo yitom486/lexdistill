@@ -33,6 +33,7 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
   const [monitorOpen, setMonitorOpen] = useState(false);
 
   const clear = () => {
+    flow.smart.cancel();
     props.setPdfPath(''); props.setPdfFile(null); props.setDocPath(''); props.setDocUrl('');
     props.setParseError(null); props.setPdfFileError(null);
     flow.setEntries(null); flow.setStep(1);
@@ -46,7 +47,7 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
   const steps = [
     { id: 1, label: '1. 选择教材', desc: '上传 PDF / 电子书', icon: BookOpen },
     { id: 2, label: '2. 核对目录', desc: '确认章节与页码', icon: Layers },
-    { id: 3, label: '3. 整理内容', desc: 'Agent池并发提炼', icon: Bot },
+    { id: 3, label: '3. 整理内容', desc: '逐章提取并保存', icon: Bot },
   ];
 
   return (
@@ -56,7 +57,8 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
         {steps.map((st, idx) => {
           const isActive = flow.step === st.id;
           const isDone = flow.step > st.id;
-          const isDisabled = (st.id === 2 && (!flow.filename || flow.activeJob?.status === 'running')) || 
+          const isDisabled = flow.smart.pending || flow.startMutation.isPending ||
+                             (st.id === 2 && (!flow.filename || flow.activeJob?.status === 'running')) ||
                              (st.id === 3 && (!flow.entries && !flow.activeJob)) || 
                              (st.id === 1 && flow.activeJob?.status === 'running');
           const Icon = st.icon;

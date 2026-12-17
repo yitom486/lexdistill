@@ -12,7 +12,7 @@ import { useGenerationTasksQuery, useGenerationTaskQuery } from '../../queries/g
  */
 export function GenerationWorkbench({ userId, track }: { userId: string; track: TrackLanguage }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const tasks = useGenerationTasksQuery(userId);
+  const tasks = useGenerationTasksQuery(userId, track);
   const task = useGenerationTaskQuery(userId, selectedTaskId);
   const snapshot = task.data;
   const paperId = snapshot?.papers.length ? snapshot.papers[snapshot.papers.length - 1]!.paperId : null;

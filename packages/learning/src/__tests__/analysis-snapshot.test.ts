@@ -130,7 +130,7 @@ describe('buildAnalysisSnapshot (learning use case)', () => {
     if (isErr(res)) expect(res.error.code).toBe('E_NOT_FOUND');
   });
 
-  it('到期卡/错题读取失败 → 计数回退 0，快照仍成功', async () => {
+  it('到期卡/错题读取失败时停止分析，不把未知写成零', async () => {
     const res = await buildAnalysisSnapshot(
       portsWith({
         getDueCardsCount: async () => err(new BusinessError('E_DB', '库错', 'DATABASE', true)),
@@ -139,10 +139,7 @@ describe('buildAnalysisSnapshot (learning use case)', () => {
       }),
       { userId: 'u1', assembledAt: ASSEMBLED_AT }
     );
-    expect(isOk(res)).toBe(true);
-    if (!isOk(res)) return;
-    expect(res.value.dueCardsCount).toBe(0);
-    expect(res.value.unresolvedMistakesCount).toBe(0);
+    expect(res).toMatchObject({ ok: false, error: { code: 'E_DB' } });
   });
 
   it('时间戳回声：assembledAt 原样采用（包内不读时钟）', async () => {

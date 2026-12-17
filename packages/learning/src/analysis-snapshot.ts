@@ -1,4 +1,4 @@
-import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
 import {
   summarizeLearningEvidence,
   type LearnerProfileSnapshot,
@@ -21,6 +21,9 @@ export interface AnalysisSnapshot {
   overallLevel: string;
   learnerLevel?: string | undefined;
   studyGoal?: string | undefined;
+  conversationGoal?: boolean | undefined;
+  examTargetScore?: number | null | undefined;
+  examDate?: string | null | undefined;
   streakDays?: number | undefined;
   dailyGoalQuizzes?: number | undefined;
   dailyGoalCards?: number | undefined;
@@ -48,21 +51,22 @@ export interface AnalysisSnapshot {
 export interface AnalysisSnapshotPorts {
   /** 学习者画像快照（失败原样返回，不回退）。 */
   getProfileSnapshot(): Promise<Result<LearnerProfileSnapshot, BusinessError>>;
-  /** 到期卡计数（失败回退 0）。 */
+  /** 到期卡计数。 */
   getDueCardsCount(language: TargetLanguage): Promise<Result<number, BusinessError>>;
-  /** 未解决错题计数（失败回退 0）。 */
+  /** 未解决错题计数。 */
   getUnresolvedMistakesCount(language: TargetLanguage): Promise<Result<number, BusinessError>>;
 }
 
 export interface AssembleSnapshotInput {
   userId: string;
+  language?: TargetLanguage | undefined;
   /** 组装时间（调用方时钟）。 */
   assembledAt: string;
 }
 
 /**
  * 组装不可变学习快照（供分析与本地规则回退共用）。
- * 容错语义：profile 失败原样返回；到期卡/错题失败计数为 0。
+ * 任一必需数据缺失就返回错误，避免缓存或向模型发送虚假的零。
  */
 export async function buildAnalysisSnapshot(
   ports: AnalysisSnapshotPorts,
@@ -71,13 +75,21 @@ export async function buildAnalysisSnapshot(
   const profileRes = await ports.getProfileSnapshot();
   if (!isOk(profileRes)) return profileRes;
   const profile = profileRes.value;
+  if (profile.userId !== input.userId ||
+      (input.language && profile.targetLanguage !== input.language) ||
+      (profile.profile && (profile.profile.userId !== input.userId || profile.profile.targetLanguage !== profile.targetLanguage)) ||
+      (profile.dailyTask && (profile.dailyTask.userId !== input.userId || profile.dailyTask.language !== profile.targetLanguage))) {
+    return err(new BusinessError('E_ANALYSIS_SCOPE', '学员或学习语种已变化，请重新读取。', 'LEARNER_STATE'));
+  }
 
   const [dueRes, mistakesRes] = await Promise.all([
     ports.getDueCardsCount(profile.targetLanguage),
     ports.getUnresolvedMistakesCount(profile.targetLanguage),
   ]);
-  const dueCardsCount = isOk(dueRes) ? dueRes.value : 0;
-  const unresolvedMistakesCount = isOk(mistakesRes) ? mistakesRes.value : 0;
+  if (!isOk(dueRes)) return dueRes;
+  if (!isOk(mistakesRes)) return mistakesRes;
+  const dueCardsCount = dueRes.value;
+  const unresolvedMistakesCount = mistakesRes.value;
 
   return ok({
     userId: input.userId,
@@ -86,6 +98,9 @@ export async function buildAnalysisSnapshot(
     practiceEvidence: summarizeLearningEvidence(profile.allMetrics, profile.targetLanguage),
     learnerLevel: profile.profile?.learnerLevel,
     studyGoal: profile.profile?.studyGoal,
+    conversationGoal: profile.profile?.conversationGoal,
+    examTargetScore: profile.profile?.examTargetScore,
+    examDate: profile.profile?.examDate,
     streakDays: profile.profile?.streakDays,
     dailyGoalQuizzes: profile.profile?.dailyGoalQuizzes,
     dailyGoalCards: profile.profile?.dailyGoalCards,

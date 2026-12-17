@@ -1,11 +1,14 @@
+import { createPrintedAnswerRoutes } from './printed-answer-routes.js';
+import { createAssessmentRoutes } from './assessment-routes.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { validator } from 'hono/validator';
-import { isOk, BusinessError } from '@lexdistill/shared';
+import { isOk, BusinessError, generateId } from '@lexdistill/shared';
 import { ExamCommandSchema, ExamGoalSchema, ExamItemIdSchema, WarmupCommandSchema, UpdateLearnerProfileSchema, TargetLanguageSchema, type LearnerProfile } from '@lexdistill/protocol';
 import type { MistakeEntry } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import { runLearningAnalysis, buildAnalysisSnapshot } from '../application/learning-analysis.js';
+import { buildLocalRuleReport } from '@lexdistill/ai-content';
+import { buildAnalysisSnapshot, runLearningAnalysis } from '../application/learning-analysis.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
 const examParams = z.object({ userId: z.string().trim().min(1), goal: ExamGoalSchema });
@@ -17,6 +20,8 @@ const invalidExam = () => new BusinessError('E_EXAM_REQUEST', '专项练习参�
 /** 学习进度域路由：画像、每日任务/计划、学习分析、错题（G2 迁移，行为不变）。 */
 export function createLearningProgressRoutes(deps: GatewayDeps) {
   return new Hono()
+  .route('/api/textbook-keys', createPrintedAnswerRoutes(deps))
+  .route('/api/assessment', createAssessmentRoutes(deps))
   .get('/api/profile/:userId', async (c) => {
     const userId = c.req.param('userId');
     const lang = c.req.query('lang');
@@ -151,22 +156,40 @@ export function createLearningProgressRoutes(deps: GatewayDeps) {
       }
     }
   )
+  .get('/api/learning/history/:userId', c => {
+    const query = z.object({
+      lang: TargetLanguageSchema, limit: z.coerce.number().int().min(1).max(100).default(30),
+      offset: z.coerce.number().int().nonnegative().max(10_000_000).default(0),
+    }).strict().safeParse(c.req.query());
+    if (!query.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '请检查语种和分页范围。', 'VALIDATION'));
+    try {
+      return c.json(deps.repo.practiceHistory(c.req.param('userId'), query.data.lang, query.data.limit, query.data.offset));
+    } catch (cause) { return formatBusinessErrorResponse(c, cause, 'practiceHistory'); }
+  })
   // P4-C：AI 学习分析（缓存 + 模型 + 本地规则回退）
   .get('/api/learning/analysis/:userId', async (c) => {
     try {
       const userId = c.req.param('userId');
+      const lang = TargetLanguageSchema.optional().safeParse(c.req.query('lang'));
+      if (!lang.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '无效的学习语种。', 'VALIDATION'));
       const forceRefresh = c.req.query('refresh') === '1';
+      if (!forceRefresh) {
+        // 打开页面、重新联网和查询失效都只能读取本地事实。
+        const result = await buildAnalysisSnapshot(deps.repo, userId, lang.data);
+        if (!isOk(result)) return formatBusinessErrorResponse(c, result.error);
+        return c.json(buildLocalRuleReport(result.value, result.value.assembledAt));
+      }
       const model = c.req.query('model') || undefined;
       const runtimeId = c.req.query('runtimeId') || undefined;
-      const res = await runLearningAnalysis({
-        adapter: deps.server.resolveAgentAdapter(runtimeId),
-        repo: deps.repo,
-        userId,
-        forceRefresh,
-        model,
+      const report = await deps.server.assessmentTurns.run(generateId('analysis'), c.req.raw.signal, async signal => {
+        const result = await runLearningAnalysis({
+          adapter: deps.server.resolveAgentAdapter(runtimeId),
+          repo: deps.repo, userId, language: lang.data, runtimeId, forceRefresh, signal, model,
+        });
+        if (!isOk(result)) throw result.error;
+        return result.value;
       });
-      if (isOk(res)) return c.json(res.value);
-      return formatBusinessErrorResponse(c, res.error);
+      return c.json(report);
     } catch (e: unknown) {
       return formatBusinessErrorResponse(c, e, 'runLearningAnalysis');
     }

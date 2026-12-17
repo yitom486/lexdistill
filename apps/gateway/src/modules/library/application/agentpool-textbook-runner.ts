@@ -8,12 +8,15 @@
  * 取消/超时可达实际活动请求；首响应与 stall 判定只依据真实活动标记。
  */
 import { BusinessError, generateId, translateToBusinessError, type Result } from '@lexdistill/shared';
+import { PdfInventory } from '../tools/pdf-inventory.js';
+import type { LessonContentBuffer } from '../tools/lesson-content-buffer.js';
+import { TEXTBOOK_MCP_READ_TOOLS, TEXTBOOK_MCP_WRITE_TOOLS, buildTextbookWorkerMcpServer } from '../mcp/textbook-mcp-catalog.js';
+import { readChapterImages } from './pdf-import/chapter-images.js';
 import type { AgentPoolLease } from '@lexdistill/agent-runtime';
 import type { TextbookLessonStage, TextbookModelActivity } from '@lexdistill/document-model';
 import type { AgentPoolDriver } from '@lexdistill/agent-runtime';
 import { AcpChapterDriver } from '../../../infrastructure/acp/chapter-driver.js';
 import { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
-import { buildTextbookWorkerMcpServer } from '../mcp/textbook-mcp-catalog.js';
 import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { buildLessonExtractionPrompt } from './prompts/lesson-extraction-prompt.js';
 import type { LessonExtractionJob } from './lesson-batch-extractor.js';
@@ -64,10 +67,14 @@ export interface AgentpoolRunInput {
    * 缺席时直接使用静态 job（文字版与测试 harness 走此路）。
    */
   prepareChapter?: (job: LessonExtractionJob, signal: AbortSignal) => Promise<Result<LessonExtractionJob, BusinessError>>;
+  releaseChapter?: (job: LessonExtractionJob) => Promise<void>;
 }
 
+// The native SDK allows five seconds for the interrupt RPC. Only the original turn proves cancellation.
+const CHAPTER_STOP_TIMEOUT_MS = 5_000;
+
 const EXTRACTION_CLOSING =
-  '当前轮只处理系统指定的章节 PDF，自行读取本轮文件。历史材料只作对话历史，不作为本章事实来源。依据本章实际内容选择可用工具提交，类别缺失就省略，不凑齐类别、不生成原文没有的知识点。只填写内容，不填写系统身份、页码或数据库 ID；修改与删除使用本次任务工具回执中的引用。工具报错时按错误说明修正，不能宣称已成功。完成工具提交后返回一句简短结束说明，最终保存结果由系统决定。';
+  '只提取本轮提供的章节内容。依据本章实际内容选择可用工具提交，类别缺失就省略，不凑齐类别、不生成原文没有的知识点。只填写内容，不填写系统身份或数据库 ID，查询和清单使用原 PDF 物理页码；修改与删除使用本次任务工具回执中的引用。工具报错时按错误说明修正，不能宣称已成功。完成工具提交后返回一句简短结束说明，最终保存结果由系统决定。';
 
 export interface AgentpoolBoot {
   driver: AgentPoolDriver;
@@ -93,8 +100,8 @@ export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCou
       ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
-      mcpServersForWorker: index => {
-        const path = workerPaths[index];
+      mcpServersForWorker: async (index, renew) => {
+        const path = renew ? await input.registry.renewWorker(taskToken, index) : workerPaths[index];
         return path ? [buildTextbookWorkerMcpServer(index, input.gatewayBaseUrl, path)] : [];
       },
       poolSize: workerCount,
@@ -102,8 +109,22 @@ export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCou
     return { driver, taskToken, workerCount };
   } catch (cause) {
     // 池建不起来：任务端点不能 orphan，直接撤销再抛。
-    input.registry.revokeTask(taskToken);
+    await input.registry.revokeTask(taskToken);
     throw cause;
+  }
+}
+
+// A terminal rate limit applies to this import only. Already dispatched turns own their receipts.
+class ChapterDispatch {
+  leaseError?: BusinessError;
+  blocked?: BusinessError;
+
+  observe(error: BusinessError) {
+    if (error.code === 'E_ACP_RATE_LIMIT') this.blocked ??= error;
+  }
+
+  check() {
+    if (this.blocked) throw this.blocked;
   }
 }
 
@@ -122,22 +143,23 @@ export async function runAgentpoolWorkers(input: AgentpoolRunInput, boot: Agentp
   input.signal.addEventListener('abort', abortAll, { once: true });
   try {
     // 空闲领任务：各循环不带序号领租约（池给空闲 Worker），从共享游标取下一章；
-    // 同一租约可连续做多章，会话连续性由池侧保持。领不到租约的循环直接退出，
+    // 租约保持工作槽，换章前替换会话与端点，章内重试保留上下文。领不到租约的循环直接退出，
     // 它没拿到的章节由存活循环接走；最后仍无人认领的逐项记失败。
     let cursor = 0;
     const attempted = new Array<boolean>(input.jobs.length).fill(false);
-    const leaseFailure: { error?: BusinessError } = {};
+    const dispatch = new ChapterDispatch();
     const next = (): LessonExtractionJob | undefined => {
+      if (dispatch.blocked) return undefined;
       const index = cursor++;
       if (index >= input.jobs.length) return undefined;
       attempted[index] = true;
       return input.jobs[index];
     };
     await Promise.all(
-      Array.from({ length: boot.workerCount }, () => runWorker(input, boot.driver, boot.taskToken, next, activeLeases, leaseFailure)),
+      Array.from({ length: boot.workerCount }, () => runWorker(input, boot.driver, boot.taskToken, next, activeLeases, dispatch)),
     );
     for (let index = 0; index < input.jobs.length; index++) {
-      if (!attempted[index]) input.fail(input.jobs[index]!.lessonId, leaseFailure.error ?? new BusinessError('E_AGENTPOOL_LEASE', '无可用会话执行本章', 'AGENT_RUNTIME'));
+      if (!attempted[index]) input.fail(input.jobs[index]!.lessonId, dispatch.blocked ?? dispatch.leaseError ?? new BusinessError('E_AGENTPOOL_LEASE', '无可用会话执行本章', 'AGENT_RUNTIME'));
     }
   } finally {
     input.signal.removeEventListener('abort', abortAll);
@@ -168,7 +190,12 @@ export async function closeAgentpoolChapters(
     const error = cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'AGENT_RUNTIME', fallbackMessage: '会话池关闭失败' });
     input.monitor?.record('model', 'failed', { code: error.code, message: error.userMessage }, undefined);
   } finally {
-    input.registry.revokeTask(boot.taskToken);
+    try {
+      await input.registry.revokeTask(boot.taskToken);
+    } catch {
+      driverCloseFailed = true;
+      input.monitor?.record('model', 'failed', { code: 'E_MCP_CLOSE', message: '教材工具端点未确认释放。' }, undefined);
+    }
   }
   return { driverCloseFailed };
 }
@@ -190,7 +217,7 @@ async function runWorker(
   taskToken: string,
   next: () => LessonExtractionJob | undefined,
   activeLeases: Set<AgentPoolLease>,
-  leaseFailure: { error?: BusinessError },
+  dispatch: ChapterDispatch,
 ): Promise<void> {
   let lease: AgentPoolLease | undefined;
   try {
@@ -198,20 +225,35 @@ async function runWorker(
   } catch (cause) {
     // 领不到租约只记错误退出，不预占章节；剩余章节由存活循环接走。
     const error = chapterFailure(cause);
-    if (!leaseFailure.error) leaseFailure.error = error;
+    dispatch.observe(error);
+    dispatch.leaseError ??= error;
     input.monitor?.record('model', 'failed', { code: error.code, message: error.userMessage }, undefined);
     return;
   }
   // 租约的真实序号决定本循环拿到的 Worker：MCP 端点与作用域按它映射。
   const workerIndex = lease.agentIndex;
   activeLeases.add(lease);
+  let previous: LessonExtractionJob | undefined;
   try {
     for (;;) {
       if (input.signal.aborted) return;
       const job = next();
       if (!job) return;
+      if (previous) {
+        try {
+          await driver.renew(lease);
+          await input.releaseChapter?.(previous);
+        } catch (cause) {
+          const error = chapterFailure(cause);
+          dispatch.observe(error);
+          input.fail(job.lessonId, error);
+          return;
+        }
+        if (input.signal.aborted) return;
+      }
+      previous = job;
       try {
-        const state = await runChapter(input, driver, taskToken, workerIndex, lease, job);
+        const state = await runChapter(input, driver, taskToken, workerIndex, lease, job, dispatch);
         if (state === 'retire') return;
       } catch (cause) {
         input.fail(job.lessonId, chapterFailure(cause));
@@ -230,22 +272,37 @@ async function runChapter(
   workerIndex: number,
   lease: AgentPoolLease,
   job: LessonExtractionJob,
+  dispatch: ChapterDispatch,
 ): Promise<void | 'retire'> {
+  dispatch.check();
   const emptyStats = { vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPassage: false };
-  const toolNames = ['write_grammar', 'write_vocabulary', 'write_exercises', 'write_articles', 'write_sentences', 'write_material'];
-  input.emit(job.lessonId, 'extracting');
-  // 开工备料（扫描版烘图）：与模型轮次重叠，首轮不被拖住；幂等，重试不重复烘。
-  if (input.prepareChapter && job.pdfFile) {
+  if (input.prepareChapter) {
+    input.emit(job.lessonId, 'preparing');
     const prepared = await input.prepareChapter(job, input.signal);
     if (!prepared.ok) {
       if (!input.signal.aborted) input.fail(job.lessonId, prepared.error);
       return;
     }
-    job.pdfFile = prepared.value.pdfFile ?? job.pdfFile;
+    if (prepared.value.pdfFile) {
+      job.pdfFile = prepared.value.pdfFile;
+      job.text = prepared.value.text;
+      if (prepared.value.pageTexts) job.pageTexts = prepared.value.pageTexts;
+    }
   }
+  const pages = job.pdfFile ? await readChapterImages(job.pdfFile, input.signal) : undefined;
+  const inventory = job.pdfFile ? new PdfInventory({ pages: job.pdfFile.originalPages, text: job.pageTexts ?? new Map() }) : undefined;
+  let repairBuffer: LessonContentBuffer | undefined;
+  input.emit(job.lessonId, 'extracting');
   let lastError: BusinessError | undefined;
   let lastAttemptId: string | undefined;
   for (let attempt = 0; attempt <= input.modelRetries && !input.signal.aborted; attempt++) {
+    dispatch.check();
+    if (repairBuffer) {
+      // A fresh reader sees the original pages and the gaps. The old MCP endpoint is no longer valid.
+      await driver.renew(lease);
+      dispatch.check();
+      if (input.signal.aborted) return;
+    }
     // 每轮新建作用域（上一轮引用自动过期），与原生流每轮重建 submission 一致。
     const sessionId = `pool-worker-${workerIndex}`;
     const scope = input.registry.setChapter(taskToken, workerIndex, {
@@ -254,6 +311,9 @@ async function runChapter(
       lessonId: job.lessonId,
       assignmentId: generateId('chapter_attempt'),
       allowAiExercises: job.allowAiExercises,
+      ...(job.reader ? { reader: job.reader } : {}),
+      ...(inventory ? { inventory } : {}),
+      ...(repairBuffer ? { repairBuffer } : {}),
       ...(input.forceOverwrite ? { replaceContent: true } : {}),
       signal: input.signal,
       ...(input.toolRepairRetries !== undefined ? { toolRepairRetries: input.toolRepairRetries } : {}),
@@ -272,15 +332,17 @@ async function runChapter(
         { nodeId: job.lessonId, sessionId, attemptId: scope.assignment.assignmentId });
     }
     await input.onChapterScope?.(scope, job, attempt);
-    if (input.signal.aborted) {
+    if (input.signal.aborted || dispatch.blocked) {
       scope.revoke();
+      dispatch.check();
       return;
     }
     const prompt = `${buildLessonExtractionPrompt(
       job,
-      toolNames,
+      [...(inventory ? ['inventory_pages'] : []), ...(job.reader ? TEXTBOOK_MCP_READ_TOOLS : ['inspect_saved_content']), ...TEXTBOOK_MCP_WRITE_TOOLS],
       lastError ? `${lastError.userMessage}${lastError.category === 'VALIDATION' && lastError.internalDetails ? `\n具体校验问题：${JSON.stringify(lastError.internalDetails)}` : ''}` : undefined,
     )}\n\n${EXTRACTION_CLOSING}`;
+    repairBuffer = undefined;
     const request = input.importTaskId ? {
       userId: input.userId, documentId: input.documentId, chapterId: job.lessonId,
       taskId: input.importTaskId, attemptId: scope.assignment.assignmentId,
@@ -296,9 +358,10 @@ async function runChapter(
         scope.revoke();
         throw claimed.error;
       }
-      if (input.signal.aborted) {
+      if (input.signal.aborted || dispatch.blocked) {
         scope.revoke();
         await settle();
+        dispatch.check();
         return;
       }
     }
@@ -307,12 +370,13 @@ async function runChapter(
     let lastActivityAt = startedAt;
     input.monitor?.record('model', 'input', { message: prompt, model: input.model ?? null, effort: input.effort ?? null, chapterTitle: job.title, contextMode: 'pool-worker' },
       { nodeId: job.lessonId, sessionId: `pool-worker-${workerIndex}`, attemptId: scope.assignment.assignmentId });
-    const askPromise = driver.ask(lease, prompt).then(
+    const askPromise = driver.ask(lease, prompt, pages).then(
       result => ({ ok: true as const, result }),
-      (cause: unknown) => ({
-        ok: false as const,
-        error: cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'AGENT_RUNTIME', fallbackMessage: '本章模型处理失败' }),
-      }),
+      (cause: unknown) => {
+        const error = chapterFailure(cause);
+        dispatch.observe(error);
+        return { ok: false as const, error };
+      },
     );
     // 轮询间隔按超时配置自适应：生产 60s/120s 配 2s 粒度；测试小超时配 25ms 粒度，超时即失败、不空等。
     const pollMs = Math.min(2000, Math.max(25, Math.floor(Math.min(input.firstResponseTimeoutMs, input.stallTimeoutMs) / 5)));
@@ -325,7 +389,7 @@ async function runChapter(
         if (!input.signal.aborted) driver.cancel(lease);
         const stopped = await Promise.race([
           askPromise,
-          new Promise<void>(resolve => { timer = setTimeout(resolve, 1_000); }),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, CHAPTER_STOP_TIMEOUT_MS); }),
         ]);
         confirmed = stopped?.ok === true && stopped.result.stopReason === 'cancelled';
       } catch {
@@ -385,8 +449,11 @@ async function runChapter(
     if (input.signal.aborted || (stopReason !== 'end_turn' && stopReason !== 'completed')) {
       scope.revoke();
       const known = ['cancelled', 'refusal', 'max_tokens', 'end_turn', 'completed'].includes(stopReason);
+      if (input.signal.aborted) {
+        if (stopReason === 'cancelled') await settle();
+        return 'retire';
+      }
       if (known) await settle();
-      if (input.signal.aborted) return;
       input.fail(job.lessonId, stopReason === 'cancelled'
         ? new BusinessError('E_CANCELLED', '引擎已取消本章提炼。', 'AGENT_RUNTIME')
         : new BusinessError('E_AGENT_INCOMPLETE', '引擎未正常完成本章，未保存或重发。', 'AGENT_RUNTIME'));
@@ -407,6 +474,10 @@ async function runChapter(
       return;
     }
     lastError = finalized.error;
+    if (lastError.code === 'E_PDF_INCOMPLETE' && attempt < input.modelRetries) {
+      repairBuffer = submission.takeRepairBuffer();
+      scope.revoke();
+    }
     // 暂时性保存失败只重试保存，不重跑模型、不重复插入。
     if (finalized.error.category === 'DATABASE' && finalized.error.retryable) {
       for (let retry = 0; retry < input.storageRetries && !input.signal.aborted; retry++) {

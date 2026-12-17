@@ -37,6 +37,7 @@ export const ANALYSIS_SYSTEM_PROMPT = `你是 LexDistill 的学习分析助手�
 }
 约束：
 - 不得修改任何学习状态（分数、FSRS、掌握度）；只给建议。
+- 练习表现可能包含重做，档位是用户的学习起点。禁止据此推断语言等级、考试分数或整体能力。
 - suggestions 最多 5 条，按重要性排序。
 - 用与学习者母语一致的中文撰写。`;
 
@@ -69,9 +70,10 @@ export async function generateLearningAnalysisReport(
   input: GenerateAnalysisInput
 ): Promise<Result<LearningAnalysisReport, BusinessError>> {
   const { snapshot } = input;
+  const { userId: _owner, ...facts } = snapshot;
   const textRes = await ports.generateText({
     systemPrompt: ANALYSIS_SYSTEM_PROMPT,
-    message: `学习快照：\n${JSON.stringify(snapshot, null, 2)}`,
+    message: `学习快照：\n${JSON.stringify(facts, null, 2)}`,
     tools: [],
   });
   if (!isOk(textRes)) return textRes;

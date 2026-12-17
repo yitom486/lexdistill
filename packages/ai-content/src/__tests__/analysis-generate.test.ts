@@ -102,7 +102,8 @@ describe('generateLearningAnalysisReport', () => {
     const res = await generateLearningAnalysisReport(portsWith(GOOD_TEXT, captured), input());
     expect(isOk(res)).toBe(true);
     expect(captured.systemPrompt).toBe(ANALYSIS_SYSTEM_PROMPT);
-    expect(String(captured.message)).toContain('u1');
+    expect(String(captured.message)).not.toContain('u1');
+    expect(String(captured.message)).toContain('targetLanguage');
     expect(captured.tools).toEqual([]);
   });
 });

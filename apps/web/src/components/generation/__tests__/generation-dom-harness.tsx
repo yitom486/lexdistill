@@ -11,6 +11,7 @@ import { DrizzleLearnerRepository } from '../../../../../gateway/src/infrastruct
 import { SqliteQuestionGenerationRepository } from '../../../../../../packages/storage-sqlite/src/adapters/practice/question-generation-repository.js';
 import { GenerationTaskService } from '../../../../../gateway/src/modules/question-generation/service.js';
 import { GenerationRunManager } from '../../../../../gateway/src/modules/question-generation/run-manager.js';
+import { createLearningProgressRoutes } from '../../../../../gateway/src/modules/learning-progress/http/learning-progress-routes.js';
 import { createGenerationRoutes } from '../../../../../gateway/src/modules/question-generation/http/generation-routes.js';
 import { createBankGradingRoutes } from '../../../../../gateway/src/modules/practice/http/bank-grading-routes.js';
 import { GatewayServer } from '../../../../../gateway/src/runtime/gateway-runtime.js';
@@ -157,7 +158,7 @@ export interface DomHarness {
 }
 
 /** 真实后端（Hono + Drizzle + 出题服务/调度）+ 受控模型 + 浏览器能力桩。 */
-export async function bootDomBackend(): Promise<DomHarness> {
+export async function bootDomBackend(fromSidebar = false, assessmentAdapter?: AgentAdapter, withToday = false): Promise<DomHarness> {
   const dom = await setupDom(true);
   const { GenerationWorkbench } = await import('../GenerationWorkbench.js');
   const { useUserProfileStore } = await import('../../../stores/useUserProfileStore.js');
@@ -223,6 +224,10 @@ export async function bootDomBackend(): Promise<DomHarness> {
     },
   };
   const server = new GatewayServer(repo, gradeAdapter as unknown as AgentAdapter);
+  const assessmentServer = assessmentAdapter ? new GatewayServer(repo, assessmentAdapter) : server;
+  if (assessmentAdapter) assessmentServer.getRuntimeOptions = async () => ({
+    models: [{ value: 'test-model', label: 'Test' }], efforts: ['low', 'medium'],
+  });
   const toolRegistry = new ToolRegistry();
   const runs = new GenerationRunManager({ service, repository: bank,
     resolveRunAdapter: () => ({
@@ -249,19 +254,32 @@ export async function bootDomBackend(): Promise<DomHarness> {
     // 创建时模型证伪桩：不断言探针语义（探针由网关单测覆盖），只放行本脚手架的 test-model。
     .route('/', createGenerationRoutes({ repo, generation: { service, runs },
       server: { checkRunModelEffort: async () => ({ dropModel: false, warnings: [] }) } } as unknown as GatewayDeps))
+    .route('/', createLearningProgressRoutes({ repo, server: assessmentServer, port: 0 }))
     .route('/', createBankGradingRoutes({ repo, server, port: 0 } as unknown as GatewayDeps))
     .get('/api/agent/runtimes', c => c.json({ runtimes: [
       { id: 'codex-native', label: 'ChatGPT', hint: '', configured: true,
         capabilities: { supportsHistory: true, supportsSessionTools: true } },
     ] }))
-    .get('/api/agent/runtimes/:id/options', c => c.json({ models: [{ value: 'test-model', label: 'Test' }], efforts: [] }))
-    .post('/api/task/activity/:userId', async c => {
-      activities.push(await c.req.json().catch(() => ({})));
-      return c.json({});
-    });
+    .get('/api/agent/runtimes/:id/options', c => c.json({ models: [{ value: 'test-model', label: 'Test' }], efforts: assessmentAdapter ? ['low','medium'] : [] }));
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if ((withToday && url.includes('/api/learning/plan/')) || url.includes('/api/assessment/') || url.includes('/api/learning/history/')) {
+      const response = await app.request(new Request(input, init));
+      if (failObjectiveOnce && url.endsWith('/submit')) {
+        failObjectiveOnce = false;
+        expect(response.ok).toBe(true);
+        throw new Error('Simulated lost response after commit');
+      }
+      return response;
+    }
     if (url.includes('/api/generation/') || url.includes('/api/agent/runtimes') || url.includes('/api/task/activity/')) {
+      if (url.includes('/api/task/activity/')) {
+        const req = new Request(input, init);
+        const payload = await req.clone().json();
+        const response = await app.request(req);
+        if (response.ok) activities.push(payload);
+        return response;
+      }
       if (url.includes('/audio/')) audioFetches.push(url);
       if (url.includes('/answers/') && (init?.method ?? 'GET') === 'POST' && !url.includes('/grade')) {
         answerPosts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
@@ -327,8 +345,33 @@ export async function bootDomBackend(): Promise<DomHarness> {
     });
     await settle();
   };
-  await act(async () => dom.root.render(
-    <QueryClientProvider client={client}><GenerationWorkbench userId={userId} track="en" /></QueryClientProvider>));
+  if (fromSidebar) {
+    const { AppSidebar } = await import('../../AppSidebar.js');
+    const { AppWorkbench } = await import('../../AppWorkbench.js');
+    const { useStudySessionStore } = await import('../../../stores/useStudySessionStore.js');
+    const { useLearningShell } = await import('../../../hooks/useLearningShell.js');
+    const { resolveGuardTab } = await import('../../../learning/learning-shell.js');
+    const { useStartLessonQuiz } = await import('../../../hooks/useCommandActions.js');
+    const { useLearnerProfileQuery } = await import('../../../queries/profile-plan-analysis.js');
+    const { useCardsQuery, useMistakesQuery, useAddCardsMutation } = await import('../../../queries/cards-mistakes-questions.js');
+    function Desktop() {
+      const shell = useLearningShell();
+      const tab = useStudySessionStore(s => s.activeTab);
+      const currentUserId = useUserProfileStore(s => s.profile.userId);
+      const cards = useCardsQuery();
+      const mistakes = useMistakesQuery();
+      const metrics = useLearnerProfileQuery();
+      const add = useAddCardsMutation();
+      const start = useStartLessonQuiz();
+      return <><AppSidebar />{((withToday && tab === 'TODAY') || tab === 'GENERATION' || tab === 'ASSESSMENT' || tab === 'RADAR') && <AppWorkbench activeTab={resolveGuardTab(shell.track, tab)}
+        shell={shell} profileUserId={currentUserId} cardsQuery={cards} mistakesQuery={mistakes} metricsQuery={metrics}
+        addCards={add} startLessonQuiz={start} />}</>;
+    }
+    await act(async () => dom.root.render(<QueryClientProvider client={client}><Desktop /></QueryClientProvider>));
+  } else {
+    await act(async () => dom.root.render(
+      <QueryClientProvider client={client}><GenerationWorkbench userId={userId} track="en" /></QueryClientProvider>));
+  }
 
   return {
     doc, repo, userId, flags, audioFetches, blobs, played, activities, settle, waitFor, click, cardFor, clickIn, typeIn,
@@ -341,6 +384,10 @@ export async function bootDomBackend(): Promise<DomHarness> {
         <QueryClientProvider client={client}><GenerationWorkbench userId={userId} track="en" /></QueryClientProvider>));
     },
     setTrack: async track => {
+      if (fromSidebar) {
+        await act(async () => useUserProfileStore.setState(s => ({ profile: { ...s.profile, targetLanguage: track } })));
+        return;
+      }
       await act(async () => dom.root.render(
         <QueryClientProvider client={client}><GenerationWorkbench userId={userId} track={track} /></QueryClientProvider>));
     },

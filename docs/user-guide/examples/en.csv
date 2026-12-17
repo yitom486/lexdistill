@@ -1,0 +1,3 @@
+id,language,type,skillId,level,passage,prompt,A,B,C,answer,explanation
+station-01,en,choice,en.reading.detail,B1,"The station café used to open at seven. From Monday, it will open at six on weekdays and at eight on weekends.",When will the café open on Tuesday?,At six,At seven,At eight,A,Tuesday 是工作日。调整后工作日六点营业。
+garden-02,en,fill,en.reading.detail,B1,"Visitors can borrow gloves at the garden gate. Watering cans are kept in the shed.",Where are the watering cans kept?,,,,the shed|in the shed|shed,第二句说明水壶放在工具棚里。

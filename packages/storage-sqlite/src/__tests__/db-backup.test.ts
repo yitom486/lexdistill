@@ -1,6 +1,6 @@
 ﻿import { describe, expect, it, afterEach } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, writeFile, readFile, link } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOk } from '@lexdistill/shared';
@@ -84,6 +84,24 @@ describe('exportDatabaseSnapshot (P5-1)', () => {
     const names = await readdir(dir);
     expect(names.filter((n) => n.includes('.tmp')).length).toBe(0);
     expect(names).toContain('backup.db');
+  });
+
+  it('拒绝源库硬链接和有旧日志的输出，保留原文件', async () => {
+    const dir = await workDir();
+    const sourcePath = join(dir, 'live.db');
+    const sqlite = fileDb(sourcePath);
+    const targetPath = join(dir, 'snapshot.db');
+    await writeFile(targetPath, 'previous');
+    await writeFile(targetPath + '-wal', 'previous-log');
+    const result = await exportDatabaseSnapshot({ sqlite }, { sourcePath, targetPath });
+    expect(result.ok).toBe(false);
+    expect(await readFile(targetPath, 'utf8')).toBe('previous');
+    expect(await readFile(targetPath + '-wal', 'utf8')).toBe('previous-log');
+    const alias = join(dir, 'alias.db');
+    await link(sourcePath, alias);
+    expect((await exportDatabaseSnapshot({ sqlite }, { sourcePath, targetPath: alias })).ok).toBe(false);
+    expect((await exportDatabaseSnapshot({ sqlite }, { sourcePath, targetPath: sourcePath + '-wal' })).ok).toBe(false);
+    expect((await readdir(dir)).filter(n => n.includes('.tmp'))).toEqual([]);
   });
 
   it('空库可导：零表快照仍合法', async () => {

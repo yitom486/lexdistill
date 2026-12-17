@@ -22,6 +22,12 @@ export const TocEntrySchema = z.object({
 });
 export type TocEntry = z.infer<typeof TocEntrySchema>;
 
+export const SmartOutlineSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('review'), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal('ready'), entries: z.array(TocEntrySchema).min(1), token: z.string().regex(/^[a-f0-9]{64}$/) }),
+]);
+export type SmartOutline = z.infer<typeof SmartOutlineSchema>;
+
 /** 用户确认后的独立目录保存；页码已换算为 PDF 物理页。 */
 export const SaveTextbookOutlineRequestSchema = z.object({
   traceId: z.string().min(1).optional(),

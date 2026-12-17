@@ -1,3 +1,4 @@
+import { practiceStatus } from '@lexdistill/learner-core';
 import { planReadingReview } from '../domain/reading-review.js';
 import { and, desc, eq } from 'drizzle-orm';
 import {
@@ -87,12 +88,7 @@ export async function recordReadingPractice(
         Math.max(0.05, Number((correctAttempts / totalAttempts).toFixed(2)))
       );
 
-      const status =
-        consecutiveErrors >= 2
-          ? 'WEAKNESS'
-          : proficiency >= 0.85 && totalAttempts >= 6
-          ? 'STRENGTH'
-          : 'NORMAL';
+      const status = practiceStatus({ totalAttempts, consecutiveErrors, proficiency });
 
       writeSkillMetric(deps, userId, {
         id: skillId,

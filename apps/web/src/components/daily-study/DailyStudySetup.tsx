@@ -17,11 +17,11 @@ interface DailyStudySetupProps {
   sources: StudySourceOption[];
   selectedSourceId: string;
   onSelectSource: (id: string) => void;
-  batchSize: 10 | 20;
-  onSelectBatchSize: (size: 10 | 20) => void;
+  dailyGoal: number;
+  onGoToReview: () => void;
   isRandom: boolean;
   onToggleRandom: () => void;
-  onStart: () => void;
+  onStart: (count: number) => void;
   isLoading: boolean;
   lockMessage?: string | null | undefined;
   unitWordCount?: number | undefined;
@@ -34,8 +34,8 @@ export function DailyStudySetup({
   sources,
   selectedSourceId,
   onSelectSource,
-  batchSize,
-  onSelectBatchSize,
+  dailyGoal,
+  onGoToReview,
   isRandom,
   onToggleRandom,
   onStart,
@@ -45,6 +45,9 @@ export function DailyStudySetup({
   sourcesError,
   onRetrySources,
 }: DailyStudySetupProps) {
+  const [selectedSize, selectSize] = React.useState(dailyGoal);
+  const batchSize = unitWordCount ?? selectedSize;
+  const reviewOnly = unitWordCount === undefined && batchSize === 0;
   const activeSource = sources.find((s) => s.id === selectedSourceId) || sources[0];
 
   return (
@@ -123,21 +126,22 @@ export function DailyStudySetup({
       {/* 学习参数配置 */}
       {unitWordCount === undefined && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-line pt-4">
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-ink">抽取数量</label>
-          <div className="flex gap-2">
-            {([10, 20] as const).map((size) => (
+          <span className="text-xs font-semibold text-ink">本轮抽取数量</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="本轮抽取数量">
+            {[...new Set([dailyGoal, 10, 20])].map(size => (
               <Button
                 key={size}
                 type="button"
                 size="sm"
+                aria-pressed={batchSize === size}
                 variant={batchSize === size ? 'secondary' : 'outline'}
                 className="flex-1 text-xs"
                 onClick={() => {
                   sound.playClick();
-                  onSelectBatchSize(size);
+                  selectSize(size);
                 }}
               >
-                {size} 词
+                {size === 0 ? '只复习' : `${size} 词`}
               </Button>
             ))}
           </div>
@@ -171,15 +175,16 @@ export function DailyStudySetup({
           type="button"
           size="default"
           className="w-full gap-2 text-sm font-semibold h-11"
-          disabled={isLoading || sourcesError || !activeSource || Boolean(lockMessage)}
+          disabled={!reviewOnly && (isLoading || sourcesError || !activeSource || !batchSize || Boolean(lockMessage))}
           onClick={() => {
             sound.playClick();
-            onStart();
+            if (reviewOnly) onGoToReview();
+            else onStart(batchSize);
           }}
         >
           <span className="flex items-center gap-1.5">
             <Rocket className="h-4 w-4" />
-            {unitWordCount !== undefined ? `开始学习本单元 ${unitWordCount} 词` : `开始学习今日 ${batchSize} 词`}
+            {reviewOnly ? '去复习闪卡' : unitWordCount !== undefined ? `开始学习本单元 ${unitWordCount} 词` : `开始学习今日 ${batchSize} 词`}
           </span>
           <ArrowRight className="h-4 w-4" />
         </Button>

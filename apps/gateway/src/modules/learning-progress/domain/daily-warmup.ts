@@ -46,7 +46,7 @@ export function prepareWarmup(raw: string | null, profile: LearnerProfile, date:
   if (raw === null) return build(profile, date);
   const state = readWarmup(raw, profile.targetLanguage);
   // Once work starts, keep the activity snapshot even when preferences change.
-  if (state.history.length === 0 && !state.paused && (state.goal !== profile.studyGoal ||
+  if (state.history.length === 0 && !state.paused && !state.resumed && (state.goal !== profile.studyGoal ||
       state.conversation !== (profile.studyGoal === 'DAILY_CONVERSATION' || !!profile.conversationGoal))) {
     return { ...build(profile, date, state.revision + 1), minutes: state.minutes };
   }
@@ -77,6 +77,7 @@ export function applyWarmup(state: Snapshot, command: WarmupCommand): Snapshot {
     case 'resume':
       if (!state.paused) throw invalid();
       state.paused = false;
+      state.resumed = true;
       break;
     case 'replace': {
       if (!current) throw invalid();

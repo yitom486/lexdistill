@@ -396,7 +396,7 @@ it('假名单词：失败分支诚实，可触发重新加载', async () => {
   expect(toasts).toContain('retry-words');
 }, 60000);
 
-it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权与启动失败回收', async () => {
+it('录音：完整采样、单次采集、切词隔离、取消后迟到授权与启动失败回收', async () => {
   await freshDom();
   const toasts: string[] = [];
   mockInfra(toasts);
@@ -405,54 +405,40 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
   let hook!: ReturnType<typeof usePitchRecorder>;
   const frames: FrameRequestCallback[] = [];
   const globals = globalThis as unknown as Record<string, unknown>;
-  const previous = { context: globals.AudioContext, recorder: globals.MediaRecorder, raf: globals.requestAnimationFrame, caf: globals.cancelAnimationFrame };
+  const { installMicFixture } = await import('../../lib/__tests__/mic-fixture.js');
+  const fixture = installMicFixture(8000);
+  const previous = { raf: globals.requestAnimationFrame, caf: globals.cancelAnimationFrame };
   const mediaDescriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
-  let mediaCalls = 0, stopped = 0, closed = 0, contexts = 0;
+  let mediaCalls = 0, stopped = 0;
   let heldMedia: Promise<MediaStream> | null = null;
-  let failContext = false;
-  let releaseDecode!: (value: unknown) => void;
-  let decodedBytes: number[] = [];
   const stream = { getTracks: () => [{ stop: () => { stopped++; } }] } as unknown as MediaStream;
-  class Context {
-    constructor() { contexts++; if (failContext) throw new Error('context failed'); }
-    createAnalyser() { return { fftSize: 0 }; }
-    createMediaStreamSource() { return { connect() {} }; }
-    close() { closed++; return Promise.resolve(); }
-    decodeAudioData(raw: ArrayBuffer) { decodedBytes = [...new Uint8Array(raw)]; return new Promise(resolve => { releaseDecode = resolve; }); }
-  }
-  class Recorder {
-    state = 'inactive'; mimeType = 'audio/webm';
-    ondataavailable: ((event: { data: Blob }) => void) | null = null;
-    onstop: (() => void) | null = null;
-    start() { this.state = 'recording'; }
-    stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])]) }); this.onstop?.(); }
-  }
-  globals.AudioContext = Context;
-  globals.MediaRecorder = Recorder;
   globals.requestAnimationFrame = (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; };
   globals.cancelAnimationFrame = () => {};
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => { mediaCalls++; return heldMedia ?? Promise.resolve(stream); } } });
   function Harness({ word }: { word: string }) {
-    hook = usePitchRecorder({ canvasRef: { current: null }, pitchPattern: ['L', 'H'], pitchType: '平板', contextKey: word, durationMs: 0 });
+    hook = usePitchRecorder({ canvasRef: { current: null }, pitchPattern: ['L', 'H'], pitchType: '平板', contextKey: word, durationMs: 1000 });
     return <>{hook.phase}{hook.evalResult && <PitchEvalScorecard result={hook.evalResult} />}</>;
   }
   try {
+    let recording!: Promise<void>;
+    const startCapture = () => act(async () => { recording = hook.startRecording(); });
     await act(async () => { dom!.root.render(<Harness word="first" />); });
-    await act(async () => { await hook.startRecording(); });
+    await startCapture();
     await act(async () => { frames.shift()!(0); });
-    await waitFor(() => decodedBytes.length > 0);
-    expect(decodedBytes).toEqual([1, 2, 3]);
-    expect(hook.phase).toBe('analyzing');
+    expect(hook.phase).toBe('recording');
+    expect(fixture.maxFrames).toBe(8000);
+    expect(fixture.module).toBe('/mic-pcm.worklet.js');
     await act(async () => { await hook.startRecording(); });
     expect(mediaCalls).toBe(1);
+    const late = fixture.emit;
     await act(async () => { dom!.root.render(<Harness word="second" />); });
-    await act(async () => { releaseDecode({ sampleRate: 24000, getChannelData: () => new Float32Array(4096) }); });
+    await act(async () => { late(new Float32Array(8000)); await recording; });
     await settle();
     expect(hook.evalResult).toBeNull();
     expect(hook.phase).toBe('idle');
     expect(toasts.some(message => message.includes('评测完成'))).toBe(false);
     expect(stopped).toBe(1);
-    expect(closed).toBe(1);
+    expect(fixture.closes).toBe(1);
     let releaseMedia!: (value: MediaStream) => void;
     heldMedia = new Promise(resolve => { releaseMedia = resolve; });
     let pending!: Promise<void>;
@@ -461,29 +447,27 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
     await act(async () => { hook.cancelRecording(); });
     await act(async () => { releaseMedia(stream); await pending; });
     expect(stopped).toBe(2);
-    expect(contexts).toBe(1);
-    heldMedia = null; failContext = true;
+    expect(fixture.contexts).toBe(1);
+    heldMedia = null; fixture.failContext = true;
     await act(async () => { await hook.startRecording(); });
     expect(stopped).toBe(3);
     expect(hook.phase).toBe('idle');
     expect(toasts).toContain('context failed');
-    failContext = false;
+    fixture.failContext = false;
     async function analyze(samples: Float32Array) {
-      decodedBytes = [];
-      await act(async () => { await hook.startRecording(); });
-      await act(async () => { frames.shift()!(0); });
-      await waitFor(() => decodedBytes.length > 0);
-      await act(async () => { releaseDecode({ sampleRate: 8000, getChannelData: () => samples }); });
+      await startCapture();
+      await act(async () => { fixture.emit(samples); await recording; });
       await settle();
       expect(hook.phase).toBe('idle');
     }
     await analyze(new Float32Array(8000));
     expect(hook.evalResult).toBeNull();
-    expect(toasts.some(message => message.includes('有效发声太少'))).toBe(true);
+    expect(hook.notice).toContain('有效发声太少');
     expect(toasts.some(message => message.includes('综合'))).toBe(false);
     const tones = (low: number) => Float32Array.from({ length: 8000 }, (_, i) =>
       Math.sin(2 * Math.PI * i * (i < 4000 ? low : 300) / 8000));
     await analyze(tones(180));
+    expect(hook.notice).toBeNull();
     expect(hook.evalResult?.segments).toHaveLength(2);
     expect(hook.evalResult?.previous).toBeUndefined();
     await analyze(tones(220));
@@ -501,14 +485,14 @@ it('录音：最终音频块、分析锁、切词隔离、取消后迟到授权�
     expect(hook.evalResult).toBeNull();
     await analyze(tones(220));
     expect(hook.evalResult?.previous).toBeUndefined();
-    await act(async () => { await hook.startRecording(); });
-    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    await startCapture();
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); await recording; });
     expect(hook.phase).toBe('idle');
     expect(stopped).toBe(9);
-    expect(closed).toBe(7);
+    expect(fixture.closes).toBe(7);
   } finally {
     await act(async () => { dom!.root.unmount(); });
-    globals.AudioContext = previous.context; globals.MediaRecorder = previous.recorder;
+    fixture.restore();
     globals.requestAnimationFrame = previous.raf; globals.cancelAnimationFrame = previous.caf;
     if (mediaDescriptor) Object.defineProperty(navigator, 'mediaDevices', mediaDescriptor);
     else delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
@@ -568,7 +552,7 @@ it('声波：无信号不造波形，采样按原点直连而非平滑，读取�
     moveTo() {}, lineTo: (x: number, y: number) => lines.push([x, y]), stroke() {}, fillText: (text: string) => labels.push(text), quadraticCurveTo: () => { curves++; } };
   const canvas = { width: 360, height: 112, getContext: () => context } as unknown as HTMLCanvasElement;
   paintWaveFrame(canvas, { analyser: null, elapsedSec: 1 }, { trace: 'light-trace', grid: 'light-grid' });
-  expect(labels).toContain('无麦克风信号');
+  expect(labels).toEqual([]);
   lines.length = 0;
   const analyser = { frequencyBinCount: 4, getByteTimeDomainData: (data: Uint8Array) => data.set([128, 160, 96, 128]) } as unknown as AnalyserNode;
   paintWaveFrame(canvas, { analyser, elapsedSec: 1 }, { trace: 'dark-trace', grid: '' });

@@ -6,6 +6,8 @@ import { BusinessError, ok, err, generateId, translateToBusinessError, logger, t
 import type { ImportTask } from '@lexdistill/storage-sqlite';
 import type { ContentRepository } from '../ports.js';
 import { type BatchExtractionProgress, type LessonStage } from './lesson-batch-extractor.js';
+import { PdfChapterQueue } from './pdf-import/pdf-chapter-queue.js';
+import { ChapterReader } from '../tools/chapter-reader.js';
 import { PdfTaskWorkspace, agentWorkspaceParent } from './pdf-import/pdf-task-workspace.js';
 import type { LessonExtractionJob } from './lesson-batch-extractor.js';
 import { ImportMonitor } from './import-monitor.js';
@@ -77,6 +79,8 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
   const errors: TextbookPipelineOutput['errors'] = [];
   let successful = 0, completed = 0;
   const lessons = tasks.map(task => task.root);
+  const byId = new Map(tasks.map(entry => [entry.root.id, entry]));
+  let slices: PdfChapterQueue | undefined;
   const emptyStats = { vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPassage: false };
   let workspace: PdfTaskWorkspace | undefined;
   // 池关闭失败意味着活动会话可能还在读文件：置位后 finally 保留临时目录。
@@ -107,6 +111,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     monitor.record('directory', 'saved_outline', opened.value.outline);
     const existing = await repo.getTextbookAssetStats(documentId);
     if (!existing.ok) throw existing.error;
+    const details = new Map(existing.value.lessonDetails.map(item => [item.lessonId, item]));
     const committed = new Set(opened.value.committed);
     const ready = new Set(existing.value.lessonDetails.filter(item =>
       item.status === 'ready' && (!input.forceOverwrite || committed.has(item.lessonId))).map(item => item.lessonId));
@@ -115,7 +120,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     }
     const pending = lessons.filter(lesson => !ready.has(lesson.id));
     for (const lesson of lessons.filter(item => ready.has(item.id))) {
-      const stats = existing.value.lessonDetails.find(item => item.lessonId === lesson.id)!;
+      const stats = details.get(lesson.id)!;
       successful++; completed++; emit(lesson.id, 'saved', { vocabCount: stats.vocabCount, grammarCount: stats.grammarCount, exerciseCount: stats.exerciseCount, hasPassage: stats.hasPassage });
     }
     if (pending.length) {
@@ -150,25 +155,22 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
           const created = await PdfTaskWorkspace.create(input.pdf, controller.signal);
           if (!created.ok) throw created.error;
           workspace = created.value;
+          slices = new PdfChapterQueue(workspace, config.queueCapacity, controller.signal);
         }
         const supplied = new Map(input.lessonJobs?.map(job => [job.lessonId, job]) ?? []);
-        if (input.lessonJobs && (supplied.size !== input.lessonJobs.length || input.lessonJobs.some(job => !lessons.some(lesson => lesson.id === job.lessonId)))) throw new BusinessError('E_TOC_SLOT_NOT_FOUND', '章节输入含重复或未知目录 ID', 'VALIDATION');
-        // 切分是毫秒级、章节按目录逐个切；烘图不在这里（开工时各 Worker 并发备图）。
+        if (input.lessonJobs && (supplied.size !== input.lessonJobs.length || input.lessonJobs.some(job => !byId.has(job.lessonId)))) throw new BusinessError('E_TOC_SLOT_NOT_FOUND', '章节输入含重复或未知目录 ID', 'VALIDATION');
+        // Only plan ranges here. The bounded queue starts slicing on first demand.
         for (const [index, lesson] of pending.entries()) {
           if (controller.signal.aborted) throw new BusinessError('E_CANCELLED', '教材处理已取消', 'TOOL_EXECUTION');
-          const task = tasks.find(task => task.root.id === lesson.id)!;
+          const task = byId.get(lesson.id)!;
           const base = { documentId, lessonId: lesson.id, title: lesson.title, language: input.language ?? 'ja', allowAiExercises: config.allowAiExercises, tocEntries: task.entries, tocPath: task.ancestors, text: '' };
-          if (workspace) {
-            emit(lesson.id, 'preparing');
+          if (workspace && slices) {
             const end = lesson.endPage ?? workspace.pageCount;
             if (!Number.isSafeInteger(end) || end < lesson.startPage || end > workspace.pageCount || lesson.startPage < 1 || lesson.startPage > workspace.pageCount) {
               fail(lesson.id, new BusinessError('E_PDF_PAGE_RANGE_INVALID', '章节页码超出教材范围，请核对目录', 'VALIDATION')); continue;
             }
-            const pages = Array.from({ length: Math.max(0, end - lesson.startPage + 1) }, (_, offset) => lesson.startPage + offset);
-            const sliced = await workspace.slice(`${index + 1}.pdf`, pages, controller.signal);
-            if (!sliced.ok) { fail(lesson.id, sliced.error); continue; }
-            prepared.push({ ...base, pdfFile: sliced.value });
-            monitor.record('text', 'chapter_pdf', sliced.value, { nodeId: lesson.id });
+            slices.add(lesson.id, { name: `${index + 1}.pdf`, first: lesson.startPage, last: end });
+            prepared.push({ ...base, reader: new ChapterReader(workspace, toc, lesson.startPage, end) });
           } else {
             const text = supplied.get(lesson.id)?.text.trim();
             if (!text) { fail(lesson.id, new BusinessError('E_CHAPTER_TEXT_EMPTY', '该章没有可用文字或 PDF', 'VALIDATION')); continue; }
@@ -192,6 +194,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
         try {
           // 扫描版烘图推迟到章节开工（执行循环内），与模型轮次重叠。
           const activeWorkspace = workspace;
+          const queue = slices;
           if (prepared.length) await runAgentpoolWorkers({
             registry: input.mcpRegistry,
             gatewayBaseUrl: input.gatewayBaseUrl,
@@ -206,12 +209,16 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
             workingDirectory: workspace?.workingDirectory ?? process.cwd(),
             allowAiExercises: config.allowAiExercises,
             ...(input.forceOverwrite ? { forceOverwrite: true } : {}),
-            ...(activeWorkspace ? { prepareChapter: async (job: LessonExtractionJob) => {
-              if (!job.pdfFile) return ok(job);
-              const ready = await activeWorkspace.prepareImages(job.pdfFile, controller.signal);
-              if (!ready.ok) return err(ready.error);
-              return ok({ ...job, pdfFile: ready.value });
-            } } : {}),
+            ...(activeWorkspace && queue ? {
+              prepareChapter: async (job: LessonExtractionJob) => {
+                const ready = await queue.prepare(job);
+                if (ready.ok) monitor.record('text', 'chapter_pdf', ready.value.pdfFile, { nodeId: job.lessonId });
+                return ready;
+              },
+              releaseChapter: async (job: LessonExtractionJob) => {
+                if (job.pdfFile) await activeWorkspace.releaseChapter(job.pdfFile);
+              },
+            } : {}),
             firstResponseTimeoutMs: config.firstResponseTimeoutMs,
             stallTimeoutMs: config.stallTimeoutMs,
             wallTimeoutMs: config.wallTimeoutMs,
@@ -251,8 +258,9 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     monitor.record('task', 'error', { code: error.code, message: error.userMessage });
     return err(error);
   } finally {
-    active.delete(documentId);
     controller.abort();
+    await slices?.close();
+    active.delete(documentId);
     if (driverCloseFailed) {
       logger.error('会话池关闭未完成，保留本次临时 PDF 目录待查');
       monitor.record('task', 'error', { code: 'E_AGENTPOOL_CLOSE', message: '会话池关闭未完成，临时文件已保留待查' });

@@ -10,7 +10,7 @@ import { useStudySessionStore, type NavigationTab } from '../stores/useStudySess
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { findStudyGoalOption } from '../config/learner-profile-options.js';
 import {
-  SIDEBAR_NAV_GROUPS,
+  visibleSidebarGroups,
   buildSidebarOpenState,
   resolveSidebarBadge,
   type SidebarNavItemDef,
@@ -87,18 +87,10 @@ function SidebarBody({
 
   const groups = useMemo<SidebarGroup[]>(
     () =>
-      SIDEBAR_NAV_GROUPS.map((group) => ({
-        id: group.id,
-        label: group.label,
-        items: group.items
-          .filter(
-            (item) =>
-              (!item.tracks || item.tracks.includes(shell.track)) &&
-              shell.allowedTabs.includes(item.id)
-          )
-          .map((item) => resolveNavItem(item, runtime)),
-      })).filter((group) => group.items.length > 0),
-    [runtime, shell.track, shell.allowedTabs]
+      visibleSidebarGroups(shell).map(group => ({
+        ...group, items: group.items.map(item => resolveNavItem(item, runtime)),
+      })),
+    [runtime, shell]
   );
 
   const todayCompleted = dailyTask.quizzesCount + dailyTask.cardsReviewedCount;

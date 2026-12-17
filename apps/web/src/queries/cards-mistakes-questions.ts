@@ -208,6 +208,7 @@ export function useUpdateCardMutation(userIdOverride?: string) {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
     },
   });
@@ -336,6 +337,7 @@ export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
     },
   });

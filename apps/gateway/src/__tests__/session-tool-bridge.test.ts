@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { ok } from '@lexdistill/shared';
 import { Hono } from 'hono';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
@@ -144,6 +144,31 @@ it('revokes immediately, drains admitted calls and never resurrects records', as
   expect((await bridge.handleRequest(token, new Request('http://localhost'))).status).toBe(404);
   expect(bridge.peekRecords(token)).toEqual([]);
   repo.getRawDb().close();
+});
+
+it('accepts a delayed CLI close receipt only for the matching released session, then expires it', async () => {
+  const bridge = new SessionToolBridge({ resolveBaseUrl: () => 'http://localhost', execute: async () => ok({}) });
+  const { token } = bridge.create('u', 's', []);
+  const { sessionId } = await rpc(bridge, token, 'initialize',
+    { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  const remove = async (id: string, key = token) => (await bridge.handleRequest(key, new Request('http://localhost', {
+    method: 'DELETE', headers: { 'mcp-session-id': id },
+  }))).status;
+  const start = Date.now();
+  try {
+    setSystemTime(start);
+    await bridge.revokeAndDrain(token);
+    setSystemTime(start + 67_000);
+    expect(await remove(sessionId!)).toBe(200);
+    expect(await remove(sessionId!, 'different')).toBe(404);
+    expect(await remove('different')).toBe(404);
+    expect((await rpc(bridge, token, 'tools/list', {}, sessionId)).res.status).toBe(404);
+    expect(bridge.getHealth(token)).toBeUndefined();
+    setSystemTime(start + 120_001);
+    expect(await remove(sessionId!)).toBe(404);
+  } finally {
+    setSystemTime();
+  }
 });
 
 it('links a detached MCP request to its turn without storing identity, arguments or exception text', async () => {

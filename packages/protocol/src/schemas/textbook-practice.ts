@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { TextbookLearningContentSchema } from '@lexdistill/document-model';
+import { AssessmentModelSchema } from './assessment-model.js';
+import { PrintedGroupSchema, TextbookLearningContentSchema } from '@lexdistill/document-model';
 
 export const ExerciseGradeSchema = z.object({
   score: z.number().min(0).max(100), maxScore: z.literal(100),
@@ -53,3 +54,23 @@ export type ExerciseSnapshot = z.infer<typeof ExerciseSnapshotSchema>;
 export type SubmitTextbookExercise = z.infer<typeof SubmitTextbookExerciseSchema>;
 export type TextbookExerciseAttempt = z.infer<typeof TextbookExerciseAttemptSchema>;
 export type TextbookGrowth = z.infer<typeof TextbookGrowthSchema>;
+
+const refId = z.string().min(1).max(256);
+export const PrintedRefSchema = z.object({ documentId: refId, chapterId: refId, exerciseId: refId }).strict();
+export type PrintedRef = z.infer<typeof PrintedRefSchema>;
+const page = z.number().int().positive();
+const receipt = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/), expiresAt: z.string().datetime() }).strict();
+export const PrintedTargetSchema = z.object({
+  lesson: refId, group: refId.nullable(), first:page, count: page, hintPage: page.nullable(),
+}).strict();
+const png = z.string().min(1).max(14_000_000);
+const groupHint = z.string().trim().min(1).max(80).regex(/^[\p{L}\p{M}\p{N} .・·&'-]+$/u).optional();
+export const PrintedPreviewRequestSchema = PrintedRefSchema.extend({ filePath:z.string().min(1).max(4096), page, includeNext:z.boolean().optional() });
+export const PrintedPreviewSchema = receipt.extend({ page, png, nextPng:png.optional() });
+export const PrintedReadSchema = PrintedRefSchema.extend({
+  preview: PrintedPreviewSchema, groupHint, consent: z.literal(true), model: AssessmentModelSchema,
+});
+export const PrintedDraftSchema = receipt.extend({
+  page, endPage:page.optional(), groupHint, result: PrintedGroupSchema, model: AssessmentModelSchema,
+});
+export const PrintedConfirmSchema = PrintedRefSchema.extend({ draft: PrintedDraftSchema, confirmed:z.literal(true) });

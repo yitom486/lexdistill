@@ -51,7 +51,7 @@ export function EvidenceOverview({
   return (
     <div className="grid gap-4 lg:grid-cols-5">
       <BentoCard
-        name="已练内容正确率"
+        name="常规练习正确率"
         Icon={Award}
         className="p-5 min-h-[10.5rem] lg:col-span-3"
         description={practiceSummary}

@@ -10,7 +10,7 @@ export function ExerciseModelSettings() {
   const models = runtimeOptions.data?.models ?? [];
   const efforts = runtimeOptions.data?.efforts ?? [];
   return <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft p-4">
-    <span className="text-sm text-ink-muted">主观题 AI 批改</span>
+    <span className="text-sm text-ink-muted">AI 批改与答案识别</span>
     <Select value={preferences.coachModelId || null} onValueChange={value => preferences.setCoachModelId(value ?? '')}>
       <SelectTrigger className="w-64" aria-label="批改模型"><SelectValue placeholder="选择批改模型" /></SelectTrigger>
       <SelectContent>{models.map(model => <SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>)}</SelectContent>

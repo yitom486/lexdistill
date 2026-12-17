@@ -6,13 +6,15 @@ import { PDFDocument } from 'pdf-lib';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { PdfTaskWorkspace, directoryWindow } from '../application/pdf-import/pdf-task-workspace.js';
 
+const TocTimeouts = TextbookPipelineSettingsSchema.pick({ firstResponseTimeoutMs: true, stallTimeoutMs: true, wallTimeoutMs: true }).strict();
 const MAX_PDF_BYTES = 200 * 1024 * 1024;
 import { extractTocWithLlm, loadTocImageAttachments } from '../application/toc-extractor.js';
 import { LibraryProposeTocTool } from '../tools/library-propose-toc-tool.js';
 import { type PdfInspectorLike } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
 import { SqliteTelemetryStore, type TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
-import { SaveTextbookOutlineRequestSchema } from '@lexdistill/document-model';
+import { SaveTextbookOutlineRequestSchema, TextbookPipelineSettingsSchema } from '@lexdistill/document-model';
 import { z } from 'zod';
+import { assessSmartOutline, checkNewSmartSource } from '../application/smart-outline.js';
 import { parsePipelineInput } from './textbook-pipeline-input.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 import type { TextbookPipelineInput } from '../application/textbook-pipeline.js';
@@ -129,6 +131,9 @@ export function createPdfImportRoutes(
         try {
           const input = await readPdfInput(c);
           if (!input.ok) return reject(input.error);
+          const smartSource = c.req.query('smart') === '1'
+            ? await checkNewSmartSource(deps.repo, userId, input.value.bytes) : undefined;
+          if (smartSource && !smartSource.ok) return reject(smartSource.error);
           const proposalTool = deps.server.toolRegistry.get('library.propose_toc');
           if (!(proposalTool instanceof LibraryProposeTocTool)) throw new BusinessError('E_TOOL_NOT_FOUND', '目录工具尚未就绪，请重启网关', 'TOOL_EXECUTION');
           const created = await PdfTaskWorkspace.create(input.value.bytes, c.req.raw.signal);
@@ -177,19 +182,20 @@ export function createPdfImportRoutes(
               }
               attachments = loaded.value;
             }
-            const texts = workspace.extractOriginalPageTexts(materialized.value.originalPages);
+            const texts = workspace.extractOriginalPageTexts(materialized.value.originalPages, c.req.raw.signal);
             const paired = materialized.value.originalPages.map((page, index) => ({
               originalPage: page, text: (texts?.[index] ?? '').trim(),
             })).filter(entry => entry.text);
-            if (paired.length === 0 && !attachments?.length) {
+            const covered = new Set([...paired.map(page => page.originalPage), ...materialized.value.images.map(page => page.originalPage)]);
+            if (covered.size !== materialized.value.originalPages.length) {
               finishSpan('failed', { code: 'E_TOC_NO_TEXT' });
               return formatBusinessErrorResponse(c,
-                new BusinessError('E_TOC_NO_TEXT', '本轮取不到可内嵌文字（请更新 PDF 组件后重试，或改用原生读文件方式）', 'TOOL_EXECUTION'), '目录识别');
+                new BusinessError('E_TOC_NO_TEXT', '部分目录页缺少文字或图片，请核对 PDF 后重试。', 'TOOL_EXECUTION'), '目录识别');
             }
             embeddedText = paired;
           }
           const res = await extractTocWithLlm({ userId, title: input.value.filename.replace(/\.[^/.]+$/, ''), language: input.value.language ?? 'ja',
-            pdfFile: materialized.value, adapter: pdfOverrides?.adapter ?? batch.adapter, proposalTool, traceId,
+            timeouts: input.value.timeouts, pdfFile: materialized.value, adapter: pdfOverrides?.adapter ?? batch.adapter, proposalTool, traceId,
             onDiagnostic: (stage, details) => span?.addEvent(`toc.${stage}`, details),
             signal: c.req.raw.signal,
             ...(embeddedText ? { fileAccess: 'embedded-text' as const, embeddedText } : {}),
@@ -199,6 +205,10 @@ export function createPdfImportRoutes(
           });
           if (!res.ok) { finishSpan('failed', { code: res.error.code }); return formatBusinessErrorResponse(c, res.error); }
           finishSpan('completed', { entryCount: res.value.entries.length });
+          if (smartSource) {
+            const smart = assessSmartOutline(userId, smartSource.value, workspace, pages, res.value, c.req.raw.signal);
+            return c.json({ ...res.value, smart });
+          }
           return c.json(res.value);
         } catch (cause) {
           finishSpan('failed', { code: cause instanceof BusinessError ? cause.code : 'E_UNEXPECTED' });
@@ -232,9 +242,8 @@ export function createPdfImportRoutes(
       }
     })
     .post('/api/documents/:userId/textbook-pipeline-jobs', async (c) => {
-      // 启动 AI-Native 教材一条龙提炼后台任务（非阻塞，支持 SSE 流式推模式与全局进度监控）
       try {
-        const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost);
+        const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost, deps.repo);
         if (!input.ok) return formatBusinessErrorResponse(c, input.error);
         const res = deps.server.pipelineJobs.start(deps.repo, input.value);
 
@@ -354,6 +363,7 @@ interface PdfRouteInput {
   language?: string;
   /** Agent 运行时 id（空=默认 codex-native；指名即走该运行时池） */
   runtimeId?: string;
+  timeouts: z.infer<typeof TocTimeouts>;
 }
 
 /**
@@ -476,12 +486,15 @@ async function readPdfInput(
   if (contentType.includes('application/json')) {
     const body = (await c.req.json().catch(() => null)) as {
       filePath?: unknown;
+      timeouts?: unknown;
       startPage?: unknown;
       endPage?: unknown;
     } | null;
     if (typeof body?.filePath !== 'string' || !body.filePath) {
       return fail('JSON 模式请提供 filePath（本机 PDF 绝对路径）');
     }
+    const timeouts = TocTimeouts.safeParse(body.timeouts === undefined ? {} : body.timeouts);
+    if (!timeouts.success) return fail('目录识别超时设置无效');
     const read = await readLocalPdfFile(body.filePath);
     if (!read.ok) return { ok: false, error: read.error };
     const pages = await pageRange(body.startPage, body.endPage, read.value.bytes);
@@ -519,6 +532,7 @@ async function readPdfInput(
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(language ? { language } : {}),
+        timeouts: timeouts.data,
         ...(runtimeId ? { runtimeId } : {}),
       },
     };
@@ -536,6 +550,7 @@ async function readPdfInput(
   let modelRaw: unknown;
   let effortRaw: unknown;
   let languageRaw: unknown;
+  let timeoutsRaw: unknown;
   let runtimeIdRaw: unknown;
   try {
     const body = await c.req.parseBody();
@@ -553,10 +568,13 @@ async function readPdfInput(
     modelRaw = body['model'];
     effortRaw = body['effort'];
     languageRaw = body['language'];
+    timeoutsRaw = extractStructuredField(body, 'timeouts');
     runtimeIdRaw = body['runtimeId'];
   } catch {
     return fail('上传体不是合法 multipart，请用 file 字段上传 PDF');
   }
+  const timeouts = TocTimeouts.safeParse(timeoutsRaw === undefined ? {} : timeoutsRaw);
+  if (!timeouts.success) return fail('目录识别超时设置无效');
   if (!file) return fail('未收到 PDF 文件（file 字段为空）');
   if (file.size === 0 || file.size > MAX_PDF_BYTES) {
     return fail('PDF 文件过大（上传上限 200MB；更大请用本地路径直读）');
@@ -584,6 +602,7 @@ async function readPdfInput(
   return {
     ok: true,
     value: {
+      timeouts: timeouts.data,
       filename: file.name || 'upload.pdf',
       bytes,
       ...(pages ? { pages } : {}),

@@ -4,6 +4,7 @@ import { logger } from '@lexdistill/shared';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import {
   TocEntrySchema,
+  SmartOutlineSchema,
   SaveTextbookOutlineResultSchema,
   type SaveTextbookOutlineRequest,
   type TextbookPipelineSettings,
@@ -176,6 +177,9 @@ export function useSaveTextbookOutlineMutation(userId = DEFAULT_USER_ID) {
 }
 
 export interface ExtractTocWithLlmVars {
+  smart?: boolean;
+  timeouts?: Pick<TextbookPipelineSettings, 'firstResponseTimeoutMs' | 'stallTimeoutMs' | 'wallTimeoutMs'>;
+  signal?: AbortSignal;
   traceId?: string;
   filePath?: string;
   file?: File;
@@ -189,18 +193,19 @@ export interface ExtractTocWithLlmVars {
   runtimeId?: string;
 }
 
-const ExtractTocWithLlmResultSchema = z.object({ title: z.string().optional(), entries: z.array(TocEntrySchema), tocEndPage: z.number().int().positive(), pageOffset: z.number().int().optional() });
+const ExtractTocWithLlmResultSchema = z.object({ smart: SmartOutlineSchema.optional(), title: z.string().optional(), entries: z.array(TocEntrySchema), tocEndPage: z.number().int().positive(), pageOffset: z.number().int().optional() });
 export type ExtractTocWithLlmResult = z.infer<typeof ExtractTocWithLlmResultSchema>;
 
 export async function requestExtractTocWithLlm(
   userId: string,
   vars: ExtractTocWithLlmVars
 ): Promise<ExtractTocWithLlmResult> {
-  const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/extract-toc-llm`;
+  const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/extract-toc-llm${vars.smart ? '?smart=1' : ''}`;
   let res: Response;
   if (vars.file) {
     const fd = new FormData();
     fd.append('file', vars.file);
+    if (vars.timeouts) fd.append('timeouts', JSON.stringify(vars.timeouts));
     if (vars.startPage !== undefined) fd.append('startPage', String(vars.startPage));
     if (vars.endPage !== undefined) fd.append('endPage', String(vars.endPage));
     if (vars.title) fd.append('title', vars.title);
@@ -208,13 +213,15 @@ export async function requestExtractTocWithLlm(
     if (vars.model) fd.append('model', vars.model);
     if (vars.effort) fd.append('effort', vars.effort);
     if (vars.runtimeId) fd.append('runtimeId', vars.runtimeId);
-    res = await fetchPdfGateway(url, { method: 'POST', body: fd, ...(vars.traceId ? { headers: { 'X-Textbook-Trace': vars.traceId } } : {}) });
+    res = await fetchPdfGateway(url, { method: 'POST', body: fd, ...(vars.signal ? { signal: vars.signal } : {}), ...(vars.traceId ? { headers: { 'X-Textbook-Trace': vars.traceId } } : {}) });
   } else {
     res = await fetchPdfGateway(url, {
       method: 'POST',
+      ...(vars.signal ? { signal: vars.signal } : {}),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         filePath: vars.filePath,
+        timeouts: vars.timeouts,
         startPage: vars.startPage,
         endPage: vars.endPage,
         ...(vars.title ? { title: vars.title } : {}),
@@ -244,7 +251,10 @@ export async function requestExtractTocWithLlm(
 
 export function useExtractTocWithLlmMutation(userId = DEFAULT_USER_ID) {
   return useMutation({
-    mutationFn: (vars: ExtractTocWithLlmVars) => requestExtractTocWithLlm(userId, vars),
+    mutationFn: (vars: ExtractTocWithLlmVars) => {
+      const { firstResponseTimeoutMs, stallTimeoutMs, wallTimeoutMs } = usePreferencesStore.getState().pipelineSettings;
+      return requestExtractTocWithLlm(userId, { timeouts: { firstResponseTimeoutMs, stallTimeoutMs, wallTimeoutMs }, ...vars });
+    },
     onError: (e) => {
       logger.debug('[useExtractTocWithLlmMutation] failed', e);
     },

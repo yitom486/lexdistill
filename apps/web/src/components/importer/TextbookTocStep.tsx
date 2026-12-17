@@ -14,7 +14,7 @@ export function TextbookTocStep({ flow, source, onOpenMonitor }: TextbookTocStep
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-ink-muted">核对《{flow.filename}》的章节层级，正文按一级章节由 Agent 池并发提炼。</p>
+        <p className="text-sm text-ink-muted">核对《{flow.filename}》的章节和页码。确认目录后，可调整提取范围。</p>
         <Button size="sm" variant="ghost" onClick={onOpenMonitor}>
           目录运行详情
         </Button>
@@ -62,6 +62,7 @@ export function TextbookTocStep({ flow, source, onOpenMonitor }: TextbookTocStep
           file={source.pdfFile} 
           filePath={flow.path}
           traceId={flow.traceId}
+          initialDraft={flow.entries ? undefined : flow.smart.draft}
           {...(flow.entries ? { initialEntries: flow.entries } : {})}
           onTocConfirmed={flow.confirmOutline} 
           confirmPending={flow.outlineMutation.isPending} 

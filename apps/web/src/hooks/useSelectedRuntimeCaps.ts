@@ -7,13 +7,15 @@ import { usePreferencesStore } from '../stores/usePreferencesStore.js';
  * 后端未返回或查询未就绪时按可用处理（fail-open）。
  */
 export function useSelectedRuntimeCaps(runtimeId?: string): {
-  supportsHistory: boolean; supportsSessionTools: boolean;
+  supportsHistory: boolean; supportsSessionTools: boolean; configured: boolean | null;
 } {
   const agentRuntimeId = usePreferencesStore(state => state.agentRuntimeId);
   const targetId = runtimeId || agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
-  const { data: statuses = [] } = useAgentRuntimesQuery(true);
-  const caps = statuses.find(entry => entry.id === targetId)?.capabilities;
+  const { data: statuses = [], isError } = useAgentRuntimesQuery(true);
+  const selected = statuses.find(entry => entry.id === targetId);
+  const caps = selected?.capabilities;
   return {
+    configured: !isError && typeof selected?.configured === 'boolean' ? selected.configured : null,
     supportsHistory: caps?.supportsHistory ?? true,
     supportsSessionTools: caps?.supportsSessionTools ?? true,
   };

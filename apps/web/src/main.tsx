@@ -85,7 +85,8 @@ export const queryClient = new QueryClient({
   }),
   // 全局 Mutation 变更失败统一拦截与友好安抚
   mutationCache: new MutationCache({
-    onError: (error: unknown) => {
+    onError: (error: unknown, _variables, _context, mutation) => {
+      if (mutation.meta?.['reportsErrorInline'] === true) return;
       toast.error(toUserMessage(error, '学习数据保存失败，请检查网络后重试。'));
     },
   }),

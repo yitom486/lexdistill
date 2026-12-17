@@ -61,6 +61,14 @@ it('一级标题保存重开、真实 PDF 切片、MCP 工具及事务使用同�
         if (!job.pdfFile) throw new Error('章节 PDF 未就绪');
         expect((await PDFDocument.load(await Bun.file(job.pdfFile.path).bytes())).getPageCount()).toBe(job.pdfFile.pageCount);
         pagesRead.push([...job.pdfFile.originalPages]);
+        const [first, second] = job.pdfFile.originalPages;
+        const planned = await scope.submission.execute('inventory', { groups: [
+          { page: first, kind: 'grammar', count: 1, anchors: ['方向表达'] },
+          { page: first, kind: 'vocabulary', count: 1, anchors: ['学校'] },
+          { page: second, kind: 'exercises', count: 1, anchors: ['方向助词'] },
+          { page: second, kind: 'articles', count: 1, anchors: [`${root}正文`] },
+        ] }, 'inventory');
+        if (!planned.ok) throw planned.error;
         await submitScope(scope, 'grammar', requiredContent.grammar);
         await submitScope(scope, 'vocabulary', requiredContent.vocabulary);
         await submitScope(scope, 'exercises', requiredContent.exercises);

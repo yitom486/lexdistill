@@ -57,10 +57,6 @@ export function paintWaveFrame(
     c.lineTo(width, centerY);
     c.stroke();
     c.setLineDash([]);
-    c.fillStyle = colors.grid || colors.trace;
-    c.font = '12px sans-serif';
-    c.textAlign = 'center';
-    c.fillText('无麦克风信号', width / 2, centerY - 10);
     c.restore();
     return;
   }
@@ -106,7 +102,7 @@ interface PitchCanvasVisualizerProps {
   hasResult: boolean;
 }
 
-/** 声波画布： Ableton 式深色声学台面，网格与辉光由 paintWaveFrame 逐帧绘制。 */
+/** 只在真实采样时显示波形。未打开设备时不推断麦克风状态。 */
 export function PitchCanvasVisualizer({ canvasRef, isRecording, hasResult }: PitchCanvasVisualizerProps) {
   return (
     <div className="relative h-28 bg-surface-abyss rounded-xl overflow-hidden flex items-center justify-center border border-line-hairline">
@@ -117,9 +113,9 @@ export function PitchCanvasVisualizer({ canvasRef, isRecording, hasResult }: Pit
         className="w-full h-full object-contain"
         aria-label="跟读声波"
       />
-      {!isRecording && !hasResult && (
+      {!isRecording && (
         <div className="absolute inset-0 flex items-center justify-center text-xs text-ink-faint-soft pointer-events-none">
-          <span>等待开始录音...</span>
+          <span className="bg-surface-abyss px-2">{hasResult ? '录音已结束' : '等待开始录音'}</span>
         </div>
       )}
     </div>

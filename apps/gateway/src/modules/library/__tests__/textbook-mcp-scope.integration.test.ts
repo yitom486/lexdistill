@@ -47,7 +47,7 @@ async function post(
   return registry.handleRequest(
     taskToken,
     workerIndex,
-    new Request('http://localhost/mcp', {
+    new Request('http://localhost' + registry.workerPath(taskToken, workerIndex), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -118,6 +118,52 @@ function assignment(lessonId: string, attempt = 'attempt-1') {
 }
 
 describe('教材 MCP 调用作用域矩阵', () => {
+  it('同书查页允许查看参考页，切换章节后拒绝返回上一章的在途页图', async () => {
+    const { repo, registry } = setup();
+    try {
+      await seedChapters(repo, ['ch1', 'ch2']);
+      const { ChapterReader } = await import('../tools/chapter-reader.js');
+      let release!: (image: Uint8Array) => void;
+      let started!: () => void;
+      const ready = new Promise<void>(resolve => { started = resolve; });
+      const reader = new ChapterReader({
+        pageCount: 2, extractOriginalPageTexts: () => ['Appendix'],
+        renderOriginalPage: () => new Promise<Uint8Array>(resolve => { release = resolve; started(); }),
+      }, [], 1, 1);
+      const { taskToken } = registry.createTask('owner', 'book', 1);
+      registry.setChapter(taskToken, 0, { ...assignment('ch1'), reader });
+      const read = (image: boolean) => mcpCall(registry, taskToken, 0, 'read_pages', { page: 2, image });
+      const response = await read(false);
+      expect(response.ok).toBe(true);
+      expect(JSON.parse(response.text)).toMatchObject({ referenceOnly: true, text: 'Appendix' });
+      const late = read(true);
+      await ready;
+      registry.setChapter(taskToken, 0, assignment('ch2'));
+      release(new Uint8Array([1, 2, 3]));
+      expect((await late).ok).toBe(false);
+    } finally { await teardown(); }
+  });
+
+  it('按当前章节回查暂存记录，撤销后不可读取', async () => {
+    const { repo, registry } = setup();
+    try {
+      await seedChapters(repo, ['ch1']);
+      const { taskToken } = registry.createTask('owner', 'book', 1);
+      const scope = registry.setChapter(taskToken, 0, assignment('ch1'))!;
+      const call = (name: string, args: unknown) => mcpCall(registry, taskToken, 0, name, args);
+      expect((await call('read_pages', { page: 1 })).ok).toBe(false);
+      expect((await call('write_sentences', { items: [{ text: 'tomorrow' }] })).ok).toBe(true);
+      const review = await call('inspect_saved_content', { kind: 'sentences' });
+      expect(review.ok).toBe(true);
+      const item = JSON.parse(review.text).items[0];
+      expect(item.text).toBe('tomorrow');
+      expect(item.ref).toBeTruthy();
+      expect(item.id).toBeUndefined();
+      scope.revoke();
+      expect((await call('inspect_saved_content', { kind: 'sentences' })).ok).toBe(false);
+    } finally { await teardown(); }
+  });
+
   it('正常提交暂存并整章事务保存', async () => {
     const { repo, registry } = setup();
     try {
@@ -159,7 +205,7 @@ describe('教材 MCP 调用作用域矩阵', () => {
     try {
       const { taskToken } = registry.createTask('owner', 'book', 1);
       registry.setChapter(taskToken, 0, assignment('ch1'));
-      registry.revokeTask(taskToken);
+      await registry.revokeTask(taskToken);
       const res = await registry.handleRequest(
         taskToken,
         0,
@@ -332,4 +378,20 @@ describe('教材 MCP 调用作用域矩阵', () => {
       await teardown();
     }
   });
+});
+
+it('rejects an old chapter URL while its worker is assigned to the next chapter', async () => {
+  const { registry } = setup();
+  const { taskToken, workerPaths } = registry.createTask('owner', 'book', 1);
+  try {
+    const old = registry.setChapter(taskToken, 0, assignment('first'))!;
+    const snapshot = old.snapshot();
+    const second = await registry.renewWorker(taskToken, 0);
+    expect(second).not.toBe(workerPaths[0]);
+    expect(old.isCurrent(snapshot)).toBe(false);
+    registry.setChapter(taskToken, 0, assignment('second'));
+    const routes = (await import('../mcp/textbook-mcp-routes.js')).createTextbookMcpRoutes(registry);
+    expect((await routes.request(workerPaths[0]!)).status).toBe(404);
+    expect((await routes.request(second)).status).not.toBe(404);
+  } finally { await registry.revokeTask(taskToken); await teardown(); }
 });

@@ -63,6 +63,7 @@ function mockRepo(overrides: {
     getDailyTaskProgress: async () => ok({} as never),
     recordDailyActivity: async () => ok({} as never),
     saveSkillMetric: async () => ok(undefined),
+    countDueCards: async () => ok(overrides.dueCards?.length ?? 0),
     getDueCards: async () => ok(overrides.dueCards ?? []),
     saveCard: async () => ok(undefined),
     recordQuizAttempt: async () => ok(undefined),

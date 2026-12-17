@@ -1,3 +1,4 @@
+import { PrintedAnswerReview } from './PrintedAnswerReview.js';
 import type { StudyActions } from './study-view.js';
 import { useRef, useState } from 'react';
 import type { ExerciseSnapshot, ExerciseAnswer, SubmitTextbookExercise, TextbookExerciseAttempt } from '@lexdistill/protocol';
@@ -32,11 +33,15 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
   const subjective = ['TRANSLATION', 'SHORT_ANSWER', 'WRITING'].includes(exercise.type);
   const strings = Array.isArray(exercise.answer)
     ? exercise.answer.filter((answer): answer is string => typeof answer === 'string') : exercise.answer ? [exercise.answer] : [];
-  const reference = typeof exercise.answer === 'string' ? exercise.answer
+  const slotLabel = (i:number) => exercise.printedKey ? '原题 '+exercise.printedKey.slots[i]?.number : '第 '+(i+1)+' 空';
+  const reference = exercise.printedKey
+    ? exercise.printedKey.slots.map(slot => slot.answers.join(' / ')).join('；') + '（PDF 第 ' + exercise.printedKey.page + (exercise.printedKey.endPage ? '–'+exercise.printedKey.endPage : '') + ' 页）'
+    : typeof exercise.answer === 'string' ? exercise.answer
     : exercise.answer?.map(answer => typeof answer === 'string' ? answer : `${answer.left} → ${answer.right}`)
       .join(exercise.type === 'ORDERING' ? ' ' : '；');
   const choices = selected.map(position => exercise.options?.[position] ?? '');
-  const correct = exercise.type === 'MATCHING'
+  const correct = exercise.printedKey ? exercise.printedKey.slots.every((slot,i) => slot.answers.includes(answers[i]?.trim() ?? ''))
+    : exercise.type === 'MATCHING'
     ? Array.isArray(exercise.answer) && exercise.answer.every(answer => typeof answer !== 'string'
       && pairs[exercise.left?.indexOf(answer.left) ?? -1] === answer.right)
     : exercise.type === 'ORDERING' ? choices.length === strings.length && choices.every((value, i) => value === strings[i])
@@ -72,6 +77,13 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
     : subjective ? '写出你的表达，不要求与参考答案逐字一致。可主动请求 AI 批改，或只对照参考。'
     : '选择一个答案。';
 
+  if (!temporary && exercise.printedKey === null) {
+    return <article className="space-y-4 rounded-2xl border border-line-soft bg-paper-soft p-6" aria-label={`练习 ${index+1}：填空`}>
+      <Badge variant="outline">原书填空 · 待核对</Badge>
+      <h3 className="whitespace-pre-wrap font-medium leading-7">{exercise.prompt}</h3>
+      {scope && <PrintedAnswerReview exerciseRef={{documentId:scope.documentId, chapterId:scope.chapterId, exerciseId:exercise.id}} />}
+    </article>;
+  }
   return <article className="rounded-2xl border border-line-soft bg-paper-soft p-6" aria-label={`练习 ${index + 1}：${exerciseNames[exercise.type]}`} onFocusCapture={() => { if (startedAt.current === undefined && !submitted) startedAt.current = Date.now(); }}>
     <div className="mb-4 flex items-center gap-2">
       <span className="text-sm font-semibold text-accent-ink">{String(index + 1).padStart(2, '0')}</span>
@@ -112,8 +124,8 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
     </div>}
     {(exercise.type === 'FILL_BLANK' || subjective) && <div className="mt-5 space-y-3">
       {Array.from({ length: inputCount }, (_, i) => <label key={i} className="block space-y-2">
-        <span className="text-xs text-ink-muted">{exercise.type === 'FILL_BLANK' ? `第 ${i + 1} 空` : '你的作答'}</span>
-        <Textarea aria-label={inputCount === 1 ? `${exercise.prompt} 作答` : `${exercise.prompt} 第 ${i + 1} 空`}
+        <span className="text-xs text-ink-muted">{exercise.type === 'FILL_BLANK' ? slotLabel(i) : '你的作答'}</span>
+        <Textarea aria-label={inputCount === 1 ? `${exercise.prompt} 作答` : `${exercise.prompt} ${slotLabel(i)}`}
           value={answers[i] ?? ''} onChange={event => setAnswers(previous => { const next = [...previous]; next[i] = event.target.value; return next; })}
           disabled={submitted} rows={exercise.type === 'FILL_BLANK' ? 1 : exercise.type === 'TRANSLATION' ? 3 : 5}
           placeholder={exercise.type === 'FILL_BLANK' ? '填写这一空…' : '写下你的表达…'} />

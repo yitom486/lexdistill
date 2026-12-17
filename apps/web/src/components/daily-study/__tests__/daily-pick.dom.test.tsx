@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useUserProfileStore } from '../../../stores/useUserProfileStore.js';
+import { postDailyPick } from '../../../queries/vocabulary.js';
 import { DailyWordStudyHub } from '../DailyWordStudyHub.js';
 import { act, setupDom, type DomHandle } from '../../toc/__tests__/dom-setup.js';
 
@@ -72,7 +74,10 @@ async function clickByText(text: string): Promise<void> {
   });
 }
 
+let previousProfile: ReturnType<typeof useUserProfileStore.getState>['profile'];
 beforeEach(async () => {
+  previousProfile = useUserProfileStore.getState().profile;
+  useUserProfileStore.setState({ profile: { ...previousProfile, targetLanguage: 'ja', studyGoal: 'JLPT_N4', dailyGoalNewWords: 10 } });
   handle = await setupDom(true);
   queryClient = new QueryClient({
     defaultOptions: {
@@ -127,7 +132,7 @@ beforeEach(async () => {
           },
         ],
         pick: {
-          bankId: 'ja-n5-core',
+          bankId: body.bankId,
           requested: body.count ?? 10,
           returned: 1,
           unlockedJlptMax: 'N5',
@@ -152,11 +157,58 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   handle?.teardown();
   handle = null;
+  useUserProfileStore.setState({ profile: previousProfile });
   queryClient?.clear();
   queryClient = null;
 });
 
 describe('DailyWordStudyHub 后端门控抽取与锁库回归', () => {
+  it('applies a saved batch size and respects review-only mode without making an invalid pick', async () => {
+    const saved = useUserProfileStore.getState().profile;
+    const setGoal = (count: number) => act(async () => {
+      useUserProfileStore.setState({ profile: { ...saved, targetLanguage: 'ja', dailyGoalNewWords: count } });
+    });
+    let reviews = 0;
+    try {
+      await setGoal(0);
+      act(() => {
+        handle!.root.render(<QueryClientProvider client={queryClient!}>
+          <DailyWordStudyHub language="ja" onGoToReview={() => reviews++} />
+        </QueryClientProvider>);
+      });
+      await tickUntil(() => !!document.body.textContent?.includes('JLPT N5 核心词库'));
+      expect(document.body.textContent).toContain('只复习');
+      await clickByText('去复习闪卡');
+      expect(reviews).toBe(1);
+      expect(interceptedRequests).toHaveLength(0);
+      await setGoal(7);
+      await clickByText('20 词');
+      expect(document.body.textContent).toContain('开始学习今日 20 词');
+      await clickByText('7 词');
+      await clickByText('开始学习今日 7 词');
+      await tickUntil(() => interceptedRequests.length === 1);
+      expect(interceptedRequests[0]?.body).toMatchObject({ lang: 'ja', count: 7 });
+    } finally { await act(async () => { useUserProfileStore.setState({ profile: saved }); }); }
+  });
+
+  it('rejects a result that exposes a Japanese filter on an English request', async () => {
+    await expect(postDailyPick('learner', { lang: 'en', count: 1, order: 'random', bankId: 'en-starter' }))
+      .rejects.toThrow('抽词结果');
+  });
+
+  it('keeps explicitly selected course words independent of the daily default', async () => {
+    const saved = useUserProfileStore.getState().profile;
+    useUserProfileStore.setState({ profile: { ...saved, dailyGoalNewWords: 0 } });
+    act(() => {
+      handle!.root.render(<QueryClientProvider client={queryClient!}>
+        <DailyWordStudyHub language="ja" courseUnitId="ja-u-words1" onGoToReview={() => {}} />
+      </QueryClientProvider>);
+    });
+    await clickByText('开始学习本单元 1 词');
+    await tickUntil(() => interceptedRequests.length === 1);
+    expect(interceptedRequests[0]?.body).toMatchObject({ lang: 'ja', count: 1, order: 'sequential', courseUnitId: 'ja-u-words1' });
+  });
+
   it('成功调用后端 daily-pick 抽取并渲染单词及 JLPT 等级', async () => {
     if (!handle || !queryClient) throw new Error('DOM or QueryClient not initialized');
 

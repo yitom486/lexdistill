@@ -9,6 +9,8 @@ import { act, setupDom } from '../toc/__tests__/dom-setup.js';
 it('today practice uses real gateway grading and persisted progress without any model or textbook', async () => {
   const dom = await setupDom(true);
   const { useDailyPlanQuery } = await import('../../queries/profile-plan-analysis.js');
+  const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
+  const before = users.getState();
   const { DailyWarmupCard } = await import('../today-plan/DailyWarmupCard.js');
   const repo = new DrizzleLearnerRepository(':memory:');
   const routes = createLearningProgressRoutes({ repo } as GatewayDeps);
@@ -36,8 +38,16 @@ it('today practice uses real gateway grading and persisted progress without any 
     await repo.updateLearnerProfile('student', { studyGoal: 'IELTS', conversationGoal: true });
     await act(async () => { dom.root.render(<QueryClientProvider client={client}><Practice /></QueryClientProvider>); });
     await click('暂停练习');
+    await waitFor(() => document.body.textContent?.includes('继续练习') === true);
+    await repo.updateLearnerProfile('student', { studyGoal: 'DAILY_CONVERSATION', conversationGoal: true });
+    await act(async () => users.setState({ profileLoaded: true, profile: {
+      ...before.profile, userId: 'student', targetLanguage: 'en', studyGoal: 'DAILY_CONVERSATION', conversationGoal: true,
+    } }));
     await click('继续练习');
     await waitFor(() => document.body.textContent?.includes('暂停练习') === true);
+    await act(async () => { await client.invalidateQueries(); });
+    expect(document.body.textContent).toContain('保留原目标和进度');
+    expect(document.body.textContent).toContain('IELTS');
     const initial = document.body.textContent;
     await click('换一道题');
     await waitFor(() => document.body.textContent !== initial && document.querySelector('[aria-busy=false]') !== null);
@@ -50,8 +60,13 @@ it('today practice uses real gateway grading and persisted progress without any 
     const saved = await repo.getOrCreateDailyStudyPlan('student');
     expect(saved.ok && saved.value.warmup?.history[0]?.choice).toBe(1);
     expect(document.querySelector('[role=status]')?.textContent).toContain(saved.ok && saved.value.warmup!.history[0]!.feedback || 'missing');
+    expect(document.body.textContent).toContain('保留原目标和进度');
+    expect(document.body.textContent).toContain('IELTS');
+    await act(async () => users.setState({ profile: { ...users.getState().profile, userId: 'other' } }));
+    expect(document.body.textContent).not.toContain('保留原目标和进度');
   } finally {
     dom.teardown();
+    users.setState(before);
     client.clear();
     globalThis.fetch = original;
     repo.getRawDb().close();

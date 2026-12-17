@@ -20,6 +20,7 @@
     "scan:vendor": "bun apps/gateway/scripts/scan-web-vendor-sdk.mjs",
     "typecheck": "tsc -b --force",
     "test:prepare": "bun run --filter @lexdistill/gateway pdf:prepare:test",
+    "eval:learning": "bun apps/gateway/src/__tests__/evaluation/run.ts",
     "test:all": "bun run test:prepare && bun test --timeout 20000 --path-ignore-patterns \"**/dist/**\"",
     "test": "bun run test:all",
     "release:sync": "bun scripts/release.ts sync",

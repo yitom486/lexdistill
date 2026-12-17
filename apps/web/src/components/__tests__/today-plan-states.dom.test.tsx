@@ -46,6 +46,13 @@ it('today plan distinguishes unknown, empty, real zero, stale and refreshing', a
     useMistakesQuery: () => ({ data: [] }),
     useQuestionsQuery: () => ({ data: [] }),
   }));
+  mock.module('../today-plan/TodayPracticeCard.js', () => ({
+    TodayPracticeCard: ({ scope }: { scope: { userId: string; language: string } }) =>
+      <aside aria-label="加练档案">{scope.userId}/{scope.language}</aside>,
+  }));
+  mock.module('../today-plan/ResumePractice.js', () => ({ ResumePractice: () => null }));
+  mock.module('../exam/ExamPracticeCard.js', () => ({ ExamPracticeCard: () => null }));
+  const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
   const { TodayPlanWorkbench } = await import('../TodayPlanWorkbench.js');
   const doc = dom.dom.window.document;
   const render = async () => {
@@ -144,9 +151,28 @@ it('today plan distinguishes unknown, empty, real zero, stale and refreshing', a
 
     planState.data = { ...planState.data, steps: [{ ...plain, done: true }], completedCount: 1 };
     await render();
+    expect(doc.querySelector('[aria-label="加练档案"]')).toBeNull();
     expect(doc.body.textContent).toContain('今天的计划已完成');
     expect(doc.body.textContent).toContain('再练一次');
     expect(doc.querySelectorAll('header button')).toHaveLength(0);
     expect(doc.body.textContent).not.toContain('记录已完成活动');
+
+    await act(async () => users.setState({
+      profileLoaded: true, profile: { ...users.getState().profile, userId: 'u', targetLanguage: 'ja',
+        studyGoal: 'JLPT_N2', conversationGoal: true, learnerLevel: 'INTERMEDIATE' },
+    }));
+    const reading = { ...plain, id: 'read', kind: 'READING' as const, title: '复习阅读' };
+    planState.data = { ...planState.data, steps: [step, reading], totalCount: 2, completedCount: 0,
+      focus: { kind: 'step', stepId: 'read' } };
+    await render();
+    expect(doc.querySelector('[aria-label="加练档案"]')?.textContent).toBe('u/ja');
+    expect(doc.body.textContent).toContain('学习档位 · 中级');
+    expect(doc.body.textContent).not.toContain('自评中级');
+    expect(doc.body.textContent).toContain('学习档位影响今日推荐，课程按已掌握的单元推进。');
+    expect(doc.body.textContent).toContain('JLPT N2 能力考');
+    expect(doc.body.textContent).toContain('日常交流');
+    expect(doc.querySelector('header button[aria-label^="开始学习"]')?.getAttribute('aria-label')).toBe('开始学习：复习阅读');
+    await clickExact('调整目标');
+    expect(users.getState().isProfileModalOpen).toBe(true);
   } finally { dom.teardown(); }
 }, 15000);

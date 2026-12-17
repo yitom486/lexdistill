@@ -4,16 +4,17 @@ import {
   isVocabularyAllowed,
   jlptIndex,
   unlockedJlptMax,
+  JLPT_ORDER,
   type LearnerLevel,
   type VocabMastery,
   unitsForTrack,
   selectCourseWords,
 } from '@lexdistill/learner-core';
-import type { DailyPickOrder, DailyPickResponse, JlptLevel } from '@lexdistill/protocol';
+import type { DailyPickOrder, DailyPickRequest, DailyPickResponse, JlptLevel } from '@lexdistill/protocol';
 import { bankJlptLevel, type WordlistGroup } from '@lexdistill/storage-sqlite';
 
 export interface DailyPickDeps {
-  getLearnerProfile(userId: string): Promise<Result<{ learnerLevel: LearnerLevel; dailyGoalNewWords: number; wordLevelFilter: string[] | null }, BusinessError>>;
+  getLearnerProfile(userId: string, language: DailyPickRequest['lang']): Promise<Result<{ learnerLevel: LearnerLevel; dailyGoalNewWords: number; wordLevelFilter: string[] | null }, BusinessError>>;
   listWordlists(userId: string, language: string): Promise<Result<WordlistGroup[], BusinessError>>;
   getVocabularyMasteryByJlpt(userId: string, language: string): Promise<Result<Array<{ jlpt: string; total: number; stable: number }>, BusinessError>>;
 }
@@ -71,35 +72,42 @@ function shuffled<T>(items: readonly T[]): T[] {
 export async function pickDailyWords(
   deps: DailyPickDeps,
   userId: string,
-  language: string,
+  language: DailyPickRequest['lang'],
   input: DailyPickInput
 ): Promise<Result<DailyPickResult, BusinessError>> {
   const count = Math.min(50, Math.max(1, Math.floor(input.count)));
-  const profile = await deps.getLearnerProfile(userId);
+  const profile = await deps.getLearnerProfile(userId, language);
   if (!profile.ok) return err(profile.error);
   const groups = await deps.listWordlists(userId, language);
   if (!groups.ok) return err(groups.error);
-  const unit = input.courseUnitId ? unitsForTrack(language as 'ja' | 'en' | 'ko').find(u => u.id === input.courseUnitId) : undefined;
+  const unit = input.courseUnitId ? unitsForTrack(language).find(u => u.id === input.courseUnitId) : undefined;
   if (input.courseUnitId && unit?.evidence.type !== 'words-studied') {
     return err(new BusinessError('E_INVALID_INPUT', '请选择当前语种的词汇单元', 'VALIDATION'));
   }
   const rule = unit?.evidence.type === 'words-studied' ? unit.evidence : undefined;
   const group = groups.value.find(entry => entry.id === (rule?.group ?? input.bankId));
   if (!group) return err(new BusinessError('E_INVALID_INPUT', '请选择有效的词库', 'VALIDATION'));
-  const stats = await deps.getVocabularyMasteryByJlpt(userId, language);
-  if (!stats.ok) return err(stats.error);
-  const mastery: VocabMastery[] = stats.value
-    .filter(row => jlptIndex(row.jlpt) >= 0)
-    .map(row => ({ jlpt: row.jlpt as VocabMastery['jlpt'], total: row.total, stable: row.stable }));
-  const unlockedMax = unlockedJlptMax(profile.value.learnerLevel, mastery);
-  const rawBankLevel = bankJlptLevel(group.id);
-  const bankLevel = rawBankLevel !== null && jlptIndex(rawBankLevel) >= 0 ? (rawBankLevel as VocabMastery['jlpt']) : null;
+  const isJapanese = language === 'ja';
+  const mastery: VocabMastery[] = [];
+  if (isJapanese) {
+    const stats = await deps.getVocabularyMasteryByJlpt(userId, language);
+    if (!stats.ok) return err(stats.error);
+    for (const { jlpt, total, stable } of stats.value) {
+      const label = JLPT_ORDER[jlptIndex(jlpt)];
+      if (label) mastery.push({ jlpt: label, total, stable });
+    }
+  }
+  const unlockedMax = isJapanese ? unlockedJlptMax(profile.value.learnerLevel, mastery) : null;
+  const groupLevel = (id: string) => isJapanese ? JLPT_ORDER[jlptIndex(bankJlptLevel(id))] ?? null : null;
+  const bankLevel = groupLevel(group.id);
   const level = profile.value.learnerLevel;
-  const userFilter = profile.value.wordLevelFilter;
+  const userFilter = isJapanese ? profile.value.wordLevelFilter : null;
   // 逐词等级：词自带有效 jlpt 优先；回落整库等级仅当词来自所请词库（课程跨库取词回落 null=未知放行，来源库锁定已在上游整库预检）。
   const fromRequestedBank = !rule?.entryIds;
   const wordLevel = (word: { jlpt?: string | undefined }): VocabMastery['jlpt'] | null => {
-    if (word.jlpt && jlptIndex(word.jlpt) >= 0) return word.jlpt as VocabMastery['jlpt'];
+    if (!isJapanese) return null;
+    const marked = JLPT_ORDER[jlptIndex(word.jlpt)];
+    if (marked) return marked;
     return fromRequestedBank ? bankLevel : null;
   };
   const gateOpen = bankLevel === null || isVocabularyAllowed(bankLevel, level, mastery);
@@ -118,14 +126,14 @@ export async function pickDailyWords(
     // 指定词汇可跨入门词库；每个来源仍服从同一词汇门和用户过滤。
     const selectedGroups = groups.value.filter(g => g.words.some(w => rule.entryIds!.includes(w.entryId)));
     for (const source of selectedGroups) {
-      const level = bankJlptLevel(source.id);
-      if (level && jlptIndex(level) >= 0 && !isVocabularyAllowed(level as VocabMastery['jlpt'], profile.value.learnerLevel, mastery)) {
+      const sourceLevel = groupLevel(source.id);
+      if (sourceLevel && !isVocabularyAllowed(sourceLevel, level, mastery)) {
         return err(new BusinessError('E_BANK_LOCKED', '单元词汇所属词库尚未解锁，请先完成基础学习。', 'VALIDATION'));
       }
     }
     const allowedGroups = selectedGroups.filter(g => {
-      const level = bankJlptLevel(g.id);
-      return !level || !userFilter || userFilter.includes(level);
+      const sourceLevel = groupLevel(g.id);
+      return !sourceLevel || !userFilter || userFilter.includes(sourceLevel);
     });
     scopedWords = selectCourseWords(unit!, allowedGroups);
   } else if (unit) {

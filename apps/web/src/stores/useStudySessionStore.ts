@@ -11,6 +11,7 @@ export type NavigationTab =
   | 'PRACTICE_PLAN'
   | 'QUIZ'
   | 'GENERATION'
+  | 'ASSESSMENT'
   | 'CARDS'
   | 'KANA'
   | 'HANGUL'
@@ -48,6 +49,9 @@ export interface PresentedQuizPackage {
 
 export interface StudySessionState {
   activeTab: NavigationTab;
+  /** 只在从今日学习进入原写作入口时使用，不跨页面或重启保留。 */
+  writingResume: string | null;
+  assessmentPosition: { userId: string; language: string; id: string | null; ordinal: number } | null;
   isCommandOpen: boolean;
   cardFilter: 'ALL' | 'VOCAB' | 'GRAMMAR' | 'CONFUSION';
   workbenchTab: 'study' | 'review' | 'library' | 'dictionary' | 'queue';
@@ -88,6 +92,7 @@ const TAB_SET = new Set<string>([
   'PRACTICE_PLAN',
   'QUIZ',
   'GENERATION',
+  'ASSESSMENT',
   'CARDS',
   'KANA',
   'HANGUL',
@@ -118,6 +123,8 @@ export const useStudySessionStore = create<StudySessionState>()(
   persist(
     (set, get) => ({
   activeTab: 'TODAY',
+  assessmentPosition: null,
+  writingResume: null,
   isCommandOpen: false,
   cardFilter: 'ALL',
   workbenchTab: 'study',
@@ -134,6 +141,7 @@ export const useStudySessionStore = create<StudySessionState>()(
 
   setActiveTab: (activeTab) => set((state) => ({
     activeTab,
+    writingResume: null,
     planIntent: state.planIntent?.navigateTo === activeTab ? state.planIntent : null,
   })),
   setIsCommandOpen: (isCommandOpen) => set({ isCommandOpen }),
@@ -172,6 +180,7 @@ export const useStudySessionStore = create<StudySessionState>()(
   },
   presentQuiz: (pkg) =>
     set({
+      writingResume: null,
       presentedQuiz: {
         ...pkg,
         presentedAt: pkg.presentedAt ?? new Date().toISOString(),
@@ -193,6 +202,7 @@ export const useStudySessionStore = create<StudySessionState>()(
   setPlanIntent: (planIntent) => set({ planIntent }),
   startPlanStep: (step) => set({
     activeTab: step.navigateTo,
+    writingResume: null,
     planIntent: { stepId: step.id, kind: step.kind, title: step.title,
       skillId: step.skillId, skillName: step.skillName, courseUnitId: step.courseUnitId,
       navigateTo: step.navigateTo },
@@ -238,6 +248,7 @@ export const useStudySessionStore = create<StudySessionState>()(
       })),
       partialize: (state) => ({
         activeTab: state.activeTab,
+        assessmentPosition: state.assessmentPosition,
         cardFilter: state.cardFilter,
         workbenchTab: state.workbenchTab,
         questionIndex: state.questionIndex,

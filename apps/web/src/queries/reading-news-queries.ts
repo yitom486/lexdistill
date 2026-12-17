@@ -9,9 +9,11 @@ import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 export function useReadingSetsQuery(
   origin?: 'ai' | 'news' | 'user_import',
   lang?: 'JA' | 'EN' | 'KO',
-  userId = DEFAULT_USER_ID
+  userId = DEFAULT_USER_ID,
+  enabled = true,
 ) {
   return useQuery<ReadingPassageSet[]>({
+    enabled,
     queryKey: [...QUERY_KEYS.READING, userId, origin ?? 'ALL', lang ?? 'ALL'],
     queryFn: async () => {
       // R09b：失败直接抛出（调用方区分加载中/读取失败/成功空）；key/重试/staleTime 不变
@@ -122,6 +124,7 @@ export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
       void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.READING, userId] });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
     },
   });

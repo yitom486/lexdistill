@@ -26,6 +26,56 @@ function stubDeps(words: typeof N4_BANK.words, studiedAll = false) {
 }
 
 describe('pickDailyWords', () => {
+  it('uses the requested Japanese profile, even after switching the active profile to English', async () => {
+    const repo = new DrizzleLearnerRepository(':memory:');
+    try {
+      const user = 'tracks';
+      const ja = await repo.updateLearnerProfile(user, {
+        targetLanguage: 'ja', learnerLevel: 'BEGINNER', wordLevelFilter: ['N4'],
+      });
+      if (!ja.ok) throw ja.error;
+      const en = await repo.updateLearnerProfile(user, { targetLanguage: 'en', learnerLevel: 'NOVICE' });
+      if (!en.ok) throw en.error;
+      const filtered = await pickDailyWords(repo, user, 'ja', { count: 2, order: 'sequential', bankId: 'ja-n5-core' });
+      if (!filtered.ok) throw filtered.error;
+      expect(filtered.value.words).toEqual([]);
+      expect(filtered.value.pick.unlockedJlptMax).toBe('N4');
+      const cleared = await repo.updateLearnerProfile(user, { targetLanguage: 'ja', wordLevelFilter: null });
+      if (!cleared.ok) throw cleared.error;
+      const switched = await repo.updateLearnerProfile(user, { targetLanguage: 'en' });
+      if (!switched.ok) throw switched.error;
+      const result = await pickDailyWords(repo, user, 'ja', { count: 2, order: 'sequential', bankId: 'ja-n5-core' });
+      if (!result.ok) throw result.error;
+      expect(result.value.locked).toBeNull();
+      expect(result.value.words).toHaveLength(2);
+      expect(await repo.getLearnerProfile(user)).toMatchObject({ ok: true, value: { targetLanguage: 'en' } });
+    } finally { repo.getRawDb().close(); }
+  });
+
+  it('does not use Japanese mastery, filters or levels in English or Korean', async () => {
+    for (const lang of ['en', 'ko'] as const) {
+      const id = lang + '-n4-test';
+      const deps = {
+        ...stubDeps([]),
+        getLearnerProfile: async () => ({ ok: true as const, value: {
+          learnerLevel: 'NOVICE' as const, dailyGoalNewWords: 4, wordLevelFilter: ['N5'],
+        } }),
+        getVocabularyMasteryByJlpt: async () => { throw new Error('unexpected JLPT lookup for ' + lang); },
+        listWordlists: async () => ({ ok: true as const, value: [{ id, title: lang, subtitle: '', words: [{
+          entryId: '1', headword: lang === 'en' ? 'train' : '기차', meanings: ['火车'], sourceLabel: lang,
+          collected: false, studied: false, jlpt: 'N3',
+        }] }] }),
+      };
+      const result = await pickDailyWords(deps, 'u', lang, { count: 1, order: 'sequential', bankId: id });
+      if (!result.ok) throw result.error;
+      const parsed = DailyPickResponseSchema.parse(result.value);
+      expect(parsed.words).toHaveLength(1);
+      expect(parsed.words[0]?.jlpt).toBeUndefined();
+      expect(parsed.pick.unlockedJlptMax).toBeNull();
+      expect(result.value.locked).toBeNull();
+    }
+  });
+
   it('锁库返回空词＋locked；门内按序抽取；未知 bank 拒绝', async () => {
     const locked = await pickDailyWords(stubDeps(N4_BANK.words), 'u', 'ja', { count: 1, order: 'sequential', bankId: 'ja-n4-core' });
     if (!locked.ok) throw locked.error;
@@ -109,6 +159,14 @@ describe('POST /api/vocabulary/:userId/daily-pick', () => {
       const deps = { repo, server: new GatewayServer(repo), port: 0 };
       const app = new Hono().route('/', createDictionaryRoutes(deps));
       const post = (body: unknown) => app.request('/api/vocabulary/u/daily-pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      for (const lang of ['en', 'ko'] as const) {
+        const res = await post({ lang, count: 7, order: 'random', bankId: lang + '-starter' });
+        expect(res.status).toBe(200);
+        const { words, pick } = DailyPickResponseSchema.parse(await res.json());
+        expect(pick).toMatchObject({ bankId: lang + '-starter', unlockedJlptMax: null, requested: 7, returned: words.length });
+        expect(words.length).toBeGreaterThan(0);
+        expect(words.every(word => !word.jlpt && word.entryId.startsWith('starter_' + lang + '_'))).toBe(true);
+      }
       const okRes = await post({ lang: 'ja', count: 2, order: 'sequential', bankId: 'ja-n5-core' });
       expect(okRes.status).toBe(200);
       const parsed = DailyPickResponseSchema.safeParse(await okRes.json());

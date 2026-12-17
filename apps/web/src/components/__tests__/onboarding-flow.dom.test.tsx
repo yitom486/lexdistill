@@ -34,14 +34,14 @@ it('引导等待有效档案，保留高级水平与失败草稿，确认保存�
       if (mode === 'offline') return new Response(null, { status: 503 });
       if (init?.method !== 'POST') {
         if (String(_url).includes('lang=ko')) {
-          return Response.json({ profile: { ...profile, targetLanguage: 'ko', learnerLevel: 'BEGINNER', studyGoal: 'TOPIK_I' } });
+          return Response.json({ profile: { ...profile, targetLanguage: 'ko', learnerLevel: 'BEGINNER', studyGoal: 'TOPIK_I', examTargetScore: 120 } });
         }
         return Response.json({ profile });
       }
       writes.push(JSON.parse(String(init.body)));
       if (mode === 'ok') await pending;
       return Response.json({ ...profile, targetLanguage: 'ko', studyGoal: 'DAILY_CONVERSATION',
-        learnerLevel: mode === 'ok' ? 'ADVANCED' : 'BEGINNER' });
+        learnerLevel: 'ADVANCED', conversationGoal: mode === 'ok' });
     }) as typeof fetch;
     session.setState({ activeTab: 'SETTINGS' });
     await users.getState().fetchProfile();
@@ -53,14 +53,28 @@ it('引导等待有效档案，保留高级水平与失败草稿，确认保存�
     await settle();
     expect(button('英语')?.getAttribute('aria-pressed')).toBe('true');
     expect(button('高级')?.getAttribute('aria-pressed')).toBe('true');
+    expect(button('六级')?.getAttribute('aria-pressed')).toBe('true');
+    await click('IELTS');
+    await act(async () => doc.querySelector<HTMLElement>('[role=switch]')!.click());
     await click('日语');
     await settle();
     expect(doc.querySelector('[role="alert"]')?.textContent).toContain('读取失败');
     expect(button('英语').getAttribute('aria-pressed')).toBe('true');
     await click('韩语');
     await settle();
-    expect(button('初级').getAttribute('aria-pressed')).toBe('true');
-    await click('高级');
+    expect(button('认识常用词').getAttribute('aria-pressed')).toBe('true');
+    expect(button('TOPIK I ')?.getAttribute('aria-pressed')).toBe('true');
+    await click('日常交流');
+    expect(doc.body.textContent).toContain('清除原考试目标分和日期');
+    await click('英语');
+    await settle();
+    expect(button('IELTS')?.getAttribute('aria-pressed')).toBe('true');
+    expect(doc.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('true');
+    await click('韩语');
+    await settle();
+    expect(button('日常交流')?.getAttribute('aria-pressed')).toBe('true');
+    expect(writes).toHaveLength(0);
+    await click('能理解长文');
     mode = 'mismatch';
     await click('进入今日学习');
     await settle();
@@ -79,7 +93,7 @@ it('引导等待有效档案，保留高级水平与失败草稿，确认保存�
     expect(session.getState().activeTab).toBe('SETTINGS');
     await act(async () => release());
     await settle();
-    expect(writes).toEqual(Array(2).fill({ targetLanguage: 'ko', learnerLevel: 'ADVANCED' }));
+    expect(writes).toEqual(Array(2).fill({ targetLanguage: 'ko', learnerLevel: 'ADVANCED', studyGoal: 'DAILY_CONVERSATION', conversationGoal: true }));
     expect(prefs.getState().onboardingCompleted).toBe(true);
     expect(session.getState().activeTab).toBe('TODAY');
     expect(doc.querySelector('[role="dialog"]')).toBeNull();

@@ -1,0 +1,34 @@
+[
+  {
+    "id": "rest-01",
+    "language": "ja",
+    "type": "choice",
+    "skillId": "jp.reading.detail",
+    "level": "N4",
+    "passage": "この店は毎週水曜日が休みです。今週だけは水曜日に営業し、木曜日に休みます。",
+    "prompt": "今週、この店は何曜日に休みますか。",
+    "options": [
+      "火曜日",
+      "木曜日",
+      "水曜日"
+    ],
+    "answer": "B",
+    "explanation": "今週だけは 表示仅本周例外。本周周四休息。"
+  },
+  {
+    "id": "class-02",
+    "language": "ja",
+    "type": "fill",
+    "skillId": "jp.reading.detail",
+    "level": "N4",
+    "passage": "駅前の教室では、午前中に日本語を勉強します。午後は図書館で本を読みます。",
+    "prompt": "午後、どこで本を読みますか。",
+    "answers": [
+      "図書館",
+      "図書館で",
+      "としょかん",
+      "としょかんで"
+    ],
+    "explanation": "第二句中的 図書館で 说明下午在图书馆看书。"
+  }
+]

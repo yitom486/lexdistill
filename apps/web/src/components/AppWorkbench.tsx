@@ -46,6 +46,9 @@ const HangulStudioWorkbench = lazy(() =>
 const MistakeSprintWorkbench = lazy(() =>
   import('./MistakeSprintWorkbench.js').then((m) => ({ default: m.MistakeSprintWorkbench }))
 );
+const AssessmentWorkbench = lazy(() =>
+  import('./assessment/AssessmentWorkbench.js').then(m => ({ default: m.AssessmentWorkbench }))
+);
 const GenerationWorkbench = lazy(() =>
   import('./generation/GenerationWorkbench.js').then((m) => ({ default: m.GenerationWorkbench }))
 );
@@ -131,8 +134,12 @@ export function AppWorkbench({
               />
             )}
 
+            {activeTab === 'ASSESSMENT' && (
+              <AssessmentWorkbench key={`${profileUserId}:${shell.track}`} scope={{ userId: profileUserId, language: shell.track }} />
+            )}
+
             {activeTab === 'GENERATION' && (
-              <GenerationWorkbench key={shell.track} userId={profileUserId} track={shell.track} />
+              <GenerationWorkbench key={`${profileUserId}:${shell.track}`} userId={profileUserId} track={shell.track} />
             )}
 
             {activeTab === 'CARDS' && (

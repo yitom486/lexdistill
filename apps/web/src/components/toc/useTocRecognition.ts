@@ -1,8 +1,8 @@
-import { DEFAULT_AGENT_RUNTIME_ID } from '../../config/agent-runtimes.js';
+import { useTocModel } from './useTocModel.js';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useExtractTocWithLlmMutation } from '../../queries/textbook-pipeline.js';
-import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
+import type { ExtractTocWithLlmResult } from '../../queries/textbook-pipeline.js';
 import { nextManualKey } from '../../lib/toc-confirm-state.js';
 import {
   validateTocCandidates,
@@ -19,6 +19,7 @@ export interface TocRecognitionPanelProps {
   traceId?: string | undefined;
   file: File | null;
   filePath: string;
+  initialDraft?: ExtractTocWithLlmResult | undefined;
   initialEntries?: TocRecognitionCandidate[] | undefined;
   existingDocInfo?: {
     documentId: string;
@@ -30,12 +31,17 @@ export interface TocRecognitionPanelProps {
   onTocInvalidated?: (() => void) | undefined;
 }
 
+function candidatesFromDraft(data: ExtractTocWithLlmResult) {
+  return tocCandidatesFromEntries(data.entries, 'printed');
+}
+
 export function useTocRecognition({
   userId = DEFAULT_USER_ID,
   traceId,
   file,
   filePath,
   initialEntries,
+  initialDraft,
   existingDocInfo,
   onTocConfirmed,
   confirmPending = false,
@@ -44,39 +50,20 @@ export function useTocRecognition({
   const extractLlm = useExtractTocWithLlmMutation(userId);
   const [lastExtractedCount, setLastExtractedCount] = useState<number | null>(null);
   const [extractionStartedAt, setExtractionStartedAt] = useState<number | null>(null);
-  const tocReviewRuntimeId = usePreferencesStore((s) => s.tocReviewRuntimeId);
-  const setTocReviewRuntimeId = usePreferencesStore((s) => s.setTocReviewRuntimeId);
-  const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
-  const effectiveRuntimeId = tocReviewRuntimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
-  const runtimeModels = usePreferencesStore((s) => s.runtimeModels);
-  const runtimeEfforts = usePreferencesStore((s) => s.runtimeEfforts);
-  const rawTocReviewModel = usePreferencesStore((s) => s.tocReviewModel);
-  const setTocReviewModel = usePreferencesStore((s) => s.setTocReviewModel);
-  const rawTocReviewEffort = usePreferencesStore((s) => s.tocReviewEffort);
-  const setTocReviewEffort = usePreferencesStore((s) => s.setTocReviewEffort);
-
-  // 跨运行时模型隔离：若当前运行时在 preferences 字典中有记录则以该记录为准；
-  // 若无记录且当前非 codex-native，杜绝将历史残留的 codex-native 模型（如 gpt-6.1-sol）跨运行时错误下发。
-  const scopedModel = runtimeModels[effectiveRuntimeId];
-  const tocReviewModel = scopedModel !== undefined
-    ? scopedModel
-    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawTocReviewModel : '');
-  const scopedEffort = runtimeEfforts[effectiveRuntimeId];
-  const tocReviewEffort = scopedEffort !== undefined
-    ? scopedEffort
-    : (effectiveRuntimeId === DEFAULT_AGENT_RUNTIME_ID ? rawTocReviewEffort : '');
-
+  const { effectiveRuntimeId, tocReviewModel, tocReviewEffort, setTocReviewModel, setTocReviewRuntimeId, setTocReviewEffort } = useTocModel();
   const effectiveTocReviewModel = tocReviewModel || '__default__';
   const effectiveTocReviewEffort = tocReviewEffort || '__default__';
 
   const hasInitial = Boolean(initialEntries && initialEntries.length > 0);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
-  const [identifiedTocEnd, setIdentifiedTocEnd] = useState<number>();
-  const [entries, setEntries] = useState<TocRecognitionCandidate[]>(() => initialEntries ?? []);
-  const [scanned, setScanned] = useState(hasInitial);
+  const [pageOffset, setPageOffset] = useState(initialDraft?.pageOffset ?? initialDraft?.tocEndPage);
+  const [entries, setEntries] = useState<TocRecognitionCandidate[]>(() => initialEntries ?? (initialDraft ? candidatesFromDraft(initialDraft) : []));
+  const [scanned, setScanned] = useState(hasInitial || Boolean(initialDraft));
   const [confirmed, setConfirmed] = useState(hasInitial);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(() => initialDraft
+    ? initialDraft.smart?.kind === 'review' ? initialDraft.smart.reason : '未取得自动核对结果，请手动确认目录。'
+    : null);
 
   // 当外部 initialEntries 传入或发生变动时同步（如一键载入已存大纲）
   useEffect(() => {
@@ -90,7 +77,7 @@ export function useTocRecognition({
   const hasSource = Boolean(file || filePath.trim());
 
   const clearScan = () => {
-    setIdentifiedTocEnd(undefined);
+    setPageOffset(undefined);
     onTocInvalidated?.();
     setEntries([]);
     setScanned(false);
@@ -148,8 +135,8 @@ export function useTocRecognition({
           return;
         }
 
-        const candidates = tocCandidatesFromEntries(data.entries, 'printed').map(entry => data.pageOffset !== undefined ? { ...entry, physicalPage: Number(entry.printedPage) + data.pageOffset } : entry);
-        setIdentifiedTocEnd(data.tocEndPage);
+        const candidates = candidatesFromDraft(data);
+        setPageOffset(data.pageOffset ?? data.tocEndPage);
 
         setEntries(candidates);
         setScanned(true);
@@ -171,13 +158,12 @@ export function useTocRecognition({
       return;
     }
     setMessage(null);
-    const tocEndPage = identifiedTocEnd ?? Number(end);
-    // 用户指定的默认规则：正文紧接目录，印刷页从 1 开始；偏移取本次目录结束页。
-    const defaultEntries = Number.isSafeInteger(tocEndPage) && tocEndPage > 0
-      ? entries.map(entry => entry.physicalPage !== undefined ? entry : {
-          ...entry, physicalPage: Number(entry.printedPage) + tocEndPage,
-        })
-      : entries;
+    // Apply one offset to both endpoints after any edits to the printed page numbers.
+    const offset = pageOffset ?? Number(end);
+    const defaultEntries = entries.map(entry => entry.physicalPage !== undefined ? entry : {
+      ...entry, physicalPage: Number(entry.printedPage) + offset,
+      ...(entry.endPage !== undefined ? { endPage: entry.endPage + offset } : {}),
+    });
     try {
       await onTocConfirmed?.(defaultEntries);
       setEntries(defaultEntries); setConfirmed(true); sound.playCorrect();

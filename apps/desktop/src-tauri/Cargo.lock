@@ -2023,6 +2023,7 @@ dependencies = [
 name = "lexdistill-desktop"
 version = "0.2.1"
 dependencies = [
+ "gtk",
  "reqwest",
  "serde",
  "serde_json",
@@ -2035,6 +2036,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-updater",
  "tempfile",
+ "webkit2gtk",
  "windows-sys 0.61.2",
  "zstd",
 ]

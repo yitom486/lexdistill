@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'bun:test';
+import { describe, expect, it, beforeEach, afterEach } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promises as fsp } from 'node:fs';
@@ -32,6 +32,10 @@ describe('media store', () => {
     repo = new DrizzleLearnerRepository(':memory:');
     mediaRoot = await fsp.mkdtemp(join(tmpdir(), 'ss-media-test-'));
   });
+  afterEach(async () => {
+    try { repo.getRawDb().close(); }
+    finally { if (mediaRoot) await fsp.rm(mediaRoot, { recursive: true, force: true }); }
+  });
 
   it('入库→读回往返；同哈希复用', async () => {
     const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02]);
@@ -61,9 +65,9 @@ describe('media store', () => {
     expect(
       isOk(await repo.storeMediaFile('s', 'e.xyz', new Uint8Array([1, 2, 3]), mediaRoot))
     ).toBe(false);
-    const badHash = await repo.readMediaFile('not-a-hash');
+    const badHash = await repo.readMediaFile('not-a-hash', mediaRoot);
     expect(isOk(badHash)).toBe(false);
-    const missing = await repo.readMediaFile('0'.repeat(64));
+    const missing = await repo.readMediaFile('0'.repeat(64), mediaRoot);
     expect(isOk(missing)).toBe(false);
     if (!isOk(missing)) expect(missing.error.code).toBe('E_NOT_FOUND');
   });

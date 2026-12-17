@@ -5,8 +5,7 @@ import {
   BusinessError,
   translateToBusinessError,
 } from '@lexdistill/shared';
-import { JSDOM } from 'jsdom';
-import { Readability } from '@mozilla/readability';
+import { articleText } from '../../../infrastructure/article-text.js';
 import { sanitizeRssText, stripHtml } from './news-rss.js';
 import {
   assertPublicWebUrl,
@@ -243,10 +242,7 @@ export function extractReadablePlainText(
 /** Mozilla Readability + JSDOM 二次抽取（纯函数，可单测；失败返回 null）。 */
 export function extractWithReadability(html: string, maxChars = MAX_CHARS): NewsArticleFullText | null {
   try {
-    const dom = new JSDOM(html, { url: 'https://localhost/' });
-    const article = new Readability(dom.window.document).parse();
-    dom.window.close();
-    const raw = article?.textContent ?? '';
+    const raw = articleText(html);
     if (!raw || raw.length < MIN_FULLTEXT_CHARS) return null;
     const text = truncateAtSentence(sanitizeRssText(raw), maxChars);
     if (text.length < MIN_FULLTEXT_CHARS) return null;

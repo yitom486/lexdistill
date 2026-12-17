@@ -54,6 +54,8 @@ const CROSS_MODULE_ALLOWLIST = new Set([
   // 批注转卡复用相遇词 collect 信号（短 quote 才记；语种取所属文档）。
   'modules/library/persistence/documents-annotations.ts -> modules/dictionary/public.js',
   // 定级考复用档位写入（跳级通道；run/装配仍走 practice 自家）。
+  // Reuse the library's guarded local PDF reader for answer page verification.
+  'modules/learning-progress/application/printed-page.ts -> modules/library/public.js',
   'modules/practice/persistence/placement.ts -> modules/learning-progress/public.js',
   // M1-2 仓储能力接口：上层经 ports 消费，不再直连 Drizzle 实现类。
   'modules/curriculum/tools/learning-curriculum-tool.ts -> modules/library/ports.js',
@@ -123,7 +125,18 @@ function topDir(rel: string): string {
   return rel.split('/')[0]!;
 }
 
+// Paths are relative to src. A top-level __tests__ has no leading slash.
+function isTestSource(rel: string): boolean {
+  return rel.split('/').includes('__tests__') || rel.endsWith('.test.ts') || rel.endsWith('.test.js');
+}
+
 describe('gateway module boundaries (G5)', () => {
+  it('distinguishes root and nested test fixtures from production paths', () => {
+    expect(isTestSource('__tests__/fixture.ts')).toBe(true);
+    expect(isTestSource('modules/x/__tests__/fixture.ts')).toBe(true);
+    expect(isTestSource('modules/x/fixture.ts')).toBe(false);
+    expect(isTestSource('modules/x/other__tests__/fixture.ts')).toBe(false);
+  });
   const files = collectTs(SRC);
   const violations: string[] = [];
 
@@ -131,7 +144,7 @@ describe('gateway module boundaries (G5)', () => {
     const rel = relative(SRC, file).split(sep).join('/');
     // 跨 dist/src 统一为 .ts 口径（allowlist 用 .ts from、.js to）。
     const relTs = rel.replace(/\.js$/, '.ts');
-    const isTest = rel.includes('/__tests__/') || rel.endsWith('.test.ts') || rel.endsWith('.test.js');
+    const isTest = isTestSource(rel);
     for (const ref of extractImports(file)) {
       const target = toSrcRelative(file, ref.target);
       if (!target) continue;
@@ -268,7 +281,7 @@ describe('gateway module boundaries (G5)', () => {
     const bad: string[] = [];
     for (const file of files) {
       const rel = relative(SRC, file).split(sep).join('/');
-      if (rel.includes('/__tests__/') || rel.endsWith('.test.ts')) continue;
+      if (isTestSource(rel)) continue;
       if (rel.startsWith('scripts/')) continue;
       const text = readFileSync(file, 'utf-8');
       if (text.includes('getRawDb()') && !allowed.has(rel)) {

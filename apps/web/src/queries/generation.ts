@@ -135,13 +135,17 @@ async function postJson<T>(url: string, payload: unknown, fallback: string): Pro
 }
 
 /** 任务列表（重开/断开恢复用） */
-export function useGenerationTasksQuery(userId = DEFAULT_USER_ID) {
+export function useGenerationTasksQuery(userId: string, language: GenerationTaskSummary['language']) {
   return useQuery<GenerationTaskSummary[]>({
-    queryKey: [...QUERY_KEYS.GENERATION_TASKS, userId],
+    queryKey: [...QUERY_KEYS.GENERATION_TASKS, userId, language],
     queryFn: async () => {
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}`);
+      const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}?lang=${language}`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载出题任务失败'));
-      return (await res.json()) as GenerationTaskSummary[];
+      const rows: GenerationTaskSummary[] = await res.json();
+      if (!Array.isArray(rows) || rows.some(row => row.language !== language)) {
+        throw new Error('出题任务与当前学习语种不符。');
+      }
+      return rows;
     },
   });
 }

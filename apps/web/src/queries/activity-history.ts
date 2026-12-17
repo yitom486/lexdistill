@@ -1,0 +1,89 @@
+import { useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { DailyTaskProgressSchema, type TargetLanguageCode } from '@lexdistill/protocol';
+import { GATEWAY_BASE_URL } from '../lib/api-client.js';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
+import { sound } from '../utils/audio.js';
+import { fireGoldenBurstConfetti, fireTaskCompletedConfetti } from '../utils/confetti.js';
+import { QUERY_KEYS } from './query-keys.js';
+
+function parseActivity(value: unknown, userId: string, language: TargetLanguageCode) {
+  const parsed = DailyTaskProgressSchema.safeParse(value);
+  if (!parsed.success || !value || typeof value !== 'object' || !('language' in value) ||
+      parsed.data.userId !== userId || value.language !== language) throw new Error('学习记录与当前档案不符。');
+  const date = new Date(parsed.data.activityDate);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== parsed.data.activityDate) {
+    throw new Error('学习记录日期无效。');
+  }
+  return parsed.data;
+}
+
+export function useActivityHistoryQuery(days: number, userId: string, language: TargetLanguageCode) {
+  return useQuery({
+    queryKey: [...QUERY_KEYS.ACTIVITY_HISTORY, userId, days, language],
+    queryFn: async ({ signal }) => {
+      const url = new URL(`${GATEWAY_BASE_URL}/api/task/history/${encodeURIComponent(userId)}`);
+      url.searchParams.set('days', String(days));
+      url.searchParams.set('lang', language);
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error('学习足迹读取失败，请重试。');
+      const data: unknown = await res.json();
+      if (!Array.isArray(data) || data.length > days) throw new Error('学习记录格式无效。');
+      const rows = data.map(row => parseActivity(row, userId, language));
+      if (new Set(rows.map(row => row.activityDate)).size !== rows.length) throw new Error('学习记录日期重复。');
+      return rows;
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useManualActivity(userId: string, language: TargetLanguageCode) {
+  const client = useQueryClient();
+  const locked = useRef(false);
+  const mutation = useMutation({
+    retry: false,
+    networkMode: 'always',
+    mutationFn: async ({ kind, date }: { kind: 'quizzes' | 'cards'; date: string }) => {
+      if (date !== new Date().toISOString().slice(0, 10)) throw new Error('学习日已切换，请刷新。');
+      const res = await fetch(`${GATEWAY_BASE_URL}/api/task/activity/${encodeURIComponent(userId)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [kind]: 1, date, language }),
+      });
+      if (!res.ok) throw new Error('补记未确认。');
+      const saved = parseActivity(await res.json(), userId, language);
+      if (saved.activityDate !== date || (kind === 'cards' ? saved.cardsReviewedCount : saved.quizzesCount) < 1) {
+        throw new Error('补记回执不符。');
+      }
+      return saved;
+    },
+    onSuccess: saved => {
+      const current = useUserProfileStore.getState();
+      if (current.profile.userId !== userId || current.profile.targetLanguage !== language) return;
+      const previous = current.dailyTask;
+      const sameDay = previous.userId === userId && previous.language === language && previous.activityDate === saved.activityDate;
+      useUserProfileStore.setState({ dailyTask: saved });
+      void current.fetchProfile(userId);
+      if (saved.isGoalCompleted && !(sameDay && previous.isGoalCompleted)) {
+        sound.playFanfare();
+        fireTaskCompletedConfetti();
+      } else if (saved.isOvertimeBurst && !(sameDay && previous.isOvertimeBurst)) {
+        sound.playSuccess();
+        fireGoldenBurstConfetti();
+      }
+    },
+    onSettled: async () => {
+      await Promise.all([QUERY_KEYS.ACTIVITY_HISTORY, QUERY_KEYS.DAILY_TASK, QUERY_KEYS.DAILY_PLAN].map(
+        key => client.invalidateQueries({ queryKey: key }),
+      ));
+    },
+  });
+  return {
+    pending: mutation.isPending,
+    failed: mutation.isError,
+    record(kind: 'quizzes' | 'cards', date: string) {
+      if (locked.current) return;
+      locked.current = true;
+      mutation.mutate({ kind, date }, { onSettled() { locked.current = false; } });
+    },
+  };
+}

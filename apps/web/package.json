@@ -36,6 +36,7 @@
     "hono": "^4.13.5",
     "katex": "^0.16.47",
     "lucide-react": "^0.475.0",
+    "pitchy": "4.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

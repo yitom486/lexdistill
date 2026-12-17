@@ -169,3 +169,21 @@ describe('WebPlatformCapabilities', () => {
     expect(a.environment).toBe('web');
   });
 });
+
+it('桌面备份取消返回 null，拒绝空白或伪造的成功回执', async () => {
+  const { backupDesktopDatabase } = await import('../tauri-capabilities.js');
+  const w = globalThis as { window?: unknown };
+  const original = w.window;
+  let receipt: unknown = null;
+  w.window = { __TAURI__: { core: { invoke: async () => receipt } } };
+  try {
+    expect(await backupDesktopDatabase()).toBeNull();
+    for (receipt of ['', '   ', true, undefined, { ok: true }]) {
+      await expect(backupDesktopDatabase()).rejects.toThrow();
+    }
+    receipt = '/tmp/example.db';
+    expect(await backupDesktopDatabase()).toEqual('/tmp/example.db');
+  } finally {
+    w.window = original;
+  }
+});

@@ -183,7 +183,7 @@ export function UserProfileModal() {
           <div className="space-y-2">
             <label className="text-xs font-semibold text-ink-mute flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-tone-amber-500" />
-              当前自评能力梯度
+              学习档位（可按自评调整，定级通过后会更新）
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {LEARNER_LEVELS.map((lvl) => {
@@ -214,6 +214,7 @@ export function UserProfileModal() {
 
           {/* 4. 每日打卡门槛配置 */}
           <DailyGoalSettings
+            language={goalTrack}
             dailyGoalQuizzes={dailyGoalQuizzes}
             setDailyGoalQuizzes={setDailyGoalQuizzes}
             dailyGoalCards={dailyGoalCards}

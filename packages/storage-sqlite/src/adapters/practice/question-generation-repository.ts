@@ -183,11 +183,12 @@ export class SqliteQuestionGenerationRepository {
     }
     return recovered;
   }
-  listUserTasks(userId: string): GenerationTaskSummary[] {
+  listUserTasks(userId: string, language?: GenerationTaskSummary['language']): GenerationTaskSummary[] {
     const rows = this.sqlite.query(`SELECT t.id,t.status,t.expires_at,t.config_json,
       (SELECT count(*) FROM generation_task_questions q WHERE q.task_id=t.id) AS questions,
       (SELECT count(*) FROM bank_papers p WHERE p.task_id=t.id) AS papers
-      FROM generation_tasks t WHERE t.user_id=? ORDER BY t.created_at DESC,t.id DESC LIMIT 50`).all(userId) as
+      FROM generation_tasks t WHERE t.user_id=? AND (? IS NULL OR json_extract(t.config_json,'$.language')=?)
+      ORDER BY t.created_at DESC,t.id DESC LIMIT 50`).all(userId, language ?? null, language ?? null) as
       { id: string; status: string; expires_at: string; config_json: string; questions: number; papers: number }[];
     return rows.map(row => {
       const config = GenerationConfigSchema.parse(JSON.parse(row.config_json));

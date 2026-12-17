@@ -640,6 +640,7 @@ export class AcpAgentSession implements AgentSession {
 }
 
 export class AcpAdapter implements AgentAdapter {
+  static readonly promptImages = promptImagesFromAttachments;
   public readonly id = 'acp';
   public readonly name = 'ACP (multi-runtime)';
 

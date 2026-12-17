@@ -11,7 +11,9 @@ export interface LessonExtractionJob {
   tocEntries: readonly TocEntry[];
   tocPath: readonly TocEntry[];
   text: string;
+  reader?: import('../tools/chapter-reader.js').ChapterReader;
   pdfFile?: PdfTaskFile;
+  pageTexts?: ReadonlyMap<number, string>;
 }
 export type LessonStage = TextbookLessonStage;
 export interface BatchExtractionProgress {

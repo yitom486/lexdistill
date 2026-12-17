@@ -1,3 +1,9 @@
+import { printedKeyMigration } from './v013-textbook-printed-key.js';
+import { assessmentPdfRangesMigration } from './v012-assessment-pdf-ranges.js';
+import { readingMaterialsMigration } from './v011-reading-materials.js';
+import { writingGradeContextMigration } from './v010-writing-grade-context.js';
+import { assessmentReviewMigration } from './v009-assessment-review.js';
+import { assessmentMigration } from './v008-assessment.js';
 import { writingReceiptsMigration } from './v007-writing-receipts.js';
 import { examAttemptsMigration } from './v006-exam-attempts.js';
 import { readingAttemptsMigration } from './v005-reading-attempts.js';
@@ -15,4 +21,4 @@ export type { SchemaMigration };
  * created directly by `initSchema()` in `ddl.ts`. Forward-only schema upgrades
  * added after v1 start cleanly at `v002` (`version = 2`).
  */
-export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [chapterRequestsMigration, languageGoalsMigration, dailyWarmupMigration, readingAttemptsMigration, examAttemptsMigration, writingReceiptsMigration];
+export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [chapterRequestsMigration, languageGoalsMigration, dailyWarmupMigration, readingAttemptsMigration, examAttemptsMigration, writingReceiptsMigration, assessmentMigration, assessmentReviewMigration, writingGradeContextMigration, readingMaterialsMigration, assessmentPdfRangesMigration, printedKeyMigration];

@@ -186,6 +186,11 @@ export function canAnimateThemeSwitch(
   if (typeof (doc as ViewTransitionDocument).startViewTransition !== 'function') {
     return false;
   }
+  // Linux WebKitGTK 2.52 在无头 GTK 上即使空白页也会在原生快照时崩溃，JS 无法捕获。
+  // 仅匹配复现环境的 UA 特征，仍按原路径应用并保存主题。升级后用空白页和工作台复测。
+  const agent = win.navigator?.userAgent ?? '';
+  if (agent.includes('Linux') && agent.includes('AppleWebKit/605.1.15') &&
+      agent.includes('Version/60.5 Safari/605.1.15')) return false;
   try {
     return !win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   } catch {

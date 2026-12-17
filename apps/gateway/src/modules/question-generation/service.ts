@@ -47,9 +47,9 @@ export class GenerationTaskService {
     return this.deps.repository.describeTask(userId, taskId);
   }
 
-  listUserTasks(userId: string): GenerationTaskSummary[] {
+  listUserTasks(userId: string, language?: GenerationTaskSummary['language']): GenerationTaskSummary[] {
     if (!userId.trim()) throw new BusinessError('E_GENERATION_SCOPE', '任务归属不正确', 'SECURITY');
-    return this.deps.repository.listUserTasks(userId);
+    return this.deps.repository.listUserTasks(userId, language);
   }
 
   /** 取消：运行中则中断模型与 TTS 并等待收尾；未运行且 ACTIVE 则直接标记 CANCELLED。 */

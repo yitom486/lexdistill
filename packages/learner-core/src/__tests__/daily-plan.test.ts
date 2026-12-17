@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  alignDailyPlanLevel,
   buildDailyPlanStepTemplates,
   buildTrailStepTemplates,
   overlayDailyPlanProgress,
@@ -9,6 +10,21 @@ import {
 } from '../daily-plan.js';
 
 describe('daily plan sequencing', () => {
+  it('keeps the alphabet gate consistent with a fresh plan even when the self-rating changes', () => {
+    for (const track of ['ja', 'ko'] as const) {
+      const signals = { track, learnerLevel: 'INTERMEDIATE' as const, alphabetReady: false,
+        dailyGoalQuizzes: 5, dailyGoalCards: 5, dueCardsCount: 0, unresolvedMistakesCount: 0 };
+      const initial = buildDailyPlanStepTemplates({ ...signals, learnerLevel: 'NOVICE' });
+      expect(alignDailyPlanLevel(initial, signals)).toEqual(initial);
+      const ready = alignDailyPlanLevel(initial, { ...signals, alphabetReady: true });
+      expect(ready.map(s => s.id)).toContain('step_reading');
+      expect(ready.map(s => s.id)).not.toContain('step_alphabet');
+      const gated = alignDailyPlanLevel(ready, signals);
+      expect(gated.map(s => s.id)).toContain('step_alphabet');
+      expect(gated.map(s => s.id)).not.toContain('step_reading');
+    }
+  });
+
   it('reviews due cards before reading and quiz when FSRS has work', () => {
     const steps = buildDailyPlanStepTemplates({
       track: 'en',

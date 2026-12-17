@@ -66,13 +66,12 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
   }
 }
 
-/**
- * P4-B：备份桌面端学习数据库（仅 Tauri 壳可用；Web 端无此能力，不进入共享接口）。
- * 返回用户选择的备份文件路径；UI 层按需调用（设置页后续接入）。
- */
-export async function backupDesktopDatabase(): Promise<string> {
+// 用户取消由桌面壳返回 null，其他无效回执均不能报告成功。
+export async function backupDesktopDatabase(): Promise<string | null> {
   const dest = await tauriInvoke('platform_backup_database');
-  return String(dest);
+  if (dest === null) return null;
+  if (typeof dest !== 'string' || !dest.trim()) throw new Error('无法确认备份文件，请检查保存位置。');
+  return dest;
 }
 
 export interface DesktopGatewayConnection {

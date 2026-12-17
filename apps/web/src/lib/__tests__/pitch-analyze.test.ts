@@ -31,10 +31,39 @@ describe('estimateWindowF0', () => {
     const wave = sineWave(220, 8000, 0.1);
     const f0 = estimateWindowF0(wave, 8000);
     expect(f0).not.toBeNull();
-    // 自相关峰值落在最近整数 lag，容差半个 lag 步进
-    expect(Math.abs((f0 ?? 0) - 220)).toBeLessThan(12);
+    expect(Math.abs((f0 ?? 0) - 220)).toBeLessThan(1);
     expect(estimateWindowF0(new Float32Array(800), 8000)).toBeNull();
     expect(estimateWindowF0(new Float32Array(800).fill(0.25), 8000)).toBeNull();
+  });
+
+  it('rejects tones outside the measurement band without reporting a lower octave', () => {
+    for (const rate of [8000, 16000, 44100, 48000]) {
+      for (const hz of [48, 59, 401, 440, 500, 680, 880]) {
+        expect(estimateWindowF0(sineWave(hz, rate, 0.04), rate)).toBeNull();
+      }
+      const high = sineWave(440, rate, 0.4);
+      expect(pitchEvidence(estimatePitchContour(high, rate), ['H', 'L'])).toBeNull();
+      expect(estimateWindowF0(high, rate, 60, 480)).toBeCloseTo(440, 0);
+      for (const hz of [60, 70, 110, 183, 220, 300, 392, 400]) {
+        const value = estimateWindowF0(sineWave(hz, rate, 0.04), rate);
+        expect(value).not.toBeNull();
+        expect(Math.abs(value! - hz)).toBeLessThan(2);
+      }
+    }
+  });
+
+  it('keeps the fundamental of a harmonic signal and rejects invalid samples or analysis parameters', () => {
+    const rate = 48000;
+    const signal = sineWave(150, rate, 0.04).map((value, i) =>
+      0.1 + value * 0.25 + 0.6 * Math.sin(2 * Math.PI * i * 300 / rate));
+    expect(estimateWindowF0(signal, rate)).toBeCloseTo(150, 0);
+    expect(estimateWindowF0(signal, NaN)).toBeNull();
+    expect(estimatePitchContour(signal, rate, { hopSec: -1 })).toEqual([]);
+    expect(estimatePitchContour(signal, rate, { windowSec: 0 })).toEqual([]);
+    expect(estimateWindowF0(signal, rate, 400, 60)).toBeNull();
+    expect(estimateWindowF0(signal, rate, 60, 400, NaN)).toBeNull();
+    signal[5] = Number.NaN;
+    expect(estimateWindowF0(signal, rate)).toBeNull();
   });
 });
 

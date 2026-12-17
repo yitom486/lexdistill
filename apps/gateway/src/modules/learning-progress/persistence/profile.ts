@@ -8,6 +8,7 @@ import {
   nowIso,
   isOk,
 } from '@lexdistill/shared';
+import { buildProfileSnapshot } from '@lexdistill/learner-core';
 import type {
   SkillDimension,
   SkillMetric,
@@ -228,7 +229,7 @@ export async function getProfileSnapshot(
     if (!profileRes.ok) return profileRes;
     const profile = profileRes.value;
 
-    const dailyTaskRes = await deps.repo.getDailyTaskProgress(userId, undefined, langOverride);
+    const dailyTaskRes = await deps.repo.getDailyTaskProgress(userId, undefined, profile.targetLanguage);
     const dailyTask = isOk(dailyTaskRes) ? dailyTaskRes.value : undefined;
 
     const language = langOverride
@@ -254,21 +255,10 @@ export async function getProfileSnapshot(
       lastPracticedAt: r.lastPracticedAt ?? undefined,
     }));
 
-    const strengths = allMetrics.filter((m) => m.proficiency >= 0.8 && m.consecutiveErrors === 0);
-    const weaknesses = allMetrics.filter(
-      (m) => m.proficiency < 0.6 || m.consecutiveErrors >= 2 || m.status === 'WEAKNESS'
-    );
-
     return ok({
-      userId,
+      ...buildProfileSnapshot(userId, language, profile.overallLevel, allMetrics),
       profile,
-      targetLanguage: profile?.targetLanguage ?? 'en',
-      overallLevel: profile?.overallLevel ?? 'B1',
-      strengths,
-      weaknesses,
-      allMetrics,
       dailyTask,
-      updatedAt: nowIso(),
     });
   } catch (error) {
     return err(

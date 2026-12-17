@@ -35,7 +35,7 @@ export interface QuestionGenerationRepository {
   /** P2 复盘门：同一事实表（quiz_attempts）中各题的作答次数与是否已有判分记录。 */
   bankAnswerStates(userId: string, questionIds: string[]): Array<{ questionId: string; attempts: number; hasGraded: boolean }>;
   /** P3 任务列表：归属用户的新题任务摘要（状态/用量/试卷数），供重开与断开恢复。 */
-  listUserTasks(userId: string): GenerationTaskSummary[];
+  listUserTasks(userId: string, language?: GenerationTaskSummary['language']): GenerationTaskSummary[];
   /** P3 重开恢复：同一试卷下用户自己的作答保留（含待批改与失败态），不含参考答案。 */
   listBankSubmissions(userId: string, taskId: string, paperId: string): BankSubmissionRecord[];
 }

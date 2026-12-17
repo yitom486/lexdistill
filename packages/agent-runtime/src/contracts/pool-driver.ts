@@ -1,3 +1,5 @@
+import type { AgentImageAttachment } from './context.js';
+
 /**
  * 厂商无关的批量 Agent 池驱动契约（C3）。
  *
@@ -25,7 +27,9 @@ export interface AgentPoolAskResult {
 
 export interface AgentPoolDriver {
   acquire(): Promise<AgentPoolLease>;
-  ask(lease: AgentPoolLease, prompt: string): Promise<AgentPoolAskResult>;
+  /** Keep the worker slot but retire the previous chapter session before opening the next. */
+  renew(lease: AgentPoolLease): Promise<void>;
+  ask(lease: AgentPoolLease, prompt: string, pages?: readonly AgentImageAttachment[]): Promise<AgentPoolAskResult>;
   /** 排空自上次调用后的活动标记；永不阻塞。 */
   drainEvents(lease: AgentPoolLease): AgentPoolActivityEvent[];
   /** 协作取消活动 ask；闲置时无操作。 */

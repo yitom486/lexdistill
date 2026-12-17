@@ -5,6 +5,7 @@
  * 纯计算：不触 Repository/Gateway/SQLite/Drizzle/Web/Agent/用户持久化状态。
  */
 export * from './assessment-blueprint.js';
+export * from './syllabus-slots.js';
 export * from './practice-plan.js';
 export * from './run-summary.js';
 export * from './objective-grading.js';

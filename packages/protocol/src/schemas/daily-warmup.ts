@@ -13,6 +13,8 @@ export const WarmupReviewSchema = WarmupItemSchema.extend({
 export const DailyWarmupSchema = z.object({
   goal: StudyGoalSchema, conversation: z.boolean(), minutes: WarmupMinutesSchema,
   revision: z.number().int().nonnegative(), paused: z.boolean(),
+  // A resumed session keeps its original question even before the first answer.
+  resumed: z.boolean().optional(),
   history: z.array(WarmupReviewSchema).max(3), current: WarmupItemSchema.nullable(),
 });
 export type DailyWarmup = z.infer<typeof DailyWarmupSchema>;

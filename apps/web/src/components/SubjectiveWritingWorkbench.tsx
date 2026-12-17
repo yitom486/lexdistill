@@ -6,6 +6,7 @@ import { Tabs, TabsList, TabsTrigger, TabsIndicator } from './ui/tabs.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { useGenerateWritingPromptsMutation } from '../queries/reading-news-queries.js';
+import { writingScope } from '../stores/writing-session.js';
 import { useSubjectiveGrading } from './subjective/useSubjectiveGrading.js';
 import { SubjectivePromptCard } from './subjective/SubjectivePromptCard.js';
 import { SubjectiveFeedbackCard } from './subjective/SubjectiveFeedbackCard.js';
@@ -19,7 +20,7 @@ interface WritingOptions {
 export function SubjectiveWritingWorkbench(options: WritingOptions) {
   const userId = useUserProfileStore(s => s.profile.userId);
   const shell = useLearningShell();
-  const scope = JSON.stringify([userId, shell.track, options.controls ? 'studio' : 'quiz']);
+  const scope = writingScope(userId, shell.track, options.controls ? 'studio' : 'quiz');
   return <WritingSession key={scope} scope={scope} {...options} userId={userId} language={shell.trackName} />;
 }
 

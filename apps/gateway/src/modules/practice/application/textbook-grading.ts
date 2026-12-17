@@ -13,6 +13,18 @@ export function gradeTextbookObjective(snapshot: ExerciseSnapshot, answer: Exerc
   if (!reference) throw new BusinessError('E_REFERENCE_MISSING', '这道客观题尚无有效标准答案', 'VALIDATION');
   const strings = (value: ExerciseAnswer) => typeof value === 'string' ? [value] : value.every(word => typeof word === 'string') ? value : undefined;
   const actual = strings(answer), expected = strings(reference);
+  if (item.type === 'FILL_BLANK' && item.printedKey) {
+    const { slots, page, endPage } = item.printedKey;
+    const pages = endPage ? page + '–' + endPage : String(page);
+    if (!actual || actual.length !== slots.length) throw new BusinessError('E_ANSWER_FORMAT_INVALID','请按顺序填完所有空位。','VALIDATION');
+    const missed = slots.flatMap((slot, i) => slot.answers.includes(actual[i]!.trim()) ? [] : [slot.number]);
+    const hits = slots.length - missed.length;
+    return {
+      score: Math.round(hits * 100 / slots.length), maxScore: 100 as const,
+      feedback: `答对 ${hits} / ${slots.length} 空，依据已核对的 PDF 第 ${pages} 页。`,
+      suggestions: missed.length ? ['请复习原题 ' + missed.join('、') + '。'] : [],
+    };
+  }
   let correct = false;
   if (item.type === 'MATCHING') {
     if (!Array.isArray(answer) || answer.some(pair => typeof pair !== 'object' || !item.left?.includes(pair.left) || !item.right?.includes(pair.right)) || answer.length !== item.left?.length || new Set(answer.map(pair => typeof pair === 'object' ? pair.left : '')).size !== item.left?.length) throw new BusinessError('E_ANSWER_FORMAT_INVALID', '请为每个左项选择一个有效对应项', 'VALIDATION');

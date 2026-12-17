@@ -5,7 +5,12 @@
  * 不改动 index.ts（导入即建仓储/路由对象，但不监听；监听只在此入口显式启动，
  * 避免单测与 Hono RPC 导入时误起端口）。
  */
-import { startGatewayServer, gatewayServer } from './index.js';
+// 备份进程只打开已有文件，绝不能导入会自动建库、迁移、预置内容的生产单例。
+if (process.argv[2] === '--backup-database') {
+  const { backupExistingDatabase } = await import('./bootstrap/backup-database.js');
+  process.exit(await backupExistingDatabase(process.argv.slice(3)));
+}
+
 import {
   attachShutdownSignals,
   attachShutdownStdin,
@@ -13,20 +18,26 @@ import {
   shutdownGateway,
 } from './bootstrap/shutdown-control.js';
 
-const listener = startGatewayServer();
-const shutdown = createShutdownController({
-  stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
-  exit: (code) => process.exit(code),
-  reportError: (error) => {
-    console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);
-  },
-});
+// Engine children must not open a database, listen on a port or consume gateway shutdown messages.
+if (process.argv[2] === '--acp-engine') {
+  require('@yitom/acp-client/sidecar');
+} else {
+  const { startGatewayServer, gatewayServer } = await import('./index.js');
+  const listener = startGatewayServer();
+  const shutdown = createShutdownController({
+    stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
+    exit: (code) => process.exit(code),
+    reportError: (error) => {
+      console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);
+    },
+  });
 
-attachShutdownStdin(process.stdin, () => {
-  console.log('[gateway] 收到 sidecar shutdown 命令，正在关闭监听并退出…');
-  shutdown.request('stdin');
-});
-attachShutdownSignals(process, (signal) => {
-  console.log(`[gateway] 收到 ${signal}，正在关闭监听并退出…`);
-  shutdown.request(signal);
-});
+  attachShutdownStdin(process.stdin, () => {
+    console.log('[gateway] 收到 sidecar shutdown 命令，正在关闭监听并退出…');
+    shutdown.request('stdin');
+  });
+  attachShutdownSignals(process, (signal) => {
+    console.log(`[gateway] 收到 ${signal}，正在关闭监听并退出…`);
+    shutdown.request(signal);
+  });
+}

@@ -51,6 +51,8 @@ export interface DailyPlanStep extends DailyPlanStepTemplate {
 }
 
 export interface DailyStudyPlan {
+  /** Presentation priority only. It never grants mastery or alters frozen step order. */
+  focus?: { kind: 'conversation' } | { kind: 'step'; stepId: string };
   warmup?: import('@lexdistill/protocol').DailyWarmup;
   id: string;
   userId: string;
@@ -84,7 +86,7 @@ export interface DailyPlanSignals {
    */
   textbookFocus?: { bookTitle: string; lessonTitle: string; lessonNumber: number; displayTitle: string | null } | undefined;
   /**
-   * 字母门：五十音/谚文是否已过关（累计字母尝试≥15；en 恒 true）。
+   * 字母门：是否允许进入通用阅读和做题。由网关按学习阶段提供。
    * 未过关时只排字母跟读（+到期卡/错题），不推精读与自适应难题——
    * 五十音没认完的人做精读纯属劝退。
    */
@@ -119,6 +121,11 @@ export function isDailyPlanStepKind(value: unknown): value is DailyPlanStepKind 
   return typeof value === 'string' && KIND_SET.has(value);
 }
 
+function needsAlphabet(signals: DailyPlanSignals): boolean {
+  return (signals.track === 'ja' || signals.track === 'ko') &&
+    (signals.learnerLevel === 'NOVICE' || !signals.alphabetReady);
+}
+
 /**
  * 按教学顺序组当日步骤（最多 5 项）：
  * 路线单元优先（课程路线求值出的可学单元，最多 3 个）；
@@ -131,7 +138,7 @@ export function buildDailyPlanStepTemplates(signals: DailyPlanSignals): DailyPla
   const quizGoal = Math.max(1, signals.dailyGoalQuizzes);
   const cardGoal = Math.max(1, signals.dailyGoalCards);
   const novice = signals.learnerLevel === 'NOVICE';
-  const alphabetGate = (novice || !signals.alphabetReady) && (signals.track === 'ja' || signals.track === 'ko');
+  const alphabetGate = needsAlphabet(signals);
   // 路线单元优先：取前 3 个可学单元，标题/入口由单元自带。
   const unitSteps = (signals.unitSteps ?? []).slice(0, 3);
   const unitKinds = new Set(unitSteps.map((s) => s.kind));
@@ -234,6 +241,25 @@ export function buildDailyPlanStepTemplates(signals: DailyPlanSignals): DailyPla
   }
 
   return steps.slice(0, 5);
+}
+
+// Today can be prefetched while onboarding is open. Only change the steps
+// controlled by the novice gate. Keep frozen units, due counts and practice runs.
+const advancedSteps = new Set(['step_reading', 'step_quiz', 'step_grammar']);
+export function alignDailyPlanLevel(templates: DailyPlanStepTemplate[], signals: DailyPlanSignals) {
+  const allowAdvanced = signals.learnerLevel !== 'NOVICE' && !needsAlphabet(signals);
+  const gated = (step: DailyPlanStepTemplate) => advancedSteps.has(step.id);
+  const hasAdvanced = templates.some(gated);
+  if (allowAdvanced === hasAdvanced) return templates;
+
+  const keep = templates.filter(step => allowAdvanced ? step.id !== 'step_alphabet' : !gated(step));
+  const slots = 5 - keep.filter(step => step.id !== PRACTICE_PLAN_STEP_ID).length;
+  const additions = buildDailyPlanStepTemplates(signals)
+    .filter(step => allowAdvanced ? gated(step) : step.id === 'step_alphabet')
+    .filter(step => !keep.some(old => old.id === step.id))
+    .slice(0, Math.max(0, slots));
+  if (keep.length === templates.length && !additions.length) return templates;
+  return [...keep, ...additions];
 }
 
 /** 字母类薄弱项（假名/谚文）：应回字母工作室，而非自适应做题。 */

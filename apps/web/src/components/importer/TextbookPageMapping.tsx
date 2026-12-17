@@ -20,7 +20,11 @@ export function TextbookPageMapping({ entries, onChange }: Props) {
       setError('请填写核对后的 PDF 实际页码'); return;
     }
     const offset = physical - printed;
-    const mapped = entries.map((entry) => ({ ...entry, physicalPage: Number(entry.printedPage) + offset }));
+    const mapped = entries.map(entry => {
+      const physicalPage = Number(entry.printedPage) + offset;
+      const delta = physicalPage - (entry.physicalPage ?? physicalPage);
+      return { ...entry, physicalPage, ...(entry.endPage !== undefined ? { endPage: entry.endPage + delta } : {}) };
+    });
     if (mapped.some((entry) => !Number.isSafeInteger(entry.physicalPage) || entry.physicalPage < 1)) {
       setError('换算后的页码无效，请逐条核对'); return;
     }

@@ -5,13 +5,12 @@ import { useAgentGateway } from '../hooks/useAgentGateway.js';
 import { useSelectedRuntimeCaps } from '../hooks/useSelectedRuntimeCaps.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { usePreferencesStore, coachScopeOf } from '../stores/usePreferencesStore.js';
-import { normalizeTrackLanguage } from '../learning/learning-shell.js';
+import { usePreferencesStore, coachScopeOf, type CoachScope } from '../stores/usePreferencesStore.js';
+import { normalizeTrackLanguage, type TrackLanguage } from '../learning/learning-shell.js';
 import {
   useArchiveAgentSessionMutation,
   useAgentQueueQuery,
   useAgentStatusQuery,
-  useAgentSessionItemsQuery,
   useAgentSessionsQuery,
   useAgentRealtimeInvalidation,
   useDeleteAgentQueueItemMutation,
@@ -23,15 +22,14 @@ import { ChatMessageList } from './agent-chat/ChatMessageList.js';
 import { ReadingQuote } from './agent-chat/ReadingQuote.js';
 import { ChatComposer } from './agent-chat/ChatComposer.js';
 import { useChatTurn } from './agent-chat/use-chat-turn.js';
-import { useCoachBootMessages } from './agent-chat/use-coach-boot.js';
+import { useCoachMessages } from './agent-chat/use-coach-boot.js';
 import { useChatDismiss } from './agent-chat/use-chat-dismiss.js';
 import { useEnqueueQueued } from './agent-chat/use-enqueue-queued.js';
-import { useChatScopeReset } from './agent-chat/useChatScopeReset.js';
-import { useChatThreadActions } from './agent-chat/useChatThreadActions.js';
+import { Button } from './ui/button.js';
+import { sound } from '../utils/audio.js';
 import { buildCoachClientSnapshot } from './agent-chat/coachSnapshot.js';
 import { useReadingFocusStore } from '../stores/useReadingFocusStore.js';
 import {
-  type ChatMessage,
   type AgentTurnHealth,
 } from './agent-chat/chat-shared.js';
 
@@ -45,25 +43,49 @@ interface AgentChatPanelProps {
  * 对齐 Inkdown / Agent VS Code 风格：顶栏状态 + 底栏 mode/model/thinking + 流式气泡。
  * 仅经 Gateway；不引入厂商 SDK。
  */
-export function AgentChatPanel({ className = '', onClose, visible = true }: AgentChatPanelProps) {
-  const gateway = useAgentGateway();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const endRef = useRef<HTMLDivElement>(null);
-
-  const activeTab = useStudySessionStore((s) => s.activeTab);
+export function AgentChatPanel(props: AgentChatPanelProps) {
   const profile = useUserProfileStore((s) => s.profile);
-
-  // 聊天状态按语言隔离：每种语言各有运行时、会话、模型、审批与协作模式。
-  // 未建过的语言沿用旧版全局字段（升级兼容），ensureCoachScope 会把它固化成该语言的作用域。
   const track = normalizeTrackLanguage(profile.targetLanguage);
   const scope = usePreferencesStore(useShallow((s) => coachScopeOf(s, track)));
   const setScope = usePreferencesStore((s) => s.setCoachScope);
   const ensureScope = usePreferencesStore((s) => s.ensureCoachScope);
-  useEffect(() => {
-    ensureScope(track);
-  }, [track, ensureScope]);
+  const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
+  const runtimeId = scope.runtimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
+  useEffect(() => { ensureScope(track); }, [track, ensureScope]);
+
+  // 仅主动切换才重建面板。收完首轮才获得会话 ID，此时必须保留当前气泡。
+  const [selection, setSelection] = useState(0);
+  const openThread = (threadId: string) => {
+    sound.playClick();
+    setScope(track, { threadId });
+    setSelection((value) => value + 1);
+  };
+  const scopeKey = JSON.stringify([profile.userId, track, runtimeId, selection]);
+  return (
+    <CoachConversation key={scopeKey} {...props} scopeKey={scopeKey} track={track}
+      scope={scope} effectiveRuntimeId={runtimeId} openThread={openThread} />
+  );
+}
+
+interface ConversationProps extends AgentChatPanelProps {
+  scopeKey: string;
+  track: TrackLanguage;
+  scope: CoachScope;
+  effectiveRuntimeId: string;
+  openThread: (threadId: string) => void;
+}
+
+function CoachConversation({
+  className = '', onClose, visible = true, scopeKey, track, scope, effectiveRuntimeId, openThread,
+}: ConversationProps) {
+  const gateway = useAgentGateway();
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const activeTab = useStudySessionStore((s) => s.activeTab);
+  const setScope = usePreferencesStore((s) => s.setCoachScope);
+  const startNewChat = () => openThread('');
+  const { messages, setMessages, clearDisplay, restoring, failed, retry } = useCoachMessages(track, scope.threadId);
 
   const { threadId: coachThreadId, modelId: coachModelId, effort: coachEffort } = scope;
   const { approvalPolicy: coachApprovalPolicy, persistThread: coachPersistThread } = scope;
@@ -72,12 +94,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   const setCoachApprovalPolicy = (v: string) => setScope(track, { approvalPolicy: v });
   const setCoachThreadId = (v: string) => setScope(track, { threadId: v });
   const setCoachPersistThread = (v: boolean) => setScope(track, { persistThread: v });
-  // 该语言上次使用的运行时；空=跟随全局选择
-  const scopedRuntimeId = scope.runtimeId;
   const setScopedRuntimeId = (v: string) => setScope(track, { runtimeId: v });
-  const globalRuntimeId = usePreferencesStore((s) => s.agentRuntimeId);
-  const effectiveRuntimeId = scopedRuntimeId || globalRuntimeId || DEFAULT_AGENT_RUNTIME_ID;
-
   const queryClient = useQueryClient();
 
   // 面板可见时轮询运行时就绪状态：空闲期运行时掉线，界面要能自己变
@@ -93,10 +110,6 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     agentQueriesReady && runtimeCaps.supportsHistory
   );
   const sessions = sessionsData?.sessions ?? [];
-  const { data: threadItems = [], isFetched: threadItemsFetched } = useAgentSessionItemsQuery(
-    coachThreadId || null,
-    Boolean(coachThreadId) && agentQueriesReady && runtimeCaps.supportsHistory
-  );
   const archiveThread = useArchiveAgentSessionMutation();
   useAgentRealtimeInvalidation();
   const queueMessage = useQueueAgentMessageMutation();
@@ -111,16 +124,6 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
   const [agentTurnHealth, setAgentTurnHealth] = useState<AgentTurnHealth>({ state: 'idle' });
   const lastCoachPromptRef = useRef<string | null>(null);
   const queueDrainRef = useRef(false);
-
-  // 初始问候 / 历史恢复展示（发送/队列/审批生命周期见 useChatTurn）。
-  useCoachBootMessages({
-    track,
-    setMessages,
-    coachThreadId,
-    threadItems,
-    threadItemsFetched,
-    supportsHistory: runtimeCaps.supportsHistory,
-  });
 
   // P3-3：标量订阅（稳定引用，防重渲染循环）；仅阅读页 store 非空才附 focus。
   const readingDocumentId = useReadingFocusStore((s) => s.documentId);
@@ -144,6 +147,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
 
   const {
     startQueuedTurn,
+    usagePercent,
     send,
     retryLastAgentTurn,
     respondApproval,
@@ -168,31 +172,8 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
     queryClient,
     refetchAgentStatus,
   });
-  const { startNewChat, clearDisplay, openThread } = useChatThreadActions({
-    busy,
-    interrupt,
-    track,
-    coachThreadId,
-    setCoachThreadId,
-    setMessages,
-    setHistoryOpen,
-  });
   const connected = gateway.isConnected;
-  const agentAvailable = Boolean(agentStatus?.available);
-
-  // 语言或该语言的运行时一变 = 换一个会话域：上一域的流与消息不能带过来
-  const scopeKey = `${track}:${effectiveRuntimeId}`;
-  useChatScopeReset({
-    scopeKey,
-    busy,
-    interrupt,
-    coachThreadId,
-    setBusy,
-    setInput,
-    setAgentTurnHealth,
-    setMessages,
-    track,
-  });
+  const agentAvailable = agentStatus?.available === true;
 
   const composerSettingsNonDefault = Boolean(
     (coachApprovalPolicy && coachApprovalPolicy !== 'never') ||
@@ -207,7 +188,7 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
         <ChatPanelHeader
           connected={connected}
           agentAvailable={agentAvailable}
-          agentStatus={agentStatus}
+          usagePercent={usagePercent}
           agentTurnHealth={agentTurnHealth}
           lastCoachPrompt={lastCoachPromptRef.current}
           busy={busy}
@@ -226,46 +207,57 @@ export function AgentChatPanel({ className = '', onClose, visible = true }: Agen
           coachPersistThread={coachPersistThread}
           setCoachPersistThread={setCoachPersistThread}
           archiveThread={archiveThread}
-          clearDisplay={clearDisplay}
+          clearDisplay={restoring || busy ? undefined : clearDisplay}
           onClose={onClose ? dismiss.close : undefined}
         />
 
-        <ChatMessageList
-          queueItems={queueItems}
-          busy={busy}
-          startQueuedTurn={startQueuedTurn}
-          coachThreadId={coachThreadId}
-          deleteQueueItem={deleteQueueItem}
-          messages={messages}
-          respondApproval={respondApproval}
-          endRef={endRef}
-          coachEffort={coachEffort}
-          track={track}
-        />
+        {restoring ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-sm text-ink-muted">
+            {failed ? (
+              <div role="alert" className="flex flex-col items-center gap-3">
+                无法读取这次会话，原记录未被改写。
+                <Button type="button" variant="outline" onClick={retry}>重新读取</Button>
+              </div>
+            ) : <p role="status">正在恢复上次会话…</p>}
+          </div>
+        ) : <>
+          <ChatMessageList
+            queueItems={queueItems}
+            busy={busy}
+            startQueuedTurn={startQueuedTurn}
+            coachThreadId={coachThreadId}
+            deleteQueueItem={deleteQueueItem}
+            messages={messages}
+            respondApproval={respondApproval}
+            endRef={endRef}
+            coachEffort={coachEffort}
+            track={track}
+          />
 
-        {visible && activeTab === 'READING' && <ReadingQuote setInput={setInput} />}
-        <ChatComposer
-          input={input}
-          setInput={setInput}
-          send={send}
-          voiceScope={visible && connected ? JSON.stringify([scopeKey, coachThreadId, gateway.sessionId]) : undefined}
-          busy={busy}
-          runtimeId={effectiveRuntimeId}
-          composerSettingsOpen={composerSettingsOpen}
-          setComposerSettingsOpen={setComposerSettingsOpen}
-          composerSettingsNonDefault={composerSettingsNonDefault}
-          coachApprovalPolicy={coachApprovalPolicy}
-          setCoachApprovalPolicy={setCoachApprovalPolicy}
-          coachEffort={coachEffort}
-          setCoachEffort={setCoachEffort}
-          coachModelId={coachModelId}
-          setCoachModelId={setCoachModelId}
-          enqueueQueued={enqueueQueued}
-          interrupt={interrupt}
-          queueMessage={queueMessage}
-          coachThreadId={coachThreadId}
-          agentStatus={agentStatus}
-        />
+          {visible && activeTab === 'READING' && <ReadingQuote setInput={setInput} />}
+          <ChatComposer
+            input={input}
+            setInput={setInput}
+            send={send}
+            voiceScope={visible && connected ? JSON.stringify([scopeKey, coachThreadId, gateway.sessionId]) : undefined}
+            busy={busy}
+            runtimeId={effectiveRuntimeId}
+            composerSettingsOpen={composerSettingsOpen}
+            setComposerSettingsOpen={setComposerSettingsOpen}
+            composerSettingsNonDefault={composerSettingsNonDefault}
+            coachApprovalPolicy={coachApprovalPolicy}
+            setCoachApprovalPolicy={setCoachApprovalPolicy}
+            coachEffort={coachEffort}
+            setCoachEffort={setCoachEffort}
+            coachModelId={coachModelId}
+            setCoachModelId={setCoachModelId}
+            enqueueQueued={enqueueQueued}
+            interrupt={interrupt}
+            queueMessage={queueMessage}
+            coachThreadId={coachThreadId}
+            agentStatus={agentStatus}
+          />
+        </>}
       </div>
   );
 }

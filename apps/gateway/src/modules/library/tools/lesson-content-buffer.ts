@@ -3,7 +3,7 @@ import { TextbookContentOperationSchemas, type TextbookContentChange, type Textb
 import { BusinessError, generateId } from '@lexdistill/shared';
 
 interface DraftRow { ref: string; id: string; content: Record<string, unknown>; source?: 'TEXTBOOK' | 'AI' }
-export interface BufferedContentReceipt { status: 'staged' | 'view'; kind: TextbookContentKind; items: Array<Record<string, unknown>> }
+export interface BufferedContentReceipt { status: 'staged' | 'view'; kind: TextbookContentKind | 'inventory'; items: Array<Record<string, unknown>>; progress?: unknown }
 
 /** One lesson/attempt only. Public references never reveal persistent identities. */
 export class LessonContentBuffer {
@@ -31,6 +31,29 @@ export class LessonContentBuffer {
   private row(id: string, content: Record<string, unknown>, source?: 'TEXTBOOK' | 'AI'): DraftRow {
     return { ref: `${this.namespace}-${++this.counter}`, id, content, ...(source ? { source } : {}) };
   }
+  // Only count changed original content. Existing assets, glosses and generated answers cannot fill gaps.
+  sourceRows() {
+    return [...this.rows].flatMap(([kind, rows]) => rows.flatMap(row => {
+      if (!this.staged.has(row.id) || row.source === 'AI') return [];
+      const data = row.content;
+      const fields = kind === 'grammar'
+        ? [data.title, data.explanation, ...(Array.isArray(data.examples) ? data.examples.map(e => e.text) : [])]
+        : kind === 'vocabulary' ? [data.word, data.reading]
+        : kind === 'exercises' ? [data.prompt]
+        : [data.text];
+      return [{ kind, ref: row.ref, texts: fields.filter((v): v is string => typeof v === 'string'),
+        // Imported choice answers can feed automatic grading. Check them separately from item counts.
+        choice: kind === 'exercises' && (data.type === 'CHOICE' || data.type === 'MULTI_CHOICE')
+          ? { explanation: String(data.explanation ?? '').trim(), options: Array.isArray(data.options) ? data.options as string[] : [],
+            answer: Array.isArray(data.answer) ? data.answer as string[] : [String(data.answer)] } : undefined,
+      }];
+    }));
+  }
+
+  renewReferences() {
+    for (const rows of this.rows.values()) for (const row of rows) row.ref = `${this.namespace}-${++this.counter}`;
+  }
+
   hasSubmittedContent(): boolean { return [...this.touched].some(kind => !!this.rows.get(kind)?.length); }
   apply(kind: TextbookContentKind, raw: unknown, allowAiExercises: boolean): BufferedContentReceipt {
     const parsed = TextbookContentOperationSchemas[kind].safeParse(raw);

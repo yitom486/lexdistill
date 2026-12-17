@@ -2,9 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createMigratedStorage } from './store-storage.js';
 import type { LearnerProfile, DailyTaskProgress } from '@lexdistill/protocol';
-import { sound } from '../utils/audio.js';
 import { logger } from '@lexdistill/shared';
-import { fireTaskCompletedConfetti, fireGoldenBurstConfetti } from '../utils/confetti.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { LearnerProfileSchema, studyGoalLanguage } from '@lexdistill/protocol';
 
@@ -56,20 +54,13 @@ export interface UserProfileState {
   profile: LearnerProfile;
   dailyTask: DailyTaskProgress;
   isProfileModalOpen: boolean;
-  lastCelebratedDate: string | null;
   isLoading: boolean;
   profileLoaded: boolean;
 
   setProfileModalOpen: (open: boolean) => void;
   fetchProfile: (userId?: string) => Promise<void>;
   updateProfile: (updates: Partial<LearnerProfile>) => Promise<boolean>;
-  recordActivity: (delta: {
-    quizzes?: number;
-    cards?: number;
-    listeningMinutes?: number;
-    mistakesResolved?: number;
-    reading?: number;
-  }) => Promise<void>;
+
 }
 
 export const useUserProfileStore = create<UserProfileState>()(
@@ -78,7 +69,6 @@ export const useUserProfileStore = create<UserProfileState>()(
       profile: defaultProfile,
       dailyTask: defaultDailyTask,
       isProfileModalOpen: false,
-      lastCelebratedDate: null,
       isLoading: false,
       profileLoaded: false,
 
@@ -121,6 +111,7 @@ export const useUserProfileStore = create<UserProfileState>()(
           const profile = result.data;
           if (updates.studyGoal && updates.studyGoal !== profile.studyGoal) return false;
           if (updates.learnerLevel && updates.learnerLevel !== profile.learnerLevel) return false;
+          if (updates.conversationGoal !== undefined && updates.conversationGoal !== profile.conversationGoal) return false;
           const previous = get().dailyTask;
           set({ profile, dailyTask: {
             ...(previous.language === language && previous.userId === current.userId ? previous : defaultDailyTask),
@@ -132,85 +123,6 @@ export const useUserProfileStore = create<UserProfileState>()(
           return false;
         }
       },
-
-      recordActivity: async (delta) => {
-        const currentTask = get().dailyTask;
-        const currentProfile = get().profile;
-        const today = getTodayDateString();
-
-        // 计算新计数
-        const newQuizzes = currentTask.quizzesCount + (delta.quizzes ?? 0);
-        const newCards = currentTask.cardsReviewedCount + (delta.cards ?? 0);
-        const newListening = currentTask.listeningMinutes + (delta.listeningMinutes ?? 0);
-        const newMistakes = currentTask.mistakesResolvedCount + (delta.mistakesResolved ?? 0);
-        const newReading = (currentTask.readingCount ?? 0) + (delta.reading ?? 0);
-
-        const wasCompleted = currentTask.isGoalCompleted;
-        const isCompleted =
-          newQuizzes >= currentProfile.dailyGoalQuizzes &&
-          newCards >= currentProfile.dailyGoalCards;
-
-        const isBurst =
-          newQuizzes >= currentProfile.dailyGoalQuizzes * 1.5 ||
-          (newQuizzes >= currentProfile.dailyGoalQuizzes &&
-            newCards >= currentProfile.dailyGoalCards * 1.5);
-
-        let newStreak = currentProfile.streakDays;
-        if (!wasCompleted && isCompleted) {
-          newStreak = currentProfile.streakDays + 1;
-        }
-
-        const optimisticTask: DailyTaskProgress = {
-          ...currentTask,
-          activityDate: today,
-          quizzesCount: newQuizzes,
-          cardsReviewedCount: newCards,
-          listeningMinutes: newListening,
-          mistakesResolvedCount: newMistakes,
-          readingCount: newReading,
-          isGoalCompleted: isCompleted,
-          streakDays: newStreak,
-          isOvertimeBurst: isBurst,
-          completedAt: isCompleted ? (currentTask.completedAt ?? new Date().toISOString()) : null,
-        };
-
-        const optimisticProfile: LearnerProfile = {
-          ...currentProfile,
-          streakDays: newStreak,
-          maxStreakDays: Math.max(currentProfile.maxStreakDays, newStreak),
-          totalQuizzesAnswered: currentProfile.totalQuizzesAnswered + (delta.quizzes ?? 0),
-          totalCardsReviewed: currentProfile.totalCardsReviewed + (delta.cards ?? 0),
-          totalStudyMinutes: currentProfile.totalStudyMinutes + (delta.listeningMinutes ?? 0),
-          lastActiveDate: today,
-        };
-
-        // 庆祝彩蛋触发逻辑
-        const lastCelebrated = get().lastCelebratedDate;
-        if (!wasCompleted && isCompleted && lastCelebrated !== today) {
-          sound.playFanfare();
-          fireTaskCompletedConfetti();
-          set({ lastCelebratedDate: today });
-        } else if (isBurst && !currentTask.isOvertimeBurst) {
-          sound.playSuccess();
-          fireGoldenBurstConfetti();
-        }
-
-        set({
-          dailyTask: optimisticTask,
-          profile: optimisticProfile,
-        });
-
-        // 异步同步至 Gateway 后端
-        try {
-          await fetch(`${GATEWAY_BASE_URL}/api/task/activity/${currentProfile.userId}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...delta, date: today, language: currentProfile.targetLanguage }),
-          });
-        } catch (e) {
-          logger.debug('[UserProfileStore] 同步足迹打卡至网关失败:', e);
-        }
-      },
     }),
     {
       name: 'lexdistill_user_profile',
@@ -218,7 +130,6 @@ export const useUserProfileStore = create<UserProfileState>()(
       partialize: (state) => ({
         profile: state.profile,
         dailyTask: state.dailyTask,
-        lastCelebratedDate: state.lastCelebratedDate,
       }),
     }
   )

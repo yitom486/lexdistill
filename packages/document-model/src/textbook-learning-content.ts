@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PrintedKeySchema } from './printed-answer.js';
 import { validateExercise } from './exercise-validation.js';
 import { TocEntrySchema } from './toc.js';
 
@@ -61,7 +62,9 @@ export const TextbookLearningContentSchema = z.object({
   vocabulary: z.array(VocabularyItemSchema.omit({ level: true }).extend({ id: text(), vocabularyId: text(), meaning: z.string(), level: JlptLevelSchema.nullable(), source: origin })),
   articles: z.array(ArticleItemSchema.extend({ id: text(), source: origin })),
   sentences: z.array(SentenceItemSchema.extend({ id: text(), source: origin })),
-  exercises: z.array(LearningExerciseItemSchema.extend({ id: text(), source: origin, difficultyTier: LearningExerciseItemSchema.shape.difficultyTier.nullable(), difficultyReason: text().nullable() })),
+  exercises: z.array(LearningExerciseItemSchema.extend({ id: text(), source: origin,
+    // Missing for unaffected items, null while a PDF fill exercise awaits review.
+    printedKey: PrintedKeySchema.nullable().optional(), difficultyTier: LearningExerciseItemSchema.shape.difficultyTier.nullable(), difficultyReason: text().nullable() })),
   material: z.string().nullable(),
 });
 export type TextbookLearningContent = z.infer<typeof TextbookLearningContentSchema>;

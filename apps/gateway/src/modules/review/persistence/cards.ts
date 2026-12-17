@@ -35,6 +35,24 @@ export async function getFlashcard(deps: RepoDeps, userId: string, cardId: strin
   } catch (cause) { return err(translateToBusinessError(cause, { category: 'DATABASE', action: 'getFlashcard', entityId: cardId })); }
 }
 
+/** 分析只读取排程。普通卡片列表有上限，且首次打开会创建入门卡。 */
+export async function countDueCards(
+  deps: RepoDeps, userId: string, language: string,
+): Promise<Result<number, BusinessError>> {
+  try {
+    const row = deps.sqlite.query<{ total: number; invalid: number }, [string, string, string]>(`
+      WITH cards AS (SELECT json_extract(fsrs, '$.dueAt') AS due
+        FROM flashcards WHERE user_id=? AND language=?)
+      SELECT count(*) FILTER (WHERE due IS NULL OR due='' OR julianday(due)<=julianday(?)) AS total,
+        count(*) FILTER (WHERE due IS NOT NULL AND due!='' AND julianday(due) IS NULL) AS invalid FROM cards
+    `).get(userId, language, nowIso());
+    if (!row || row.invalid > 0) return err(new BusinessError('E_CARD_SCHEDULE', '卡片到期时间无效。', 'DATABASE'));
+    return ok(row.total);
+  } catch (cause) {
+    return err(translateToBusinessError(cause, { category: 'DATABASE', action: 'countDueCards' }));
+  }
+}
+
 export async function getDueCards(
   deps: RepoDeps,
   userId: string,

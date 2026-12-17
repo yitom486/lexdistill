@@ -1,5 +1,6 @@
 import { Mic, MicOff, RefreshCw, Volume2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Button } from '../ui/button.js';
+import { Progress } from '../ui/progress.js';
 import { Badge } from '../ui/badge.js';
 import {
   Select,
@@ -8,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select.js';
-import { useMicrophoneTester } from '../../hooks/useMicrophoneTester.js';
+import { MIC_TEST_SECONDS, useMicrophoneTester } from '../../hooks/useMicrophoneTester.js';
 
 export function AudioInputSettings() {
   const {
@@ -32,7 +33,7 @@ export function AudioInputSettings() {
         <div>
           <h2 className="text-2xl font-semibold text-ink">语音输入</h2>
           <p className="mt-1 text-sm text-ink-mute">
-            配置口语跟读与语音交互的麦克风采集设备，并实时检测拾音音量。
+            选择跟读与助教录音使用的麦克风。音量测试只在本机进行，{MIC_TEST_SECONDS} 秒后自动停止。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -142,35 +143,30 @@ export function AudioInputSettings() {
         </div>
       </div>
 
-      {/* 实时电平 VU 表 */}
+      {/* 数字采样峰值 */}
       <div className="mt-6 rounded-2xl border border-line bg-surface-soft p-4 sm:p-5">
         <div className="flex items-center justify-between text-sm font-medium text-ink">
           <span className="flex items-center gap-2">
             <Volume2 className={`h-4 w-4 ${isTesting ? 'text-tone-emerald-600' : 'text-ink-mute'}`} />
-            实时拾音电平 (VU Meter)
+            麦克风输入峰值
           </span>
           <span className="font-mono text-xs text-ink-mute">
             {isTesting ? `${inputLevel}%` : '未开启测试'}
           </span>
         </div>
 
-        {/* 音量指示条 */}
-        <div className="mt-3 relative h-3 w-full overflow-hidden rounded-full bg-veil-stone-200o60-stone-800">
-          <div
-            className={`h-full rounded-full transition-all duration-[var(--motion-vu-level-duration)] ${
-              inputLevel > 80
-                ? 'bg-tone-amber-500'
-                : inputLevel > 15
-                  ? 'bg-tone-emerald-500'
-                  : 'bg-tone-emerald-400'
-            }`}
-            style={{ width: `${isTesting ? inputLevel : 0}%` }}
-          />
-        </div>
+        <Progress
+          role="meter"
+          aria-label="麦克风输入峰值"
+          aria-valuetext={isTesting ? `${inputLevel}%` : '未开启测试'}
+          value={isTesting ? inputLevel : 0}
+          className="mt-3 h-3 bg-veil-stone-200o60-stone-800"
+          indicatorClassName={`duration-[var(--motion-vu-level-duration)] ${inputLevel >= 100 ? 'bg-tone-amber-600' : 'bg-action'}`}
+        />
 
         <div className="mt-3 flex items-center justify-between text-xs text-ink-ghost">
           <span>静音 (0%)</span>
-          <span>说话请观察跳动条（建议在 30%–80% 之间）</span>
+          <span>说话时观察变化，持续满幅时请降低输入音量</span>
           <span>满幅 (100%)</span>
         </div>
       </div>

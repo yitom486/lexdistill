@@ -21,7 +21,7 @@ process.stdin.on('data', chunk => {
     const { id, method, params: p } = JSON.parse(buf.slice(0, i));
     buf = buf.slice(i + 1);
     if (method === 'initialize') reply(id, {
-      protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { close: {} } },
+      protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { close: {} } },
     });
     else if (method === 'session/new') {
       const sessionId = 's' + ++seq;
@@ -36,7 +36,15 @@ process.stdin.on('data', chunk => {
       else if (p.configId === 'depth' && p.value === 'high') reply(id, { configOptions: [] });
       else send({ id, error: { code: -32602, message: 'rejected' } });
     } else if (method === 'session/prompt') {
-      const name = sessions.get(p.sessionId);
+      if (p.prompt[0].text === 'other-error') {
+        send({ id, error: { code: -32603, message: '429 usage text' } });
+        continue;
+      }
+      if (p.prompt[0].text === 'limit') {
+        send({ id, error: { code: 429, message: 'private account detail' } });
+        continue;
+      }
+      const name = p.prompt[0].text === 'scan' ? JSON.stringify(p.prompt.slice(1)) : p.prompt[0].text === 'session' ? p.sessionId : sessions.get(p.sessionId);
       send({ method: 'session/update', params: { sessionId: p.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: name },
       } } });
@@ -302,4 +310,63 @@ it('routes native MCP approvals through the live session and its approval policy
   } finally {
     await pool.closeAll();
   }
+});
+
+it('keeps repair turns together but replaces the native session between chapters', async () => {
+  const driver = await open();
+  try {
+    const lease = await driver.acquire();
+    expect((await driver.ask(lease, 'session')).text).toBe('s1');
+    expect((await driver.ask(lease, 'session')).text).toBe('s1');
+    await driver.renew(lease);
+    expect((await driver.ask(lease, 'session')).text).toBe('s2');
+    await driver.finish(lease);
+  } finally { expect((await driver.close()).closeErrors).toEqual([]); }
+});
+
+it('recognizes explicit 429 receipts without exposing provider text', async () => {
+  const driver = await open();
+  try {
+    const lease = await driver.acquire();
+    await expect(driver.ask(lease, 'limit')).rejects.toMatchObject({ code: 'E_ACP_RATE_LIMIT' });
+    await driver.finish(lease);
+  } finally { expect((await driver.close()).closeErrors).toEqual([]); }
+});
+
+it('only propagates terminal native quota errors for the current session and turn', async () => {
+  let callbacks: AcpClientCallbacks = {};
+  const driver = await AcpChapterDriver.open(config, async (id, cwd, hooks) => {
+    callbacks = hooks!;
+    return sdkFixture(id, cwd, hooks);
+  });
+  try {
+    const lease = await driver.acquire();
+    for (const [sessionId, turnId, willRetry, code] of [
+      ['s1', 'active', false, 'E_ACP_RATE_LIMIT'],
+      ['s1', 'previous', false, 'E_ACP_PROMPT'],
+      ['s2', 'active', false, 'E_ACP_PROMPT'],
+      ['s1', 'active', true, 'E_ACP_PROMPT'],
+    ] as const) {
+      const response = driver.ask(lease, 'other-error');
+      beginTurn(callbacks, 's1');
+      callbacks.onNativeNotification!({
+        sessionId, method: 'error', params: {
+          threadId: sessionId, turnId, willRetry, error: { codexErrorInfo: 'usageLimitExceeded' },
+        },
+      });
+      await expect(response).rejects.toMatchObject({ code });
+    }
+    await driver.finish(lease);
+  } finally { expect((await driver.close()).closeErrors).toEqual([]); }
+});
+
+it('sends ordered chapter image blocks to the SDK without leaking into the next prompt', async () => {
+  const driver = await open();
+  try {
+    const lease = await driver.acquire();
+    const pages = [1,2].map(n => ({ png: new Uint8Array([n]) }));
+    const reply = await driver.ask(lease, 'scan', pages);
+    expect(JSON.parse(reply.text)).toMatchObject(['AQ==','Ag=='].map(data => ({ type: 'image', mimeType: 'image/png', data })));
+    expect((await driver.ask(lease, 'scan')).text).toBe('[]');
+  } finally { await driver.close(); }
 });

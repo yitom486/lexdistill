@@ -33,6 +33,9 @@ describe('schema migrations catalog (ddl.ts ↔ migrations/)', () => {
     const db = new Database(':memory:');
     try {
       initSchema(db);
+      for (const table of ['assessment_pdf_ranges','reading_materials','writing_grade_context','assessment_reviews','assessment_model_requests','assessment_paper_items','assessment_papers','assessment_origins','assessment_versions']) {
+        db.run('DROP TABLE ' + table);
+      }
       db.run('DROP TABLE writing_receipts');
       db.run('DROP TABLE exam_attempts');
       db.run('DROP TABLE reading_attempts');
@@ -41,16 +44,157 @@ describe('schema migrations catalog (ddl.ts ↔ migrations/)', () => {
       for (const column of ['conversation_goal', 'exam_target_score', 'exam_date']) {
         db.run('ALTER TABLE learner_language_profiles DROP COLUMN ' + column);
       }
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
       db.run('DELETE FROM schema_migrations WHERE version >= 2');
       db.run(`INSERT INTO documents(id,user_id,title,language,source_kind,content,created_at,updated_at)
               VALUES('doc','owner','book','ja','user_import','original','t','t')`);
-      expect(runMigrations(db).applied).toEqual([2, 3, 4, 5, 6, 7]);
+      expect(runMigrations(db).applied).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       expect(runMigrations(db).applied).toEqual([]);
       expect(db.query('SELECT content FROM documents').get()).toEqual({ content: 'original' });
       expect(db.query('SELECT * FROM textbook_chapter_requests').all()).toEqual([]);
     } finally {
       db.close();
     }
+  });
+
+  it('leaves v7 learning assets intact when the assessment migration fails midway', () => {
+    const db = new Database(':memory:');
+    try {
+      initSchema(db);
+      db.run("INSERT INTO reading_attempts VALUES ('learner','old',1,'original',NULL)");
+      for (const table of ['assessment_pdf_ranges','reading_materials','writing_grade_context','assessment_reviews','assessment_model_requests','assessment_paper_items', 'assessment_papers', 'assessment_origins', 'assessment_versions']) {
+        db.run('DROP TABLE ' + table);
+      }
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      db.run('DELETE FROM schema_migrations WHERE version >= 8');
+      db.run('CREATE TABLE assessment_origins (legacy TEXT)');
+      expect(() => runMigrations(db)).toThrow();
+      expect(db.query("SELECT name FROM sqlite_master WHERE name='assessment_versions'").get()).toBeNull();
+      expect(db.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 7 });
+      db.run('DROP TABLE assessment_origins');
+      expect(runMigrations(db).applied).toEqual([8, 9, 10, 11, 12, 13]);
+      expect(db.query('SELECT receipt_json FROM reading_attempts').get()).toEqual({ receipt_json: 'original' });
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    } finally { db.close(); }
+  });
+
+  it('rolls back receipts and reviews together on a v8 conflict, keeping the paper', () => {
+    const db = new Database(':memory:');
+    try {
+      initSchema(db);
+      db.run("INSERT INTO assessment_papers (id,user_id,language,request_id,request_json,mode,opened_at,scorer) VALUES ('old','u','en','request','{}','practice','t','v1')");
+      db.run('DROP TABLE assessment_pdf_ranges');
+      db.run('DROP TABLE reading_materials');
+      db.run('DROP TABLE writing_grade_context');
+      db.run('DROP TABLE assessment_model_requests');
+      db.run('DROP TABLE assessment_reviews');
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      db.run('DELETE FROM schema_migrations WHERE version >= 9');
+      db.run('CREATE TABLE assessment_reviews (legacy TEXT)');
+      expect(() => runMigrations(db)).toThrow();
+      expect(db.query("SELECT name FROM sqlite_master WHERE name='assessment_model_requests'").get()).toBeNull();
+      expect(db.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 8 });
+      db.run('DROP TABLE assessment_reviews');
+      expect(runMigrations(db).applied).toEqual([9, 10, 11, 12, 13]);
+      expect(runMigrations(db).applied).toEqual([]);
+      expect(db.query('SELECT id FROM assessment_papers').get()).toEqual({ id: 'old' });
+      const add = db.prepare(`INSERT INTO assessment_model_requests
+        (user_id,language,request_id,action,request_hash,token,runtime_id,model_id,status,started_at)
+        VALUES (?,'en',?,'questions','hash','token','local','test','running','time')`);
+      add.run('alex','x');
+      expect(() => add.run('alex','y')).toThrow();
+      add.run('sam','x');
+      db.run("UPDATE assessment_model_requests SET status='unconfirmed',finished_at='end' WHERE user_id='alex'");
+      add.run('alex','y');
+      expect(() => add.run('alex','x')).toThrow();
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    } finally { db.close(); }
+  });
+
+
+  it('migrates v11 without fabricating PDF history or losing previous receipts', () => {
+    const db = new Database(':memory:');
+    try {
+      initSchema(db);
+      db.run('PRAGMA foreign_keys=ON');
+      db.run('DROP TABLE assessment_pdf_ranges');
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      db.run('DELETE FROM schema_migrations WHERE version >= 12');
+      db.run(`INSERT INTO assessment_model_requests
+        (user_id,language,request_id,action,request_hash,token,runtime_id,model_id,status,started_at,finished_at)
+        VALUES ('owner','en','r','questions','hash','token','local','test','completed','t','t')`);
+      const before = db.query('SELECT * FROM assessment_model_requests').all();
+      expect(runMigrations(db).applied).toEqual([12, 13]);
+      expect(runMigrations(db).applied).toEqual([]);
+      expect(db.query('SELECT * FROM assessment_model_requests').all()).toEqual(before);
+      expect(db.query('SELECT * FROM assessment_pdf_ranges').all()).toEqual([]);
+      const insert = db.prepare("INSERT INTO assessment_pdf_ranges VALUES (?,'en','r',?,1,?)");
+      expect(() => insert.run('another','a'.repeat(64),2)).toThrow();
+      expect(() => insert.run('owner','a'.repeat(64),4)).toThrow();
+      insert.run('owner','a'.repeat(64),3);
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally { db.close(); }
+  });
+
+  it('upgrades v10 atomically, leaves receipts untouched and never invents saved materials', () => {
+    const db = new Database(':memory:');
+    try {
+      initSchema(db);
+      db.run('DROP TABLE assessment_pdf_ranges');
+      db.run('DROP TABLE reading_materials');
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      db.run('DELETE FROM schema_migrations WHERE version >= 11');
+      db.run("INSERT INTO writing_receipts VALUES ('student','old','hash','{}',1)");
+      db.run('CREATE INDEX reading_material_exposure ON writing_receipts(user_id)');
+      expect(() => runMigrations(db)).toThrow();
+      expect(db.query("SELECT name FROM sqlite_master WHERE name='reading_materials'").get()).toBeNull();
+      expect(db.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 10 });
+      db.run('DROP INDEX reading_material_exposure');
+      expect(runMigrations(db).applied).toEqual([11, 12, 13]);
+      expect(runMigrations(db).applied).toEqual([]);
+      expect(db.query('SELECT user_id FROM writing_receipts').get()).toEqual({ user_id: 'student' });
+      expect(db.query('SELECT * FROM reading_materials').all()).toEqual([]);
+    } finally { db.close(); }
+  });
+
+  it('upgrades v9 atomically without inventing evidence for old grades', () => {
+    const db = new Database(':memory:');
+    try {
+      initSchema(db);
+      db.run('PRAGMA foreign_keys=ON');
+      db.run('DROP TABLE assessment_pdf_ranges');
+      db.run('DROP TABLE reading_materials');
+      db.run('DROP TABLE writing_grade_context');
+      db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      db.run('DELETE FROM schema_migrations WHERE version >= 10');
+      db.run("INSERT INTO writing_receipts VALUES ('learner','old','hash','{ \"score\": 92 }',1)");
+      const original = db.query('SELECT * FROM writing_receipts').all();
+      db.run('CREATE INDEX writing_grade_history ON writing_receipts(user_id)');
+      expect(() => runMigrations(db)).toThrow();
+      expect(db.query("SELECT name FROM sqlite_master WHERE name='writing_grade_context'").get()).toBeNull();
+      expect(db.query('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 9 });
+      expect(db.query('SELECT * FROM writing_receipts').all()).toEqual(original);
+      db.run('DROP INDEX writing_grade_history');
+      expect(runMigrations(db).applied).toEqual([10, 11, 12, 13]);
+      expect(runMigrations(db).applied).toEqual([]);
+      expect(db.query('SELECT * FROM writing_receipts').all()).toEqual(original);
+      expect(db.query('SELECT * FROM writing_grade_context').all()).toEqual([]);
+      const insert = db.prepare(`INSERT INTO writing_grade_context
+        (user_id,request_id,language,skill_id,graded_at,model_id,rubric_version,integrity_hash)
+        VALUES (?,'old',?,'grammar','2026-01-02T03:04:05.000Z','local','textbook-grade-v1',?)`);
+      const hash = 'a'.repeat(64);
+      expect(() => insert.run('other', 'en', hash)).toThrow();
+      expect(() => insert.run('learner', 'xx', hash)).toThrow();
+      expect(() => insert.run('learner', 'en', 'short')).toThrow();
+      insert.run('learner', 'en', hash);
+      expect(() => insert.run('learner', 'ja', hash)).toThrow();
+      db.run('DELETE FROM writing_receipts');
+      expect(db.query('SELECT * FROM writing_grade_context').all()).toEqual([]);
+      expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    } finally { db.close(); }
   });
 
   it('clean baseline creates v1-clean-baseline without retired legacy tables', () => {
@@ -74,6 +218,12 @@ describe('schema migrations catalog (ddl.ts ↔ migrations/)', () => {
         { version: 5, name: 'reading-attempts' },
         { version: 6, name: 'exam-attempts' },
         { version: 7, name: 'writing-receipts' },
+        { version: 8, name: 'assessment' },
+        { version: 9, name: 'assessment-review' },
+        { version: 10, name: 'writing-grade-context' },
+        { version: 11, name: 'reading-materials' },
+        { version: 12, name: 'assessment-pdf-ranges' },
+        { version: 13, name: 'textbook-printed-key' },
       ]);
     } finally {
       sqlite.close();

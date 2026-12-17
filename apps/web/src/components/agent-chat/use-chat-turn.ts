@@ -1,7 +1,6 @@
 import type { TurnCompletedPayload } from '../../lib/gateway-client.js';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useAgentContextUsageStore } from '../../stores/useAgentContextUsageStore.js';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
 import { markToolCallsDone } from '../../lib/chat-transcript.js';
 import type { VoiceClip } from '@lexdistill/shared';
@@ -53,13 +52,14 @@ export interface ChatTurnDeps {
 }
 
 export function useChatTurn(deps: ChatTurnDeps) {
+  const [usagePercent, setUsagePercent] = useState<number | null>(null);
   const turnEpochRef = useRef(0);
   const runningRef = useRef(false);
   const voiceActive = useRef(false);
   const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveDeps = useRef(deps);
   liveDeps.current = deps;
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     turnEpochRef.current++;
     if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
     if (runningRef.current) {
@@ -91,9 +91,9 @@ export function useChatTurn(deps: ChatTurnDeps) {
 
   const recordAgentTurnCompletion = useCallback(
     (data: TurnCompletedPayload) => {
-      if (data.contextUsage) {
-        useAgentContextUsageStore.getState().setUsage(data.contextUsage);
-      }
+      const usage = data.contextUsage;
+      setUsagePercent(usage && usage.size > 0 && usage.used >= 0
+        ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : null);
       if (data.status === 'INTERRUPTED' || data.status === 'FAILED') {
         setMessages(prev => prev.map(m => m.approval?.status === 'pending'
           ? { ...m, approval: { ...m.approval, status: 'cancelled' } } : m));
@@ -104,11 +104,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
       }
       const { outcome } = data;
       const failMessage = data.failure?.userMessage;
-      if (outcome === 'streamed' || data.source === 'agent') {
-        setAgentTurnHealth({ state: 'healthy' });
-        return;
-      }
-      if (outcome === 'fallback') {
+      if (outcome === 'fallback' && data.status !== 'FAILED') {
         setAgentTurnHealth({
           state: 'fallback',
           message: failMessage || 'AI 导师本轮未完成，已使用本地学习提示。',
@@ -122,7 +118,9 @@ export function useChatTurn(deps: ChatTurnDeps) {
           message: failMessage || '本轮请求未完成，请重试。',
         });
         void refetchAgentStatus();
+        return;
       }
+      setAgentTurnHealth({ state: data.status === 'COMPLETED' ? 'healthy' : 'idle' });
     },
     [setAgentTurnHealth, refetchAgentStatus, setMessages]
   );
@@ -358,12 +356,5 @@ export function useChatTurn(deps: ChatTurnDeps) {
     }
   }, [deps.visible, interrupt]);
 
-  useEffect(() => () => {
-    turnEpochRef.current++;
-    if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
-    voiceActive.current = false;
-    runningRef.current = false;
-  }, [track, runtimeId]);
-
-  return { recordAgentTurnCompletion, startQueuedTurn, send, retryLastAgentTurn, respondApproval, interrupt };
+  return { usagePercent, recordAgentTurnCompletion, startQueuedTurn, send, retryLastAgentTurn, respondApproval, interrupt };
 }

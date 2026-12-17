@@ -18,6 +18,8 @@ export { scheduleFsrsReviewV1, type FsrsReviewInput } from './scheduling/index.j
 /** 排程调用所需的公共状态类型（规范源 learning-algorithms）。 */
 export { type FsrsState } from '@lexdistill/learning-algorithms';
 
+export { generationSlots, matchesSyllabusSlot } from './practice/index.js';
+
 /** 阶段测评蓝图与晋级判定（纯规则）。 */
 export {
   ASSESSMENT_BLUEPRINT_VERSION,

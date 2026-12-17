@@ -31,6 +31,7 @@ describe('resolveGuardTab (P5-E6)', () => {
 
   it('opens listening and writing on every learning track', () => {
     for (const language of ['en', 'ja', 'ko'] as const) {
+      expect(resolveGuardTab(language, 'GENERATION')).toBe('GENERATION');
       expect(resolveGuardTab(language, 'WRITING')).toBe('WRITING');
       expect(resolveGuardTab(language, 'SHADOWING')).toBe('SHADOWING');
     }
