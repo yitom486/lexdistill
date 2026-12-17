@@ -24,6 +24,25 @@ env:
   BUN_VERSION: '1.4.4'
 
 jobs:
+  release-checks:
+    name: Verify signatures and release policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Test signed packages and delta round-trips
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd minisign
+          command -v minisign && command -v zstd
+          bun test scripts/release-*.test.ts
+
   verify:
     name: Typecheck, Test, Sidecar & Desktop Rust
     runs-on: ubuntu-22.04
@@ -41,7 +60,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils zstd minisign
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
