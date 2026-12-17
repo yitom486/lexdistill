@@ -21,7 +21,8 @@ async function downloadArtifact(
   url: string,
   fetchImpl: typeof fetch,
   integrity?: string,
-  sha256?: string
+  sha256?: string,
+  cacheDir?: string
 ): Promise<Uint8Array> {
   assertArtifactUrlAllowed(url);
   if (!integrity && !sha256) {
@@ -30,6 +31,16 @@ async function downloadArtifact(
       '构件缺少完整性 pin，拒绝下载（请先登记官方摘要）',
       'TOOL_EXECUTION'
     );
+  }
+  // Only reuse the original pinned archive, never an unpacked native module from Actions cache.
+  const cached = cacheDir && !integrity && sha256 && /^[0-9a-f]{64}$/i.test(sha256)
+    ? path.join(cacheDir, sha256.toLowerCase()) : undefined;
+  if (cached) {
+    const stat = await fsp.lstat(cached).catch(() => undefined);
+    if (stat?.isFile() && stat.size > 0 && stat.size <= MAX_DOWNLOAD_BYTES) {
+      const bytes = await fsp.readFile(cached).catch(() => undefined);
+      if (bytes && sha256Hex(bytes) === sha256!.toLowerCase()) return bytes;
+    }
   }
   let res: Response;
   try {
@@ -58,6 +69,13 @@ async function downloadArtifact(
   }
   if (sha256 && sha256Hex(buf) !== sha256.toLowerCase()) {
     throw new BusinessError('E_RUNTIME_VERIFY', '构件完整性校验失败，已丢弃（疑似被篡改或传输出错）', 'TOOL_EXECUTION');
+  }
+  if (cached) {
+    await fsp.mkdir(path.dirname(cached), { recursive: true });
+    // Concurrent consumers may have already populated this digest.
+    await fsp.writeFile(cached, buf, { flag: 'wx' }).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    });
   }
   return buf;
 }
@@ -93,10 +111,11 @@ export async function preparePdfRuntime(options: {
     return;
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  const cache = options.fetchImpl ? undefined : process.env.LEXDISTILL_PDF_DOWNLOAD_CACHE;
   const [mainPkg, napiPkg, pdfiumPkg] = await Promise.all([
-    downloadArtifact(PDF_INSPECTOR_MAIN.url, fetchImpl, undefined, PDF_INSPECTOR_MAIN.sha256),
-    downloadArtifact(pins.napi.url, fetchImpl, undefined, pins.napi.sha256),
-    downloadArtifact(pins.pdfiumUrl, fetchImpl, undefined, pins.pdfiumSha256),
+    downloadArtifact(PDF_INSPECTOR_MAIN.url, fetchImpl, undefined, PDF_INSPECTOR_MAIN.sha256, cache),
+    downloadArtifact(pins.napi.url, fetchImpl, undefined, pins.napi.sha256, cache),
+    downloadArtifact(pins.pdfiumUrl, fetchImpl, undefined, pins.pdfiumSha256, cache),
   ]);
   // 所有下载均验证成功后才写盘；旧版本文件不混入新安装包。
   const nodeModulesDir = path.join(runtimeDir, 'node_modules', '@firecrawl');
@@ -128,14 +147,15 @@ export async function preparePdfRuntime(options: {
 /** 纯下载+校验（单测/脚本用，不解包）。 */
 export async function fetchRuntimeArtifact(
   url: string,
-  options: { fetchImpl?: typeof fetch; integrity?: string; sha256?: string } = {}
+  options: { fetchImpl?: typeof fetch; integrity?: string; sha256?: string; cacheDir?: string } = {}
 ): Promise<Result<Uint8Array, BusinessError>> {
   try {
     const data = await downloadArtifact(
       url,
       options.fetchImpl ?? fetch,
       options.integrity,
-      options.sha256
+      options.sha256,
+      options.cacheDir
     );
     return ok(data);
   } catch (e) {

@@ -1,3 +1,4 @@
+import { stableVersion } from './release-plan';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -109,6 +110,8 @@ async function syncVersion(version: string): Promise<string[]> {
     touched.push(relative(ROOT, lockPath));
   }
 
+  run(process.execPath, ['install', '--lockfile-only', '--ignore-scripts']);
+  touched.push('bun.lock');
   ensureChangelogEntry(version);
   touched.push(relative(ROOT, CHANGELOG_PATH));
   console.log(`版本已同步为 ${version}`);
@@ -126,7 +129,9 @@ async function changelogNotes(version: string): Promise<string> {
 }
 
 async function publish(version: string): Promise<void> {
-  assertVersion(version);
+  stableVersion(version);
+  if (run('git', ['branch', '--show-current']) !== 'master')
+    throw new Error('请在已同步的 master 分支运行正式发布，补发请使用 GitHub Actions。');
   const preStatus = run('git', ['status', '--short']);
   if (preStatus) {
     throw new Error(`工作区存在未提交改动，拒绝发布（请先提交或清理后再执行 release）：\n${preStatus}`);
@@ -151,8 +156,8 @@ async function publish(version: string): Promise<void> {
   run('git', ['add', '--', ...releaseFiles]);
   run('git', ['commit', '-m', `chore(release): v${version}`]);
   run('git', ['tag', '-a', `v${version}`, '-m', `${APP_NAME} v${version}`]);
-  run('git', ['push', 'origin', 'HEAD', '--follow-tags']);
-  console.log(`已推送 v${version}。GitHub Actions 将校验、构建并发布多平台安装包。`);
+  run('git', ['push', '--atomic', '--no-follow-tags', 'origin', 'HEAD:refs/heads/master', 'refs/tags/v' + version]);
+  console.log(`已推送 v${version}。GitHub Actions 将校验、构建并发布Windows、Linux 安装包。macOS 可单独补发。`);
 }
 
 async function main(): Promise<void> {

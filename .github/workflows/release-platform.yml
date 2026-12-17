@@ -1,0 +1,117 @@
+name: Release platform
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+    secrets:
+      signing_key:
+        required: true
+      signing_password:
+        required: false
+
+jobs:
+  build:
+    if: inputs.platform != 'verify' && inputs.platform != 'resume'
+    runs-on: ${{ fromJSON('{"windows":"windows-latest","linux":"ubuntu-22.04","macos":"macos-15"}')[inputs.platform] }}
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
+          shared-key: desktop-release-${{ runner.arch }}
+      - uses: actions/cache@v5
+        name: Cache locked Bun dependencies
+        with:
+          path: ~/.bun/install/cache
+          key: bun-1.4.4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - uses: actions/cache@v5
+        name: Cache pinned PDF archives
+        with:
+          path: ${{ runner.temp }}/pdf-archives
+          key: pdf-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/gateway/src/infrastructure/pdf-runtime/pdf-artifacts.ts') }}
+      - run: bun install --frozen-lockfile
+      - name: Build and sign only the requested platform
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.signing_key }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.signing_password }}
+          LEXDISTILL_PDF_DOWNLOAD_CACHE: ${{ runner.temp }}/pdf-archives
+        run: bun run tauri build --bundles ${{ fromJSON('{"windows":"msi,nsis","linux":"deb,rpm","macos":"app,dmg"}')[inputs.platform] }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ inputs.platform }}-${{ inputs.sha }}
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+          compression-level: 0
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb*
+            apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm*
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi*
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe*
+            apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz*
+
+  publish:
+    needs: build
+    if: >-
+      !cancelled() && (needs.build.result == 'success' ||
+      inputs.platform == 'verify' || inputs.platform == 'resume')
+    concurrency: lexdistill-release-writer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Install signature and patch tools
+        run: sudo apt-get update && sudo apt-get install -y zstd minisign
+      - uses: actions/download-artifact@v8
+        if: needs.build.result == 'success'
+        with:
+          name: desktop-${{ inputs.platform }}-${{ inputs.sha }}
+          path: release-bundle
+      - name: Collect installer files
+        if: needs.build.result == 'success'
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+        run: bun scripts/collect-release.ts
+      - name: Verify signed assets and apply the release policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          RELEASE_MODE: ${{ needs.build.result == 'success' && 'build' || inputs.platform }}
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+        run: bun scripts/updater-release.ts

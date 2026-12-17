@@ -71,7 +71,7 @@ bun run release -- 0.1.0               # 校验、提交、打 tag 并推送，�
 
 ## 发布与自动更新
 
-发布版本使用统一的 SemVer。`bun run release -- 0.1.0` 会先运行 `typecheck` 与 `test`，再同步根包、工作区包、Tauri 配置、Cargo manifest/lock 和 `CHANGELOG.md`，最后创建 `v0.1.0` 标签并推送到 `origin`。标签会触发 `.github/workflows/release.yml`，并为 Windows x64、Linux x64 和 macOS Apple Silicon 构建安装包及 Tauri updater artifact。
+在已同步的干净 master 分支运行 `bun run release -- X.Y.Z`。脚本同步工作区版本、Bun 与 Cargo 锁文件及发布说明，通过本地检查后原子推送主分支和本次标签。发布工作流按提交核对主分支 CI，等待进行中的验证，拒绝失败记录。找不到记录时对标签提交运行完整验证。
 
 自动更新使用 GitHub Releases 的签名 updater。首次配置时生成 Tauri signing key，将公钥内容写入
 `apps/desktop/src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，并把私钥配置为 GitHub Actions secret：
@@ -81,7 +81,7 @@ bun run release -- 0.1.0               # 校验、提交、打 tag 并推送，�
 
 更新缓存独立于学习库。只有当前版本的安装包与补丁基础一致且补丁更小时才使用增量下载。首次更新、跳版或清除缓存后可能需要完整包。已验签的目标包可以复用，增量下载或校验失败时可手动选择完整包。安装前会再次验证版本和签名。更新只替换应用。首次打开 0.2.1 的 v48 学习库前会在原目录保存校验过的备份，再原地升级。未识别的旧迁移记录会阻止打开，原文件保留。升级前仍建议在设置页备份学习数据库。
 
-发布工作流将各平台产物写入草稿。[发布脚本](scripts/updater-release.ts) 使用 minisign 和 zstd 校验签名、制作差分并逐包还原验证，最后一次性公开清单和产物。不要手动公开未完成的草稿。
+默认并行构建 Windows x64 和 Linux x64。已验签的平台可先在 GitHub Releases 对应版本页手动下载，Apple Silicon Mac 可按需补发。三平台齐全并通过校验后才切换 Latest 和自动更新清单。详见[发布操作手册](docs/engineering-runbook.md#桌面版本发布)。
 
 ## 环境变量
 

@@ -1,128 +1,87 @@
 name: Publish LexDistill
 
 on:
-  workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag on master, e.g. v0.3.0
+        required: true
+        type: string
+      operation:
+        description: Verify only, publish verified assets, or build missing platforms
+        type: choice
+        required: true
+        default: verify
+        options: [verify, resume, desktop, windows, linux, macos]
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
-concurrency: lexdistill-release
+concurrency:
+  group: lexdistill-release
+  cancel-in-progress: false
 
 jobs:
-  validate-release:
+  plan:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      ci: ${{ steps.plan.outputs.ci }}
+      platforms: ${{ steps.matrix.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Protect published versions
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
-            echo "The git tag must match the desktop version" >&2
-            exit 1
-          fi
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name' > published-tags
-          if grep -Fxq "$tag" published-tags; then
-            echo "Refusing to modify an existing public release" >&2
-            exit 1
-          fi
-
-  verify:
-    needs: validate-release
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-
-  publish-tauri:
-    needs: verify
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            args: ''
-          - name: Linux x64
-            os: ubuntu-22.04
-            args: '--bundles deb,rpm'
-          - name: macOS Apple Silicon
-            os: macos-15
-            args: ''
-          # macOS Intel 不在交付目标内：PDF 运行时清单没有 darwin-x64 构件，
-          # 构建准备阶段会失败（见 docs/pdf-bundled-runtime.md）。
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v7
         with:
-          bun-version: 1.4.4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
-
-      - name: Install JavaScript dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Read release notes
-        id: release-notes
-        shell: bash
-        run: |
-          bun run release:notes > release-notes.md
-          {
-            echo 'body<<EOF'
-            cat release-notes.md
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Build and publish Tauri bundle
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          projectPath: apps/desktop
-          tagName: v__VERSION__
-          releaseName: LexDistill v__VERSION__
-          releaseBody: ${{ steps.release-notes.outputs.body }}
-          releaseDraft: true
-          prerelease: false
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: true
-          args: ${{ matrix.args }}
-
-  finalize:
-    needs: publish-tauri
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
+          fetch-depth: 0
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
-      - name: Install package verification tools
-        run: sudo apt-get update && sudo apt-get install -y zstd minisign
-      - name: Verify signatures, build deltas and publish the complete draft
+          bun-version: '1.4.4'
+      - id: plan
+        name: Verify tag and look up master CI by commit
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bun scripts/updater-release.ts
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: bun scripts/release-ci.ts
+      - id: matrix
+        env:
+          OPERATION: ${{ inputs.operation || 'desktop' }}
+        run: |
+          case "$OPERATION" in
+            desktop) echo 'platforms=["windows","linux"]' >> "$GITHUB_OUTPUT" ;;
+            verify|resume|windows|linux|macos) echo "platforms=[\"$OPERATION\"]" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.ci == 'run'
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_sha: ${{ needs.plan.outputs.sha }}
+
+  publish:
+    needs: [plan, verify]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.ci == 'reuse' || needs.verify.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      tag: ${{ needs.plan.outputs.tag }}
+      sha: ${{ needs.plan.outputs.sha }}
+    secrets:
+      signing_key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      signing_password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

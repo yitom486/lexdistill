@@ -65,7 +65,7 @@ git diff --check
 bun run test:all 2>&1 | tee "$logs/all.log"
 bun run build:web
 bun install --frozen-lockfile
-bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts apps/gateway/scripts/smoke-sidecar.ts apps/gateway/scripts/build-acp-engine.ts apps/gateway/scripts/inline-import-pool.ts
+bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts scripts/release-ci.ts scripts/collect-release.ts scripts/release.ts apps/gateway/scripts/smoke-sidecar.ts apps/gateway/scripts/build-acp-engine.ts apps/gateway/scripts/inline-import-pool.ts
 bun run scan:vendor
 bun run build:sidecar
 bun run smoke:sidecar
@@ -184,3 +184,22 @@ bun apps/gateway/src/modules/library/__tests__/chapter-soak.ts 240 3 3000
 2. 运行 `bun test --path-ignore-patterns '**/dist/**' pitch-analyze.test.ts mic-recorder.test.ts r08-closure.dom.test.tsx ChatComposer.dom.test.tsx pronunciation-import-states.dom.test.tsx`，再用 `bun scripts/ops/verify-coach-recorder.ts` 检查 Chrome 临时档案中的手动录制、丢弃、自动截止、WAV 编码与三次音轨释放。后者需要 google-chrome，使用虚拟设备，不调用模型。
 3. 在不连接系统麦克风的私有 PipeWire 会话中使用测试音源。通过另一采集进程确认所选设备和频率，不能仅凭配置值。首次点击录音，检查拒绝、15 秒无响应和允许三条路径。若 WebKit 复用许可，在新窗口重新检查。日语跟读分别注入 440、220、300 Hz。首个信号不可给出约 220 Hz 的错误结果，后两次应在对照栏显示相应读数。另测取消和换词。
 4. 在设置中确认电平变化和 30 秒自动结束。在支持音频的助教中分别手动结束、自动结束、丢弃、录音中关闭面板。通过 `pw-link -l` 核对每次结束都释放 WebKit 输入；未经授权不得点击发送。关闭应用后检查桌面、网关和临时音频服务已退出。硬件、系统隐私权限、教师标注与跨平台安装单列，不由虚拟输入代验。
+
+## 桌面版本发布
+
+在 GitHub Actions 的 **Publish LexDistill** 手动运行时选择 `master`，填写已存在的稳定版标签，例如 `v0.3.0`。平台构建始终检出该标签的提交。补发时不移动标签。首次操作建议先用默认的 `verify` 检查草稿。
+
+| operation | 行为 |
+| --- | --- |
+| `verify` | 只读检查已有文件、签名、版本号、平台和文件名。不会申请桌面构建机或改动发布。 |
+| `resume` | 验证并发布已有完整平台的文件，无需重编。只适用于草稿和本工作流标记的待补全版本。 |
+| `desktop` | 并行启动 Windows 和 Linux。推送正式标签时默认选择这两个平台。 |
+| `windows`、`linux`、`macos` | 只构建指定平台。Apple Silicon 仅在明确选择 `macos` 时调度。 |
+
+只复用同仓库、同提交、主分支 push 触发的 `ci.yml` 成功记录。正在运行时等待，失败后先修复或重跑原 CI，再运行发布流程。小版本也要更新工作区和 Bun、Cargo 锁文件。主分支 CI 缓存以平台架构和依赖锁为键，PDF 只缓存原压缩包，每次复用前重算固定 SHA-256。Rust 编译依赖按构建平台复用。
+
+构建任务只读仓库，签名后把文件作为 Actions 产物保留三天。独立发布任务串行写入同一个 GitHub Release，上传前验证每个平台所有所需文件，逐一验证更新包的 minisign 签名。DMG 为手动安装介质，macOS 更新包使用签名的 app.tar.gz。重跑上传只跳过内容一致的已有文件，冲突时停止。上传中断时优先重跑发布任务，复用同一运行中的构建产物，避免因重新构建改变文件摘要。完整发布不允许覆盖。
+
+未集齐三平台时，发布页标注缺失的平台，保持 `--latest=false`。旧客户端共享一个 `releases/latest/download/latest.json`，暂时都继续使用上一份完整清单。三平台齐全后，重新验签、生成并还原差分、上传清单，最后切换 Latest。请勿绕过脚本手动更改 Latest，也不要把旧包标成新版本。
+
+在 Linux 上安装 `minisign`、`zstd` 后，使用 `bun test scripts/release-*.test.ts` 运行签名、增量还原及策略测试。运行 `actionlint` 校验工作流。

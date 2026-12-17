@@ -8,10 +8,14 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      checkout_sha:
+        type: string
+        required: true
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ inputs.checkout_sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && !inputs.checkout_sha }}
 
 permissions:
   contents: read
@@ -29,12 +33,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_sha || github.sha }}
+          persist-credentials: false
 
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils zstd minisign
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -49,13 +56,25 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
 
+      - uses: actions/cache@v5
+        name: Cache locked Bun dependencies
+        with:
+          path: ~/.bun/install/cache
+          key: bun-1.4.4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - uses: actions/cache@v5
+        name: Cache pinned PDF archives
+        with:
+          path: ${{ runner.temp }}/pdf-archives
+          key: pdf-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/gateway/src/infrastructure/pdf-runtime/pdf-artifacts.ts') }}
+      - name: Configure verified PDF archive cache
+        run: echo "LEXDISTILL_PDF_DOWNLOAD_CACHE=$RUNNER_TEMP/pdf-archives" >> "$GITHUB_ENV"
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
 
       - name: Typecheck
         run: |
           bun run typecheck
-          bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts apps/gateway/scripts/smoke-sidecar.ts apps/gateway/scripts/build-acp-engine.ts apps/gateway/scripts/inline-import-pool.ts
+          bunx tsc --noEmit --skipLibCheck --target ES2022 --moduleResolution bundler --module ESNext --types bun scripts/updater-release.ts scripts/release-ci.ts scripts/collect-release.ts scripts/release.ts apps/gateway/scripts/smoke-sidecar.ts apps/gateway/scripts/build-acp-engine.ts apps/gateway/scripts/inline-import-pool.ts
 
       - name: Scan frontend for vendor SDK leaks
         run: bun run scan:vendor

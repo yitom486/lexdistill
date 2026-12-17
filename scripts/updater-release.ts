@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { bundleFiles, platforms as systems, releasePlan, stableVersion, type Platform } from './release-plan';
+import { copyFileSync, mkdirSync, lstatSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const repository = 'yitom486/lexdistill';
@@ -24,11 +25,6 @@ function digest(path: string) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-function version(value: string) {
-  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw new Error('Invalid release version');
-  return value;
-}
-
 export function prepareArtifact(dir: string, name: string, current: string, publicKey: string,
   base?: { name: string; version: string }) {
   const path = join(dir, name);
@@ -37,9 +33,13 @@ export function prepareArtifact(dir: string, name: string, current: string, publ
   const signature = readFileSync(path + '.sig', 'utf8').trim();
   const decoded = Buffer.from(signature, 'base64').toString();
   const trusted = decoded.split('\n').find(line => line.startsWith('trusted comment:'));
-  if (!trusted?.split('\t').includes('version:' + version(current))) {
+  if (!trusted?.split('\t').includes('version:' + stableVersion(current))) {
     throw new Error('Missing or mismatched signed version for ' + name);
   }
+  const file = trusted.split('\t').find(field => field.startsWith('file:'))?.slice(5);
+  const macArchive = name === 'LexDistill_' + current + '_aarch64.app.tar.gz';
+  if (file !== name && !(macArchive && file === 'LexDistill.app.tar.gz'))
+    throw new Error('Signed filename does not match ' + name);
   const key = Buffer.from(publicKey, 'base64').toString().trim().split('\n').at(-1)!;
   writeFileSync(path + '.minisig', decoded);
   run('minisign', '-Vm', path, '-P', key, '-x', path + '.minisig');
@@ -47,7 +47,7 @@ export function prepareArtifact(dir: string, name: string, current: string, publ
   const artifact = { url, signature, size, sha256: digest(path) };
   if (!base) return artifact;
 
-  const from = version(base.version);
+  const from = stableVersion(base.version);
   const previous = join(dir, base.name);
   const patch = path + '.from-' + from + '.zst';
   run('zstd', '-q', '-f', '-3', '--patch-from=' + previous, path, '-o', patch);
@@ -60,55 +60,140 @@ export function prepareArtifact(dir: string, name: string, current: string, publ
   return { ...artifact, delta: { from, size: bytes, baseSha256: digest(previous), patchSha256: digest(patch) } };
 }
 
-type Release = { tagName: string; isDraft: boolean; body: string; assets: { name: string; size: number }[] };
+type Release = {
+  tagName: string; isDraft: boolean; isPrerelease: boolean; body: string;
+  assets: { name: string; size: number; state: string; id: string }[];
+};
 
-function findAsset(release: Release, suffix: string) {
-  const matches = release.assets.filter(asset => asset.name.endsWith(suffix));
-  if (matches.length > 1) throw new Error('Ambiguous updater target ' + suffix);
-  const asset = matches[0];
-  if (asset && (!/^[a-zA-Z0-9][a-zA-Z0-9._-]+$/.test(asset.name) || asset.size > limit)) {
-    throw new Error('Invalid release asset');
+function view(tag: string): Release {
+  return JSON.parse(run('gh', 'release', 'view', tag, '--json', 'tagName,isDraft,isPrerelease,body,assets'));
+}
+
+function identity(release: Release) {
+  return JSON.stringify([release.tagName, release.isDraft, release.isPrerelease, release.body,
+    release.assets.map(a => [a.id, a.name, a.size, a.state]).sort()]);
+}
+
+function latest() {
+  return stableVersion(run('gh', 'api', 'repos/' + repository + '/releases/latest', '--jq', '.tag_name').replace(/^v/, ''));
+}
+
+function checkFile(path: string) {
+  const file = lstatSync(path);
+  if (!file.isFile() || !file.size || file.size > limit) throw new Error('Invalid release asset ' + path);
+}
+
+export function verifyPackages(dir: string, current: string, key: string, ready: Platform[],
+  previous?: Release, fetchBase?: (name: string) => void) {
+  const entries: Record<string, ReturnType<typeof prepareArtifact>> = {};
+  const patches: string[] = [];
+  for (const system of ready) {
+    const files = bundleFiles(current, system);
+    for (const file of files) checkFile(join(dir, file));
+    for (const [target, suffix, alias] of targets) {
+      const name = files.find(file => file.endsWith(suffix));
+      if (!name) continue;
+      const from = previous?.tagName.slice(1);
+      const base = from && bundleFiles(from, system).find(file => file.endsWith(suffix));
+      const old = base && previous?.assets.some(asset => asset.name === base && asset.size <= limit) ? base : undefined;
+      if (old) fetchBase?.(old);
+      const entry = prepareArtifact(dir, name, current, key, old && from ? { name: old, version: from } : undefined);
+      if ('delta' in entry) patches.push(join(dir, name + '.from-' + from + '.zst'));
+      entries[target] = entry;
+      if (alias) entries[alias] = entry;
+      console.log('Verified', target, entry.sha256);
+    }
   }
-  return asset?.name;
+  return { entries, patches };
+}
+
+// Resume an interrupted upload only when the existing file is byte-identical.
+export function missingUploads(files: string[], remote: string[], dir: string) {
+  return files.filter(file => {
+    const name = basename(file);
+    if (!remote.includes(name)) return true;
+    if (digest(file) !== digest(join(dir, name))) throw new Error('Refusing to replace ' + name);
+    return false;
+  });
 }
 
 function finalize(dir: string) {
-  const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json', 'utf8'));
-  const current = version(config.version);
-  const tag = 'v' + current;
-  if (process.env.GITHUB_REPOSITORY !== repository) throw new Error('Unexpected release repository');
-  const view = (...args: string[]): Release =>
-    JSON.parse(run('gh', 'release', 'view', ...args, '--json', 'tagName,isDraft,body,assets'));
-  const draft = view(tag);
-  const previous = view();
-  if (!draft.isDraft || previous.isDraft || draft.tagName !== tag || previous.tagName === tag) {
-    throw new Error('Expected a new draft and a previous public release');
+  const { RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_MODE: mode, RELEASE_PLATFORM: platform } = process.env;
+  if (process.env.GITHUB_REPOSITORY !== repository || !tag || !sha || !/^[a-f0-9]{40}$/.test(sha))
+    throw new Error('Release identity missing');
+  const current = stableVersion(tag.replace(/^v/, ''));
+  if (tag !== 'v' + current || run('git', 'rev-parse', 'refs/tags/' + tag + '^{commit}') !== sha)
+    throw new Error('Release tag changed');
+  const config = JSON.parse(run('git', 'show', sha + ':apps/desktop/src-tauri/tauri.conf.json'));
+  if (config.version !== current) throw new Error('Version mismatch');
+  if (!['verify', 'resume', 'build'].includes(mode ?? '')) throw new Error('Invalid release operation');
+  const write = mode !== 'verify';
+  const notes = run('git', 'show', sha + ':CHANGELOG.md').split(/^## /m).find(part => part.startsWith('[' + current + ']'));
+  if (!notes) throw new Error('No release notes for tag');
+  const body = '## ' + notes.trim();
+  const marker = '<!-- lexdistill-partial ' + sha + ' -->';
+  const from = latest();
+  const tags = run('gh', 'api', '--paginate', 'repos/' + repository + '/releases', '--jq', '.[].tag_name').split('\n');
+  const existing = tags.includes(tag) ? view(tag) : undefined;
+  if (existing && (existing.tagName !== tag || existing.isPrerelease)) throw new Error('Unexpected release');
+  const assets = existing?.assets ?? [];
+  const remoteDir = join(dir, 'remote');
+  mkdirSync(remoteDir);
+  const remote = assets.map(a => a.name);
+  const known = systems.flatMap(p => bundleFiles(current, p));
+  const metadata = new Set(['latest.json', ...known.filter(n => !n.endsWith('.sig') && !n.endsWith('.dmg'))
+    .map(n => n + '.from-' + from + '.zst')]);
+  const names = remote.filter(n => !metadata.has(n));
+  const staged: string[] = [];
+  if (mode === 'build') {
+    if (!systems.includes(platform as Platform)) throw new Error('Invalid platform');
+    const expected = bundleFiles(current, platform as Platform);
+    const actual = readdirSync('release-input');
+    if (actual.length !== expected.length || !expected.every(name => actual.includes(name))) throw new Error('Unexpected build output');
+    for (const name of expected) {
+      const input = join('release-input', name);
+      checkFile(input);
+      staged.push(input);
+      if (!names.includes(name)) names.push(name);
+    }
   }
-  const from = version(previous.tagName.replace(/^v/, ''));
-  if (Bun.semver.order(from, current) >= 0) throw new Error('Release must advance the installed version');
-  const platforms: Record<string, ReturnType<typeof prepareArtifact>> = {};
-  const files: string[] = [];
-  const fetchAsset = (ref: string, name: string) =>
-    run('gh', 'release', 'download', ref, '--dir', dir, '--pattern', name);
+  const plan = releasePlan({ version: current, latest: from, live: !!existing && !existing.isDraft,
+    managed: existing?.body.includes(marker) ?? false, names });
+  for (const asset of assets) {
+    if (asset.state !== 'uploaded' || !asset.size || asset.size > limit || (!plan.promote && metadata.has(asset.name)))
+      throw new Error('Invalid remote file');
+    run('gh', 'release', 'download', tag, '--dir', remoteDir, '--pattern', asset.name);
+    if (!metadata.has(asset.name)) copyFileSync(join(remoteDir, asset.name), join(dir, asset.name));
+  }
+  const incoming = missingUploads(staged, remote, remoteDir);
+  for (const path of incoming) copyFileSync(path, join(dir, basename(path)));
+  const { entries, patches } = verifyPackages(dir, current, config.plugins.updater.pubkey, plan.ready,
+    plan.promote ? view('v' + from) : undefined,
+    name => run('gh', 'release', 'download', 'v' + from, '--dir', dir, '--pattern', name));
+  if (plan.promote) {
+    const manifest = join(dir, 'latest.json');
+    const pub_date = run('git', 'show', '-s', '--format=%cI', sha);
+    writeFileSync(manifest, JSON.stringify({ version: current, notes: body, pub_date, platforms: entries }));
+    patches.push(manifest);
+  }
+  const generated = missingUploads(patches, remote, remoteDir);
+  if (remote.some(n => metadata.has(n) && !patches.some(p => basename(p) === n))) throw new Error('Unexpected release metadata');
+  console.log(write ? 'Publish' : 'Dry run', tag, plan.ready.join(', '), 'promote:', plan.promote);
+  if (!write) return;
 
-  for (const [target, suffix, alias] of targets) {
-    const name = findAsset(draft, suffix);
-    if (!name) throw new Error('Missing updater package ' + target);
-    fetchAsset(tag, name);
-    fetchAsset(tag, name + '.sig');
-    const old = findAsset(previous, suffix);
-    if (old) fetchAsset(previous.tagName, old);
-    const entry = prepareArtifact(dir, name, current, config.plugins.updater.pubkey,
-      old ? { name: old, version: from } : undefined);
-    if ('delta' in entry) files.push(join(dir, name + '.from-' + from + '.zst'));
-    platforms[target] = entry;
-    if (alias) platforms[alias] = entry;
-    console.log(target, 'delta' in entry ? entry.delta.size : 'full only', entry.size);
-  }
-  const manifest = join(dir, 'latest.json');
-  writeFileSync(manifest, JSON.stringify({ version: current, notes: draft.body, pub_date: new Date().toISOString(), platforms }));
-  run('gh', 'release', 'upload', tag, ...files, manifest, '--clobber');
-  run('gh', 'release', 'edit', tag, '--draft=false', '--latest');
+  // Build jobs never share write access. Only the serialized publisher mutates the release.
+  if (latest() !== from || (existing && identity(view(tag)) !== identity(existing)))
+    throw new Error('Remote release changed during verification');
+  const notePath = join(dir, 'notes.md');
+  const missing = systems.filter(p => !plan.ready.includes(p));
+  const info = missing.length
+    ? marker + '\n\n**当前可下载平台** ' + plan.ready.join('、') + '。尚未发布 ' + missing.join('、') + '，自动更新仍指向上一个完整版本。\n\n'
+    : '';
+  writeFileSync(notePath, info + body);
+  if (!existing) run('gh', 'release', 'create', tag, '--verify-tag', '--draft', '--title', 'LexDistill ' + tag, '-F', notePath);
+  if (incoming.length) run('gh', 'release', 'upload', tag, ...incoming);
+  if (generated.length) run('gh', 'release', 'upload', tag, ...generated);
+  run('gh', 'release', 'edit', tag, '--draft=false', '--latest=' + plan.promote, '-F', notePath);
 }
 
 if (import.meta.main) {

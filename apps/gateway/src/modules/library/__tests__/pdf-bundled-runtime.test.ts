@@ -127,3 +127,21 @@ describe('PDF 构建准备', () => {
     expect(badDigest.ok).toBe(false);
   });
 });
+
+it('reuses only digest-verified archives and rejects corrupted cache bytes offline', async () => {
+  const cacheDir = await fresh();
+  const sha256 = new Bun.CryptoHasher('sha256').update('archive').digest('hex');
+  const url = PDF_INSPECTOR_MAIN.url;
+  let requests = 0;
+  const fetchImpl = (async () => {
+    if (++requests > 1) throw new Error('offline');
+    return new Response('archive');
+  }) as unknown as typeof fetch;
+  const options = { fetchImpl, cacheDir, sha256 };
+  expect((await fetchRuntimeArtifact(url, options)).ok).toBe(true);
+  expect((await fetchRuntimeArtifact(url, options)).ok).toBe(true);
+  expect(requests).toBe(1);
+  await fsp.writeFile(path.join(cacheDir, sha256), 'tampered');
+  expect((await fetchRuntimeArtifact(url, options)).ok).toBe(false);
+  expect(requests).toBe(2);
+});
