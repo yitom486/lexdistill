@@ -2,6 +2,23 @@
 
 All notable changes to LexDistill are documented here. Release notes are reused by the GitHub Release workflow.
 
+## [0.3.0] - 2026-12-17
+
+### 从一篇课文到一次测验
+
+- 在「教材精读」中导入 PDF。AI 可以按需查阅同一份文件的目录、文字和页图，回看已提取的内容，补充遗漏。遇到无法确认的题目或答案，请对照原页复核。
+- 「题库与测验」支持导入自己的题目、保存草稿、继续作答和交卷复盘。英语学习者可以先试离线阅读小测。
+- 在「我的学情」查看学习记录，区分独立作答、使用帮助和不确定的回答。阅读与写作支持恢复草稿。
+- 桌面端增加学习库备份、旧版数据迁移和更新校验。可用时下载增量更新。
+
+### 安装与升级
+
+- Windows x64 选择安装程序 EXE 或 MSI，Apple Silicon Mac 选择 DMG，Linux x64 按发行版选择 DEB 或 RPM。
+- 从 v0.2.1 升级前，建议先备份学习库。首次打开新版时请等待迁移完成。
+- 导入教材时，所选 AI 服务可能收到同一份 PDF 中其他章节的片段或页图。如只想处理指定页面，请先将这些页面另存为独立文件。
+
+[题库与测验指南](https://github.com/yitom486/lexdistill/blob/v0.3.0/docs/user-guide/assessment.md) · [教材导入说明](https://github.com/yitom486/lexdistill/blob/v0.3.0/docs/textbook-pdf-file-flow.md)
+
 ## [0.2.1] - 2026-10-18
 
 ### 修复
