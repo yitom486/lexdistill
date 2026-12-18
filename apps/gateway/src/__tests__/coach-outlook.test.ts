@@ -22,13 +22,13 @@ async function fixture() {
           'Private quotation ' + answer, answer, answer.toLowerCase(), crypto.randomUUID(), time - 1000, time,
           Number(match), Number(changed), choice ? JSON.stringify(['one', 'two', answer]) : null]);
   };
-  const plan = async (threadId = prompt.threadId, userId = ctx.userId) => {
+  const plan = async (threadId = prompt.threadId, userId = ctx.userId, prepare = false) => {
     // Reconnect on every read. Only the scoped learner database can supply the history.
     const tools = new ToolRegistry();
     const { studyTurns } = registerGatewayTools(tools, repo);
     const request = { ...ctx, userId };
     const result = await studyTurns.run(request, { ...prompt, threadId }, async () => {
-      const advice = await tools.execute('learning.plan', { action: 'next' }, request);
+      const advice = await tools.execute('learning.plan', { action: 'next', prepare }, request);
       return advice.ok ? ok(JSON.stringify(advice.value)) : advice;
     });
     if (!result.ok) throw result.error;
@@ -146,6 +146,7 @@ it('keeps an independent daily recommendation ahead of overdue assisted practice
     const result = await plan();
     expect(result).toMatchObject({ next: 'find_material', daily: { status: 'short' }, outlook: { dueCount: 1 } });
     expect(result.followUp).toBeUndefined();
+    expect((await plan(prompt.threadId, ctx.userId, true)).prepared).toBeUndefined();
     expect(JSON.stringify(result)).not.toMatch(/Unseen|Private|token/);
     expect(session.list()).toHaveLength(1);
   } finally { db.close(); }
@@ -162,4 +163,122 @@ it('uses the corrected choice for the next format without treating it as spaced 
     add('since', -0.2, false);
     expect((await plan()).outlook.upcoming[0].strategy).toBe('retry');
   } finally { db.close(); }
+});
+
+it('selects the next due target with usable local evidence and reports gaps without crossing owners or languages', async () => {
+  const { add, plan, db, repo } = await fixture();
+  try {
+    const now = new Date().toISOString();
+    for (const [id, userId, language, content] of [
+      ['foreign', 'other', 'en', 'Nothing before lunch.'], ['wrong', ctx.userId, 'ja', 'Nothing before class.'],
+      ['book', ctx.userId, 'en', 'Since Monday we have been busy.'],
+    ] as const) {
+      const saved = await repo.saveDocument({ id, title: 'Source', userId, language, content,
+        sourceKind: 'user_import', createdAt: now, updatedAt: now });
+      if (!saved.ok) throw saved.error;
+    }
+    const prepare = () => plan(prompt.threadId, ctx.userId, true);
+    expect((await prepare()).prepared).toMatchObject({ kind: 'explore', sources: [{ documentId: 'book' }] });
+    add('before', -3, false);
+    const gap = await prepare();
+    expect(gap.prepared).toMatchObject({ kind: 'unavailable', checked: 1 });
+    expect(JSON.stringify(gap)).not.toContain('Nothing before');
+    add('since', -2, true);
+    expect(await prepare()).toMatchObject({ followUp: { target: 'since' }, prepared: {
+      kind: 'review', format: 'cloze', answer: 'Since', quote: 'Since Monday we have been busy.', skipped: 1,
+    } });
+    expect((await plan()).followUp.target).toBe('before');
+    expect(db.query('SELECT count(*) AS n FROM coach_cloze').get()).toEqual({ n: 2 });
+  } finally { db.close(); }
+});
+
+it('finds a verified skill example beyond the catalog preview and excludes early retries', async () => {
+  const { add, plan, db, repo } = await fixture();
+  try {
+    const time = new Date().toISOString();
+    const metric = await repo.saveSkillMetric(ctx.userId, { id: 'en.grammar.contrast', name: 'even though',
+      dimension: 'GRAMMAR', totalAttempts: 5, correctAttempts: 1, consecutiveErrors: 2, status: 'WEAKNESS', proficiency: 0.2 });
+    if (!metric.ok) throw metric.error;
+    const sentence = 'Even though it was cold, we swam.';
+    const saved = await repo.saveDocument({ id: 'local', userId: ctx.userId, language: 'en', sourceKind: 'user_import',
+      title: 'Original', content: 'A different example. '.repeat(50) + sentence, createdAt: time, updatedAt: time });
+    if (!saved.ok) throw saved.error;
+    const prepare = () => plan(prompt.threadId, ctx.userId, true);
+    expect((await prepare()).prepared).toMatchObject({ kind: 'focus', answer: 'Even though', format: 'cloze', quote: sentence });
+    add('EVEN THOUGH', -0.1, true);
+    expect((await prepare()).prepared.kind).not.toBe('focus');
+  } finally { db.close(); }
+});
+
+it('adjusts the next lesson to delayed recall, separating choices and same-day corrections', async () => {
+  const { add, plan, db, at } = await fixture();
+  try {
+    add('unless', -12, false);
+    add('unless', -10, true, true, true);
+    add('unless', -8, false, true);
+    add('unless', -7.9, true);
+    add('unless', -6, true, true, true);
+    add('unless', -4, false, true);
+    const stuck = (await plan()).followUp;
+    expect(stuck).toMatchObject({ strategy: 'contrast', format: 'choice',
+      effect: { state: 'stalled', tested: 2, matched: 0 } });
+    add('unless', -2, true, true, true);
+    expect((await plan()).followUp).toMatchObject({ strategy: 'recall', effect: stuck.effect });
+    add('unless', -0.25, true, true);
+    expect((await plan()).outlook.upcoming[0]).toMatchObject({
+      strategy: 'transfer', dueAt: new Date(at(0.75)).toISOString(), effect: { state: 'recovered', tested: 3, matched: 1 },
+    });
+  } finally { db.close(); }
+});
+
+it('counts all goals, reports a later slip and re-evaluates after the original evidence disappears', async () => {
+  const { add, plan, db } = await fixture();
+  try {
+    add('often', -15, true);
+    add('often', -13, true, true);
+    add('often', -8, true, true);
+    for (let i = 0; i < 6; i++) add('new' + i, -0.2, true, false, true);
+    expect((await plan()).outlook.evaluation).toMatchObject({ targets: 7, unverified: 6, repeated: 1, tested: 2, matched: 2 });
+    add('often', -2, false, true);
+    const slip = await plan();
+    expect(slip.outlook.evaluation).toMatchObject({ slipped: 1, repeated: 0, tested: 3, matched: 2 });
+    expect(slip.followUp).toMatchObject({ strategy: 'retry', effect: { state: 'slipped', tested: 3, matched: 2 } });
+    db.run("DELETE FROM coach_cloze WHERE target_key='often' AND matches_original=1");
+    expect((await plan()).outlook.evaluation).toMatchObject({ targets: 7, unverified: 7, tested: 0, matched: 0 });
+    expect((await plan('other')).outlook).toBeUndefined();
+  } finally { db.close(); }
+});
+
+it('prepares exact local examples for unsegmented Japanese and Korean without returning a clipped sentence', async () => {
+  for (const [language, focus, sentence] of [
+    ['ja', 'まで', '駅まで歩きます。'], ['ko', '까지', '학교까지 걸어요.'],
+  ] as const) {
+    const { db, repo, add } = await fixture();
+    try {
+      const track = await repo.updateLearnerProfile(ctx.userId, { targetLanguage: language });
+      if (!track.ok) throw track.error;
+      add(focus, -3, true);
+      db.run('UPDATE coach_cloze SET language=?', [language]);
+      const time = new Date().toISOString();
+      const save = async (content: string) => {
+        const result = await repo.saveDocument({ id: 'example', userId: ctx.userId, language, sourceKind: 'user_import',
+          title: 'Notes', content, createdAt: time, updatedAt: time });
+        if (!result.ok) throw result.error;
+      };
+      const tools = new ToolRegistry();
+      const { studyTurns } = registerGatewayTools(tools, repo);
+      const prepare = async () => {
+        const answer = await studyTurns.run(ctx, { ...prompt, language }, async () => {
+          const res = await tools.execute('learning.plan', { action: 'next', prepare: true }, ctx);
+          return res.ok ? ok(JSON.stringify(res.value)) : res;
+        });
+        if (!answer.ok) throw answer.error;
+        return JSON.parse(answer.value).prepared;
+      };
+      await save('長'.repeat(430) + sentence);
+      expect(await prepare()).toMatchObject({ kind: 'unavailable' });
+      await save(sentence);
+      expect(await prepare()).toMatchObject({ kind: 'review', quote: sentence, answer: focus });
+    } finally { db.close(); }
+  }
 });

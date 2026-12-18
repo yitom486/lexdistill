@@ -23,9 +23,24 @@ export function studyCatalog({ db }: RepoDeps, userId: string, filter: StudySour
 
 // Literal substring search works for unsegmented scripts and treats SQL wildcards as text.
 // Read the current article/knowledge rows so revisions never rely on stale search projections.
-export function studySources({ db }: RepoDeps, userId: string, filter: StudySourceFilter, query: string, exact = false) {
+export function studySources(deps: RepoDeps, userId: string, filter: StudySourceFilter, query: string, exact = false) {
+  return querySources(deps, userId, filter, query, exact, false);
+}
+
+export function sourceWindows(deps: RepoDeps, userId: string, filter: StudySourceFilter, query: string) {
+  return querySources(deps, userId, filter, query, false, true);
+}
+
+// Wider windows for sentence selection. Never turn a truncated fragment into an original sentence.
+function querySources<Window extends boolean>({ db }: RepoDeps, userId: string, filter: StudySourceFilter,
+  query: string, exact: boolean, window: Window) {
+  type Row = Window extends true ? StudySource & { clippedStart: number; clippedEnd: number } : StudySource;
+  const before = window ? 360 : 100;
+  const size = window ? 1080 : 540;
   const needle = exact ? sql`instr(body, ${query})` : sql`instr(lower(body), lower(${query}))`;
-  return db.all<StudySource>(sql`
+  const start = sql`max(1, ${needle} - ${before})`;
+  const edges = window ? sql`, ${start} > 1 AS clippedStart, length(substr(body, ${start} + ${size}, 1)) > 0 AS clippedEnd` : sql``;
+  return db.all<Row>(sql`
     WITH visible AS (
       SELECT id, title, language, source_kind, updated_at FROM documents WHERE ${scope(userId, filter)}
     ), sources(doc, chapter, kind, ref, body) AS (
@@ -41,7 +56,7 @@ export function studySources({ db }: RepoDeps, userId: string, filter: StudySour
         FROM textbook_knowledge k JOIN visible v ON v.id = k.document_id
     )
     SELECT v.id AS documentId, v.title, v.language, v.source_kind AS sourceKind,
-           s.chapter AS chapterId, s.kind, s.ref, substr(body, max(1, ${needle} - 100), 540) AS excerpt
+           s.chapter AS chapterId, s.kind, s.ref, substr(body, ${start}, ${size}) AS excerpt ${edges}
     FROM sources s JOIN visible v ON v.id = s.doc
     WHERE ${needle} > 0
     ORDER BY v.updated_at DESC, v.id, s.kind, s.ref

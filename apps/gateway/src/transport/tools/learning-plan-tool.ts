@@ -28,6 +28,7 @@ export const LearningPlanInputSchema = z.object({
     // P5-PhaseD：AI 计划建议（只建议，不保存；apply 走 UI HTTP 令牌确认）
     'propose',
   ]),
+  prepare: z.boolean().optional().describe('Only for next when the learner wants an exercise now. Find a new local example without issuing it.'),
   date: z.string().optional(),
   // list_templates / propose
   language: z.enum(['en', 'ja', 'ko']).optional(),
@@ -57,7 +58,7 @@ export interface LearningPlanPreview {
 export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unknown> {
   public readonly name = 'learning.plan';
   public readonly description =
-    'next 根据当前语种的练习证据和今日进度推荐下一步，主聊可查跨专题摘要 topicMemory，附本会话到期项与未来七天的复习展望 outlook。get 预览计划。也可查询练习模板和运行或生成建议。';
+    'next 根据当前语种的练习证据和今日进度推荐下一步，立即出题可加 prepare=true 查新例句，主聊可查跨专题摘要 topicMemory，附本会话到期项与未来七天的复习展望 outlook。get 预览计划。也可查询练习模板和运行或生成建议。';
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
@@ -85,13 +86,18 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
         const memory = activity
           ? topicMemory(activity, this.learnerRepo.topicGroups?.(context.userId, base.value.language) ?? new Map())
           : undefined;
-        const followUp = outlook?.due[0];
         const advice = { ...base.value, ...(outlook && { outlook }), ...(memory && { topicMemory: memory }) };
-        if ('daily' in base.value || !followUp || base.value.next === 'review_mistakes' || base.value.next === 'review_cards') {
+        if ('daily' in base.value || base.value.next === 'review_mistakes' || base.value.next === 'review_cards') {
           return ok(advice);
         }
-        return ok({ ...advice, next: 'review_cloze', followUp,
-          guidance: practiceGuidance(followUp.strategy) + '检索同一目标的新原句，遵循指定题型。只发 content 和出处，选项外不要泄露答案。缺少材料可换其他到期项。' });
+        const prepared = input.prepare ? planning.prepare(base.value.observed.map(skill => skill.name)) : undefined;
+        const plan = { ...advice, ...(prepared && { prepared }) };
+        const followUp = outlook?.due[prepared?.kind === 'review' ? prepared.skipped : 0];
+        if (!followUp) return ok(plan);
+        const source = prepared?.kind === 'review' ? '用 prepared 的原句出题。'
+          : prepared?.kind === 'unavailable' ? prepared.guidance : '检索同一目标的新原句。';
+        return ok({ ...plan, next: 'review_cloze', followUp,
+          guidance: practiceGuidance(followUp) + source + '遵循指定题型。只发 content 和出处，选项外不要泄露答案。' });
       }
       case 'get':
         return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });

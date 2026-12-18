@@ -1,8 +1,9 @@
 import { BusinessError } from '@lexdistill/shared';
 import type { TargetLanguageCode } from '@lexdistill/protocol';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
+import { preparePractice } from './prepare-practice.js';
 import { studySources } from './study-sources.js';
-import { minimumSpacing, reviewOutlook, reviewTargets, type CoachEvidence } from '../study-review.js';
+import { minimumSpacing, practiceGuidance, reviewOutlook, reviewTargets, type Review, type CoachEvidence } from '../study-review.js';
 import { choicesSchema, selectedText, target, type Exercise } from '../study-exercise.js';
 
 export interface StudyScope { userId: string; language: TargetLanguageCode; threadId: string }
@@ -71,27 +72,59 @@ export function createClozeStore(deps: RepoDeps) {
     return reviewOutlook(rows, Date.now());
   }
 
-  function inspect(scope: StudyScope, exercise: Cloze) {
+  function seen(scope: StudyScope, quote: string) {
+    return !!db.query(`SELECT 1 FROM coach_cloze WHERE user_id=? AND language=? AND thread_id=?
+      AND material_key=? LIMIT 1`).get(...identity(scope), material(quote));
+  }
+
+  function history(scope: StudyScope, answer: string) {
+    const rows = db.query<CoachEvidence, [string, string, string, string]>(
+      evidenceQuery + ' AND target_key=? ORDER BY id'
+    ).iterate(...identity(scope), target(answer));
+    const [latest] = reviewTargets(rows);
+    return latest;
+  }
+
+  function prepare(scope: StudyScope, due: Review[], skills: string[]) {
+    const fresh = due.length ? [] : skills.filter(name => name.trim() && name.length <= 80 && !history(scope, name));
+    // Many candidate sentences can share a source. Scan this thread at most once per lookup.
+    let used: Set<string> | undefined;
+    return preparePractice(deps, scope, due, fresh, quote => {
+      if (!used) {
+        const rows = db.query<{ key: string }, [string, string, string]>(
+          'SELECT material_key AS key FROM coach_cloze WHERE user_id=? AND language=? AND thread_id=?'
+        ).iterate(...identity(scope));
+        used = new Set(Array.from(rows, row => row.key));
+      }
+      return used.has(material(quote));
+    });
+  }
+
+  function inspect(scope: StudyScope, exercise: Cloze, automatic = false) {
+    if (automatic) {
+      const last = history(scope, exercise.answer);
+      if (last && Date.parse(last.dueAt) > Date.now()) throw invalid('该目标还没到复习时间，请换一个目标。');
+      if (seen(scope, exercise.quote)) throw invalid('自动带练需换一句未练过的原文。');
+      return !!last;
+    }
     const prior = db.query<{ answeredAt: number }, [string, string, string, string]>(`
       SELECT answered_at AS answeredAt FROM coach_cloze
       WHERE user_id=? AND language=? AND thread_id=? AND target_key=? AND answered_at IS NOT NULL
       ORDER BY id DESC LIMIT 1
     `).get(...identity(scope), target(exercise.answer));
     if (!prior || prior.answeredAt + minimumSpacing > Date.now()) return false;
-    const seen = db.query(`SELECT 1 FROM coach_cloze WHERE user_id=? AND language=? AND thread_id=?
-      AND material_key=? LIMIT 1`).get(...identity(scope), material(exercise.quote));
-    if (seen) throw invalid('这句话已练过，请换一个语境；缺少其他原句时说明材料不足。');
+    if (seen(scope, exercise.quote)) throw invalid('这句话已练过，请换一个语境；缺少其他原句时说明材料不足。');
     return true;
   }
 
-  function present(scope: StudyScope, exercise: Cloze) {
+  function present(scope: StudyScope, exercise: Cloze, automatic = false) {
     return db.transaction(() => {
       const title = verify(scope, exercise);
       const previous = pending(scope);
       if (previous?.quote === exercise.quote && previous.answer === exercise.answer &&
           previous.ref === exercise.ref && previous.documentId === exercise.documentId &&
           JSON.stringify(previous.choices) === JSON.stringify(exercise.choices)) return title;
-      const changed = inspect(scope, exercise);
+      const changed = inspect(scope, exercise, automatic);
       if (previous) db.run('DELETE FROM coach_cloze WHERE id=? AND answered_at IS NULL', [previous.id]);
       db.run(`INSERT INTO coach_cloze (user_id,language,thread_id,document_id,source_ref,quote,answer,
         target_key,material_key,issued_at,changed_material,news_title,choices_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -112,19 +145,16 @@ export function createClozeStore(deps: RepoDeps) {
       const now = Date.now();
       db.run('UPDATE coach_cloze SET answered_at=?, matches_original=? WHERE id=? AND answered_at IS NULL',
         [now, Number(matchesOriginal), id]);
-      const history = db.query<CoachEvidence, [string, string, string, string]>(
-        evidenceQuery + ' AND target_key=? ORDER BY id'
-      ).iterate(...identity(scope), target(row.answer));
-      const [next] = reviewTargets(history);
+      const next = history(scope, row.answer);
       if (!next) throw invalid('无法核对本次练习记录。');
       return { kind: 'assisted', format: row.choices ? 'choice' : 'cloze', selected, matchesOriginal, correctAnswer: row.answer, quote: row.quote,
         changedMaterial: !!row.changed,
-        revisitAt: next.dueAt, nextStrategy: next.strategy,
+        revisitAt: next.dueAt, nextStrategy: next.strategy, effect: next.effect, nextLesson: practiceGuidance(next),
         guidance: '只核对是否符合原文。不同表达可能合理，请结合语境说明，不判定总体掌握度。' };
     }).immediate();
   }
 
-  return { pending: current, outlook, inspect, present, answer };
+  return { pending: current, outlook, prepare, inspect, present, answer };
 }
 
 export type ClozeStore = ReturnType<typeof createClozeStore>;

@@ -1,4 +1,4 @@
-import { distractorsSchema, makeChoices, newsSentence, questionText } from '../study-exercise.js';
+import { canBlank, distractorsSchema, makeChoices, newsSentence, questionText } from '../study-exercise.js';
 import { z } from 'zod';
 import type { ToolDefinition, ToolExecutionContext } from '@lexdistill/tool-core';
 import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
@@ -113,10 +113,7 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
         if (!language || !quote || !answer || (!!documentId === !!input.newsRef)) {
           return invalid('请提供语种、原句、答案，以及 documentId 或本轮 newsRef 其中之一。');
         }
-        const index = quote.indexOf(answer);
-        const remaining = quote.replace(answer, '');
-        if (index < 0 || quote.indexOf(answer, index + 1) >= 0 || !/[\p{L}\p{N}]/u.test(answer) ||
-            !/[\p{L}\p{N}]/u.test(remaining) || remaining.toLowerCase().includes(answer.toLowerCase())) {
+        if (!canBlank(quote, answer)) {
           return invalid('答案须在原文中只出现一次，挖空后须保留上下文。');
         }
         const source = cite(quote);

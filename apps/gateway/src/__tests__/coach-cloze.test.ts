@@ -249,10 +249,11 @@ it('offers recognition after a miss and requires fresh unaided recall after a co
     const done = await reply('until');
     if (!done.ok) throw done.error;
     const receipt = JSON.parse(done.value);
-    expect(receipt).toMatchObject({ matchesOriginal: true, format: 'cloze', nextStrategy: 'maintenance' });
+    expect(receipt).toMatchObject({ matchesOriginal: true, format: 'cloze', nextStrategy: 'maintenance',
+      effect: { state: 'first_match', tested: 1, matched: 1 } });
     const future = await plan();
     if (!future.ok) throw future.error;
-    expect(JSON.parse(future.value).outlook.upcoming[0]).toMatchObject({ dueAt: receipt.revisitAt, strategy: 'maintenance' });
+    expect(JSON.parse(future.value).outlook.upcoming[0]).toMatchObject({ dueAt: receipt.revisitAt, strategy: 'maintenance', effect: receipt.effect });
     expect(future.value).not.toContain('review_cloze');
   } finally { db.close(); }
 });
@@ -286,5 +287,86 @@ it('keeps the same option letters on repeated previews within a single turn', as
     });
     expect(result.ok).toBe(true);
     expect(db.query('SELECT id FROM coach_cloze').all()).toHaveLength(1);
+  } finally { db.close(); }
+});
+
+it('prepares a fresh, whole example only on request and waits for actual delivery and a direct response', async () => {
+  const { db, repo, tools, studyTurns, ask, reply, save } = await fixture();
+  const next = (prepare: boolean) => tools.execute('learning.plan', { action: 'next', prepare }, context);
+  const plan = (prepare: boolean) => studyTurns.run(context, { ...scope, text: '带我复习' }, async () => {
+    const result = await next(prepare);
+    return result.ok ? ok(JSON.stringify(result.value)) : result;
+  });
+  try {
+    await ask();
+    await reply('before');
+    await save(quote + ' We waited until noon! Not untilled soil. ' + second);
+    const early = await plan(true);
+    if (!early.ok) throw early.error;
+    expect(JSON.parse(early.value).prepared?.kind).not.toBe('review');
+    db.run('UPDATE coach_cloze SET issued_at=issued_at-90000000, answered_at=answered_at-90000000');
+    expect(JSON.stringify(await next(true))).not.toContain(second);
+    expect(JSON.stringify(await plan(false))).not.toContain(second);
+    const preview = await plan(true);
+    if (!preview.ok) throw preview.error;
+    const prepared = JSON.parse(preview.value).prepared;
+    expect(prepared).toMatchObject({ kind: 'review', documentId: 'book', quote: second, answer: 'until', format: 'choice' });
+    expect(db.query('SELECT count(*) AS n FROM coach_cloze').get()).toEqual({ n: 1 });
+    const made = await studyTurns.run(context, { ...scope, text: '继续' }, async () => {
+      const item = await tools.execute('learning.library', { action: prepared.format, language: 'en',
+        quote: prepared.quote, documentId: prepared.documentId, answer: prepared.answer, distractors: ['after', 'during'] }, context);
+      if (!item.ok) return item;
+      return ok((item.value as { exercise: { content: string } }).exercise.content);
+    });
+    if (!made.ok) throw made.error;
+    expect(made.value).toContain('Read ____ sunset.');
+    const pending = await plan(true);
+    if (!pending.ok) throw pending.error;
+    expect(JSON.parse(pending.value).next).toBe('resume_cloze');
+    expect(pending.value).not.toContain('until');
+    const checked = await reply('until');
+    if (!checked.ok) throw checked.error;
+    expect(JSON.parse(checked.value)).toMatchObject({ changedMaterial: true, nextStrategy: 'recall', matchesOriginal: true,
+      effect: { state: 'unverified', tested: 0, matched: 0 } });
+    expect(repo.practiceHistory(context.userId, 'en').observations).toBe(0);
+  } finally { db.close(); }
+});
+
+it('prevents auto-preparation from issuing the old target early while keeping explicit drills available', async () => {
+  const { db, ask, reply, studyTurns, tools } = await fixture();
+  try {
+    await ask();
+    await reply('until');
+    await studyTurns.run(context, { ...scope, text: '带练' }, async () => {
+      const plan = await tools.execute('learning.plan', { action: 'next', prepare: true }, context);
+      expect(plan.ok).toBe(true);
+      const early = await tools.execute('learning.library', {
+        action: 'cloze', language: 'en', documentId: 'book', quote: second, answer: 'until',
+      }, context);
+      expect(early.ok).toBe(false);
+      return ok('现在还不到复习时间。');
+    });
+    expect((await ask(second)).ok).toBe(true);
+  } finally { db.close(); }
+});
+
+it('rechecks a prepared preview at delivery after the source changes', async () => {
+  const { db, tools, studyTurns, ask, reply, save } = await fixture();
+  try {
+    await ask();
+    await reply('until');
+    db.run('UPDATE coach_cloze SET issued_at=issued_at-90000000, answered_at=answered_at-90000000');
+    const attempt = studyTurns.run(context, { ...scope, text: '复习' }, async () => {
+      const plan = await tools.execute('learning.plan', { action: 'next', prepare: true }, context);
+      expect(plan).toMatchObject({ ok: true, value: { prepared: { quote: second } } });
+      const candidate = await tools.execute('learning.library', {
+        action: 'cloze', language: 'en', documentId: 'book', quote: second, answer: 'until',
+      }, context);
+      if (!candidate.ok) throw candidate.error;
+      await save('Changed.');
+      return ok('Read ____ sunset.');
+    });
+    await expect(attempt).rejects.toThrow('学习语种或原文已变更');
+    expect(db.query('SELECT count(*) AS n FROM coach_cloze').get()).toEqual({ n: 1 });
   } finally { db.close(); }
 });

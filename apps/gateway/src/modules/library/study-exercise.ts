@@ -21,6 +21,13 @@ export function makeChoices(answer: string, distractors?: string[]) {
   return options;
 }
 
+export function canBlank(quote: string, answer: string) {
+  const index = quote.indexOf(answer);
+  const remaining = quote.replace(answer, '');
+  return index >= 0 && quote.indexOf(answer, index + 1) < 0 && /[\p{L}\p{N}]/u.test(answer) &&
+    /[\p{L}\p{N}]/u.test(remaining) && !target(remaining).includes(target(answer));
+}
+
 export interface Exercise { quote: string; answer: string; choices: string[] | null }
 export const masked = (item: Exercise) => item.quote.replace(item.answer, '____');
 

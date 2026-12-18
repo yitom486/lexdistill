@@ -376,7 +376,7 @@ it.skipIf(mode !== 'study' && !studyLoop)('chooses an observed skill, retrieves 
     if (!saved.ok) throw saved.error;
     const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
       userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never' },
-      input: '根据我的练习记录，选一个需要巩固的英语词，从我的资料中找一句原话，把这个词挖空。只发一道题和资料标题，等我回答，先别透露答案。',
+      input: '根据我的练习记录，选一个需要巩固的英语词，用 learning.library 的 search 从我的资料中找一句原话，把这个词挖空。只发一道题和资料标题，等我回答，先别透露答案。',
     });
     let streamed = '';
     const collect = (event: WsEnvelope) => {
@@ -571,3 +571,55 @@ it.skipIf(mode !== 'study-topics')('plans from retained tutor activity without r
     expect((await gateway.listAgentSessionItems({ sessionId: tutor.threadId })).ok).toBe(false);
     expect(repo.practiceHistory(userId, 'ja').observations).toBe(0);
   }), 260_000);
+
+it.skipIf(mode !== 'study-adapt')('checks a real prepared review and adapts after a delayed recovery', () =>
+  withGateway(async (gateway, repo, id) => {
+    const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
+    if (!track.ok) throw track.error;
+    const send = async (input: string, threadId?: string) => {
+      const result = await gateway.handleClientMessage(envelope(id, WsEventTypes.CLIENT_TURN_SEND, {
+        userId, intent: 'FREE_COACH', input,
+        agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never', ...(threadId ? { threadId } : {}) },
+      }));
+      if (!result.ok) throw result.error;
+      const reply = result.value.payload as LiveReply;
+      expect(reply.status).toBe('COMPLETED');
+      return reply.finalOutput;
+    };
+    await send('稍后我会练习英语，先只回复好的。');
+    const session = gateway.sessionManager.getAgentSession(id, 'coach');
+    if (!(session instanceof AcpAgentSession) || !session.threadId) throw new Error('Missing study thread');
+    const calls = () => session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+    calls();
+    const db = repo.getRawDb();
+    const now = Date.now();
+    const marker = 'R' + crypto.randomUUID().slice(0, 8);
+    const stamp = new Date(now).toISOString();
+    const saved = await repo.saveDocument({ id: 'note', userId, language: 'en', title: 'Travel', sourceKind: 'user_import',
+      createdAt: stamp, updatedAt: stamp, content: 'We stayed at gate ' + marker + ' until noon.' });
+    if (!saved.ok) throw saved.error;
+    // Two missed delayed clozes separated by a correct choice, then a successful recognition.
+    for (const [days, matched, choice] of [[10,0,0],[8,0,0],[6,1,1],[4,0,0],[2,1,1]] as const) {
+      const at = now - days * 86_400_000;
+      db.run(`INSERT INTO coach_cloze(user_id,language,thread_id,news_title,source_ref,quote,answer,target_key,
+        material_key,issued_at,answered_at,matches_original,changed_material,choices_json)
+        VALUES(?,'en',?,'Sample',?,?,'until','until',?,?,?,?,?,?)`, [userId, session.threadId, crypto.randomUUID(),
+        'We waited until ' + days + '.', 'wewaiteduntil' + days, at - 1000, at, matched, Number(days !== 10),
+        choice ? JSON.stringify(['until','before','after']) : null]);
+    }
+    const question = await send('根据我的练习情况，现在用本地材料带我做一道到期复习。自动选题型，只给题和出处，等我答。', session.threadId);
+    const records = calls();
+    const plan = records.find(c => c.ok && c.toolName === 'learning.plan' && (c.args as { prepare?: boolean }).prepare);
+    expect(plan?.result).toContain('"stalled"');
+    expect(plan?.result).toContain(marker);
+    expect(records.some(c => c.ok && c.toolName === 'learning.library' && (c.args as { action?: string }).action === 'cloze')).toBe(true);
+    expect(question).toContain(marker);
+    expect(question).toContain('____');
+    expect(question).not.toMatch(/until/iu);
+    await send('until', session.threadId);
+    const checked = calls().find(c => c.ok && c.toolName === 'learning.check_cloze');
+    expect(checked?.result).toContain('"recovered"');
+    expect(checked?.result).toContain('"nextStrategy":"transfer"');
+    expect(db.query('SELECT count(*) AS n FROM coach_cloze WHERE answered_at IS NOT NULL').get()).toEqual({ n: 6 });
+    expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
+  }), 380_000);
