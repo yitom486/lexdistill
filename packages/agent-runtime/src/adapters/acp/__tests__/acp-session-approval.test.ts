@@ -460,3 +460,75 @@ it('自动审批不代答问题，也不跳过安全警告', async () => {
     expect(result.outcome).toBe('cancelled');
   }
 });
+
+it('routes steering only to the live injectable ACP prompt and checks the receipt', async () => {
+  const finished = Promise.withResolvers<{ ok: true; value: string }>();
+  const calls: string[] = [];
+  const handle = {
+    ...HANDLE,
+    controls: { steering: 'inject' },
+    prompt: () => finished.promise,
+    async steer(text: string) {
+      calls.push(text);
+      return text === 'deny' ? { ok: false, error: { message: 'denied' } } : { ok: true, value: null };
+    },
+  };
+  const session = new AcpAgentSession('live', HANDLE.sessionId, handle, [], 'on-request');
+  expect((await session.steer('before')).ok).toBe(false);
+  const consume = (async () => { for await (const event of session.send({message:'start'})) {
+    if (event.type === 'COMPLETED') break;
+  } })();
+  try {
+    await Promise.resolve();
+    expect((await session.steer('focus')).ok).toBe(true);
+    expect((await session.steer('deny')).ok).toBe(false);
+    handle.controls.steering = 'queue';
+    expect((await session.steer('not injected')).ok).toBe(false);
+    expect(calls).toEqual(['focus','deny']);
+  } finally {
+    finished.resolve({ok:true, value:'done'});
+    await consume;
+  }
+  expect((await session.steer('after')).ok).toBe(false);
+});
+
+it('changes permission mode on the existing handle and clears explicit trust before switching', async () => {
+  const calls: string[] = [];
+  const handle = {
+    ...HANDLE, controls: { steering: 'queue' },
+    setTrustedMcpTools(rules: unknown[]) { calls.push('trust:' + rules.length); return {ok:true,value:undefined}; },
+    setPermissionMode(mode: string) { calls.push(mode); return {ok:true,value:undefined}; },
+  };
+  const session = new AcpAgentSession('same', HANDLE.sessionId, handle, [], 'never');
+  expect((await session.configureApproval('session')).ok).toBe(true);
+  expect((await session.configureApproval('session')).ok).toBe(true);
+  expect((await session.configureApproval('on-request')).ok).toBe(true);
+  expect(calls).toEqual(['trust:0','session','trust:0','manual']);
+  expect(session.threadId).toBe(HANDLE.sessionId);
+});
+
+it('does not disconnect a sibling when session/close is unavailable', async () => {
+  let id = 0;
+  let disconnected = 0;
+  const adapter = new AcpAdapter({
+    createClient: () => ({
+      connect: async () => ({ ok: true, value: {} }),
+      createSession: async () => ({ ok: true, value: {
+        ...HANDLE, sessionId:'thread-' + ++id,
+        close: async () => ({ok:false, error:{code:'ACP_UNSUPPORTED', message:'not advertised'}}),
+      }}),
+      disconnect: async () => { disconnected++; },
+    }),
+    buildMcpServers: () => [],
+  });
+  const open = (sessionId:string) => adapter.createSession({userId:'u',sessionId});
+  const first = await open('first');
+  const second = await open('second');
+  if (!first.ok || !second.ok) throw Error('open');
+  expect((await first.value.close()).ok).toBe(false);
+  expect(disconnected).toBe(0);
+  expect((await second.value.close()).ok).toBe(true);
+  expect(disconnected).toBe(1);
+  await adapter.shutdown();
+  expect(disconnected).toBe(1);
+});

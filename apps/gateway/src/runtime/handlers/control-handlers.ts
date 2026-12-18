@@ -109,6 +109,7 @@ export async function handleTurnSteer(
   const payload = (envelope.payload ?? {}) as {
     input?: string;
     message?: string;
+    turnId?: string;
     lane?: string;
   };
   const message = String(payload.input || payload.message || '').trim();
@@ -121,7 +122,7 @@ export async function handleTurnSteer(
     payload.lane === 'learning' || payload.lane === 'coach'
       ? payload.lane
       : server.activeTurns.lane(envelope.sessionId) ?? 'coach';
-  const agentSession = server.sessionManager.getAgentSession(envelope.sessionId, lane);
+  const agentSession = server.activeTurns.steerTarget(envelope.sessionId, lane, payload.turnId);
   if (!agentSession) {
     return err(
       new BusinessError(
@@ -136,6 +137,7 @@ export async function handleTurnSteer(
   return ok({
     version: '1.0',
     id: generateId('steer_ack'),
+    turnId: envelope.id,
     sessionId: envelope.sessionId,
     type: WsEventTypes.AGENT_TURN_COMPLETED,
     payload: { status: 'STEER_ACK', message, lane },

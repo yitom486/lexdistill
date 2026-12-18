@@ -2,7 +2,7 @@ import type { TurnCompletedPayload } from '../../lib/gateway-client.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
-import { markToolCallsDone } from '../../lib/chat-transcript.js';
+import { markToolCallsDone, mapThreadItemsToBubbles } from '../../lib/chat-transcript.js';
 import type { VoiceClip } from '@lexdistill/shared';
 import { sound, speechStudio } from '../../utils/audio.js';
 import { buildTutorOfflineReply } from '../../copy/tutor-track-copy.js';
@@ -155,11 +155,12 @@ export function useChatTurn(deps: ChatTurnDeps) {
         if (!gateway.isConnected) return;
         sound.playClick();
         setInput('');
-        setMessages((prev) => [
-          ...prev,
-          { id: `steer_${Date.now()}`, role: 'user', text: `↗ ${text}` },
-        ]);
-        gateway.steerTurn?.(text, 'coach');
+        const epoch = turnEpochRef.current;
+        const accepted = await gateway.steerTurn(text, 'coach');
+        if (epoch !== turnEpochRef.current) return;
+        setMessages(prev => [...prev, accepted
+          ? { id: `steer_${Date.now()}`, role: 'user', text: `↗ ${text}` }
+          : { id: `steer_failed_${Date.now()}`, role: 'system', text: `追加未获确认，可检查本轮回复后排队发送。原文　${text}` }]);
         return;
       }
 
@@ -175,7 +176,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
       setBusy(true);
       setAgentTurnHealth({ state: 'running' });
       // Replaying just the caption would silently turn a recording into a text-only retry.
-      lastCoachPromptRef.current = audio ? null : text;
+      lastCoachPromptRef.current = audio || /^\/agent(?:\s|$)/.test(text) ? null : text;
       voiceActive.current = !!audio;
 
       if (!gateway.isConnected) {
@@ -251,8 +252,9 @@ export function useChatTurn(deps: ChatTurnDeps) {
               queryKey: [...AGENT_QUERY_KEYS.QUEUE, data.threadId],
             });
           }
-          setMessages((prev) =>
-            prev.map((m) => {
+          setMessages((prev) => data.restoredItems
+            ? [...mapThreadItemsToBubbles(data.restoredItems), { id: aiId, role: 'system', text: data.finalOutput }]
+            : prev.map((m) => {
               if (m.id !== aiId) return m;
               const next: ChatMessage = {
                 ...m,

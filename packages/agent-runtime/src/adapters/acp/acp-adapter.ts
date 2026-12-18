@@ -1,3 +1,4 @@
+import { controlSession, type Control, type Registration } from 'turnforge-controls';
 import { ApprovalPolicy } from './approval-policy.js';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import { audioBlockReason, audioSupport, BusinessError, err, ok, type Result } from '@lexdistill/shared';
@@ -53,9 +54,17 @@ export interface AcpSessionEventLike {
   content?: Record<string, unknown>;
 }
 
+function permissionMode(policy: string | undefined) {
+  if (!policy || policy === 'never') return 'auto' as const;
+  return policy === 'session' ? 'session' as const : 'manual' as const;
+}
+
 export interface AcpSessionHandleLike {
   readonly sessionId: string;
   /** SDK 侧已合并顶层 models 方言的 configOptions（网关用它发现真实 configId）。 */
+  readonly controls?: unknown;
+  readonly modes?: unknown;
+  readonly availableCommands?: unknown;
   readonly configOptions?: unknown;
   readonly capabilities?: { audioPromptSupport?: unknown };
   /** SDK 建会话/恢复结果报告（感知 restoreMethod、sessionRestored 与 mcpStatus）。 */
@@ -110,6 +119,7 @@ export interface AcpClientLike {
     mcpServers?: unknown[];
     mcpHealth?: unknown;
     codeMode?: 'on' | 'off';
+    permissionMode?: 'manual' | 'auto' | 'session';
     suppressReplayUpdates?: boolean;
   }): Promise<
     | { ok: true; value: AcpSessionHandleLike }
@@ -292,7 +302,8 @@ export class AcpAgentSession implements AgentSession {
   private draining?: Promise<boolean>;
   private closing?: Promise<Result<void, BusinessError>>;
   private cancelling?: Promise<Result<void, BusinessError>>;
-  private readonly policy: ApprovalPolicy;
+  private policy: ApprovalPolicy;
+  private approvalMode: ReturnType<typeof permissionMode>;
 
   constructor(
     sessionId: string,
@@ -301,12 +312,13 @@ export class AcpAgentSession implements AgentSession {
     toolSpecs: NonNullable<AcpAgentSession['toolSpecs']>,
     approvalPolicy: string | undefined,
     private readonly mcpRevoke?: ((token: string) => void | Promise<void>) | undefined,
-    private readonly lifecycle?: { ephemeral?: boolean; onClose?: () => void } | undefined,
+    private readonly lifecycle?: { ephemeral?: boolean; onClose?: () => void; disconnectIfExclusive?: () => Promise<boolean> } | undefined,
   ) {
     this.sessionId = sessionId;
     this.threadId = acpSessionId;
     this.toolSpecs = toolSpecs;
     this.policy = new ApprovalPolicy(approvalPolicy);
+    this.approvalMode = permissionMode(approvalPolicy);
   }
 
   get audioPromptSupport() {
@@ -560,8 +572,61 @@ export class AcpAgentSession implements AgentSession {
     return ok(undefined);
   }
 
-  public async steer(): Promise<Result<void, BusinessError>> {
-    return err(toBusinessError('E_ACP_UNSUPPORTED', 'ACP 暂不支持 steer（显式拒绝，不静默）'));
+  /** Change the live session before taking the next message, including queue claims. */
+  public async configureApproval(policy: string | undefined): Promise<Result<void, BusinessError>> {
+    if (policy === undefined || permissionMode(policy) === this.approvalMode) return ok(undefined);
+    if (this.activePrompt && !this.promptDone) return err(toBusinessError('E_ACP_BUSY', '请等待本轮结束后更改审批。'));
+    const mode = permissionMode(policy);
+    const revoked = await this.control({op:'setTrust', rules:[]});
+    if (!revoked.ok) return revoked;
+    const changed = await this.control({op:'setPermissions',mode});
+    if (!changed.ok) return changed;
+    this.approvalMode = mode;
+    this.policy = new ApprovalPolicy(policy);
+    return ok(undefined);
+  }
+
+  public describeControls() {
+    const controls = this.handle.controls as {steering?: string; compact?: string|false; fork?: string|false; rewind?: string|false} | undefined;
+    const modes = this.handle.modes as {availableModes?: {id:string}[]} | undefined;
+    const commands = this.handle.availableCommands as {name:string}[] | undefined;
+    const safe = (name:string) => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,100}$/.test(name);
+    return { ...controls, modes: modes?.availableModes?.map(m => m.id).filter(safe) ?? [],
+      commands: commands?.map(c => c.name).filter(safe) ?? [] };
+  }
+
+  public async forkAtTip(): Promise<Result<string, BusinessError>> {
+    if (this.lifecycle?.ephemeral || !this.describeControls().fork || this.stopping || this.closing || this.handle.sessionId !== this.threadId || (this.activePrompt && !this.promptDone)) {
+      return err(toBusinessError('E_ACP_UNSUPPORTED', '请在支持分支的持久会话中操作。'));
+    }
+    try {
+      const child = await controlSession(this.handle as unknown as Parameters<typeof controlSession>[0], {op:'fork'});
+      if (child.ok && child.value.sessionId && child.value.sessionId !== this.threadId) {
+        const saved = await child.value.close();
+        if (saved.ok) return ok(child.value.sessionId);
+      }
+    } catch { /* an unconfirmed branch cannot be switched to */ }
+    return err(toBusinessError('E_ACP_FORK', '运行时未确认分支已保存，当前会话未切换。'));
+  }
+
+  public async control(command: Control, registeredTools: Registration[] = []) {
+    if (this.stopping || this.closing || this.handle.sessionId !== this.threadId || !this.handle.controls) {
+      return err(toBusinessError('E_ACP_UNSUPPORTED', '当前会话不支持这项操作。'));
+    }
+    try {
+      const result = await controlSession(this.handle as unknown as Parameters<typeof controlSession>[0], command, {
+        active: Boolean(this.activePrompt && !this.promptDone), registeredTools,
+      });
+      if (!result.ok) return err(toBusinessError('E_ACP_CONTROL', '运行时未确认本次操作。'));
+      return ok(result.value);
+    } catch {
+      return err(toBusinessError('E_ACP_UNSUPPORTED', '当前会话无法执行这项操作，请查看 /agent。'));
+    }
+  }
+
+  public async steer(message: string): Promise<Result<void, BusinessError>> {
+    const result = await this.control({op:'steer', text:message});
+    return result.ok ? ok(undefined) : result;
   }
 
   private cancelAllApprovals(): void {
@@ -638,6 +703,9 @@ export class AcpAgentSession implements AgentSession {
       }
       if (stopped && !stopped.ok) return stopped;
       if (!closed) return err(toBusinessError('E_ACP_CLOSE_UNSUPPORTED', '当前引擎无法确认释放会话。'));
+      if (!closed.ok && closed.error.code === 'ACP_UNSUPPORTED' && await this.lifecycle?.disconnectIfExclusive?.()) {
+        return ok(undefined);
+      }
       if (!closed.ok) return err(toBusinessError(closed.error.code ?? 'E_ACP_CLOSE', '引擎未确认释放会话。'));
       return ok(undefined);
     } catch {
@@ -660,6 +728,7 @@ export class AcpAdapter implements AgentAdapter {
   private connectedOnce = false;
   private connecting: Promise<AcpClientLike> | undefined;
   private readonly opening = new Set<string>();
+  private openingCount = 0;
   private shutdownTask?: Promise<void>;
 
   private checkOpen() {
@@ -764,6 +833,7 @@ export class AcpAdapter implements AgentAdapter {
     const busy = () => err(toBusinessError('E_ACP_BUSY', '该引擎会话已由其他任务持有。'));
     if (resume && (this.opening.has(resume) || this.sessions.has(resume))) return busy();
     if (resume) this.opening.add(resume);
+    this.openingCount++;
     let tokens: string[] = [];
     let unbound: AcpSessionHandleLike | undefined;
     try {
@@ -797,6 +867,7 @@ export class AcpAdapter implements AgentAdapter {
         ...(mcpHealth !== undefined ? { mcpHealth } : {}),
         ...(codeMode !== undefined ? { codeMode } : {}),
         mcpServers,
+        ...(sessionOptions.approvalPolicy ? {permissionMode: permissionMode(sessionOptions.approvalPolicy)} : {}),
       });
       if (!opened.ok) {
         return err(toBusinessError(opened.error.code ?? 'E_ACP_SESSION', `ACP 会话建立失败：${opened.error.message}`));
@@ -828,6 +899,16 @@ export class AcpAdapter implements AgentAdapter {
         this.options.revokeMcpServer,
         {
           ephemeral: Boolean(sessionOptions.ephemeral),
+          // Single-session transports may only own a process, without session/close.
+          // Detach before awaiting disconnect so a new opener cannot acquire the old client.
+          disconnectIfExclusive: async (): Promise<boolean> => {
+            if (this.client !== client || this.openingCount || this.sessions.size !== 1 ||
+                this.sessions.get(handle.sessionId) !== session) return false;
+            this.client = null;
+            this.connectedOnce = false;
+            await client.disconnect('last session does not support session/close');
+            return true;
+          },
           onClose: () => {
             if (this.sessions.get(handle.sessionId) === session) this.sessions.delete(handle.sessionId);
           },
@@ -847,6 +928,7 @@ export class AcpAdapter implements AgentAdapter {
         ...tokens.map(async token => this.options.revokeMcpServer?.(token)),
         (async () => unbound?.close?.())(),
       ]);
+      this.openingCount--;
     }
   }
 
@@ -854,7 +936,7 @@ export class AcpAdapter implements AgentAdapter {
     return err(toBusinessError('E_ACP_UNSUPPORTED', '暂不支持无参 resumeSession（显式拒绝）'));
   }
 
-  /** 关闭底层客户端（池释放用；会话级 close 不杀共享进程）。 */
+  /** 关闭底层客户端，保留共享会话的释放回执。 */
   public shutdown(reason = 'acp adapter shutdown', timeoutMs = 5_000): Promise<void> {
     return this.shutdownTask ??= Promise.resolve().then(async () => {
       const failed = new Set<string>();

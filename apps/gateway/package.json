@@ -27,7 +27,7 @@
     "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
     "@opentelemetry/resources": "^3.1.1",
     "@opentelemetry/sdk-trace-base": "^2.12.0",
-    "@yitom/acp-client": "0.4.9",
+    "@yitom/acp-client": "0.4.10",
     "agentpools": "0.2.0",
     "csv-parse": "6.1.0",
     "drizzle-orm": "^0.45.2",

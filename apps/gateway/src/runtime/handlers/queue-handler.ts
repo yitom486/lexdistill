@@ -58,6 +58,11 @@ export async function handleQueueStart(
 
     try {
       turn.check();
+      if (agentSession instanceof AcpAgentSession && typeof payload.approvalPolicy === 'string') {
+        const approval = await agentSession.configureApproval(payload.approvalPolicy);
+        if (!approval.ok) throw approval.error;
+        turn.check();
+      }
       const next = server.acpLedger.queueConsume(threadId, payload.queuedSubmissionId);
       if (!next) {
         throw new BusinessError(

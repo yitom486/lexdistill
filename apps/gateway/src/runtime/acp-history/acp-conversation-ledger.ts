@@ -214,6 +214,34 @@ export class AcpConversationLedger {
     return !existing;
   }
 
+  /** The provider has confirmed a tip fork. No queues, permissions or pending operations follow it. */
+  public recordCoachFork(parentId: string, id: string): void {
+    this.ensureLoaded();
+    const source = this.conversations.get(parentId);
+    if (!id || !source || source.lane !== 'coach' || this.conversations.has(id)) {
+      throw new BusinessError('E_FORK_CONFLICT', '无法确认分支会话。', 'VALIDATION');
+    }
+    const now = Date.now();
+    this.conversations.set(id, { ...source, acpSessionId: id, createdAt: now, updatedAt: now,
+      title: '分支 · ' + source.title, archived: false, turns: source.turns.map(item => ({ ...item })) });
+    this.prune();
+    this.persist();
+  }
+
+  public recordCoachRewind(id: string, count: number): void {
+    this.ensureLoaded();
+    const session = this.conversations.get(id);
+    if (!session || session.lane !== 'coach' || !Number.isSafeInteger(count) || count < 1) {
+      throw new BusinessError('E_REWIND', '无法确认回退目标。', 'VALIDATION');
+    }
+    for (let n = count; n > 0 && session.turns.length; n--) {
+      while (session.turns.length && session.turns.pop()?.role !== 'user') { /* remove this reply */ }
+    }
+    session.preview = previewOf('', session.turns.at(-1)?.text ?? '');
+    session.updatedAt = Date.now();
+    this.persist();
+  }
+
   public recordTurn(
     acpSessionId: string,
     turn: { user: string; agent: string; source?: string },

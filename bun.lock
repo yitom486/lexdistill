@@ -45,7 +45,7 @@
         "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
         "@opentelemetry/resources": "^3.1.1",
         "@opentelemetry/sdk-trace-base": "^2.12.0",
-        "@yitom/acp-client": "0.4.9",
+        "@yitom/acp-client": "0.4.10",
         "agentpools": "0.2.0",
         "csv-parse": "6.1.0",
         "drizzle-orm": "^0.45.2",
@@ -119,6 +119,7 @@
       "dependencies": {
         "@lexdistill/shared": "workspace:*",
         "@lexdistill/tool-core": "workspace:*",
+        "turnforge-controls": "https://github.com/yitom486/turnforge/releases/download/v0.1.4/turnforge-controls-0.1.4.tgz",
       },
     },
     "packages/ai-content": {
@@ -900,7 +901,7 @@
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@4.7.0", "", { "dependencies": { "@babel/core": "^7.28.0", "@babel/plugin-transform-react-jsx-self": "^7.27.1", "@babel/plugin-transform-react-jsx-source": "^7.27.1", "@rolldown/pluginutils": "1.0.0-beta.27", "@types/babel__core": "^7.20.5", "react-refresh": "^0.17.0" }, "peerDependencies": { "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0" } }, "sha512-gUu9hwfWvvEDBBmgtAowQCojwZmJ5mcLn3aufeCsitijs3+f2NsrPtlAWIR6OPiqljl96GVCUbLe0HyqIpVaoA=="],
 
-    "@yitom/acp-client": ["@yitom/acp-client@0.4.9", "", { "dependencies": { "@agentclientprotocol/sdk": "^2.15.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.346" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk"], "bin": { "acp-engine": "dist/sidecar.cjs" } }, "sha512-bH4AFAPyVrX/6UzWNYG/n8xYbT3oaNoAlmEX+/n5My6CWuVKpBU9xavKq+DL0BFzc8xcM+LOOwrLrWnzLPT0CQ=="],
+    "@yitom/acp-client": ["@yitom/acp-client@0.4.10", "", { "dependencies": { "@agentclientprotocol/sdk": "^2.15.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.346" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk"], "bin": { "acp-engine": "dist/sidecar.cjs" } }, "sha512-ipcRY1vGPnrFdNOnIlTrHSiMajtRZbaQAu4R8idHlrAQsZdQ3FAWoeAWlYzcR60CPL8cQ+SKL1XKPB8SVdpOJQ=="],
 
     "@yitom/annotations": ["@yitom/annotations@0.1.13", "", { "dependencies": { "@yitom/contracts": "^0.1.0", "@yitom/reader-core": "^0.1.0" } }, "sha512-E1qzcCHevQgx7vHFyOxVBXTsLtPDxuHhC9CJTqX/OIQZVrbM3cAVUDulr5DH2kLaqlSZSZZj+YCkWqM+Tbjqeg=="],
 
@@ -1783,6 +1784,8 @@
     "ts-fsrs": ["ts-fsrs@6.0.1", "", { "dependencies": { "@open-spaced-repetition/srs-kit": "1.0.1" } }, "sha512-0p24HPUDf1THvanl/pyq2p0jfst111BKl9lB9p7NiByHhwkEPtNOkBUd6YV2jxiucI8cD/X9DnrQs1PbcrOFmQ=="],
 
     "tslib": ["tslib@1.14.1", "", {}, "sha512-Xni35NKzjgMrwevysHTCArtLDpPvye8zV/0E4EyYn43P7/7qvQwPh9BGkHewbMulVntbigmcT7rdX3BNo9wRJg=="],
+
+    "turnforge-controls": ["turnforge-controls@https://github.com/yitom486/turnforge/releases/download/v0.1.4/turnforge-controls-0.1.4.tgz", {}, "sha512-sYjSXTsAFPMPbwK1hfuWJH2HYK6CyXRnmRPaf066ChdVfGlyy1FDFxhXCgRrzWyOrIJbzQy46G7osVbCui32Ag=="],
 
     "tw-animate-css": ["tw-animate-css@1.4.0", "", {}, "sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ=="],
 

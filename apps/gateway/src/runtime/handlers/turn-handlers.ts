@@ -24,6 +24,7 @@ import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
+import { coachControl } from './coach-controls.js';
 import { decodeCoachAudio } from './coach-audio.js';
 import { parseQuestion, questionPrompt, tutorTools } from '../context/question-turns.js';
 import { streamAgent } from './agent-stream.js';
@@ -151,6 +152,10 @@ async function handleTurnSendInner(
   const historyLane = topic ? 'tutor:' + topic : agentLane;
   const owns = (id: string) => server.acpLedger.owns(id, userId, historyLane, runtimeId);
   if (preferredThreadId && !owns(preferredThreadId)) return mismatch();
+  if (agentLane === 'coach' && intent === 'FREE_COACH' && !audio && /^\/agent(?:\s|$)/.test(text)) {
+    if (!connected.ok || payload.agentOptions?.task) return mismatch();
+    return coachControl(server, envelope.sessionId, preferredThreadId, text);
+  }
   const startEnvelope: WsEnvelope = {
     version: '1.0',
     id: generateId('turn'),
@@ -240,7 +245,7 @@ async function handleTurnSendInner(
   // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
   //（续接旧线程工具不变，换会话不换线程等于没升）。
   let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
-  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferredApproval, preferPersistent, userId, topic]);
+  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferPersistent, userId, topic]);
   const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
   if (agentSession && !reply) {
     const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
@@ -336,6 +341,11 @@ async function handleTurnSendInner(
   }
 
   if (agentSession && !reply) {
+    if (agentSession instanceof AcpAgentSession) {
+      const configured = await agentSession.configureApproval(preferredApproval);
+      if (!configured.ok) return err(configured.error);
+      turn.check();
+    }
     if (audio) {
       const reason = audioBlockReason(agentSession.audioPromptSupport);
       if (reason) return err(new BusinessError('E_AUDIO_INPUT', reason, 'VALIDATION'));
@@ -346,7 +356,9 @@ async function handleTurnSendInner(
     const trackLabel = track === 'ja' ? '日语' : track === 'en' ? '英语' : track === 'ko' ? '韩语' : '外语';
     const needsIdentity = isNewAcpConversation
       || (agentThreadId ? server.acpLedger.ensureIdentityApplied(agentThreadId) : false);
-    const sendMessage = needsIdentity
+    const runtimeCommand = agentLane === 'coach' && !audio && agentSession instanceof AcpAgentSession &&
+      userPrompt.startsWith('/') && agentSession.describeControls().commands.includes(userPrompt.slice(1).split(/\s/,1)[0]!);
+    const sendMessage = needsIdentity && !runtimeCommand
       ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n\n${userPrompt}`
       : userPrompt;
     const target = fixedTaskId === 'vocabulary.explain' ? payload.agentOptions?.vocabularyTarget : undefined;

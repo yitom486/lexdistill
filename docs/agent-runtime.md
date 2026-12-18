@@ -15,9 +15,24 @@
 
 [回合管理器](../apps/gateway/src/runtime/session/active-turns.ts) 按连接、通道和请求 ID 管理普通回合和队列。发送后中断需等 handle.cancel()、prompt 的 cancelled 及会话释放。控制请求仅回 INTERRUPT_ACK，流终态仅发一次。网关总时限 600 秒，停止和释放各等 5 秒。未确认返回失败，撤销 MCP 后不接新调用，已批准的在途工具等其结束。运行时配置包含 Antigravity。工具还可通过 [pi-codemode 接线](../apps/gateway/src/runtime/mcp/session-codemode.ts) 暴露。[本地追踪](../apps/gateway/src/infrastructure/telemetry) 可关联回合和 MCP 工具执行，教材导入时间线仍由业务层维护。
 
+### 自由对话的会话控制
+
+先在自由对话完成一轮交流，再输入 `/agent`。网关根据当前会话能力和实际挂载的工具列出操作。该入口只处理用户直接发送的控制指令，题目追问仍使用自己的专题会话。
+
+| 操作 | 作用与边界 |
+| --- | --- |
+| 生成中追加指令 | 限当前回合，收到运行时确认后才显示成功。不支持时可排队发送 |
+| `/agent compact` | 请求压缩上下文。仅当运行时支持时可在命令后附加保留重点 |
+| `/agent fork` | 从最新消息建立独立分支。先处理原对话的待发队列 |
+| `/agent rewind 1 confirm` | 明确确认后回退一轮对话。不会撤销学习记录或工具写入。仅支持文件回退的运行时不开放此命令 |
+| `/agent mode ID` 与 `/agent quota` | 按当前会话列出的 ID 切换模式，或查询运行时提供的配额 |
+| `/agent trust 名称` 与 `/agent untrust` | 使用一个已挂载的只读工具替换本会话单独设置的信任列表，或清空该列表。审批策略单独设置 |
+
+[会话适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 通过 [TurnForge Controls 0.1.4](https://github.com/yitom486/turnforge/releases/tag/v0.1.4) 在网关进程内执行 Rust 编译的 WASM 控制逻辑。SDK 处理运行时协议差异，网关负责校验会话归属、工具范围和维护本地对话记录。当前接入范围不含 TurnForge 原生工作流和记忆库。
+
 ### 模型接入边界
 
-Gateway 固定使用 `@yitom/acp-client@0.4.9`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。请保留官方 CLI 的完整安装目录，含 `codex-code-mode-host` 等配套程序。仅复制主二进制文件可能导致启用 Code Mode 的会话失败。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
+Gateway 固定使用 `@yitom/acp-client@0.4.10`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。请保留官方 CLI 的完整安装目录，含 `codex-code-mode-host` 等配套程序。仅复制主二进制文件可能导致启用 Code Mode 的会话失败。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
 
 原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。
 

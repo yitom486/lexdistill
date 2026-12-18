@@ -66,6 +66,11 @@ export class ActiveTurns {
     return coach === learning ? undefined : coach ? 'coach' : 'learning';
   }
 
+  steerTarget(id: string, lane: AgentLane, turnId: unknown) {
+    const turn = this.turns.get(id + ':' + lane);
+    return turn?.sending && turn.id === turnId && !turn.sealed && !turn.stopping ? turn.session : undefined;
+  }
+
   async interrupt(id: string, lane: unknown, turnId?: unknown): Promise<Receipt> {
     const target = lane === undefined ? this.lane(id) : lane;
     const turn = target === 'coach' || target === 'learning' ? this.turns.get(id + ':' + target) : undefined;

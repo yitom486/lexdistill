@@ -5,6 +5,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
+    "turnforge-controls": "https://github.com/yitom486/turnforge/releases/download/v0.1.4/turnforge-controls-0.1.4.tgz",
     "@lexdistill/shared": "workspace:*",
     "@lexdistill/tool-core": "workspace:*"
   },

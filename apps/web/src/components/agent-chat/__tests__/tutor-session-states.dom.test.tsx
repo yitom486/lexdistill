@@ -118,7 +118,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
       sendTurnStream: (opts: any) => { calls.sendTurnStream.push(opts); captured = opts; return true; },
       startQueueStream: (opts: any) => { calls.queue.push(opts); captured = opts; return true; },
       interruptTurn: (lane?: string) => { order.push('interrupt'); calls.interrupt.push(lane); return true; },
-      steerTurn: (msg: string, lane?: string) => { calls.steer.push([msg, lane]); },
+      steerTurn: (msg: string, lane?: string) => { calls.steer.push([msg, lane]); return true; },
       respondApproval: (id: string, d: string) => { calls.approval.push([id, d]); },
     };
     return { calls, gateway, getCaptured: () => captured };

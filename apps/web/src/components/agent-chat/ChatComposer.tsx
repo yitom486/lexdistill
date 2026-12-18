@@ -113,7 +113,7 @@ export function ChatComposer(props: ChatComposerProps) {
         running={busy}
         onStop={interrupt}
         aria-label="向导师发消息"
-        hint={hint}
+        hint={hint + ' · /agent 查看会话操作'}
         toolbarStart={
           <>
             <ComposerSettingsPopover

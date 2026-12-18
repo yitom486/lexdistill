@@ -67,6 +67,7 @@ export interface StreamTurnOptions {
   }) => void;
   onComplete: (data: TurnExecutionSummary & {
     finalOutput: string;
+    restoredItems?: import('./chat-transcript.js').ThreadItemLike[];
     toolResults?: unknown;
     /** 网关侧非致命提醒（如模型被替换为运行时默认），前端 toast 明示，不静默。 */
     toolWarnings?: string[];
@@ -143,7 +144,10 @@ export class GatewayClient {
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly streams = new Map<string, ActiveStream>();
 
+  private readonly steering = new Map<string, (accepted: boolean) => void>();
+
   private resetConnection() {
+    for (const settle of this.steering.values()) settle(false);
     this.sessionId = null;
     const pending = [...this.streams.values()];
     this.streams.clear();
@@ -426,12 +430,24 @@ export class GatewayClient {
     return stream.stopping;
   }
 
-  public steerTurn(message: string, lane?: 'coach' | 'learning'): boolean {
+  public async steerTurn(message: string, lane: 'coach' | 'learning' = 'coach'): Promise<boolean> {
     const text = message.trim();
-    if (!text) return false;
-    return this.sendEnvelope(WsEventTypes.CLIENT_TURN_STEER, {
-      input: text,
-      ...(lane ? { lane } : {}),
+    const stream = [...this.streams.values()].find(s => s.lane === lane);
+    const sessionId = this.sessionId;
+    if (!text || !sessionId || !stream || stream.stopping || this.ws?.readyState !== WebSocket.OPEN) return false;
+    const id = generateId('steer');
+    return new Promise(resolve => {
+      const settle = (accepted: boolean) => {
+        clearTimeout(timer);
+        this.steering.delete(id);
+        resolve(accepted);
+      };
+      const timer = setTimeout(() => settle(false), 15_000);
+      this.steering.set(id, settle);
+      try {
+        this.sendRaw({version:'1.0', id, sessionId, timestamp:Date.now(), type:WsEventTypes.CLIENT_TURN_STEER,
+          payload:{ input:text, lane, turnId:stream.id }});
+      } catch { settle(false); }
     });
   }
 
@@ -458,6 +474,13 @@ export class GatewayClient {
     try {
       const envelope = JSON.parse(raw) as WsEnvelope;
 
+      const pending = envelope.turnId && this.steering.get(envelope.turnId);
+      if (pending && envelope.sessionId === this.sessionId) {
+        if (envelope.type === WsEventTypes.AGENT_ERROR) pending(false);
+        else if (envelope.type === WsEventTypes.AGENT_TURN_COMPLETED &&
+          payloadStringField(envelope.payload, 'status') === 'STEER_ACK') pending(true);
+        return;
+      }
       const stream = envelope.turnId ? this.streams.get(envelope.turnId) : undefined;
       if (envelope.turnId && !stream && envelope.type !== WsEventTypes.AGENT_ERROR) return;
       if (stream?.stopping && envelope.type !== WsEventTypes.AGENT_TURN_COMPLETED &&
