@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { AcpAgentSession } from '@lexdistill/agent-runtime';
 import { WsEventTypes, type WsEnvelope } from '@lexdistill/protocol';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
@@ -224,3 +225,98 @@ it.skipIf(mode !== 'voice-dialog')('answers a second recording in the same nativ
       for (const value of [first, next]) expect(history.includes(value.audio.data.slice(0, 128))).toBe(false);
     }
   }), 60000);
+
+type LiveReply = { threadId: string; status: string; source: string; finalOutput: string; failure?: { code: string } };
+function liveSend(gateway: GatewayServer, sessionId: string) {
+  return async (input: string, threadId?: string, focus?: Record<string, unknown>) => {
+    const response = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, input, intent: focus ? 'EXPLAIN' : 'FREE_COACH',
+      agentOptions: { ...agentOptions, ephemeral: false, lane: focus ? 'learning' : 'coach',
+        approvalPolicy: 'never', ...(threadId ? { threadId } : {}) },
+      ...(focus ? { contextSnapshot: { targetLanguage: 'ja', focus } } : {}),
+    }));
+    if (!response.ok) throw response.error;
+    const reply = response.value.payload as LiveReply;
+    if (reply.status !== 'COMPLETED') throw new Error('Live turn failed: ' + reply.failure?.code);
+    expect(reply.source).toBe(input.startsWith('/agent') ? 'local' : 'agent');
+    expect(reply.threadId).toBeTruthy();
+    return reply;
+  };
+}
+
+it.skipIf(mode !== 'tutor')('reads a hidden passage suffix over MCP and switches questions without leaking into coach', () =>
+  withGateway(async (gateway, _repo, id) => {
+    const send = liveSend(gateway, id);
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const second = crypto.randomUUID().slice(0, 8);
+    const base = { kind: 'QUESTION', questionType: 'READING', skillTag: 'reading' };
+    const first = await send('先调用 tutor_current_question 核对题干，再调用 tutor_read_material 从 offset 6000 获取末段，只回答末段的编号。', undefined, {
+      ...base, surface: '最後の受付番号は何ですか。', passage: '受付は駅の前です。'.repeat(680) + '最後の受付番号は ' + suffix + ' です。',
+    });
+    const session = gateway.sessionManager.getAgentSession(id, 'learning');
+    if (!(session instanceof AcpAgentSession)) throw new Error('Missing tutor session');
+    const calls = () => session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token))
+      .filter(call => call.ok).map(call => call.toolName);
+    const tools = calls();
+    console.info('live tutor', { tools, readSuffix: first.finalOutput.includes(suffix) });
+    expect(tools).toContain('tutor_current_question');
+    expect(tools).toContain('tutor_read_material');
+    expect(first.finalOutput).toContain(suffix);
+    const next = await send('这题请重新调用 tutor_current_question 核对题干。只回答本题的座位编号。', first.threadId, {
+      ...base, surface: '指定席の番号は ' + second + ' です。番号は何ですか。',
+    });
+    expect(next.threadId).toBe(first.threadId);
+    expect(calls()).toContain('tutor_current_question');
+    expect(next.finalOutput).toContain(second);
+    expect(next.finalOutput).not.toContain(suffix);
+    expect(await gateway.listAgentSessions({})).toMatchObject({ok:true,value:{sessions:[]}});
+    const main = await send('日语练习。仅根据这段对话，上一题的座位编号是什么？没有则只回答 NONE。不要调用工具。');
+    expect(main.threadId).not.toBe(first.threadId);
+    expect(main.finalOutput).toContain('NONE');
+    expect(main.finalOutput).not.toContain(second);
+  }), 420_000);
+
+it.skipIf(mode !== 'controls')('forks, restores and rewinds only the live coach branch', () =>
+  withGateway(async (gateway, _repo, id) => {
+    const send = liveSend(gateway, id);
+    const code = crypto.randomUUID().slice(0, 8);
+    const childCode = crypto.randomUUID().slice(0, 8);
+    const parent = await send('日语课本编号是 ' + code + '。记住编号，只回复 OK，不调用工具。');
+    const help = await send('/agent', parent.threadId);
+    expect(help.finalOutput).toContain('/agent fork');
+    expect(help.finalOutput).toContain('/agent rewind');
+    const fork = await send('/agent fork', parent.threadId);
+    expect(fork.threadId).not.toBe(parent.threadId);
+    const child = await send('本课练习编号是 ' + childCode + '。请只复述上一轮课本编号，不调用工具。', fork.threadId);
+    expect(child.threadId).toBe(fork.threadId);
+    expect(child.finalOutput).toContain(code);
+    const rewind = await send('/agent rewind 1 confirm', child.threadId);
+    expect(rewind.threadId).toBe(fork.threadId);
+    expect(gateway.acpLedger.getTranscriptItems(parent.threadId)).toHaveLength(2);
+    expect(gateway.acpLedger.getTranscriptItems(fork.threadId)).toHaveLength(2);
+    const after = await send('请仅根据对话，回答课本编号和练习编号，未提过的编号写 NONE。不调用工具。', fork.threadId);
+    expect(after.threadId).toBe(fork.threadId);
+    expect(after.finalOutput).toContain(code);
+    expect(after.finalOutput).toContain('NONE');
+    expect(after.finalOutput).not.toContain(childCode);
+  }), 420_000);
+
+it.skipIf(mode !== 'steer')('receives a new code while a real native reply is streaming', () =>
+  withGateway(async (gateway, _repo, id) => {
+    const code = crypto.randomUUID().slice(0, 8);
+    const request = envelope(id, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach' },
+      input: '分行列出四十个日语动词及其中文翻译，不要调用工具。如果收到追加要求立即执行。',
+    });
+    let steer: ReturnType<GatewayServer['handleClientMessage']> | undefined;
+    const response = await gateway.handleClientMessage(request, event => {
+      if (event.type === WsEventTypes.AGENT_TEXT_DELTA && !steer) {
+        steer = gateway.handleClientMessage(envelope(id, WsEventTypes.CLIENT_TURN_STEER, {
+          lane: 'coach', turnId: request.id, input: '现在停止列举，直接回复本课编号 ' + code + ' 后结束。',
+        }));
+      }
+    });
+    expect(await steer).toMatchObject({ok:true,value:{payload:{status:'STEER_ACK'}}});
+    if (!response.ok) throw response.error;
+    expect(response.value.payload).toMatchObject({status:'COMPLETED',finalOutput:expect.stringContaining(code)});
+  }), 160_000);

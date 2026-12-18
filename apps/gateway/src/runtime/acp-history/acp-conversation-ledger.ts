@@ -410,20 +410,16 @@ export class AcpConversationLedger {
     return this.queues.get(threadId)?.length ?? 0;
   }
 
-  /** 取出下一条（指定 id 或队首）；空返回 null。 */
-  public queueConsume(threadId: string, queuedSubmissionId?: string): AcpQueuedMessage | null {
-    if (!threadId) return null;
+  /** Select without consuming while approval is configured. A supplied ID must match exactly. */
+  public queuePeek(threadId: string, id?: string): AcpQueuedMessage | null {
     this.ensureLoaded();
-    const queue = this.queues.get(threadId) ?? [];
-    if (queue.length === 0) return null;
-    if (queuedSubmissionId) {
-      const index = queue.findIndex(item => item.id === queuedSubmissionId);
-      if (index < 0) return null;
-      const [item] = queue.splice(index, 1);
-      return item ?? null;
-    }
-    const [item] = queue.splice(0, 1);
-    return item ?? null;
+    const queue = this.queues.get(threadId);
+    return (id === undefined ? queue?.[0] : queue?.find(item => item.id === id)) ?? null;
+  }
+
+  public queueConsume(threadId: string, id?: string): AcpQueuedMessage | null {
+    const item = this.queuePeek(threadId, id);
+    return item && this.queueRemove(threadId, item.id) ? item : null;
   }
 
   public queueRemove(threadId: string, queuedSubmissionId: string): boolean {

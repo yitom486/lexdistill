@@ -239,3 +239,34 @@ it('导师 MCP 在会话命名空间中仅提供三个只读工具，拒绝跨�
     repo.getRawDb().close();
   }
 });
+
+it('rediscovers tools on a new transport after DELETE without reviving a stale session or revoked token', async () => {
+  const bridge = new SessionToolBridge({ resolveBaseUrl: () => 'http://localhost', execute: async () => ok({}) });
+  const { token, health } = bridge.create('u', 's', []);
+  const init = () => rpc(bridge, token, 'initialize', {
+    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+  });
+  const remove = (id: string) => bridge.handleRequest(token, new Request('http://localhost', {
+    method: 'DELETE', headers: { 'mcp-session-id': id },
+  }));
+  try {
+    const first = await init();
+    expect((await rpc(bridge, token, 'tools/list', {}, first.sessionId)).res.ok).toBe(true);
+    expect((await remove(first.sessionId!)).ok).toBe(true);
+    expect(health.hasDiscoveredClient).toBe(false);
+    const second = await init();
+    expect(second.res.status).toBe(200);
+    expect(second.sessionId).not.toBe(first.sessionId);
+    expect(health.hasDiscoveredClient).toBe(false);
+    expect((await rpc(bridge, token, 'tools/list', {}, first.sessionId)).res.ok).toBe(false);
+    expect((await rpc(bridge, token, 'tools/list', {}, second.sessionId)).res.ok).toBe(true);
+    expect((await remove(first.sessionId!)).ok).toBe(false);
+    expect(health.activeClients).toBe(1);
+    expect(health.discoveries).toBe(2);
+    expect(health.disconnects).toBe(1);
+  } finally {
+    await bridge.revokeAndDrain(token);
+  }
+  expect((await init()).res.status).toBe(404);
+  expect(health.activeClients).toBe(0);
+});

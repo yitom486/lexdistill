@@ -89,6 +89,12 @@ interface BridgeEntry {
   approvalTools: Set<string>;
 }
 
+function sessionTransport(health: McpConnectionHealth) {
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
+  transport.onclose = () => health.closed(transport);
+  return transport;
+}
+
 async function isToolsListRequest(req: Request): Promise<boolean> {
   if (req.method !== 'POST') return false;
   try {
@@ -277,8 +283,7 @@ export class SessionToolBridge {
       }
     }
 
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
-    transport.onclose = () => { health.closed(transport); };
+    const transport = sessionTransport(health);
     void server.connect(transport);
     this.entries.set(token, {
       server,
@@ -330,10 +335,19 @@ export class SessionToolBridge {
     }
     const checkDiscovery = await isToolsListRequest(req);
     if (this.entries.get(token) !== entry) return new Response(null, { status: 404 });
+    // A runtime can close its HTTP session and initialize again on the same live endpoint.
+    // The SDK validates initialize and the new session ID. Never recycle a closed transport.
+    if (!entry.server.isConnected() && req.method === 'POST' && !req.headers.has('mcp-session-id')) {
+      entry.transport = sessionTransport(entry.health);
+      await entry.server.connect(entry.transport);
+      if (this.entries.get(token) !== entry) return new Response(null, { status: 404 });
+    }
+    const transport = entry.transport;
     const parent = this.turnContexts.get(entry.sessionId) ?? ROOT_CONTEXT;
-    const res = await otelContext.with(parent, () => entry.transport.handleRequest(req));
-    if (checkDiscovery && res.ok) {
-      entry.health.discovered(entry.transport);
+    const res = await otelContext.with(parent, () => transport.handleRequest(req));
+    if (checkDiscovery && res.ok && this.entries.get(token) === entry &&
+        entry.transport === transport && entry.server.isConnected()) {
+      entry.health.discovered(transport);
     }
     return res;
   }

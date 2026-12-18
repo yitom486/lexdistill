@@ -4,7 +4,6 @@ import {
 } from '@lexdistill/protocol';
 import {
   audioBlockReason,
-  ok,
   err,
   type Result,
   BusinessError,
@@ -22,8 +21,9 @@ import { resolveSessionTools, resolveTaskTools } from '../router/tool-catalog.js
 import { runtimeSupportsSessionTools, resolveAgentRuntimeId } from '../router/runtime-catalog.js';
 import { checkProvenOptions } from '../router/model-effort-guard.js';
 import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/session-tools.js';
-import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
+import { formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
+import { approvalOption, configureTurnApproval, finishAgentTurn, runAgentTurn } from './agent-turn.js';
 import { coachControl } from './coach-controls.js';
 import { decodeCoachAudio } from './coach-audio.js';
 import { parseQuestion, questionPrompt, tutorTools } from '../context/question-turns.js';
@@ -47,9 +47,8 @@ export async function handleTurnSend(
 ): Promise<Result<WsEnvelope, BusinessError>> {
   const input = envelope.payload as { intent?: string; contextSnapshot?: Partial<ContextSnapshot>; agentOptions?: { lane?: string } };
   const lane = resolveAgentLane(input?.intent || input?.contextSnapshot?.userIntentHint || 'EXPLAIN', input?.agentOptions?.lane);
-  const run = () => server.activeTurns.run(envelope, lane, emit,
+  return runAgentTurn(server, envelope, lane, emit,
     (turn, publish) => handleTurnSendInner(turn, server, envelope, publish));
-  return server.sessionToolBridge.traceTurn(envelope.sessionId + ':' + lane, run);
 }
 
 async function handleTurnSendInner(
@@ -101,11 +100,7 @@ async function handleTurnSendInner(
     typeof payload.agentOptions?.effort === 'string' && payload.agentOptions.effort.trim()
       ? payload.agentOptions.effort.trim()
       : undefined;
-  const preferredApproval =
-    typeof payload.agentOptions?.approvalPolicy === 'string' &&
-    payload.agentOptions.approvalPolicy.trim()
-      ? payload.agentOptions.approvalPolicy.trim()
-      : undefined;
+  const preferredApproval = approvalOption(payload.agentOptions?.approvalPolicy);
   const preferredThreadId =
     typeof payload.agentOptions?.threadId === 'string' &&
     payload.agentOptions.threadId.trim()
@@ -119,7 +114,6 @@ async function handleTurnSendInner(
   // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-native。
   const runtimeId = resolveAgentRuntimeId(requestedRuntimeId);
   const mismatch = () => err(new BusinessError('E_SESSION_OWNER', '无法确认原会话归属，请重新选择对话。', 'VALIDATION'));
-  const wantedAdapter = 'acp' as const;
   const preferPersistent =
     payload.agentOptions?.ephemeral === false
       ? true
@@ -171,23 +165,18 @@ async function handleTurnSendInner(
   const turnStartedAt = Date.now();
 
   let reply = '';
-  let toolResults: unknown = undefined;
-  let replySource: 'agent' | 'local' = 'local';
   let agentThreadId: string | undefined;
   let agentFailureMessage: string | undefined;
   // P3-C：保留 Agent 失败的结构化业务错误，供执行摘要翻译为用户友好状态（不泄漏栈）
   let agentFailureError: BusinessError | undefined;
   // 请求的工具缺注册表实现时记名：回执透出，前端可直接提示用户重启网关，不让模型背锅。
   let toolWarnings: string[] = [];
-  // ACP 上下文用量（send 循环内采集，会话对象出作用域后回执仍可用）。
-  let turnContextUsage: { used: number; size: number } | null = null;
   // ACP 新会话首轮身份前置（session/new 无 systemPrompt 字段，身份只能随首条消息下达）。
   let isNewAcpConversation = false;
 
 
   // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
   let streamedFromAgent = false;
-  let agentFailHint = '';
   // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
   const preferredTools = Array.isArray(payload.agentOptions?.tools)
     ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
@@ -332,20 +321,15 @@ async function handleTurnSendInner(
         });
       }
     } else {
-      agentFailHint =
+      agentFailureMessage =
         sessionRes.error.userMessage || 'Agent 服务暂时不可用，请稍后重试。';
-      agentFailureMessage = agentFailHint;
       agentFailureError = sessionRes.error;
       console.warn('[agent-session] 会话建立失败');
     }
   }
 
   if (agentSession && !reply) {
-    if (agentSession instanceof AcpAgentSession) {
-      const configured = await agentSession.configureApproval(preferredApproval);
-      if (!configured.ok) return err(configured.error);
-      turn.check();
-    }
+    await configureTurnApproval(turn, agentSession, preferredApproval);
     if (audio) {
       const reason = audioBlockReason(agentSession.audioPromptSupport);
       if (reason) return err(new BusinessError('E_AUDIO_INPUT', reason, 'VALIDATION'));
@@ -382,20 +366,15 @@ async function handleTurnSendInner(
     if (output.ok) {
       reply = output.value;
       streamedFromAgent = true;
-      replySource = 'agent';
     } else {
       agentFailureError = output.error;
-      agentFailHint = agentFailureMessage = output.error.userMessage;
-    }
-    if (agentSession instanceof AcpAgentSession) {
-      turnContextUsage = agentSession.getLastUsage();
+      agentFailureMessage = output.error.userMessage;
     }
   }
 
   if (!reply) {
-    replySource = 'local';
-    reply = agentFailHint
-      ? formatAgentLocalFallbackNote(agentFailHint, agentFailureError)
+    reply = agentFailureMessage
+      ? formatAgentLocalFallbackNote(agentFailureMessage, agentFailureError)
       : 'Agent 本轮未返回有效回复，请点击「重试」后再试一次。';
   }
 
@@ -406,58 +385,13 @@ async function handleTurnSendInner(
       id: generateId('delta'),
       sessionId: envelope.sessionId,
       type: WsEventTypes.AGENT_TEXT_DELTA,
-      payload: { delta: reply, textDelta: reply, source: replySource, lane: agentLane },
+      payload: { delta: reply, textDelta: reply, source: 'local', lane: agentLane },
       timestamp: Date.now(),
     });
   }
-  turn.check();
-  turn.sealed = true;
-  // ACP transcript 入台账（历史面板数据源；上下文恢复靠 session/load，不靠回放解析）。
-  if (agentThreadId && reply && !agentFailureError) {
-    server.acpLedger.recordTurn(agentThreadId, { user: userPrompt, agent: reply, source: replySource });
-  }
-  let queueRemaining = 0;
-  if (agentThreadId && agentLane === 'coach') {
-    const queued = await server.listAgentQueue({ sessionId: agentThreadId, limit: 20 });
-    if (isOk(queued)) queueRemaining = queued.value.items.length;
-  }
-  // P3-C：统一执行摘要（普通回合）
-  const outcome: 'streamed' | 'fallback' | 'not_requested' =
-    replySource === 'agent'
-      ? 'streamed'
-      : agentFailureMessage
-        ? 'fallback'
-        : 'not_requested';
-  const summary = buildTurnExecutionSummary({
-    status: streamedFromAgent ? 'COMPLETED' : 'FAILED',
-    startedAt: turnStartedAt,
-    source: replySource,
-    outcome,
-    failureError: agentFailureError ?? null,
-    queueRemaining,
-    lane: agentLane,
-    threadId: agentThreadId,
-    model: preferredModel,
-    failureMessage: agentFailureMessage,
+  return finishAgentTurn(server, turn, envelope, {
+    startedAt: turnStartedAt, threadId: agentThreadId, user: userPrompt, reply,
+    streamed: streamedFromAgent, error: agentFailureError, failureMessage: agentFailureMessage,
+    model: preferredModel, runtimeId: requestedRuntimeId, toolWarnings,
   });
-  const completedEnvelope: WsEnvelope = {
-    version: '1.0',
-    id: generateId('done'),
-    sessionId: envelope.sessionId,
-    type: WsEventTypes.AGENT_TURN_COMPLETED,
-    payload: {
-      finalOutput: reply,
-      toolResults,
-      // P3-C 结构化执行摘要（含 status/source/outcome/failure/elapsedMs/queueRemaining/lane/threadId/model）
-      ...summary,
-      // ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物，不编）。
-      ...(turnContextUsage ? { contextUsage: turnContextUsage } : {}),
-      ...(toolWarnings.length > 0 ? { toolWarnings } : {}),
-      // 诊断回显：本轮实际服务的适配器与请求的运行时（排障时一眼定责）。
-      adapter: wantedAdapter,
-      ...(requestedRuntimeId ? { runtimeId: requestedRuntimeId } : {}),
-    },
-    timestamp: Date.now(),
-  };
-  return ok(completedEnvelope);
 }

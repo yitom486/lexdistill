@@ -45,6 +45,9 @@ Gateway 固定使用 `@yitom/acp-client@0.4.10`。ChatGPT 默认走 SDK 内置�
 | 1 | [native-luna-probe](../apps/gateway/src/__tests__/native-luna-probe.test.ts) | 临时只读会话取随机码、传码和回执 |
 | resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
 | cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
+| tutor | 同上 | 用随机编号验证超过 6000 字符的材料、真实 MCP 回执、同一专题跨题续接与主对话隔离 |
+| controls | 同上 | 核对创建分支、严格恢复、回退后继续提问及原对话记录。会在 CLI 中留下合成练习的历史 |
+| steer | 同上 | 首个文本增量后追加随机编号，核对回执和实际回答 |
 | vocabulary 或 row | 同上 | 固定词汇讲解只写所选全局词或教材行，读回版本、讲解及完整闪卡 |
 | lesson | 同上 | 两条日语追问分别核对新闻和教材原文证据、追问或变式题 |
 | audio | [native-luna-audio](../apps/gateway/src/__tests__/native-luna-audio.test.ts) | 仅读取会话能力，切换模型再切回，不发 prompt |
