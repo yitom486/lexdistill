@@ -57,7 +57,8 @@ import {
 export class GatewayServer {
   public readonly sessionManager = new SessionManager();
   public readonly contextBuilder = new ContextBuilder();
-  public readonly vocabularyTurns: ReturnType<typeof registerGatewayTools>;
+  public readonly vocabularyTurns: ReturnType<typeof registerGatewayTools>['vocabularyTurns'];
+  public readonly studyTurns: ReturnType<typeof registerGatewayTools>['studyTurns'];
   public readonly toolRegistry = new ToolRegistry();
   public readonly questionTurns = new QuestionTurns(this.toolRegistry);
   public readonly toolRouter = new ToolRouter(this.toolRegistry);
@@ -176,7 +177,9 @@ export class GatewayServer {
     this.adapterOverride = adapterOverride;
     this.agentAdapter = adapterOverride ?? this.acpAdapterPool.get(resolveAgentRuntimeId());
 
-    this.vocabularyTurns = registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
+    const tools = registerGatewayTools(this.toolRegistry, this.learnerRepo, this.agentAdapter);
+    this.vocabularyTurns = tools.vocabularyTurns;
+    this.studyTurns = tools.studyTurns;
   }
 
   /** Provider-neutral runtime status for the public Agent API. */

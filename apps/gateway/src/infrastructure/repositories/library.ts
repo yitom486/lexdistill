@@ -1,4 +1,5 @@
 import { type Result, BusinessError } from '@lexdistill/shared';
+import { createClozeStore } from '../../modules/library/persistence/coach-cloze.js';
 import { studyCatalog, studySources } from '../../modules/library/persistence/study-sources.js';
 import type { ContentRepository } from '../../modules/library/ports.js';
 import {
@@ -92,6 +93,7 @@ export function createLibraryRepository(deps: RepoDeps, content: () => ContentRe
     getReadingPosition: getReadingPosition.bind(undefined, deps),
     listDocumentLessonRefs: listDocumentLessonRefs.bind(undefined, deps),
     saveDocument: saveDocument.bind(undefined, deps),
+    coachCloze: createClozeStore(deps),
     studyCatalog: studyCatalog.bind(undefined, deps),
     studySources: studySources.bind(undefined, deps),
     listDocuments: listDocuments.bind(undefined, deps),

@@ -3,6 +3,7 @@ import type { ToolDefinition, ToolExecutionContext } from '@lexdistill/tool-core
 import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
   type AnnotationItem, type NewsTopic } from '@lexdistill/protocol';
 import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
+import type { StudyTurns } from '../application/study-turns.js';
 import { canQuizDocument } from '../application/textbook-lesson-quiz.js';
 import type { ContentRepository, StudyCatalogItem, StudySource, StudySourceRepository } from '../ports.js';
 
@@ -45,9 +46,11 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
   readonly permission = 'READ';
   readonly schema = LearningLibraryInputSchema;
 
-  constructor(private readonly repo: Pick<ContentRepository, 'getDocumentById' | 'listAnnotations'> & StudySourceRepository) {}
+  constructor(private readonly repo: Pick<ContentRepository, 'getDocumentById' | 'listAnnotations'> & StudySourceRepository,
+    private readonly turns?: StudyTurns) {}
 
-  async execute(input: LearningLibraryInput, { userId }: ToolExecutionContext): Promise<Result<LibraryOutput, BusinessError>> {
+  async execute(input: LearningLibraryInput, context: ToolExecutionContext): Promise<Result<LibraryOutput, BusinessError>> {
+    const { userId } = context;
     const { action, language, documentId, sourceKind, query, quote, answer } = input;
     const filter = { language, documentId, sourceKind, limit: input.limit ?? 5, offset: input.offset ?? 0 };
     const page = { ...filter, limit: filter.limit + 1 };
@@ -61,6 +64,7 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
       }
       case 'search': {
         if (!language || !query) return invalid('检索需要语种与原文关键词。');
+        this.turns?.hold(context);
         const matches = this.repo.studySources(userId, page, query);
         return ok({ action, matches: matches.slice(0, filter.limit), nextOffset: nextOffset(matches.length) });
       }
@@ -75,6 +79,7 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
         const [hit] = this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, quote, true);
         if (!hit?.excerpt.includes(quote)) return invalid('无法核实这段原文，请重新检索。');
         const { excerpt: _, ...source } = hit;
+        this.turns?.preview(context, language, { documentId, ref: source.ref, quote, answer });
         return ok({ action, exercise: { source, content: quote.replace(answer, '____'), correctAnswer: answer } });
       }
       case 'get_document_slice':

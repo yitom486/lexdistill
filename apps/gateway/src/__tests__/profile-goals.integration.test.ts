@@ -56,6 +56,7 @@ async function writeLegacySnapshot(file: string, backup: string) {
     db.run('DROP TABLE writing_receipts');
     db.run('DROP TABLE exam_attempts');
     db.run('DROP TABLE reading_attempts');
+    db.run('DROP TABLE coach_cloze');
     db.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
     db.run('DELETE FROM schema_migrations WHERE version > 2');
     const snapshot = await exportDatabaseSnapshot({ sqlite: db }, { sourcePath: file, targetPath: backup });

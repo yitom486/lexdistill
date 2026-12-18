@@ -9,6 +9,7 @@ import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
 import type { DailyStudyPlan, LearnerRepository } from '@lexdistill/learner-core';
 import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { PracticeBlockSpecSchema } from '@lexdistill/protocol';
+import type { StudyTurns } from '../../modules/library/application/study-turns.js';
 import { nextStudy, type StudyCoachRepository } from '../../modules/learning-progress/application/next-study.js';
 import { buildAnalysisSnapshot } from '../../modules/learning-progress/application/learning-analysis.js';
 import { createProposal, type PracticeProposal } from '../../modules/practice/application/practice-proposal.js';
@@ -59,15 +60,23 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
   public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
 
-  constructor(private readonly learnerRepo: LearnerRepository & Partial<StudyCoachRepository>) {}
+  constructor(private readonly learnerRepo: LearnerRepository & Partial<StudyCoachRepository>,
+    private readonly study?: StudyTurns) {}
 
   public async execute(
     input: LearningPlanInput,
     context: ToolExecutionContext
   ): Promise<Result<unknown, BusinessError>> {
     switch (input.action) {
-      case 'next':
-        return nextStudy(this.learnerRepo, context.userId, input.language);
+      case 'next': {
+        this.study?.hold(context);
+        const base = await nextStudy(this.learnerRepo, context.userId, input.language);
+        if (!base.ok || 'daily' in base.value) return base;
+        const followUp = this.study?.followUp(context, base.value.language);
+        if (!followUp) return base;
+        return ok({ ...base.value, next: 'review_cloze', followUp,
+          guidance: '上次辅助练习已经间隔至少 24 小时。检索相同目标的不同原句，核实后再挖空。出题时只发题干和来源，开头和学习建议中也不能出现目标词。找不到则说明缺少材料，不能用旧句充当新题。' });
+      }
       case 'get':
         return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });
       case 'list_templates':

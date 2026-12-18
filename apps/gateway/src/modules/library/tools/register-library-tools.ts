@@ -1,5 +1,7 @@
 import type { ToolRegistry } from '@lexdistill/tool-core';
 import type { ContentRepository, StudySourceRepository } from '../ports.js';
+import { StudyTurns } from '../application/study-turns.js';
+import type { ClozeStore } from '../persistence/coach-cloze.js';
 import { LearningLibraryTool } from './learning-library-tool.js';
 import { LibraryProposeTocTool } from './library-propose-toc-tool.js';
 
@@ -10,8 +12,10 @@ import { LibraryProposeTocTool } from './library-propose-toc-tool.js';
  */
 export function registerLibraryTools(
   registry: ToolRegistry,
-  drizzle: ContentRepository & StudySourceRepository
-): void {
-  registry.register(new LearningLibraryTool(drizzle));
+  drizzle: ContentRepository & StudySourceRepository & { coachCloze: ClozeStore }
+) {
+  const turns = new StudyTurns(drizzle.coachCloze, registry);
+  registry.register(new LearningLibraryTool(drizzle, turns));
   registry.register(new LibraryProposeTocTool());
+  return turns;
 }

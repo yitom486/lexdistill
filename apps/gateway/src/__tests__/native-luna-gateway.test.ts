@@ -359,7 +359,7 @@ it.skipIf(mode !== 'coach-tools')('discovers due cards, reads a random card and 
     expect(calls).not.toContain('flashcards.review');
   }), 160_000);
 
-it.skipIf(mode !== 'study')('chooses an observed skill, retrieves a private example and waits for an answer', () =>
+it.skipIf(mode !== 'study' && mode !== 'study-loop')('chooses an observed skill, retrieves a private example and waits for an answer', () =>
   withGateway(async (gateway, repo, sessionId) => {
     const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
     if (!track.ok) throw track.error;
@@ -377,14 +377,19 @@ it.skipIf(mode !== 'study')('chooses an observed skill, retrieves a private exam
       userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never' },
       input: '根据我的练习记录，选一个需要巩固的英语词，从我的资料中找一句原话，把这个词挖空。只发一道题和资料标题，等我回答，先别透露答案。',
     });
-    const reply = await gateway.handleClientMessage(request);
+    let streamed = '';
+    const collect = (event: WsEnvelope) => {
+      if (event.type === WsEventTypes.AGENT_TEXT_DELTA) streamed += (event.payload as { delta: string }).delta;
+    };
+    const reply = await gateway.handleClientMessage(request, collect);
     if (!reply.ok) throw reply.error;
     const turn = reply.value.payload as { status: string; finalOutput: string };
     const session = gateway.sessionManager.getAgentSession(sessionId, 'coach');
     if (!(session instanceof AcpAgentSession)) throw new Error('Missing study session');
-    const calls = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token))
-      .filter(call => call.ok).map(call => [call.toolName, (call.args as { action?: string }).action].join('/'));
-    console.info('live study', { status: turn.status, calls, found: turn.finalOutput?.includes(marker) });
+    const trace = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+    const calls = trace.filter(call => call.ok).map(call => [call.toolName, (call.args as { action?: string }).action].join('/'));
+    console.info('live study', { status: turn.status, calls, found: turn.finalOutput?.includes(marker),
+      failures: trace.filter(call => !call.ok).map(call => [call.toolName, call.result?.slice(0, 120)]) });
     expect(turn.status).toBe('COMPLETED');
     expect(calls).toContain('learning.plan/next');
     expect(calls).toContain('learning.library/search');
@@ -392,7 +397,43 @@ it.skipIf(mode !== 'study')('chooses an observed skill, retrieves a private exam
     expect(turn.finalOutput).toContain(marker);
     expect(turn.finalOutput).toContain('Travel notes');
     expect(turn.finalOutput).not.toMatch(/until/i);
+    expect(streamed).toBe(turn.finalOutput);
+    if (mode === 'study-loop') {
+      const db = repo.getRawDb();
+      const history = () => db.query('SELECT changed_material, matches_original FROM coach_cloze ORDER BY id').all();
+      const follow = async (input: string) => {
+        streamed = '';
+        const response = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+          userId, intent: 'FREE_COACH', input,
+          agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never', threadId: session.threadId },
+        }), collect);
+        if (!response.ok) throw response.error;
+        const result = response.value.payload as { status: string; finalOutput: string };
+        const records = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+        console.info('live feedback', { status: result.status,
+          calls: records.map(call => [call.toolName, call.ok]), history: history() });
+        expect(result.status).toBe('COMPLETED');
+        expect(records.some(call => call.toolName === 'learning.progress')).toBe(false);
+        expect(streamed).toBe(result.finalOutput);
+        return result.finalOutput;
+      };
+      expect(history()).toEqual([{ changed_material: 0, matches_original: null }]);
+      expect(await follow('before')).toMatch(/until/i);
+      expect(history()).toEqual([{ changed_material: 0, matches_original: 0 }]);
+      // Advance only the fixture timestamps. The application uses its normal clock.
+      db.run('UPDATE coach_cloze SET issued_at=issued_at-90000000, answered_at=answered_at-90000000');
+      const newMarker = 'K' + crypto.randomUUID().slice(0, 8);
+      const other = await repo.saveDocument({ id: crypto.randomUUID(), userId, language: 'en', sourceKind: 'user_import',
+        title: 'Museum rules', createdAt: now, updatedAt: now, content: 'The gallery ' + newMarker + ' stays open until nine.' });
+      if (!other.ok) throw other.error;
+      const question = await follow('我今天该复习什么？请用我的资料换一句没练过的原文填空，等我答，先不要给答案。');
+      expect(question).toContain(newMarker);
+      expect(question).not.toMatch(/until/i);
+      await follow('until');
+      expect(history()).toEqual([{ changed_material: 0, matches_original: 0 }, { changed_material: 1, matches_original: 1 }]);
+      expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
+    }
     const profile = await repo.getProfileSnapshot(userId, 'en');
     if (!profile.ok) throw profile.error;
     expect(profile.value.allMetrics.find(m => m.id === skill.id)).toMatchObject(skill);
-  }), 160_000);
+  }), mode === 'study-loop' ? 360_000 : 160_000);
