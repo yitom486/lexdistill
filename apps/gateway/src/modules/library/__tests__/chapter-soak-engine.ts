@@ -1,12 +1,11 @@
 // Local ACP peer for the opt-in chapter soak. Only the prompt response is synthetic.
 import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 const [origin, journal, delay] = process.argv.slice(2);
 if (!origin || !journal || !delay) throw new Error('Run through chapter-soak.ts');
-const sessions = new Map<string, { client: Client; transport: StreamableHTTPClientTransport }>();
+const sessions = new Map<string, { client: Client }>();
 let seq = 0;
 function record(event: string) {
   appendFileSync(
@@ -32,12 +31,11 @@ async function handle(raw: string) {
     if (method === 'session/new') {
       const url = new URL(params.mcpServers[0].url);
       if (url.origin !== origin || url.hostname !== '127.0.0.1') throw new Error('Unexpected destination');
-      const client = new Client({ name: 'local-chapter-soak', version: '1' });
+      const client = new Client({ name: 'local-chapter-soak', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
       const transport = new StreamableHTTPClientTransport(url);
       const sessionId = 's' + ++seq;
-      sessions.set(sessionId, { client, transport });
-      // The SDK's optional Transport.sessionId and its pre-initialization getter differ under exactOptionalPropertyTypes.
-      await client.connect(transport as Parameters<Client['connect']>[0]);
+      sessions.set(sessionId, { client });
+      await client.connect(transport);
       const list = await client.listTools();
       if (list.tools.length !== 11 || !list.tools.some(tool => tool.name === 'write_articles'))
         throw new Error('Missing tools');
@@ -59,7 +57,6 @@ async function handle(raw: string) {
       return reply({ stopReason: 'end_turn' });
     }
     if (method === 'session/close') {
-      await session.transport.terminateSession();
       await session.client.close();
       sessions.delete(params.sessionId);
       record('close');

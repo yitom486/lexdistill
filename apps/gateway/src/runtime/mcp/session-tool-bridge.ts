@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { context as otelContext, ROOT_CONTEXT, SpanStatusCode, type Context } from '@opentelemetry/api';
 import { z } from 'zod';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { toolInput } from '../../infrastructure/mcp/tool-input.js';
+import { createMcpHandler, isLegacyRequest, type McpHttpHandler, McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { McpConnectionHealth } from '@yitom/acp-client';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import { BusinessError, err, type Result } from '@lexdistill/shared';
@@ -80,6 +80,7 @@ export interface SessionMcpServerSpec {
 
 interface BridgeEntry {
   pending: Set<Promise<unknown>>;
+  modern: McpHttpHandler;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
   health: McpConnectionHealth;
@@ -116,20 +117,6 @@ function releaseKey(token: string, sessionId: string): string {
 const BRIDGE_TTL_MS = 30 * 60 * 1000;
 // A native CLI may release its HTTP connection over a minute after a turn is stopped.
 const DELETE_RECEIPT_TTL_MS = 120_000;
-
-/** zod shape 提取（与 textbook-mcp-server 同规则：ZodEffects 取内层，跨包 instanceof 不可靠）。 */
-function zodShapeOf(tool: ToolDefinition): Record<string, z.ZodTypeAny> {
-  const schema = tool.schema as unknown as {
-    _def?: { typeName?: string };
-    innerType?: () => { shape?: Record<string, z.ZodTypeAny> };
-    shape?: Record<string, z.ZodTypeAny>;
-  };
-  const inner =
-    schema._def?.typeName === 'ZodEffects' && typeof schema.innerType === 'function'
-      ? schema.innerType()
-      : schema;
-  return inner.shape ?? {};
-}
 
 export class SessionToolBridge {
   private readonly released = new Map<string, number>();
@@ -209,7 +196,8 @@ export class SessionToolBridge {
     options?: { codeMode?: SessionCodeMode | undefined },
   ): { token: string; spec: SessionMcpServerSpec; health: McpConnectionHealth; codemodeEnabled: boolean } {
     const token = `st-${randomUUID()}`;
-    const server = new McpServer({ name: 'lexdistill-session-tools', version: '1.0.0' });
+    const makeServer = () => new McpServer({ name: 'lexdistill-session-tools', version: '1.0.0' });
+    let register: (target: McpServer) => void;
     const health = new McpConnectionHealth();
     const context: SessionToolCallContext = { userId, sessionId };
     const effectiveMode: SessionCodeMode =
@@ -232,61 +220,73 @@ export class SessionToolBridge {
         this.deps.codemodeOptions,
       );
       disposeCodemode = () => runner.dispose();
-      server.registerTool(
-        'codemode',
-        {
-          description: runner.description,
-          annotations: { readOnlyHint: tools.every(tool => tool.permission === 'READ') },
-          inputSchema: {
-            code: z.string().min(1).describe('Async JavaScript body calling `await tools.<name>(args)`'),
-          },
-        },
-        async (args: Record<string, unknown>) => {
-          const code = typeof args['code'] === 'string' ? args['code'] : '';
-          const run = () => {
-            activeCodemodeCtx = otelContext.active();
-            return runner.execute(code);
-          };
-          const outcome = this.deps.telemetry
-            ? await this.deps.telemetry.withAgentSpan('mcp.codemode', async span => {
-                const res = await run();
-                span.setAttribute('mcp.codemode.ok', res.ok);
-                span.setAttribute('mcp.codemode.call_count', res.callCount);
-                if (!res.ok) span.setStatus({ code: SpanStatusCode.ERROR });
-                return res;
-              })
-            : await run();
-          return {
-            content: [{ type: 'text' as const, text: outcome.text }],
-            ...(outcome.ok ? {} : { isError: true }),
-          };
-        },
-      );
-    } else {
-      for (const tool of tools) {
+      register = server => {
         server.registerTool(
-          tool.name,
+          'codemode',
           {
-            description: tool.description,
-            inputSchema: zodShapeOf(tool),
-            annotations: { readOnlyHint: tool.permission === 'READ' },
+            description: runner.description,
+            annotations: { readOnlyHint: tools.every(tool => tool.permission === 'READ') },
+            inputSchema: toolInput(z.object({
+              code: z.string().min(1).describe('Async JavaScript body calling `await tools.<name>(args)`'),
+            })),
           },
           async (args: Record<string, unknown>) => {
-            const res = await this.invokeTool(token, tool.name, args, context);
-            if (!res.ok) {
-              const message = res.error instanceof BusinessError ? res.error.userMessage : String(res.error);
-              return { content: [{ type: 'text' as const, text: message }], isError: true };
-            }
-            return { content: [{ type: 'text' as const, text: JSON.stringify(res.value) }] };
+            const code = typeof args['code'] === 'string' ? args['code'] : '';
+            const run = () => {
+              activeCodemodeCtx = otelContext.active();
+              return runner.execute(code);
+            };
+            const outcome = this.deps.telemetry
+              ? await this.deps.telemetry.withAgentSpan('mcp.codemode', async span => {
+                  const res = await run();
+                  span.setAttribute('mcp.codemode.ok', res.ok);
+                  span.setAttribute('mcp.codemode.call_count', res.callCount);
+                  if (!res.ok) span.setStatus({ code: SpanStatusCode.ERROR });
+                  return res;
+                })
+              : await run();
+            return {
+              content: [{ type: 'text' as const, text: outcome.text }],
+              ...(outcome.ok ? {} : { isError: true }),
+            };
           },
         );
-      }
+      };
+    } else {
+      register = server => {
+        for (const tool of tools) {
+          server.registerTool(
+            tool.name,
+            {
+              description: tool.description,
+              inputSchema: toolInput(tool.schema),
+              annotations: { readOnlyHint: tool.permission === 'READ' },
+            },
+            async (args: Record<string, unknown>) => {
+              const res = await this.invokeTool(token, tool.name, args, context);
+              if (!res.ok) {
+                const message = res.error instanceof BusinessError ? res.error.userMessage : String(res.error);
+                return { content: [{ type: 'text' as const, text: message }], isError: true };
+              }
+              return { content: [{ type: 'text' as const, text: JSON.stringify(res.value) }] };
+            },
+          );
+        }
+      };
     }
 
+    const factory = () => {
+      const instance = makeServer();
+      register(instance);
+      return instance;
+    };
+    const modern = createMcpHandler(factory, { legacy: 'reject' });
+    const server = factory();
     const transport = sessionTransport(health);
     void server.connect(transport);
     this.entries.set(token, {
       server,
+      modern,
       transport,
       health,
       codemodeEnabled,
@@ -333,8 +333,14 @@ export class SessionToolBridge {
       }
       return Response.json({ error: 'unknown session tool bridge' }, { status: 404 });
     }
-    const checkDiscovery = await isToolsListRequest(req);
+    const [checkDiscovery, legacy] = await Promise.all([isToolsListRequest(req), isLegacyRequest(req)]);
     if (this.entries.get(token) !== entry) return new Response(null, { status: 404 });
+    const parent = this.turnContexts.get(entry.sessionId) ?? ROOT_CONTEXT;
+    if (!legacy) {
+      const res = await otelContext.with(parent, () => entry.modern.fetch(req));
+      if (checkDiscovery && res.ok && this.entries.get(token) === entry) entry.health.discovered(entry.modern);
+      return res;
+    }
     // A runtime can close its HTTP session and initialize again on the same live endpoint.
     // The SDK validates initialize and the new session ID. Never recycle a closed transport.
     if (!entry.server.isConnected() && req.method === 'POST' && !req.headers.has('mcp-session-id')) {
@@ -343,7 +349,6 @@ export class SessionToolBridge {
       if (this.entries.get(token) !== entry) return new Response(null, { status: 404 });
     }
     const transport = entry.transport;
-    const parent = this.turnContexts.get(entry.sessionId) ?? ROOT_CONTEXT;
     const res = await otelContext.with(parent, () => transport.handleRequest(req));
     if (checkDiscovery && res.ok && this.entries.get(token) === entry &&
         entry.transport === transport && entry.server.isConnected()) {
@@ -359,7 +364,8 @@ export class SessionToolBridge {
     this.records.delete(token);
     const sessionId = entry.transport.sessionId;
     entry.health.closed(entry.transport);
-    const results = await Promise.allSettled([entry.disposeCodemode?.(), ...entry.pending]);
+    entry.health.closed(entry.modern);
+    const results = await Promise.allSettled([entry.modern.close(), entry.disposeCodemode?.(), ...entry.pending]);
     await entry.server.close();
     if (results.some(item => item.status === 'rejected')) {
       throw new BusinessError('E_MCP_CLEANUP', '工具执行或释放失败。', 'AGENT_RUNTIME');

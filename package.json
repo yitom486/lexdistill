@@ -7,8 +7,7 @@
     "packages/*"
   ],
   "overrides": {
-    "hono": "5.0.3",
-    "@hono/node-server": "2.1.13"
+    "hono": "5.0.3"
   },
   "scripts": {
     "dev:web": "bun scripts/dev-run.ts",

@@ -138,7 +138,10 @@ describe('AcpClient model sessions', () => {
     try {
       const opened = pool.get('codex-native').createSession({
         userId: 'test', sessionId: 'native', model: 'b',
-        tools: [{ name: 'echo', description: 'test', schema: {} } as never],
+        tools: [{
+          name: 'echo', description: 'test', schema: z.object({}), location: 'SERVER',
+          permission: 'READ', execute: async () => ok(null),
+        }],
       });
       const deadline = Date.now() + 1000;
       while (!waiting && Date.now() < deadline) await Bun.sleep(5);

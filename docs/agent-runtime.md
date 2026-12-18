@@ -34,6 +34,8 @@
 
 Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。请保留官方 CLI 的完整安装目录，含 `codex-code-mode-host` 等配套程序。仅复制主二进制文件可能导致启用 Code Mode 的会话失败。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
 
+网关使用官方 TypeScript SDK v2。会话和教材端点通过 SDK 的 `isLegacyRequest` 识别传输方式。2026-07-28 请求由 `createMcpHandler` 创建独立实例，2025 客户端保留初始化、重连和释放流程。两者共享工具注册、令牌及撤销逻辑。协议无状态时，应用仍然按会话授权，按章节限定教材工具。工具声明通过 Standard Schema 暴露，参数仍由业务 Zod 定义校验。
+
 运行时回退后可能自行断开并重新初始化 MCP。尚未撤销的端点允许创建新连接，旧连接 ID 失效。SDK 观察到最近一次断开后的成功 `tools/list` 就可继续，无需再次要求发现工具。旧连接的早期发现记录不能代替本次发现。
 
 原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。

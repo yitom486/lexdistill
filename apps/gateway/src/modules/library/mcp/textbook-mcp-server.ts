@@ -1,5 +1,5 @@
 /**
- * 教材 MCP 服务（标准 @modelcontextprotocol/sdk，不自写协议）。
+ * 教材 MCP 服务（标准 @modelcontextprotocol/server，不自写协议）。
  *
  * 挂载：Hono `POST|GET|DELETE /mcp/textbook/:taskToken/w/:workerIndex/:key`，
  * 每个任务每个 Worker 一个独立端点 + 独立 McpServer/transport 实例。
@@ -8,10 +8,9 @@
  * 工具清单映射 PDF 清点和正文六类内容工具；模型侧看到的工具名以 MCP 声明为准
  *（`write_grammar` 等），与原生 `library.*` 名称解耦。
  */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { toolInput } from '../../../infrastructure/mcp/tool-input.js';
+import { createMcpHandler, isLegacyRequest, type McpHttpHandler, McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
 import {
   TextbookContentOperationSchemas,
   type TextbookContentKind,
@@ -54,6 +53,7 @@ export interface McpTextbookEndpointDeps {
 interface WorkerEndpoint {
   path: string;
   ready: Promise<boolean>;
+  modern: McpHttpHandler;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
   /** 当前章节作用域；只在 ask 间隙切换。 */
@@ -91,10 +91,16 @@ export class TextbookMcpRegistry {
   }
 
   private createWorker(taskToken: string, index: number): WorkerEndpoint {
-    const server = new McpServer({ name: 'lexdistill-textbook', version: '1.0.0' });
+    const makeServer = () => new McpServer({ name: 'lexdistill-textbook', version: '1.0.0' });
+    const server = makeServer();
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
     const path = `/mcp/textbook/${taskToken}/w/${index}/${randomUUID()}`;
     const entry: WorkerEndpoint = {
+      modern: createMcpHandler(() => {
+        const instance = makeServer();
+        this.registerTools(entry, taskToken, index, instance);
+        return instance;
+      }, { legacy: 'reject' }),
       server, transport, path, current: null, assignment: null,
       // The SDK requires all tool capabilities to be registered before connecting.
       ready: Promise.resolve().then(() => server.connect(transport)).then(() => true, () => false),
@@ -116,10 +122,10 @@ export class TextbookMcpRegistry {
     const next = this.createWorker(taskToken, index);
     task.workers[index] = next;
     await old.ready;
-    await old.server.close();
+    await Promise.all([old.server.close(), old.modern.close()]);
     if (!await next.ready) throw new BusinessError('E_MCP_MISSING', '新章节端点连接失败。', 'AGENT_RUNTIME');
     if (task.revoked || task.workers[index] !== next) {
-      await next.server.close();
+      await Promise.all([next.server.close(), next.modern.close()]);
       throw new BusinessError('E_MCP_MISSING', '章节端点已撤销。', 'AGENT_RUNTIME');
     }
     return next.path;
@@ -154,7 +160,7 @@ export class TextbookMcpRegistry {
     this.tasks.delete(taskToken);
     const releases = await Promise.allSettled(task.workers.map(async worker => {
       await worker.ready;
-      await worker.server.close();
+      await Promise.all([worker.server.close(), worker.modern.close()]);
     }));
     if (releases.some(result => result.status === 'rejected')) {
       throw new BusinessError('E_MCP_CLOSE', '教材工具端点未确认释放。', 'AGENT_RUNTIME');
@@ -168,22 +174,23 @@ export class TextbookMcpRegistry {
     if (!worker || new URL(req.url).pathname !== worker.path) return Response.json({ error: '未知的教材任务端点' }, { status: 404 });
     try {
       if (!await worker.ready) return Response.json({ error: '教材工具连接失败' }, { status: 503 });
+      const legacy = await isLegacyRequest(req);
       if (task?.revoked || task?.workers[workerIndex] !== worker) {
         return Response.json({ error: '未知的教材任务端点' }, { status: 404 });
       }
-      return await worker.transport.handleRequest(req);
+      return await (legacy ? worker.transport.handleRequest(req) : worker.modern.fetch(req));
     } catch (cause) {
       const error = cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'TOOL_EXECUTION', fallbackMessage: '教材工具服务异常' });
       return Response.json({ error: error.userMessage, code: error.code }, { status: 500 });
     }
   }
 
-  private registerTools(entry: WorkerEndpoint, taskToken: string, workerIndex: number): void {
+  private registerTools(entry: WorkerEndpoint, taskToken: string, workerIndex: number, server = entry.server): void {
     for (const name of Object.keys(readTools) as ReadTool[]) {
       const tool = readTools[name];
-      entry.server.registerTool(name, {
-        description: tool.description, inputSchema: tool.schema.shape as Record<string, z.ZodTypeAny>,
-      }, async (args: Record<string, unknown>, extra: { signal: AbortSignal }) => {
+      server.registerTool(name, {
+        description: tool.description, inputSchema: toolInput(tool.schema),
+      }, async (args, { mcpReq: extra }) => {
         const scope = entry.current;
         const snapshot = scope?.snapshot();
         const failed = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
@@ -219,25 +226,15 @@ export class TextbookMcpRegistry {
       });
     }
     for (const kind of Object.keys(TOOL_NAMES) as ToolKind[]) {
-      // 操作 schema 带 superRefine（ZodEffects）：取内层 object 的 shape 做模型可见声明，
-      // 跨包实例时避免 instanceof z.ZodEffects 失效；完整校验仍在 handler 内用原 schema 执行。
       const operation = kind === 'inventory' ? inventorySchema : TextbookContentOperationSchemas[kind];
-      const inner =
-        '_def' in operation &&
-        (operation._def as { typeName?: string }).typeName === 'ZodEffects' &&
-        'innerType' in operation &&
-        typeof (operation as { innerType?: unknown }).innerType === 'function'
-          ? (operation as { innerType: () => unknown }).innerType()
-          : operation;
-      const shape = (inner as z.ZodObject<Record<string, z.ZodTypeAny>>).shape;
-      entry.server.registerTool(
+      server.registerTool(
         TOOL_NAMES[kind],
-        { description: TOOL_DESCRIPTIONS[kind], inputSchema: shape },
-        async (args: Record<string, unknown>, extra?: { requestId?: unknown; signal?: AbortSignal }) => {
+        { description: TOOL_DESCRIPTIONS[kind], inputSchema: toolInput(operation) },
+        async (args, { mcpReq }) => {
           if (this.tasks.get(taskToken)?.workers[workerIndex] !== entry) {
             return { content: [{ type: 'text' as const, text: '章节端点已失效。' }], isError: true };
           }
-          const outcome = await this.executeTool(taskToken, workerIndex, kind, args, extra);
+          const outcome = await this.executeTool(taskToken, workerIndex, kind, args, { signal: mcpReq.signal, requestId: mcpReq.id });
           if (!outcome.ok) {
             return { content: [{ type: 'text' as const, text: outcome.error.userMessage }], isError: true };
           }
@@ -252,7 +249,7 @@ export class TextbookMcpRegistry {
     workerIndex: number,
     kind: ToolKind,
     args: Record<string, unknown>,
-    extra?: { requestId?: unknown; signal?: AbortSignal },
+    extra: { requestId: RpcId; signal: AbortSignal },
   ): Promise<Result<BufferedContentReceipt, BusinessError>> {
     const task = this.tasks.get(taskToken);
     const worker = task && !task.revoked ? task.workers[workerIndex] : undefined;
@@ -262,14 +259,13 @@ export class TextbookMcpRegistry {
     if (!task || !worker || !scope || !snapshot) {
       return err(new BusinessError('E_SUBMISSION_SCOPE_INVALID', '本次课程处理已经结束，迟到调用已拒绝', 'VALIDATION'));
     }
-    if (extra?.signal?.aborted) {
+    if (extra.signal.aborted) {
       return err(new BusinessError('E_CANCELLED', '本次课程处理已经结束，迟到调用已拒绝', 'VALIDATION'));
     }
     if (!scope.isCurrent(snapshot)) {
       return err(new BusinessError('E_SUBMISSION_SCOPE_INVALID', '本次课程处理已经结束，迟到调用已拒绝', 'VALIDATION'));
     }
-    const rpcId = typeof extra?.requestId === 'string' || typeof extra?.requestId === 'number' ? (extra.requestId as RpcId) : null;
-    const result = await scope.submission.execute(kind, args, rpcId);
+    const result = await scope.submission.execute(kind, args, extra.requestId);
     if (!result.ok) return result;
     // 执行收尾复核：处理期间被撤销/切换，本次结果作废（不污染）。
     if (!scope.isCurrent(snapshot)) {

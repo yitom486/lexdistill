@@ -1,3 +1,4 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { ok } from '@lexdistill/shared';
 import { Hono } from 'hono';
@@ -269,4 +270,37 @@ it('rediscovers tools on a new transport after DELETE without reviving a stale s
   }
   expect((await init()).res.status).toBe(404);
   expect(health.activeClients).toBe(0);
+});
+
+it('MCP 2026 clients discover and call scoped tools without a session header, then lose access on revoke', async () => {
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const calls: string[] = [];
+  const bridge = new SessionToolBridge({
+    resolveBaseUrl: () => 'http://127.0.0.1',
+    execute: async (_, args, ctx) => { calls.push(ctx.userId); return ok(args); },
+  });
+  const { token, health } = bridge.create('learner', 'turn', [new DictionaryLookupTool(repo)]);
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => bridge.handleRequest(token, req) });
+  const client = new Client({ name: 'lexdistill-probe', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+  const transport = new StreamableHTTPClientTransport(new URL('/mcp', server.url));
+  try {
+    await client.connect(transport);
+    expect((await client.listTools()).tools.map(t => t.name)).toEqual(['dictionary.lookup']);
+    expect(transport.sessionId).toBeUndefined();
+    expect(health.discoveries).toBe(1);
+    const call = (args: Record<string, unknown>) => client.callTool({ name: 'dictionary.lookup', arguments: args });
+    expect((await call({})).isError).toBe(true);
+    expect(calls).toEqual([]);
+    expect((await call({ language: 'ja', query: '猫' })).isError).not.toBe(true);
+    expect(calls).toEqual(['learner']);
+    await bridge.revokeAndDrain(token);
+    expect(health.disconnects).toBe(1);
+    await expect(client.listTools()).rejects.toThrow();
+  } finally {
+    await client.close();
+    await bridge.revokeAndDrain(token);
+    await server.stop(true);
+    repo.getRawDb().close();
+  }
 });
