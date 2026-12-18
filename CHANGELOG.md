@@ -12,6 +12,7 @@ All notable changes to LexDistill are documented here. Release notes are reused 
 
 ### 桌面更新
 
+- 修复试卷识别取消或引擎意外退出时可能出现的未处理错误。未确认完成的识别结果会被丢弃。
 - 改进会话恢复、工具权限和手动审批。Windows x64 和 Linux x64 的签名安装包齐备后即可通过应用检查更新。
 - Windows 可选 EXE 或 MSI，Linux 请按发行版选择 DEB 或 RPM。升级前建议备份学习库，尤其是从 0.2.x 升级时，旧版复习排程不会迁移到 FSRS-6。
 

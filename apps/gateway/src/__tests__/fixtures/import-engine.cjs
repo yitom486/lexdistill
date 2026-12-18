@@ -32,10 +32,14 @@ createInterface({ input: process.stdin }).on('line', raw => {
     if (mode === 'crash') process.exit(19);
     if (mode === 'wait' || mode === 'late') return;
     const update =
-      mode === 'tool'
-        ? { sessionUpdate: 'tool_call', toolCallId: 'blocked', title: 'read', status: 'in_progress' }
+      mode === 'tool' || mode === 'tool-fast'
+        ? { sessionUpdate: mode === 'tool-fast' ? 'tool_call_update' : 'tool_call', toolCallId: 'blocked', title: 'read', status: 'in_progress' }
         : { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fixture' } };
     emit({ method: 'session/update', params: { sessionId: 'mock', update } });
+    if (mode === 'tool-fast') {
+      const chunk = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'must not be accepted' } };
+      emit({ method: 'session/update', params: { sessionId: 'mock', update: chunk } });
+    }
     if (mode !== 'tool') answer(id, mode === 'limit' ? 'max_tokens' : 'end_turn');
     return;
   }

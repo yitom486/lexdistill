@@ -73,42 +73,58 @@ function session(
       let confirmed = false;
       let refused: BusinessError | undefined;
       const start = performance.now();
-      const stream = lease.stream({
-        content: [
-          { type: 'text', text: [options.systemPrompt?.trim(), input.message].filter(Boolean).join('\n\n') },
-          ...input.attachments.map(({ png }) => ({
-            type: 'image',
-            mimeType: 'image/png',
-            data: Buffer.from(png).toString('base64'),
-          })),
-        ],
-      });
-      try {
-        for (;;) {
-          const step = await stream.next();
-          if (step.done) {
-            importTiming('prompt', start);
-            terminal.resolve(false);
-            if (stopping || refused) yield { type: 'ERROR', error: uncertain() };
-            else if (step.value.stopReason !== 'end_turn') {
-              yield { type: 'ERROR', error: failure('E_TEXT_INCOMPLETE', '试卷识别未完整结束。') };
-            } else yield { type: 'COMPLETED', finalOutput: step.value.text };
-            return;
-          }
-          const { kind } = step.value;
-          if (kind === 'cancelled') confirmed = true;
-          if (!refused && (kind === 'tool_call' || kind === 'tool_call_update')) {
+      // This is a single response. Await ask immediately so a native failure
+      // cannot race a pending stream read and produce an unhandled rejection.
+      const observe = () => {
+        for (const event of lease.drainEvents()) {
+          if (event.kind === 'cancelled') confirmed = true;
+          // ACP activity details are the update kind followed by an optional title.
+          const kind = event.detail?.split(':', 1)[0];
+          if (!refused && event.kind === 'activity' && (kind === 'tool_call' || kind === 'tool_call_update')) {
             refused = failure('E_TEXT_TOOLS', '识别请求不允许调用工具。');
-            lease.cancel();
           }
         }
+      };
+      const watch = setInterval(() => {
+        try {
+          observe();
+        } catch {
+          refused = uncertain();
+        }
+        if (refused && !stopping) {
+          stopping = true;
+          lease.cancel();
+        }
+      }, 25);
+      try {
+        const result = await lease.ask({
+          content: [
+            { type: 'text', text: [options.systemPrompt?.trim(), input.message].filter(Boolean).join('\n\n') },
+            ...input.attachments.map(({ png }) => ({
+              type: 'image',
+              mimeType: 'image/png',
+              data: Buffer.from(png).toString('base64'),
+            })),
+          ],
+        });
+        // A short response can include tool events and end between two ticks.
+        observe();
+        importTiming('prompt', start);
+        terminal.resolve(false);
+        if (refused) yield { type: 'ERROR', error: refused };
+        else if (stopping) yield { type: 'ERROR', error: uncertain() };
+        else if (result.stopReason !== 'end_turn') {
+          yield { type: 'ERROR', error: failure('E_TEXT_INCOMPLETE', '试卷识别未完整结束。') };
+        } else yield { type: 'COMPLETED', finalOutput: result.text };
       } catch {
+        try { observe(); } catch { confirmed = false; }
         terminal.resolve(confirmed);
         yield {
           type: 'ERROR',
           error: confirmed ? (refused ?? failure('E_TEXT_CANCELLED', '试卷请求已取消。')) : uncertain(),
         };
       } finally {
+        clearInterval(watch);
         terminal.resolve(confirmed);
       }
     },

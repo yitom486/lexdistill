@@ -88,6 +88,7 @@ it('rejects model substitution, tools, truncated text and unconfirmed release', 
   for (const [mode, code] of Object.entries({
     mismatch: 'E_IMPORT_ENGINE',
     tool: 'E_TEXT_TOOLS',
+    'tool-fast': 'E_TEXT_TOOLS',
     limit: 'E_TEXT_INCOMPLETE',
     release: 'E_TEXT_CLEANUP',
   })) {
