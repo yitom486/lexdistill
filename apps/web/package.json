@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:mobile": "vite build --config vite.mobile.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "@lexdistill/speech": "workspace:*",
     "@lexdistill/tool-core": "workspace:*",
     "@tanstack/react-query": "^5.102.8",
+    "@tauri-apps/api": "2.13.0",
     "@yitom/chat-core": "0.1.21",
     "@yitom/chat-ui": "0.1.21",
     "canvas-confetti": "^1.9.4",

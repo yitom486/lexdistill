@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "LexDistill",
+  "version": "0.3.1",
+  "identifier": "com.lexdistill.mobile",
+  "build": {
+    "beforeBuildCommand": "bun run --filter @lexdistill/web build:mobile",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "LexDistill", "width": 410, "height": 810 }],
+    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "icon": ["icons/icon.png"] }
+}

@@ -59,6 +59,13 @@
         "fontkit": "1.9.0",
       },
     },
+    "apps/mobile": {
+      "name": "@lexdistill/mobile",
+      "version": "0.3.1",
+      "devDependencies": {
+        "@tauri-apps/cli": "2.13.1",
+      },
+    },
     "apps/web": {
       "name": "@lexdistill/web",
       "version": "0.3.1",
@@ -80,6 +87,7 @@
         "@lexdistill/speech": "workspace:*",
         "@lexdistill/tool-core": "workspace:*",
         "@tanstack/react-query": "^5.102.8",
+        "@tauri-apps/api": "2.13.0",
         "@yitom/chat-core": "0.1.21",
         "@yitom/chat-ui": "0.1.21",
         "canvas-confetti": "^1.9.4",
@@ -436,6 +444,8 @@
 
     "@lexdistill/lexicon": ["@lexdistill/lexicon@workspace:packages/lexicon"],
 
+    "@lexdistill/mobile": ["@lexdistill/mobile@workspace:apps/mobile"],
+
     "@lexdistill/protocol": ["@lexdistill/protocol@workspace:packages/protocol"],
 
     "@lexdistill/shared": ["@lexdistill/shared@workspace:packages/shared"],
@@ -761,6 +771,8 @@
     "@tanstack/query-core": ["@tanstack/query-core@5.102.8", "", {}, "sha512-ZNjkJ33CqvPNec/6lZBnHqLc3EVGPZ9ySLhYahU9TcuRFdmwXewuj0c4hwSWcGHqEUwcSrKeZ+oGcvPBqXcQcg=="],
 
     "@tanstack/react-query": ["@tanstack/react-query@5.102.8", "", { "dependencies": { "@tanstack/query-core": "5.102.8" }, "peerDependencies": { "react": "^18 || ^19" } }, "sha512-TYBea4OuXWD7MhaSHq069TWbFe7rcwWN6kzT7JF0OKi1K6c1gTv2IzD6A6ExJsCMozdkqBWeuIUZmu4KQg0O5A=="],
+
+    "@tauri-apps/api": ["@tauri-apps/api@2.13.0", "", {}, "sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA=="],
 
     "@tauri-apps/cli": ["@tauri-apps/cli@2.13.1", "", { "optionalDependencies": { "@tauri-apps/cli-darwin-arm64": "2.13.1", "@tauri-apps/cli-darwin-x64": "2.13.1", "@tauri-apps/cli-linux-arm-gnueabihf": "2.13.1", "@tauri-apps/cli-linux-arm64-gnu": "2.13.1", "@tauri-apps/cli-linux-arm64-musl": "2.13.1", "@tauri-apps/cli-linux-riscv64-gnu": "2.13.1", "@tauri-apps/cli-linux-x64-gnu": "2.13.1", "@tauri-apps/cli-linux-x64-musl": "2.13.1", "@tauri-apps/cli-win32-arm64-msvc": "2.13.1", "@tauri-apps/cli-win32-ia32-msvc": "2.13.1", "@tauri-apps/cli-win32-x64-msvc": "2.13.1" }, "bin": { "tauri": "tauri.js" } }, "sha512-vWZwWKQonYVj82KWxLXXfY4v6wao53t+yFaDvwe+widsox7UJ2yJlzM/RKPFRyjNABkg9RTG6m7QprmZuyHk7g=="],
 
