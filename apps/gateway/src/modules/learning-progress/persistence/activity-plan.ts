@@ -444,10 +444,11 @@ export async function getOrCreateDailyStudyPlan(
   deps: RepoDeps,
   userId: string,
   date?: string,
-  langOverride?: string
+  langOverride?: string,
+  options?: { preview?: boolean }
 ): Promise<Result<DailyStudyPlan, BusinessError>> {
   try {
-    return await hydrateDailyStudyPlan(deps, userId, date, langOverride);
+    return await hydrateDailyStudyPlan(deps, userId, date, langOverride, options);
   } catch (error) {
     return err(
       translateToBusinessError(error, {
@@ -580,7 +581,8 @@ export async function hydrateDailyStudyPlan(
   deps: RepoDeps,
   userId: string,
   date?: string,
-  langOverride?: string
+  langOverride?: string,
+  options?: { preview?: boolean }
 ): Promise<Result<DailyStudyPlan, BusinessError>> {
   const targetDate = date || getTodayString();
   const profileRes = await deps.repo.getLearnerProfile(userId, langOverride);
@@ -675,7 +677,7 @@ export async function hydrateDailyStudyPlan(
     if (practiceSignal && !templates.some((s) => s.id === PRACTICE_PLAN_STEP_ID)) {
       templates = appendPracticePlanStep(templates, practiceSignal.totalItems);
     }
-    if (templates !== parsedTemplates) {
+    if (!options?.preview && templates !== parsedTemplates) {
       await deps.db
         .update(dailyStudyPlans)
         .set({ stepsJson: JSON.stringify(templates) })
@@ -698,7 +700,7 @@ export async function hydrateDailyStudyPlan(
       completedStepIdsJson: JSON.stringify(completedStepIds),
       createdAt,
     };
-    if (existing) {
+    if (!options?.preview && existing) {
       await deps.db
         .update(dailyStudyPlans)
         .set({
@@ -706,7 +708,7 @@ export async function hydrateDailyStudyPlan(
           completedStepIdsJson: payload.completedStepIdsJson,
         })
         .where(eq(dailyStudyPlans.id, existing.id));
-    } else {
+    } else if (!options?.preview) {
       await deps.db.insert(dailyStudyPlans).values(payload);
     }
   }
@@ -747,7 +749,7 @@ export async function hydrateDailyStudyPlan(
       item.unit.id, { done: item.status === 'mastered', progressText: item.progress },
     ])),
   });
-  plan.warmup = getDailyWarmup(deps, planId, profile, targetDate);
+  plan.warmup = getDailyWarmup(deps, planId, profile, targetDate, options?.preview);
   if (profile.learnerLevel === 'INTERMEDIATE' || profile.learnerLevel === 'ADVANCED') {
     if (profile.studyGoal === 'DAILY_CONVERSATION') {
       if (plan.warmup.goal === profile.studyGoal) plan.focus = { kind: 'conversation' };

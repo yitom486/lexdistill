@@ -10,7 +10,8 @@ import { registerDictionaryTools } from '../../modules/dictionary/tools/register
 import { registerVocabularyLearningTools } from '../../modules/vocabulary-learning/tools/vocabulary-learning-tools.js';
 import { registerFlashcardsTools } from '../../modules/flashcards/tools/register-flashcards-tools.js';
 import { LearningContentTool } from '../../modules/learning-content/public.js';
-import { LearningPlanTool } from './learning-plan-tool.js';
+import { FlashcardReviewTool } from '../../modules/review/public.js';
+import { CompletePlanStepTool, LearningPlanTool } from './learning-plan-tool.js';
 import { UiNavigateTool, UiPresentTool } from './ui-command-tools.js';
 
 /**
@@ -37,6 +38,8 @@ export function registerGatewayTools(
   registry.register(new LearningContentTool(learnerRepo));
   registerLearningProgressTools(registry, learnerRepo, drizzle);
   registry.register(new LearningPlanTool(learnerRepo));
+  registry.register(new CompletePlanStepTool(learnerRepo));
+  registry.register(new FlashcardReviewTool(drizzle));
   registerCurriculumTools(registry, drizzle);
   registerLibraryTools(registry, drizzle);
   registerDictionaryTools(registry, drizzle);

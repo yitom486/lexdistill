@@ -33,7 +33,7 @@ describe('ui.navigate / ui.present（Client Tools）', () => {
     expect(UiNavigateInputSchema.safeParse({ target: 'NOWHERE' }).success).toBe(false);
     expect(UiNavigateInputSchema.safeParse({ target: 'QUIZ', openTutor: true }).success).toBe(true);
     expect(UiPresentInputSchema.safeParse({ surface: 'email' }).success).toBe(false);
-    expect(UiPresentInputSchema.safeParse({ surface: 'quiz' }).success).toBe(true);
+    expect(UiPresentInputSchema.safeParse({ surface: 'quiz' }).success).toBe(false);
   });
 
   it('execute 原样回显合法输入（副作用在前端）', async () => {
@@ -43,11 +43,7 @@ describe('ui.navigate / ui.present（Client Tools）', () => {
     if (!isOk(res)) return;
     expect(res.value).toEqual({ target: 'MISTAKES' });
 
-    const present = new UiPresentTool();
-    const res2 = await present.execute({ surface: 'cards' }, ctx);
-    expect(isOk(res2)).toBe(true);
-    if (!isOk(res2)) return;
-    expect(res2.value).toEqual({ surface: 'cards' });
+    expect(UiPresentInputSchema.safeParse({ surface: 'cards', questions: [] }).success).toBe(false);
   });
 
   it('注册表可取且非法输入在 registry 执行层被拒', async () => {

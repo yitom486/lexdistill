@@ -139,7 +139,7 @@ export interface AcpAdapterOptions {
   /** 把本轮 ToolDefinition 装成 ACP mcpServers（网关侧提供 HTTP 桥实现）。 */
   buildMcpServers: (
     tools: ToolDefinition[],
-    context?: { userId: string; sessionId: string; codeMode?: 'auto' | 'on' | 'off' | undefined } | undefined,
+    context?: { userId: string; sessionId: string; discoverTools?: boolean | undefined; codeMode?: 'auto' | 'on' | 'off' | undefined } | undefined,
   ) => Promise<unknown[]> | unknown[];
   /** 判别该 MCP spec 是否已在网关桥侧启用 Pi Code Mode（避免与 Agent 侧 PTC 重复套壳）。 */
   isGatewayCodemodeActive?: ((spec: unknown) => boolean) | undefined;
@@ -845,13 +845,14 @@ export class AcpAdapter implements AgentAdapter {
         userId: sessionOptions.userId,
         sessionId: sessionOptions.sessionId,
         codeMode: sessionOptions.codeMode,
+        discoverTools: sessionOptions.discoverTools,
       });
       tokens = this.options.resolveMcpToken
         ? mcpServers.map(spec => this.options.resolveMcpToken!(spec)).filter((token): token is string => !!token)
         : [];
       const mcpHealth = mcpServers.length > 0 ? this.options.resolveMcpHealth?.(mcpServers[0]) : undefined;
       const gatewayCodemode = mcpServers.some(spec => this.options.isGatewayCodemodeActive?.(spec));
-      const codeMode = gatewayCodemode
+      const codeMode = gatewayCodemode || sessionOptions.discoverTools
         ? 'off'
         : sessionOptions.codeMode === 'off'
           ? 'off'

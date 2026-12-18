@@ -17,6 +17,7 @@ import { AcpAgentSession } from '@lexdistill/agent-runtime';
 import { sanitizeSnapshotReading } from '../context/context-builder.js';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import type { AgentLane } from '../session/session-manager.js';
+import { SESSION_MCP_SERVER_NAME } from '../mcp/session-tool-bridge.js';
 import { resolveSessionTools, resolveTaskTools } from '../router/tool-catalog.js';
 import { runtimeSupportsSessionTools, resolveAgentRuntimeId } from '../router/runtime-catalog.js';
 import { checkProvenOptions } from '../router/model-effort-guard.js';
@@ -69,7 +70,7 @@ async function handleTurnSendInner(
       approvalPolicy?: string;
       threadId?: string;
       ephemeral?: boolean;
-      /** 显式工具 allowlist（业务名）：固定任务直接采用，不走关键词正则 */
+      /** 普通会话可收窄只读工具，固定任务使用网关预设 */
       tools?: string[];
       /** 固定任务 id（命中中央目录 TASK_TOOL_PRESETS 直接采用；未知 id 回退 tools/提示词） */
       task?: string;
@@ -169,7 +170,7 @@ async function handleTurnSendInner(
   let agentFailureMessage: string | undefined;
   // P3-C：保留 Agent 失败的结构化业务错误，供执行摘要翻译为用户友好状态（不泄漏栈）
   let agentFailureError: BusinessError | undefined;
-  // 请求的工具缺注册表实现时记名：回执透出，前端可直接提示用户重启网关，不让模型背锅。
+  // 记录当前会话不可用的工具，向前端回传名称。
   let toolWarnings: string[] = [];
   // ACP 新会话首轮身份前置（session/new 无 systemPrompt 字段，身份只能随首条消息下达）。
   let isNewAcpConversation = false;
@@ -177,7 +178,7 @@ async function handleTurnSendInner(
 
   // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
   let streamedFromAgent = false;
-  // 固定任务显式工具集优先（task 命中中央目录 > 自带 tools 字面量）；未声明走中央目录的意图+提示词子集（只在建新会话时生效）。
+  // 专用任务使用固定集合，普通回合只允许显式收窄只读集合。
   const preferredTools = Array.isArray(payload.agentOptions?.tools)
     ? payload.agentOptions.tools.filter((name): name is string => typeof name === 'string' && name.length > 0)
     : [];
@@ -185,23 +186,24 @@ async function handleTurnSendInner(
     typeof payload.agentOptions?.task === 'string' ? payload.agentOptions.task : undefined;
   const fixedTaskTools = resolveTaskTools(fixedTaskId);
   const requestedTools = fixedTaskTools ?? preferredTools;
-  // 意图感知 Tool 子集（READ 按意图、WRITE 须明示；只在建新会话时生效）
-  const standardNames = requestedTools.length > 0 ? requestedTools : resolveSessionTools({
-    ...(typeof intent === 'string' ? { intent } : {}),
-    userPrompt,
-  });
-  const resolvedNames = question ? [...tutorTools] : standardNames.filter(name => !tutorTools.some(tool => tool === name));
-  const dropped = resolvedNames.filter((name) => !server.toolRegistry.get(name));
+  const discoverTools = !question && requestedTools.length === 0;
+  const reads = resolveSessionTools({ intent: typeof intent === 'string' ? intent : undefined, userPrompt });
+  // A client-supplied list can narrow the read surface only. The gateway owns task presets.
+  const explicitReads = [...new Set(preferredTools)].filter(name => reads.includes(name));
+  const standardNames = fixedTaskTools ?? (preferredTools.length ? explicitReads : reads);
+  const resolvedNames = question ? [...tutorTools] : standardNames;
+  const dropped = (question || discoverTools ? resolvedNames : requestedTools)
+    .filter(name => !resolvedNames.includes(name) || !server.toolRegistry.get(name));
   if (dropped.length > 0) {
     toolWarnings = [...dropped];
-    console.warn(`[turn-tools] 注册表缺失请求工具（已丢弃，网关构建过期请重启到最新）: ${dropped.join(', ')}`);
+    console.warn(`[turn-tools] 工具未注册或不属于当前任务: ${dropped.join(', ')}`);
   }
   const learningTools = resolvedNames
     .map((name) => server.toolRegistry.get(name))
     .filter((tool): tool is ToolDefinition => Boolean(tool));
   // 缺工具与运行时门禁均为纯本地判定，一律在探针之前：被拦的回合不拉探针子进程、不建会话。
   if (requestedTools.length > 0 && learningTools.length === 0) {
-    reply = `当前网关缺少任务所需工具（${requestedTools.join('、')}），请把网关更新到最新构建后重启，再重发一次。`;
+    reply = `当前会话无法使用请求的工具（${requestedTools.join('、')}），请检查任务和网关版本。`;
     agentFailureError = new BusinessError('E_AGENT_TOOLS_MISSING', reply, 'AGENT_RUNTIME');
   }
   // 固定工具任务运行时门禁：任务要求模型经会话 MCP 调回网关工具并多轮协作；
@@ -234,7 +236,7 @@ async function handleTurnSendInner(
   // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
   //（续接旧线程工具不变，换会话不换线程等于没升）。
   let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
-  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferPersistent, userId, topic]);
+  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferPersistent, userId, topic, discoverTools]);
   const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
   if (agentSession && !reply) {
     const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
@@ -258,6 +260,7 @@ async function handleTurnSendInner(
       userId: string;
       tools?: ToolDefinition[];
       codeMode?: 'off';
+      discoverTools: boolean;
       model?: string;
       effort?: string;
       approvalPolicy?: string;
@@ -269,6 +272,7 @@ async function handleTurnSendInner(
       sessionId: `${envelope.sessionId}:${agentLane}`,
       userId,
       tools: learningTools,
+      discoverTools,
       ...(question ? { codeMode: 'off' as const } : {}),
     };
     if (preferredModel) sessionOpts.model = preferredModel;
@@ -342,8 +346,11 @@ async function handleTurnSendInner(
       || (agentThreadId ? server.acpLedger.ensureIdentityApplied(agentThreadId) : false);
     const runtimeCommand = agentLane === 'coach' && !audio && agentSession instanceof AcpAgentSession &&
       userPrompt.startsWith('/') && agentSession.describeControls().commands.includes(userPrompt.slice(1).split(/\s/,1)[0]!);
+    const toolGuide = discoverTools
+      ? `如需读取学习数据或操作应用，只用 ${SESSION_MCP_SERVER_NAME} 的 MCP 工具。先用 tools.search({}) 查看目录，用 tools.describe 查询参数，按照 via 字段选择调用入口。不要通过浏览器或文件操作应用。仅执行用户明确要求的更改，依据工具回执报告结果。\n`
+      : '';
     const sendMessage = needsIdentity && !runtimeCommand
-      ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n\n${userPrompt}`
+      ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n${toolGuide}\n${userPrompt}`
       : userPrompt;
     const target = fixedTaskId === 'vocabulary.explain' ? payload.agentOptions?.vocabularyTarget : undefined;
     const send = (instructions?: string) => streamAgent(server, turn, envelope.sessionId, agentSession,

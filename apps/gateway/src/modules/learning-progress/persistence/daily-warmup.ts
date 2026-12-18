@@ -10,8 +10,12 @@ function scope(userId: string, planId: string, language: string, date: string) {
 }
 const missing = () => new BusinessError('E_NOT_FOUND', '没有找到该语种的今日计划。', 'LEARNER_STATE');
 
-export function getDailyWarmup(deps: RepoDeps, planId: string, profile: LearnerProfile, date: string): DailyWarmup {
+export function getDailyWarmup(deps: RepoDeps, planId: string, profile: LearnerProfile, date: string, preview = false): DailyWarmup {
   const where = scope(profile.userId, planId, profile.targetLanguage, date);
+  if (preview) {
+    const row = deps.db.select({ raw: plans.warmupJson }).from(plans).where(where).get();
+    return viewWarmup(prepareWarmup(row?.raw ?? null, profile, date));
+  }
   return deps.db.transaction(tx => {
     const row = tx.select({ raw: plans.warmupJson }).from(plans).where(where).get();
     if (!row) throw missing();

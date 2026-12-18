@@ -9,7 +9,7 @@
 | [Gateway](../apps/gateway/src/runtime/gateway-runtime.ts) | 会话、消息分发、模型池及工具装配 | 学习领域依赖 [Agent 契约](../packages/agent-runtime/src/contracts)，由网关绑定具体运行时 |
 | [回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) | 结合 [学习快照](../apps/gateway/src/runtime/context/context-builder.ts)和用户选项处理一次请求 | 生产回合走 ACP，不恢复静态快查。沿用用户的模型配置 |
 | [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本、图像及原音送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共享 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts) 和配置校验 |
-| [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 选择会话可见工具，固定任务优先。回合处理器还接收显式工具名，按注册表取实现 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
+| [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 固定任务按预设选取。普通会话只能通过显式列表缩小读取范围 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
 | [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
 | [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
 
@@ -40,7 +40,17 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 
 原生交互带工具时须在 5 秒内观察到该会话 MCP 端点完成 tools/list。连接成功、模型完成、SDK 定向工具调用和模型主动调用分别验收。固定词汇讲解只放行已验证的运行时。
 
-会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。对话只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入既有审批流程。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，120 秒内可确认匹配的迟到 DELETE。该摘要不允许工具调用、重连或读取历史，确认也不会延长时限。
+会话桥按工具声明发布 MCP 只读提示，Code Mode 仅在所有工具均为 READ 时标为只读。[原生审批](../apps/gateway/src/infrastructure/acp/native-mcp.ts) 只接收当前线程和回合的单次 MCP 工具确认，不处理要求额外输入的表单。固定任务只允许已发现的本会话端点中 SERVER 的 READ 和 WRITE 工具进入审批。普通会话按实际暴露的入口验证，操作另按业务名审批。停止后立即撤权。排空在途工具并成功关闭后，网关最多保留 64 个端点与会话的联合摘要，120 秒内可确认匹配的迟到 DELETE。该摘要不允许工具调用、重连或读取历史，确认也不会延长时限。
+
+#### 主聊工具与执行回执
+
+普通会话通过 [tools.search 和 tools.describe](../apps/gateway/src/runtime/mcp/tool-discovery.ts) 获取当前目录和对应参数。传空对象列出全表，也能按原名或描述过滤。返回的 `via` 指明调用入口。用户身份由网关绑定，模型不能指定其他用户或提交 TTS 凭据。客户端提交的工具名不能扩大会话范围。
+
+- 开启 Code Mode 时，`codemode` 只装载本轮的服务端读工具，`tools.execute` 逐个调用其他操作。关闭时查询也走 `tools.execute`。查询词和提示词不授予写权限。
+- [回合授权](../apps/gateway/src/runtime/mcp/turn-actions.ts) 使用当前 ACP 会话的审批策略。普通操作遵循自动模式。读取本地 APKG 和推送到 Anki 另行确认。中断、回合结束和端点撤销会取消待确认的操作。
+- 网关仅把校验与授权后的 `ui.navigate`、`ui.present` 标记为前端可执行命令。普通 ACP 工具活动只供展示。原连接须在 10 秒内用同一调用 ID、同一工具名回传成功。失败、超时或迟到的回执不能证明操作成功。
+- `learning.plan` 预览计划与热身内容，`learning.complete_step` 走现有步骤校验。错题攻克走 `mistakes.resolve`。复习走 `flashcards.review`，必须回传 `flashcards.due` 返回的原始 `dueAt` 作为 `expectedDueAt`。复习与 HTTP 入口共用 FSRS 计算和事务。重复提交旧到期时间失败。
+- `learning.progress` 保留答题记录、错题记录、技能练习。技能累计由 `recordSkillAttempt` 计算，不接受模型直接填写熟练度。主聊查词使用 `referenceOnly`，避免后台检索重复计入遇词记录。
 
 真实验证使用已登录 ChatGPT 的额度。仅在用户授权范围内显式运行，常规门禁不自动发模型请求。验证使用合成数据、临时目录及独立台账，不向模型提供用户学习库。恢复模式会留下可恢复的 CLI 会话历史。
 
@@ -49,6 +59,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 | 1 | [native-luna-probe](../apps/gateway/src/__tests__/native-luna-probe.test.ts) | 临时只读会话取随机码、传码和回执 |
 | resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
 | cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
+| coach-tools | 同上 | 合成卡片的随机编号和导航目标。核对真实 MCP 调用记录，界面回执为模拟。前端另用 [WebSocket 测试](../apps/web/src/lib/gateway-commands.test.ts) 核对状态变化 |
 | tutor | 同上 | 用随机编号验证超过 6000 字符的材料、真实 MCP 回执、同一专题跨题续接与主对话隔离 |
 | controls | 同上 | 核对创建分支、严格恢复、回退后继续提问及原对话记录。会在 CLI 中留下合成练习的历史 |
 | steer | 同上 | 首个文本增量后追加随机编号，核对回执和实际回答 |

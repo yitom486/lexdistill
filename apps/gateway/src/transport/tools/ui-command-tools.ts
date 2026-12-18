@@ -33,7 +33,7 @@ export const UiPresentInputSchema = z.object({
   surface: z.enum(['quiz', 'cards', 'kana_drill', 'hangul_drill', 'reading_quiz', 'writing']),
   layout: z.enum(['SPLIT_PASSAGE_QUESTIONS', 'SINGLE_COLUMN']).optional(),
   collectionId: z.string().optional(),
-  questions: z.array(GeneratedQuestionSchema).optional(),
+  questions: z.array(GeneratedQuestionSchema).min(1),
   stepIndex: z.number().int().nonnegative().optional(),
   passageId: z.string().optional(),
 });

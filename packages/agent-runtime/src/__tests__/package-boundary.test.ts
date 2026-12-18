@@ -412,7 +412,7 @@ describe('M1-1 package 依赖方向', () => {
 
   it('gateway 学习入口一律走 learning（删包即断链，安装与类型检查兜底）', async () => {
     for (const file of [
-      'modules/review/http/review-routes.ts',
+      'modules/review/public.ts',
       'modules/review/__tests__/review-commit.test.ts',
     ]) {
       const text = await readFile(join(repoRoot(), 'apps', 'gateway', 'src', file), 'utf-8');

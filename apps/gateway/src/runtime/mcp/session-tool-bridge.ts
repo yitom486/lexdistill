@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { context as otelContext, ROOT_CONTEXT, SpanStatusCode, type Context } from '@opentelemetry/api';
 import { z } from 'zod';
-import { toolInput } from '../../infrastructure/mcp/tool-input.js';
+import { createDiscovery, discoveryNames, readCodeHelp } from './tool-discovery.js';
+import type { TurnActions } from './turn-actions.js';
+import { toolInput, toolObject } from '../../infrastructure/mcp/tool-input.js';
 import { createMcpHandler, isLegacyRequest, type McpHttpHandler, McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { McpConnectionHealth } from '@yitom/acp-client';
 import type { ToolDefinition } from '@lexdistill/tool-core';
@@ -27,9 +29,11 @@ import {
 export interface SessionToolCallContext {
   userId: string;
   sessionId: string;
+  referenceOnly?: boolean;
 }
 
 export interface SessionToolBridgeDeps {
+  coach?: { actions: () => ToolDefinition[]; turns: TurnActions };
   execute: (
     toolName: string,
     args: unknown,
@@ -80,6 +84,8 @@ export interface SessionMcpServerSpec {
 
 interface BridgeEntry {
   pending: Set<Promise<unknown>>;
+  revoked: AbortController;
+  scoped?: Map<string, ToolDefinition> | undefined;
   modern: McpHttpHandler;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
@@ -153,17 +159,34 @@ export class SessionToolBridge {
     toolName: string,
     args: unknown,
     context: SessionToolCallContext,
+    action = false,
   ): Promise<Result<unknown, BusinessError>> {
     const entry = this.entries.get(token);
     if (!entry) return err(new BusinessError('E_TOOL_REVOKED', '工具授权已撤销。', 'VALIDATION'));
-    const pending = this.executeTool(token, toolName, args, context);
+    const input = z.record(z.unknown()).safeParse(args);
+    if (!input.success || (Object.hasOwn(input.data, 'userId') && input.data['userId'] !== context.userId)) {
+      return err(new BusinessError('E_TOOL_INPUT', '工具参数或用户身份无效。', 'VALIDATION'));
+    }
+    const tool = entry.scoped?.get(toolName);
+    if (entry.scoped && (!tool || 'tts' in input.data)) {
+      return err(new BusinessError('E_TOOL_SCOPE', '工具或参数不在会话范围内。', 'VALIDATION'));
+    }
+    if (tool && 'userId' in toolObject(tool.schema).shape) input.data['userId'] = context.userId;
+    if (tool && !tool.schema.safeParse(input.data).success) {
+      return err(new BusinessError('E_TOOL_INPUT', '参数无效，请用 tools.describe 核对。', 'VALIDATION'));
+    }
+    const pending = this.executeTool(token, toolName, input.data, context, action ? tool : undefined, entry.revoked.signal);
     entry.pending.add(pending);
     try { return await pending; }
     finally { entry.pending.delete(pending); }
   }
 
-  private async executeTool(token: string, toolName: string, args: unknown, context: SessionToolCallContext) {
-    const executeTool = () => this.deps.execute(toolName, args, context);
+  private async executeTool(token: string, toolName: string, args: unknown, context: SessionToolCallContext,
+    action: ToolDefinition | undefined, revoked: AbortSignal) {
+    const execute = () => this.deps.execute(toolName, args, context);
+    const executeTool = () => action
+      ? this.deps.coach!.turns.run(context.sessionId, action, args, revoked, execute)
+      : execute();
     const res = this.deps.telemetry
       ? await this.deps.telemetry.withAgentSpan('mcp.tool_call', async span => {
           const outcome = await executeTool();
@@ -193,13 +216,15 @@ export class SessionToolBridge {
     userId: string,
     sessionId: string,
     tools: ToolDefinition[],
-    options?: { codeMode?: SessionCodeMode | undefined },
+    options?: { discoverTools?: boolean | undefined; codeMode?: SessionCodeMode | undefined },
   ): { token: string; spec: SessionMcpServerSpec; health: McpConnectionHealth; codemodeEnabled: boolean } {
     const token = `st-${randomUUID()}`;
     const makeServer = () => new McpServer({ name: 'lexdistill-session-tools', version: '1.0.0' });
     let register: (target: McpServer) => void;
     const health = new McpConnectionHealth();
-    const context: SessionToolCallContext = { userId, sessionId };
+    const actions = options?.discoverTools ? this.deps.coach?.actions() : undefined;
+    if (options?.discoverTools && !actions) throw new Error('Missing coach action binding');
+    const context: SessionToolCallContext = { userId, sessionId, ...(actions ? { referenceOnly: true } : {}) };
     const effectiveMode: SessionCodeMode =
       options?.codeMode
       ?? this.deps.codeMode
@@ -209,6 +234,9 @@ export class SessionToolBridge {
     const eligible = tools.filter(tool => tool.location === 'SERVER' &&
       (tool.permission === 'READ' || tool.permission === 'WRITE'));
     const codemodeEnabled = shouldEnableSessionCodemode(tools.length, effectiveMode, minTools);
+
+    const discover = actions && createDiscovery(tools, actions, codemodeEnabled,
+      (name, args, action) => this.invokeTool(token, name, args, context, action));
 
     let disposeCodemode: (() => Promise<void>) | undefined;
     if (codemodeEnabled) {
@@ -224,7 +252,7 @@ export class SessionToolBridge {
         server.registerTool(
           'codemode',
           {
-            description: runner.description,
+            description: discover ? readCodeHelp : runner.description,
             annotations: { readOnlyHint: tools.every(tool => tool.permission === 'READ') },
             inputSchema: toolInput(z.object({
               code: z.string().min(1).describe('Async JavaScript body calling `await tools.<name>(args)`'),
@@ -254,6 +282,7 @@ export class SessionToolBridge {
       };
     } else {
       register = server => {
+        if (discover) return;
         for (const tool of tools) {
           server.registerTool(
             tool.name,
@@ -278,6 +307,7 @@ export class SessionToolBridge {
     const factory = () => {
       const instance = makeServer();
       register(instance);
+      discover?.(instance);
       return instance;
     };
     const modern = createMcpHandler(factory, { legacy: 'reject' });
@@ -293,7 +323,9 @@ export class SessionToolBridge {
       disposeCodemode,
       createdAt: Date.now(),
       pending: new Set(),
-      approvalTools: new Set(codemodeEnabled
+      revoked: new AbortController(),
+      scoped: actions ? new Map([...tools, ...actions].map(tool => [tool.name, tool])) : undefined,
+      approvalTools: discover ? new Set([...discoveryNames, ...(codemodeEnabled ? ['codemode'] : [])]) : new Set(codemodeEnabled
         ? (eligible.length === tools.length ? ['codemode'] : [])
         : eligible.map(tool => tool.name)),
       ...context,
@@ -361,6 +393,7 @@ export class SessionToolBridge {
     const entry = this.entries.get(token);
     if (!entry) return;
     this.entries.delete(token);
+    entry.revoked.abort();
     this.records.delete(token);
     const sessionId = entry.transport.sessionId;
     entry.health.closed(entry.transport);

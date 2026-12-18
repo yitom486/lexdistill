@@ -11,43 +11,39 @@ import {
   type Result,
   BusinessError,
   extractErrorText,
+  inferLanguageFromSkillId,
   isOk,
 } from '@lexdistill/shared';
+import { recordSkillAttempt } from '@lexdistill/learning';
 import type { LearnerRepository } from '@lexdistill/learner-core';
 import { createMistakeEntry } from '@lexdistill/learner-core';
-import type { GeneratedQuestion, QuizGradingResult } from '@lexdistill/protocol';
+import { GeneratedQuestionSchema, QuizGradingResultSchema } from '@lexdistill/protocol';
 
 export const LearningProgressInputSchema = z.object({
   action: z.enum([
     'record_mistake',
-    'resolve_mistake',
     'upsert_skill',
-    'review_card',
     'record_quiz_attempt',
   ]),
-  mistakeId: z.string().optional(),
-  cardId: z.string().optional(),
-  rating: z.enum(['AGAIN', 'HARD', 'GOOD', 'EASY']).optional(),
   skillId: z.string().optional(),
   skillName: z.string().optional(),
-  proficiency: z.number().min(0).max(1).optional(),
   questionId: z.string().optional(),
   userAnswer: z.string().optional(),
   isCorrect: z.boolean().optional(),
-  score: z.number().optional(),
+  score: z.number().finite().optional(),
   testedSkillId: z.string().optional(),
-  question: z.record(z.unknown()).optional(),
-  grading: z.record(z.unknown()).optional(),
-});
+  question: GeneratedQuestionSchema.optional(),
+  grading: QuizGradingResultSchema.optional(),
+}).strict();
 
-export type LearningProgressInput = z.infer<typeof LearningProgressInputSchema>;
+export type LearningProgressInput = z.input<typeof LearningProgressInputSchema>;
 
 export class LearningProgressTool
   implements ToolDefinition<LearningProgressInput, { ok: true; action: string }>
 {
   public readonly name = 'learning.progress';
   public readonly description =
-    '学情写入：错题入库/攻克、技能熟练度回写、卡片复习结果、做题尝试记录。';
+    '记录错题（question、grading、userAnswer）、技能练习（skillId、isCorrect，熟练度由系统计算）或答题（questionId、userAnswer、score、testedSkillId、isCorrect）。';
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.WRITE;
   public readonly schema = LearningProgressInputSchema;
@@ -61,56 +57,51 @@ export class LearningProgressTool
     try {
       switch (input.action) {
         case 'record_quiz_attempt': {
-          await this.learnerRepo.recordQuizAttempt({
-            id: `att_${Date.now()}`,
+          if (!input.questionId?.trim() || !input.testedSkillId?.trim() || input.score === undefined ||
+              input.userAnswer === undefined || input.isCorrect === undefined) {
+            return err(new BusinessError('E_INVALID_INPUT', '需要真实题号、作答、分数、正误及技能。', 'VALIDATION'));
+          }
+          const written = await this.learnerRepo.recordQuizAttempt({
+            id: `att_${crypto.randomUUID()}`,
             userId: context.userId,
-            questionId: input.questionId || 'unknown',
-            userAnswer: input.userAnswer || '',
-            isCorrect: Boolean(input.isCorrect),
-            score: input.score ?? 0,
+            questionId: input.questionId,
+            userAnswer: input.userAnswer,
+            isCorrect: input.isCorrect,
+            score: input.score,
             timeSpentMs: 0,
-            testedSkillId: input.testedSkillId || 'general',
+            testedSkillId: input.testedSkillId,
             createdAt: new Date().toISOString(),
           });
+          if (!written.ok) return written;
           return ok({ ok: true, action: input.action });
         }
         case 'record_mistake': {
-          if (!input.question || !input.grading) {
-            return err(
-              new BusinessError('E_INVALID_INPUT', '录入错题需要 question 与 grading', 'VALIDATION')
-            );
+          const question = GeneratedQuestionSchema.safeParse(input.question);
+          const grading = QuizGradingResultSchema.safeParse(input.grading);
+          if (!question.success || !grading.success || input.userAnswer === undefined) {
+            return err(new BusinessError('E_INVALID_INPUT', '录入错题需要完整题目、作答与评分。', 'VALIDATION'));
           }
-          const mistake = createMistakeEntry(
-            context.userId,
-            input.question as unknown as GeneratedQuestion,
-            input.userAnswer || '',
-            input.grading as unknown as QuizGradingResult
-          );
+          const mistake = createMistakeEntry(context.userId, question.data, input.userAnswer, grading.data);
           const res = await this.learnerRepo.saveMistake(mistake);
           if (!isOk(res)) return res;
           return ok({ ok: true, action: input.action });
         }
         case 'upsert_skill': {
-          if (!input.skillId) {
-            return err(new BusinessError('E_INVALID_INPUT', '需要 skillId', 'VALIDATION'));
+          const { skillId, isCorrect } = input;
+          if (!skillId?.trim() || isCorrect === undefined) {
+            return err(new BusinessError('E_INVALID_INPUT', '需要 skillId 和 isCorrect', 'VALIDATION'));
           }
-          const res = await this.learnerRepo.saveSkillMetric(context.userId, {
-            id: input.skillId,
-            dimension: 'GRAMMAR',
-            name: input.skillName || input.skillId,
-            proficiency: input.proficiency ?? 0.5,
-            totalAttempts: 1,
-            correctAttempts: input.isCorrect ? 1 : 0,
-            consecutiveErrors: input.isCorrect ? 0 : 1,
-            status: (input.proficiency ?? 0.5) < 0.6 ? 'WEAKNESS' : 'NORMAL',
-          });
+          const profile = await this.learnerRepo.getProfileSnapshot(context.userId, inferLanguageFromSkillId(skillId));
+          if (!profile.ok) return profile;
+          const previous = profile.value.allMetrics.find(metric => metric.id === skillId);
+          const next = recordSkillAttempt(previous ?? {
+            id: skillId, name: input.skillName || skillId, dimension: 'GRAMMAR',
+            proficiency: 0, totalAttempts: 0, correctAttempts: 0, consecutiveErrors: 0, status: 'NORMAL',
+          }, isCorrect);
+          const res = await this.learnerRepo.saveSkillMetric(context.userId, next);
           if (!isOk(res)) return res;
           return ok({ ok: true, action: input.action });
         }
-        case 'resolve_mistake':
-        case 'review_card':
-          // 具体攻克/复习逻辑已由专用 HTTP/WS 路径覆盖；此处作可编排占位
-          return ok({ ok: true, action: input.action });
         default:
           return err(
             new BusinessError('E_INVALID_INPUT', `未知 progress action`, 'VALIDATION')

@@ -1,4 +1,4 @@
-import type { AgentInput, AgentSession } from '@lexdistill/agent-runtime';
+import { AcpAgentSession, type AgentInput, type AgentSession } from '@lexdistill/agent-runtime';
 import { WsEventTypes, type WsEnvelope } from '@lexdistill/protocol';
 import { BusinessError, err, generateId, ok, type Result } from '@lexdistill/shared';
 import type { GatewayServer } from '../gateway-runtime.js';
@@ -19,6 +19,17 @@ export async function streamAgent(
   turn.session = session;
   turn.sending = true;
   server.telemetry.addActiveEvent('model.request');
+  const unbind = server.turnActions.bind(session.sessionId, sessionId, async (name, args, signal) => {
+    if (!(session instanceof AcpAgentSession) || turn.stopping || turn.sealed) return false;
+    const preview = JSON.stringify(args).slice(0, 320);
+    const decision = await session.requestPermission({
+      allowOptionId: 'allow_once', signal, mcpToolName: name,
+      toolCall: { title: `${name} ${preview}` },
+      nonAutoApprovable: name === 'flashcards.apkg_analyze' || name === 'flashcards.anki_push',
+    });
+    return decision.outcome === 'selected' && decision.optionId === 'allow_once';
+  }, command => publish(WsEventTypes.AGENT_TOOL_CALL, { ...command, clientCommand: true }));
+  void turn.requested.promise.then(unbind);
   let text = '';
   let error: BusinessError | undefined;
   try {
@@ -62,6 +73,7 @@ export async function streamAgent(
   } catch (cause) {
     if (cause instanceof BusinessError) error = cause;
   } finally {
+    unbind();
     if (!turn.stopping) turn.sending = false;
   }
   turn.check();

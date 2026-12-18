@@ -153,7 +153,7 @@ export async function handleTurnSteer(
  * 本处理仅做接收确认、永不报错——成功执行的工具绝不能再弹出 error toast。
  */
 export async function handleToolResult(
-  _server: GatewayServer,
+  server: GatewayServer,
   envelope: WsEnvelope
 ): Promise<Result<WsEnvelope, BusinessError>> {
   const payload = (envelope.payload ?? {}) as {
@@ -161,6 +161,7 @@ export async function handleToolResult(
     toolName?: unknown;
     ok?: unknown;
   };
+  server.turnActions.settle(envelope.sessionId, payload);
   const toolName = typeof payload.toolName === 'string' ? payload.toolName : 'unknown';
   return ok({
     version: '1.0',

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import {
-  BASE_TOOLS,
+  BASE_TOOLS, COACH_ACTIONS,
   TASK_TOOL_PRESETS,
   VOCABULARY_EXPLAIN_TOOLS,
   resolveSessionTools,
@@ -20,7 +20,7 @@ describe('tool-catalog（中央目录）', () => {
       });
       const dedicated = ['learning.submit_grade', 'library.propose_toc',
         'tutor_current_question', 'tutor_lookup_word', 'tutor_read_material'];
-      expect(registry.list().map(tool => tool.name).sort()).toEqual([...session, ...dedicated].sort());
+      expect(registry.list().map(tool => tool.name).sort()).toEqual([...session, ...COACH_ACTIONS, ...dedicated].sort());
     } finally {
       repo.getRawDb().close();
     }
@@ -31,7 +31,7 @@ describe('tool-catalog（中央目录）', () => {
     const baseline = tools('【原音】听英文录音，禁止使用工具。');
     expect(tools('【原音】听新的英文录音，不要其他文字或工具。')).toEqual(baseline);
     expect(tools('不要删除草稿')).not.toContain('flashcards.draft_dismiss');
-    expect(tools('把这条草稿删掉')).toContain('flashcards.draft_dismiss');
+    expect(tools('把这条草稿删掉')).not.toContain('flashcards.draft_dismiss');
   });
 
   it('词汇讲解任务集固定三件套，不受提示词干扰', () => {
@@ -47,7 +47,7 @@ describe('tool-catalog（中央目录）', () => {
   });
 
   it('每个意图只追加明确请求的工具，混合提示不会重复注册', () => {
-    const coach = ['mistakes.list', 'flashcards.due', 'flashcards.render', 'learning.encounters', 'vocabulary.learning.context'];
+    const coach = ['flashcards.drafts_list', 'mistakes.list', 'flashcards.due', 'flashcards.render', 'learning.encounters', 'vocabulary.learning.context'];
     const cases = [
       ['FREE_COACH', coach],
       ['EXPLAIN', ['mistakes.list', 'flashcards.render']],
@@ -61,12 +61,9 @@ describe('tool-catalog（中央目录）', () => {
     for (const [intent, reads] of cases) {
       const base = [...BASE_TOOLS, ...reads];
       expect(resolveSessionTools({ intent, userPrompt: '随便聊聊' })).toEqual(base);
-      expect(resolveSessionTools({ intent, userPrompt: '收藏这个生词并标为已会' }))
-        .toEqual([...base, 'flashcards.collect', 'mistakes.resolve']);
-      const anki = resolveSessionTools({ intent, userPrompt: '导入我的Anki牌组' });
-      expect(anki).toEqual([...new Set([...base, 'flashcards.anki_push', 'flashcards.render', 'flashcards.apkg_analyze'])]);
-      const explain = resolveSessionTools({ intent, userPrompt: '生成AI讲解并保存讲解' });
-      expect(explain).toEqual([...new Set([...base, 'vocabulary.learning.context', 'vocabulary.learning.submit'])]);
+      for (const userPrompt of ['收藏这个生词并标为已会', '导入我的Anki牌组并推送', 'do not save']) {
+        expect(resolveSessionTools({ intent, userPrompt })).toEqual(base);
+      }
     }
   });
 

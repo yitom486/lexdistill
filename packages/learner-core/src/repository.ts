@@ -99,7 +99,8 @@ export interface LearnerRepository {
   getOrCreateDailyStudyPlan(
     userId: string,
     date?: string,
-    language?: string
+    language?: string,
+    options?: { preview?: boolean }
   ): Promise<Result<DailyStudyPlan, BusinessError>>;
   completeDailyPlanStep(
     userId: string,

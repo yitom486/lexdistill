@@ -18,6 +18,7 @@ export interface CreateSessionOptions {
   /** 恢复策略：默认允许失败回退新建（restore-or-create）；严格模式传 restore-only */
   restorePolicy?: 'restore-or-create' | 'restore-only' | undefined;
   /** 会话级 Code Mode（'auto' 按工具阈值由网关按需启用；'on'/'off' 显式覆盖） */
+  discoverTools?: boolean | undefined;
   codeMode?: 'auto' | 'on' | 'off' | undefined;
   /** false=落盘持久化；默认 true（临时） */
   ephemeral?: boolean;

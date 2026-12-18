@@ -113,7 +113,7 @@ export class AcpAdapterPool {
           context?.userId ?? 'unknown',
           context?.sessionId ?? 'unknown',
           tools,
-          context?.codeMode ? { codeMode: context.codeMode } : undefined,
+          { codeMode: context?.codeMode, discoverTools: context?.discoverTools },
         );
         this.specTokens.set(created.spec, created.token);
         return [created.spec];

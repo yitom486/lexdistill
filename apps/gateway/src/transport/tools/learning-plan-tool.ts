@@ -15,7 +15,6 @@ import { createProposal, type PracticeProposal } from '../../modules/practice/ap
 export const LearningPlanInputSchema = z.object({
   action: z.enum([
     'get',
-    'complete_step',
     // P5：模板与运行只读查询（AI 只读层）
     'list_templates',
     'get_template',
@@ -24,7 +23,6 @@ export const LearningPlanInputSchema = z.object({
     // P5-PhaseD：AI 计划建议（只建议，不保存；apply 走 UI HTTP 令牌确认）
     'propose',
   ]),
-  stepId: z.string().optional(),
   date: z.string().optional(),
   // list_templates / propose
   language: z.enum(['en', 'ja', 'ko']).optional(),
@@ -45,7 +43,7 @@ export interface LearningPlanPreview {
 }
 
 /**
- * 当日学习计划：读取冻结步骤顺序，或把某一步记为已完成。
+ * 当日学习计划：按已保存的顺序预览，不写回步骤。
  * 完成态优先由打卡/FSRS/错题实时叠加；complete_step 用于无法自动计量的步骤。
  *
  * P5 扩展：list_templates / get_template / preview_template / get_today_run 为 AI 只读层，
@@ -54,9 +52,9 @@ export interface LearningPlanPreview {
 export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unknown> {
   public readonly name = 'learning.plan';
   public readonly description =
-    '获取今日学习计划、标记步骤完成，或只读查询练习计划模板与当日运行。模板保存/删除走 HTTP Mutation。';
+    '查看今日计划、练习模板与运行，或生成计划建议。模板保存/删除走 HTTP Mutation。';
   public readonly location = ToolLocations.SERVER;
-  public readonly permission = ToolPermissions.WRITE;
+  public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
 
   constructor(private readonly learnerRepo: LearnerRepository) {}
@@ -67,13 +65,7 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
   ): Promise<Result<unknown, BusinessError>> {
     switch (input.action) {
       case 'get':
-        return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date);
-      case 'complete_step': {
-        if (!input.stepId) {
-          return err(new BusinessError('E_INVALID_INPUT', '标记完成需要 stepId', 'VALIDATION'));
-        }
-        return this.learnerRepo.completeDailyPlanStep(context.userId, input.stepId, input.date);
-      }
+        return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });
       case 'list_templates':
         return this.learnerRepo.listPracticePlanTemplates(context.userId, {
           language: input.language,
@@ -143,5 +135,21 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
       estimatedMinutes: Math.max(1, Math.round(estimatedMinutes)),
       blocks,
     });
+  }
+}
+
+export class CompletePlanStepTool {
+  readonly name = 'learning.complete_step';
+  readonly location = ToolLocations.SERVER;
+  readonly permission = ToolPermissions.WRITE;
+  readonly description = '确认学习者已完成指定计划步骤，必须使用计划中的真实步骤 ID。';
+  readonly schema = z.object({
+    stepId: z.string().trim().min(1), date: z.string().optional(), language: z.enum(['en', 'ja', 'ko']).optional(),
+  }).strict();
+
+  constructor(private readonly repo: LearnerRepository) {}
+
+  execute(input: z.infer<typeof this.schema>, context: ToolExecutionContext) {
+    return this.repo.completeDailyPlanStep(context.userId, input.stepId, input.date, input.language);
   }
 }

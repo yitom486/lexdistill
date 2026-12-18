@@ -320,3 +320,41 @@ it.skipIf(mode !== 'steer')('receives a new code while a real native reply is st
     if (!response.ok) throw response.error;
     expect(response.value.payload).toMatchObject({status:'COMPLETED',finalOutput:expect.stringContaining(code)});
   }), 160_000);
+
+it.skipIf(mode !== 'coach-tools')('discovers due cards, reads a random card and requests navigation through native ACP', () =>
+  withGateway(async (gateway, repo, sessionId) => {
+    await repo.updateLearnerProfile(userId, { targetLanguage: 'ja' });
+    const seeds = await repo.getDueCards('student_web_01', 1, { language: 'ja', dueOnly: true });
+    if (!seeds.ok || !seeds.value[0]) throw new Error('missing fixture');
+    const id = 'probe-' + crypto.randomUUID();
+    const saved = await repo.saveCard({ ...seeds.value[0], id, userId });
+    if (!saved.ok) throw saved.error;
+    const due = await repo.getDueCards(userId, 50, { dueOnly: true });
+    expect(due.ok && due.value.some(c => c.id === id)).toBe(true);
+    const targets: string[] = [];
+    const response = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never' },
+      input: '请查看我所有到期的复习卡，告诉我编号以 probe- 开头的那张卡的完整编号。接着切换到卡片页面。不要给卡片评分。',
+    }), event => {
+      if (event.type !== WsEventTypes.AGENT_TOOL_CALL) return;
+      const command = event.payload as { clientCommand?: boolean; callId: string; toolName: string; args: { target: string } };
+      if (!command.clientCommand) return;
+      targets.push(command.args.target);
+      void gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TOOL_RESULT, {
+        toolName: command.toolName, callId: command.callId, ok: command.args.target === 'CARDS',
+      }));
+    });
+    if (!response.ok) throw response.error;
+    const turn = response.value.payload as { status: string; finalOutput: string; failure?: { code: string } };
+    const session = gateway.sessionManager.getAgentSession(sessionId, 'coach');
+    if (!(session instanceof AcpAgentSession)) throw new Error('Missing live coach');
+    const calls = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token))
+      .filter(call => call.ok).map(call => call.toolName);
+    console.info('live coach', { calls, status: turn.status, failure: turn.failure?.code, read: turn.finalOutput?.includes(id), targets });
+    expect(turn.status).toBe('COMPLETED');
+    expect(turn.finalOutput).toContain(id);
+    expect(targets).toEqual(['CARDS']);
+    expect(calls).toContain('flashcards.due');
+    expect(calls).toContain('ui.navigate');
+    expect(calls).not.toContain('flashcards.review');
+  }), 160_000);

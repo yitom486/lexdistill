@@ -4,6 +4,8 @@ import { ActiveTurns, type TurnLimits } from './session/active-turns.js';
 import { SessionManager } from './session/session-manager.js';
 import { ContextBuilder } from './context/context-builder.js';
 import { ToolRouter } from './router/tool-router.js';
+import { TurnActions } from './mcp/turn-actions.js';
+import { COACH_ACTIONS } from './router/tool-catalog.js';
 import { SessionToolBridge } from './mcp/session-tool-bridge.js';
 import { AcpAdapterPool } from '../infrastructure/acp/acp-adapter-pool.js';
 import { resolveAgentRuntimeId } from './router/runtime-catalog.js';
@@ -64,6 +66,7 @@ export class GatewayServer {
   /** 默认 Agent 适配器（codex-native 温复用池实例）。 */
   public readonly agentAdapter: AgentAdapter;
   /** 会话级工具 MCP 桥（ACP 多运行时底座；基址由启动层 listen 后绑定）。 */
+  public readonly turnActions = new TurnActions();
   public readonly sessionToolBridge: SessionToolBridge;
   public mcpBaseUrl = 'http://127.0.0.1:8080';
   /** ACP 适配器池（按 runtime 温复用；默认适配器即 codex-native 池实例）。 */
@@ -150,6 +153,14 @@ export class GatewayServer {
     this.activeTurns = new ActiveTurns(this.sessionManager, limits);
     this.telemetry = telemetry ?? createTelemetryRuntime({ dbPath: ':memory:' });
     this.sessionToolBridge = new SessionToolBridge({
+      coach: {
+        turns: this.turnActions,
+        actions: () => COACH_ACTIONS.map(name => {
+          const tool = this.toolRegistry.get(name);
+          if (!tool) throw new Error(`Missing coach action: ${name}`);
+          return tool;
+        }),
+      },
       execute: (toolName, args, context) => this.toolRegistry.execute(toolName, args, context),
       resolveBaseUrl: () => this.mcpBaseUrl,
       telemetry: this.telemetry,

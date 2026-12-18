@@ -2,54 +2,21 @@ import { describe, expect, it } from 'bun:test';
 import { resolveSessionTools } from '../runtime/router/tool-catalog.js';
 
 describe('resolveSessionTools', () => {
-  it('默认意图：基线 9 个 + 只读三件套，不开写', () => {
-    const tools = resolveSessionTools({ userPrompt: '随便聊聊' });
-    for (const base of [
-      'learning.content',
-      'learning.assess',
-      'learning.progress',
-      'learning.plan',
-      'learning.curriculum',
-      'learning.library',
-      'dictionary.lookup',
-      'ui.navigate',
-      'ui.present',
-    ]) {
-      expect(tools.includes(base)).toBe(true);
+  it('主聊的读工具固定，任何语种的提示词都不能给 Code Mode 加写权限', () => {
+    const baseline = resolveSessionTools({ userPrompt: '' });
+    for (const name of ['learning.content','learning.plan','learning.curriculum',
+      'learning.library','dictionary.lookup','mistakes.list','flashcards.due','flashcards.render']) {
+      expect(baseline).toContain(name);
     }
-    expect(tools.includes('mistakes.list')).toBe(true);
-    expect(tools.includes('flashcards.due')).toBe(true);
-    expect(tools.includes('flashcards.render')).toBe(true);
-    expect(tools.includes('flashcards.collect')).toBe(false);
-    expect(tools.includes('mistakes.resolve')).toBe(false);
-    expect(tools.includes('flashcards.anki_push')).toBe(false);
-  });
-
-  it('GRADE 意图不带攻克词不开 resolve；带了才开', () => {
-    const plain = resolveSessionTools({ intent: 'GRADE', userPrompt: '批改这道题' });
-    expect(plain.includes('mistakes.list')).toBe(true);
-    expect(plain.includes('mistakes.resolve')).toBe(false);
-    const mastered = resolveSessionTools({ intent: 'GRADE', userPrompt: '这题我会了，标为已会' });
-    expect(mastered.includes('mistakes.resolve')).toBe(true);
-  });
-
-  it('REVIEW_MISTAKES 给读不给写；收藏必须明示', () => {
-    const review = resolveSessionTools({ intent: 'REVIEW_MISTAKES', userPrompt: '复习错题' });
-    expect(review.includes('mistakes.list')).toBe(true);
-    expect(review.includes('flashcards.collect')).toBe(false);
-    const collect = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '帮我收藏这个生词' });
-    expect(collect.includes('flashcards.collect')).toBe(true);
-  });
-
-  it('Anki/模板/导入提示词开对应工具', () => {
-    const push = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '推送到Anki' });
-    expect(push.includes('flashcards.anki_push')).toBe(true);
-    expect(push.includes('flashcards.render')).toBe(true);
-    const tpl = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '卡片模板改一下正面' });
-    expect(tpl.includes('flashcards.render')).toBe(true);
-    expect(tpl.includes('flashcards.anki_push')).toBe(false);
-    const imp = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '导入我的Anki牌组' });
-    expect(imp.includes('flashcards.apkg_analyze')).toBe(true);
+    for (const userPrompt of ['请不要收藏，别推送到 Anki', 'Save this card', '復習を記録して',
+      '丢弃草稿，然后确认入库', '收藏并推送到Anki', '我会了，标为已会', '保存讲解']) {
+      expect(resolveSessionTools({ userPrompt })).toEqual(baseline);
+    }
+    for (const intent of ['GRADE', 'REVIEW_MISTAKES']) {
+      const tools = resolveSessionTools({ intent, userPrompt: '复习错题并标为已会' });
+      expect(tools).toContain('mistakes.list');
+      expect(tools).not.toContain('mistakes.resolve');
+    }
   });
 
   it('去重保序；未知意图回退教练基线', () => {
@@ -62,7 +29,7 @@ describe('resolveSessionTools', () => {
   it('主聊默认给词汇读依据；写工具仍需明示', () => {
     const generate = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '请为「学校」生成AI讲解并保存讲解' });
     expect(generate.includes('vocabulary.learning.context')).toBe(true);
-    expect(generate.includes('vocabulary.learning.submit')).toBe(true);
+    expect(generate.includes('vocabulary.learning.submit')).toBe(false);
     const plain = resolveSessionTools({ intent: 'FREE_COACH', userPrompt: '随便聊聊' });
     expect(plain.includes('vocabulary.learning.context')).toBe(true);
     expect(plain.includes('vocabulary.learning.submit')).toBe(false);

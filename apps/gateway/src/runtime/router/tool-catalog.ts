@@ -5,35 +5,27 @@
  */
 export const BASE_TOOLS = [
   'learning.content',
-  'learning.assess',
-  'learning.progress',
   'learning.plan',
   'learning.curriculum',
   'learning.library',
   'dictionary.lookup',
-  'ui.navigate',
-  'ui.present',
 ] as const;
 
 export const READ_BY_INTENT: Record<string, string[]> = {
-  FREE_COACH: ['mistakes.list', 'flashcards.due', 'flashcards.render', 'learning.encounters', 'vocabulary.learning.context'],
+  FREE_COACH: ['flashcards.drafts_list', 'mistakes.list', 'flashcards.due', 'flashcards.render', 'learning.encounters', 'vocabulary.learning.context'],
   EXPLAIN: ['mistakes.list', 'flashcards.render'],
   GENERATE_QUIZ: ['mistakes.list'],
   GRADE: ['mistakes.list'],
   REVIEW_MISTAKES: ['mistakes.list'],
 };
 
-export const WRITE_BY_HINT: Array<{ pattern: RegExp; exclude?: RegExp; tools: string[] }> = [
-  { pattern: /收藏|加入生词|生词本|记住这个词/, tools: ['flashcards.collect'] },
-  { pattern: /草稿|待确认|整理成卡|做成卡片/, tools: ['flashcards.drafts_list', 'flashcards.draft_propose'] },
-  { pattern: /接受|确认入库|草稿.*入库|入库.*草稿/, tools: ['flashcards.draft_accept'] },
-  { pattern: /丢弃|删[掉除].*草稿|草稿.*删[掉除]/, exclude: /不要|别|禁止|无需/, tools: ['flashcards.draft_dismiss'] },
-  { pattern: /攻克|解决这道|掌握了|我会了|标为已会/, tools: ['mistakes.resolve'] },
-  { pattern: /anki|Anki|推送/, tools: ['flashcards.anki_push', 'flashcards.render'] },
-  { pattern: /AI讲解|生成讲解|保存讲解/, tools: ['vocabulary.learning.submit'] },
-  { pattern: /模板|卡片样式|正面|背面/, tools: ['flashcards.render'] },
-  { pattern: /导入|牌组|apkg|APKG/, tools: ['flashcards.apkg_analyze'] },
-];
+// These operations never enter the read sandbox. The live turn authorizes each invocation.
+export const COACH_ACTIONS = [
+  'learning.assess', 'learning.progress', 'learning.complete_step', 'mistakes.resolve', 'vocabulary.learning.submit',
+  'flashcards.review', 'flashcards.collect', 'flashcards.anki_push', 'flashcards.apkg_analyze',
+  'flashcards.draft_propose', 'flashcards.draft_accept', 'flashcards.draft_dismiss',
+  'ui.navigate', 'ui.present',
+] as const;
 
 export const READ_BY_HINT: Array<{ pattern: RegExp; tools: string[] }> = [
   { pattern: /复习|到期|今日.*练|抽查/, tools: ['flashcards.due'] },
@@ -88,14 +80,6 @@ export function resolveSessionTools(input: SessionToolsInput): string[] {
   push(reads ?? []);
   for (const { pattern, tools } of READ_BY_HINT) {
     if (pattern.test(prompt)) push(tools);
-  }
-  // WRITE 必须明示：意图本身不开写权限
-  const clauses = prompt.split(/[，。！？；\n]/);
-  for (const { pattern, exclude, tools } of WRITE_BY_HINT) {
-    const matches = exclude
-      ? clauses.some(clause => pattern.test(clause) && !exclude.test(clause))
-      : pattern.test(prompt);
-    if (matches) push(tools);
   }
   return picked;
 }

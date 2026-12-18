@@ -35,7 +35,7 @@ export interface StreamTurnOptions {
     approvalPolicy?: string;
     threadId?: string;
     ephemeral?: boolean;
-    /** 显式工具 allowlist（业务名）：固定任务建会话/升级会话时直接采用，不走关键词正则 */
+    /** 普通会话可显式收窄只读工具，固定任务由网关决定 */
     tools?: string[];
     /** 固定任务 id（网关按中央目录解析；旧网关忽略本字段，仍用 tools） */
     task?: string;
@@ -584,6 +584,7 @@ export class GatewayClient {
 
   private handleToolCall(envelope: WsEnvelope, stream: ActiveStream): void {
     const p = envelope.payload as {
+      clientCommand?: boolean;
       callId?: string;
       toolName?: string;
       args?: Record<string, unknown>;
@@ -602,38 +603,40 @@ export class GatewayClient {
       stream?.onToolCall?.(toolInfo);
     }
 
-    const session = useStudySessionStore.getState();
-    // 仅 Client 工具（ui.*）在本地执行；Server 工具由网关内联回填，无需回执。
+    // ACP tool activity is informational. Only a validated gateway command may mutate the UI.
+    if (!p.clientCommand || !p.callId || envelope.sessionId !== this.sessionId) return;
     let executed = false;
-    if (toolName === 'ui.navigate') {
-      session.applyUiNavigate(String(args.target ?? ''), Boolean(args.openTutor));
-      toast.success(`已切换到 ${String(args.target ?? '工作台')}`);
-      executed = true;
-    } else if (toolName === 'ui.present') {
-      const questions = Array.isArray(args.questions)
-        ? (args.questions as GeneratedQuestion[])
-        : [];
-      if (questions.length > 0) {
-        session.presentQuiz({
-          surface: (args.surface as 'quiz') || 'quiz',
-          layout: args.layout as 'SINGLE_COLUMN' | undefined,
-          collectionId: args.collectionId as string | undefined,
-          questions,
-          stepIndex: typeof args.stepIndex === 'number' ? args.stepIndex : 0,
-          passageId: args.passageId as string | undefined,
-        });
-        toast.success(`已推送 ${questions.length} 道练习到工作台`);
+    try {
+      const session = useStudySessionStore.getState();
+      if (toolName === 'ui.navigate') {
+        session.applyUiNavigate(String(args.target ?? ''), Boolean(args.openTutor));
+        toast.success(`已切换到 ${String(args.target ?? '工作台')}`);
         executed = true;
+      } else if (toolName === 'ui.present') {
+        const questions = Array.isArray(args.questions)
+          ? (args.questions as GeneratedQuestion[])
+          : [];
+        if (questions.length > 0) {
+          session.presentQuiz({
+            surface: (args.surface as 'quiz') || 'quiz',
+            layout: args.layout as 'SINGLE_COLUMN' | undefined,
+            collectionId: args.collectionId as string | undefined,
+            questions,
+            stepIndex: typeof args.stepIndex === 'number' ? args.stepIndex : 0,
+            passageId: args.passageId as string | undefined,
+          });
+          toast.success(`已推送 ${questions.length} 道练习到工作台`);
+          executed = true;
+        }
       }
+    } catch {
+      executed = false;
     }
-
-    if (executed) {
-      this.sendEnvelope(WsEventTypes.CLIENT_TOOL_RESULT, {
-        callId: p?.callId,
-        toolName,
-        ok: true,
-      });
-    }
+    this.sendEnvelope(WsEventTypes.CLIENT_TOOL_RESULT, {
+      callId: p.callId,
+      toolName,
+      ok: executed,
+    });
   }
 }
 

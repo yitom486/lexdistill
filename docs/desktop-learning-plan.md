@@ -8,7 +8,7 @@
 
 **V2 已验证双轮原音、录音清理和本地音高对照，教师标注对照待验证。E1 专项训练已完成。S1 桌面更新进行中。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.11 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
-**下一项。** MCP v2 已完成本地验证。Merge Voice 正式发布后再锁定 npm 和 Rust 依赖，核验真麦克风、实时服务和连续打断。H5 已统一到 Hono 5.0.3。AC2 的 Linux 解包桌面程序已通过真实 Codex 联调。AC1、QT1 还需在主聊天与导师面板分别触发审批，核对归属与处理结果。AP18 的 v0.3.0 仍是草稿。按用户要求停止请求 macOS 运行器，保留现有产物。AP19 已增加并行构建和平台补发，待 GitHub 验证只读模式。AP16 已完成本机桌面试用。继续用独立材料盲测，重点看跨页听力、双语辅导、知识点合并、首次清点与正文同漏、重复项和人工介入比例。整本连续运行、断网恢复及干净系统安装仍需另验。
+**下一项。** MCP3 已通过本地门禁与真实模型联调。待在安装版中核对主聊手动审批、界面执行与回执的完整链路。Merge Voice 正式发布后再锁定 npm 和 Rust 依赖，核验真麦克风、实时服务和连续打断。H5 已统一到 Hono 5.0.3。AC2 的 Linux 解包桌面程序已通过真实 Codex 联调。AC1、QT1 还需在主聊天与导师面板分别触发审批，核对归属与处理结果。AP18 的 v0.3.0 仍是草稿。按用户要求停止请求 macOS 运行器，保留现有产物。AP19 已增加并行构建和平台补发，待 GitHub 验证只读模式。AP16 已完成本机桌面试用。继续用独立材料盲测，重点看跨页听力、双语辅导、知识点合并、首次清点与正文同漏、重复项和人工介入比例。整本连续运行、断网恢复及干净系统安装仍需另验。
 
 **题目质量。** Z1 至 Z3 已核对导入边界与 AgentPools，完成 AI 题面校验、讲解报错区分和三语事件归属对照。后续扩展人物、动作、否定和时间条件的独立题目审核，保留人工批准。Y1 至 Y3 已完成 54 组回放、33 道题对照和其中 12 道原生盲答。按[多语评测说明](learning-evaluation.md)收集独立人工标注，当前 0/33。另请评审者核对推荐与等待时机。下一步按[学习者模型](learner-model.md)核对真实随访中的独立首答、同题纠正及跨材料表现，评估样本覆盖和误判。真实随访需单独记录当时的自评，当前档位也可能来自定级。继续用多语人工标注样本测量盲答误拦截与漏检。保留逐题确认。公网验证仍需正常解析环境，见下方 M2。
 
@@ -29,6 +29,7 @@
 
 | ID | 状态 | 前置 | 工作与完成条件 |
 | --- | --- | --- | --- |
+| MCP3 | 本地通过 | M2SDK | 工具写入真实性、按需发现、权限与界面回执 |
 | MV | 本地预览，待发布及云端实测 | M2SDK | merge-tts 的 Rust 实时语音模块，验证授权隔离和取消清理 |
 | M2SDK | 本地通过 | H5 | 会话工具与教材任务统一使用官方 MCP TypeScript SDK v2 |
 | H5 | 本地通过 | AC2 | 网关、Web RPC、语音子应用与 MCP 使用同一个 Hono 5，验证构建与桌面随包功能 |
@@ -137,6 +138,7 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-18 / Codex / MCP3 | 主聊按需发现，Code Mode 限读。按活动回合审批，界面命令等待前端回执。复习与 HTTP 共用 FSRS 事务，计划预览和完成步骤分离，技能练习累计。 | MCP v2 默认工具清单的 JSON 从 8132 字符降到 1690。真实主聊最初误选浏览器，补充通用入口说明后自行读出合成卡片随机编号并请求导航。界面回执模拟，前端另经 WebSocket 测试。修正复习模块依赖断言后，定向 401 项、类型检查、全量 2175 通过 33 跳过、构建和网关冒烟、Rust 13 项通过。追加 25 个参数说明与评分重放断言后，定向 63 项及网关类型检查通过。安装版人工审批待核验，未发布。 |
 | 2026-12-18 / Codex / MV | merge-tts 分支 feature/merge-voice 的 cf06e8b 迁移到 Hono 5，并提供独立 Rust 语音库。Tauri 本地验证副本直接链接，运行独立口语对练或把确认后的转写填回导师输入框，未引入新进程。 | 语音组件 35 项 Bun 测试、5 项 Rust 测试和 Clippy 通过。临时 npm 包在空目录挂载测试通过。单独的桌面预览 14 项 Rust 测试、13 项界面与录音测试、1 项工作线程分帧测试通过。测试采用模拟服务与麦克风。Linux DEB 解包启动、WebView 连接、网关冒烟、退出码 0 及两库快检通过。 | 语音库未发布，应用分支不引入本地路径。待验证真实 Gemini Live、实际计费、麦克风、回声和其他平台。 |
 | 2026-12-18 / Codex / M2SDK | 移除 @modelcontextprotocol/sdk 和 @hono/node-server 覆盖，改用 @modelcontextprotocol/server、client 2.6.0。新协议按请求建服，现有有状态客户端仍由 v2 SDK 处理。工具参数保留 Zod 业务校验，教材请求 ID 和取消信号从 mcpReq 读取。 | 31 项专项与真实 Codex 导师 17 项断言通过。12 章并发 3 路，完整性正常、重放 0。首次全测发现一个伪造空 schema 的测试桩，换成真实只读工具后全测 2169 通过、32 跳过、0 失败。类型、Web 构建、冻结安装、SDK 扫描和独立网关冒烟通过。 | 真实 Codex 测试覆盖了现有客户端。指定 2026-07-28 的测试使用官方客户端。Web 构建仍有大分块提示。 |
 | 2026-12-18 / Codex / H5 | 网关和 Web RPC 固定 Hono 5.0.3。gemini-tts-studio 0.3.2 与 MCP SDK 1.32.0 仍声明 v4，直接混装导致子路由类型冲突。根清单 overrides 统一 Hono 及支持 v5 的 @hono/node-server 2.1.13。空目录冻结安装确认四个入口解析同一份 Hono。 | 类型、SDK 扫描、Web 构建及 Rust 13 项通过。Linux DEB 内网关验证语音目录、默认值、追踪头、跨域预检、28 个工具、测评、FSRS、备份和正常退出。独立 Node MCP 握手、工具列表和调用通过。并发编译期间首轮引擎崩溃隔离报错且评分恢复超时，编译后全测 2168 通过、32 跳过、0 失败。 | 引擎崩溃用例单跑在 v4 基线 20 次失败 1 次，v5 下 10 次失败 1 次，仍需单独排查。未请求外部语音合成。上游支持 v5 后复核 overrides。 |
@@ -810,6 +812,16 @@
 - 退役 `client.quiz.submit` 和未使用的客户端、协议、转发代码。现用普通客观题通过 HTTP 提交，后端依据题目判分。旧 WebSocket 请求返回 `E_UNSUPPORTED_EVENT`。题库仍校验正式提交来源。出题、主观题评估和教材练习入口保留。
 - 两个教材流水线入口共用一份请求校验、来源读取和配置装配。同步仍返回结果，后台仍返回 202 和任务标识。
 - 学习目标、语言和水平类型从现有协议派生。原有枚举值、学习数据和数据库结构保持不变。
+
+### 当前 MCP 工具范围
+
+[网关](../apps/gateway/src/transport/tools/register-tools.ts) 注册 30 个常驻工具。默认主聊通过 4 个 MCP 入口按需查找和使用下列 25 个工具。关闭 Code Mode 时保留 3 个入口。题目导师与词汇讲解继续使用独立的固定集合。详情见[主聊工具与执行回执](agent-runtime.md#主聊工具与执行回执)。
+
+| 范围 | 工具 |
+| --- | --- |
+| 主聊读取（11） | learning.content、learning.plan、learning.curriculum、learning.library、dictionary.lookup、flashcards.drafts_list、mistakes.list、flashcards.due、flashcards.render、learning.encounters、vocabulary.learning.context |
+| 按回合授权（14） | learning.assess、learning.progress、learning.complete_step、mistakes.resolve、vocabulary.learning.submit、flashcards.review、flashcards.collect、flashcards.anki_push、flashcards.apkg_analyze、flashcards.draft_propose、flashcards.draft_accept、flashcards.draft_dismiss、ui.navigate、ui.present |
+| 专用入口（5） | learning.submit_grade、library.propose_toc、tutor_current_question、tutor_read_material、tutor_lookup_word |
 
 ### C3 清理明细
 

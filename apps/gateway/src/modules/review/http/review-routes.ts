@@ -2,7 +2,7 @@ import type { ReviewRepository } from '../../../infrastructure/repositories/revi
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError } from '@lexdistill/shared';
-import { scheduleFsrsReview } from '@lexdistill/learning';
+import { reviewCard } from '../public.js';
 import { FlashcardSchema } from '@lexdistill/protocol';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
@@ -55,34 +55,9 @@ export function createReviewRoutes(deps: GatewayDeps<ReviewRepository>) {
         const userId = c.req.param('userId');
         const cardId = c.req.param('cardId');
         const { rating } = c.req.valid('json');
-        if (rating !== 'AGAIN' && rating !== 'HARD' && rating !== 'GOOD' && rating !== 'EASY') {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '请提供有效的复习评分。', 'VALIDATION'),
-            'reviewCard'
-          );
-        }
-        const cardRes = await deps.repo.getFlashcard(userId, cardId);
-        if (!isOk(cardRes)) return formatBusinessErrorResponse(c, cardRes.error, 'reviewCard');
-        const targetCard = cardRes.value;
-        const now = new Date();
-        const scheduledRes = scheduleFsrsReview({ state: targetCard.fsrs, rating, now });
-        if (!isOk(scheduledRes)) {
-          return formatBusinessErrorResponse(c, scheduledRes.error, 'reviewCard');
-        }
-        const nextFsrs = scheduledRes.value.state;
-        const commitRes = await deps.repo.commitReviewOutcome({
-          userId,
-          card: { ...targetCard, fsrs: nextFsrs },
-          rating,
-          scheduled: scheduledRes.value,
-        });
-        if (!isOk(commitRes)) return formatBusinessErrorResponse(c, commitRes.error, 'reviewCard');
-        return c.json({
-          success: true,
-          cardId,
-          nextFsrs,
-        });
+        const result = await reviewCard(deps.repo, userId, cardId, rating);
+        if (!result.ok) return formatBusinessErrorResponse(c, result.error, 'reviewCard');
+        return c.json(result.value);
       } catch (e: unknown) {
         return formatBusinessErrorResponse(c, e, 'reviewCard');
       }
