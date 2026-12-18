@@ -45,7 +45,7 @@
         "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
         "@opentelemetry/resources": "^3.1.1",
         "@opentelemetry/sdk-trace-base": "^2.12.0",
-        "@yitom/acp-client": "0.4.10",
+        "@yitom/acp-client": "0.4.11",
         "agentpools": "0.2.0",
         "csv-parse": "6.1.0",
         "drizzle-orm": "^0.45.2",
@@ -901,7 +901,7 @@
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@4.7.0", "", { "dependencies": { "@babel/core": "^7.28.0", "@babel/plugin-transform-react-jsx-self": "^7.27.1", "@babel/plugin-transform-react-jsx-source": "^7.27.1", "@rolldown/pluginutils": "1.0.0-beta.27", "@types/babel__core": "^7.20.5", "react-refresh": "^0.17.0" }, "peerDependencies": { "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0" } }, "sha512-gUu9hwfWvvEDBBmgtAowQCojwZmJ5mcLn3aufeCsitijs3+f2NsrPtlAWIR6OPiqljl96GVCUbLe0HyqIpVaoA=="],
 
-    "@yitom/acp-client": ["@yitom/acp-client@0.4.10", "", { "dependencies": { "@agentclientprotocol/sdk": "^2.15.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.346" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk"], "bin": { "acp-engine": "dist/sidecar.cjs" } }, "sha512-ipcRY1vGPnrFdNOnIlTrHSiMajtRZbaQAu4R8idHlrAQsZdQ3FAWoeAWlYzcR60CPL8cQ+SKL1XKPB8SVdpOJQ=="],
+    "@yitom/acp-client": ["@yitom/acp-client@0.4.11", "", { "dependencies": { "@agentclientprotocol/sdk": "^2.15.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.346" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk"], "bin": { "acp-engine": "dist/sidecar.cjs" } }, "sha512-zbR9vEr2Pd4thV6BjgW5FDKSMJ1EPQtu7QBcBSM+hDXHZPjU2pr4hqMY5EgsRgmGc04ChY/H7nTQgbA7izJ/+g=="],
 
     "@yitom/annotations": ["@yitom/annotations@0.1.13", "", { "dependencies": { "@yitom/contracts": "^0.1.0", "@yitom/reader-core": "^0.1.0" } }, "sha512-E1qzcCHevQgx7vHFyOxVBXTsLtPDxuHhC9CJTqX/OIQZVrbM3cAVUDulr5DH2kLaqlSZSZZj+YCkWqM+Tbjqeg=="],
 
