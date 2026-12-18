@@ -9,6 +9,7 @@ import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
 import type { DailyStudyPlan, LearnerRepository } from '@lexdistill/learner-core';
 import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { PracticeBlockSpecSchema } from '@lexdistill/protocol';
+import { practiceGuidance } from '../../modules/library/study-review.js';
 import type { StudyTurns } from '../../modules/library/application/study-turns.js';
 import { nextStudy, type StudyCoachRepository } from '../../modules/learning-progress/application/next-study.js';
 import { buildAnalysisSnapshot } from '../../modules/learning-progress/application/learning-analysis.js';
@@ -55,7 +56,7 @@ export interface LearningPlanPreview {
 export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unknown> {
   public readonly name = 'learning.plan';
   public readonly description =
-    'next 根据当前语种的练习证据和今日进度推荐下一步，get 预览计划。也可查询练习模板和运行或生成建议。';
+    'next 根据当前语种的练习证据和今日进度推荐下一步，附本会话到期项与未来七天的复习展望 outlook。get 预览计划。也可查询练习模板和运行或生成建议。';
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
@@ -71,14 +72,21 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
       case 'next': {
         this.study?.hold(context);
         const base = await nextStudy(this.learnerRepo, context.userId, input.language);
-        if (!base.ok || 'daily' in base.value) return base;
-        const followUp = this.study?.followUp(context, base.value.language);
-        if (!followUp) return base;
-        const practice = followUp.format === 'choice'
-          ? '上次作答与原文不同，建议用 choice 给出语境相近的选项。'
-          : '建议用 cloze 做无选项填空，检验能否主动回忆。';
-        return ok({ ...base.value, next: 'review_cloze', followUp,
-          guidance: practice + '已间隔至少 24 小时，检索相同目标的不同原句，遵循用户指定题型。只发 content 和出处，选项外不要泄露答案。缺少新材料就说明。' });
+        if (!base.ok) return base;
+        const outlook = this.study?.outlook(context, base.value.language);
+        if (!outlook) return base;
+        if ('pending' in outlook) {
+          if ('daily' in base.value) return base;
+          return ok({ ...base.value, next: 'resume_cloze',
+            guidance: '先等当前题作答，不提前公布答案。用户明确要换题时再换。' });
+        }
+        const [followUp] = outlook.due;
+        const advice = { ...base.value, outlook };
+        if ('daily' in base.value || !followUp || base.value.next === 'review_mistakes' || base.value.next === 'review_cards') {
+          return ok(advice);
+        }
+        return ok({ ...advice, next: 'review_cloze', followUp,
+          guidance: practiceGuidance(followUp.strategy) + '检索同一目标的新原句，遵循指定题型。只发 content 和出处，选项外不要泄露答案。缺少材料可换其他到期项。' });
       }
       case 'get':
         return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });

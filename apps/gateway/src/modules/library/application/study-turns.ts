@@ -92,10 +92,10 @@ export class StudyTurns {
     return exercise;
   }
 
-  followUp(context: ToolExecutionContext, language: string) {
+  outlook(context: ToolExecutionContext, language: string) {
     const turn = this.turns.get(key(context));
     if (!turn?.active() || turn.language !== language) return null;
-    return this.store.due(turn.scope);
+    return this.store.outlook(turn.scope);
   }
 
   async run(context: ToolExecutionContext, prompt: Prompt,

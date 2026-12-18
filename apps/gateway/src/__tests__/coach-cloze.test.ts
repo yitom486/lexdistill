@@ -52,6 +52,12 @@ it('only a displayed cloze binds the next answer, survives reconnect and never g
     expect((await ask()).ok).toBe(true);
     expect((await check('until')).ok).toBe(false);
     const next = connect();
+    await next.studyTurns.run(context, { ...scope, text: '接着练什么？' }, async () => {
+      const advice = await next.tools.execute('learning.plan', { action: 'next' }, context);
+      expect(advice).toMatchObject({ ok: true, value: { next: 'resume_cloze' } });
+      expect(JSON.stringify(advice)).not.toContain('until');
+      return ok('上一题还没答。');
+    });
     for (const other of [{ threadId: 'other' }, { language: 'ko' as const }]) {
       await studyTurns.run(context, { ...scope, ...other, text: 'until' }, async () => {
         expect((await check('until')).ok).toBe(false);
@@ -242,8 +248,12 @@ it('offers recognition after a miss and requires fresh unaided recall after a co
     await ask(fresh);
     const done = await reply('until');
     if (!done.ok) throw done.error;
-    expect(JSON.parse(done.value)).toMatchObject({ matchesOriginal: true, format: 'cloze', revisitAt: null });
-    expect(JSON.stringify(await plan())).not.toContain('review_cloze');
+    const receipt = JSON.parse(done.value);
+    expect(receipt).toMatchObject({ matchesOriginal: true, format: 'cloze', nextStrategy: 'maintenance' });
+    const future = await plan();
+    if (!future.ok) throw future.error;
+    expect(JSON.parse(future.value).outlook.upcoming[0]).toMatchObject({ dueAt: receipt.revisitAt, strategy: 'maintenance' });
+    expect(future.value).not.toContain('review_cloze');
   } finally { db.close(); }
 });
 

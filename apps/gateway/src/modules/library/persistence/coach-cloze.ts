@@ -2,7 +2,7 @@ import { BusinessError } from '@lexdistill/shared';
 import type { TargetLanguageCode } from '@lexdistill/protocol';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { studySources } from './study-sources.js';
-
+import { minimumSpacing, reviewOutlook, reviewTargets, type CoachEvidence } from '../study-review.js';
 import { choicesSchema, selectedText, target, type Exercise } from '../study-exercise.js';
 
 export interface StudyScope { userId: string; language: TargetLanguageCode; threadId: string }
@@ -12,7 +12,6 @@ export type Cloze = Exercise & { ref: string } & (
 );
 export type Pending = Cloze & { id: number; changed: number };
 
-const delayMs = 24 * 60 * 60 * 1000;
 const identity = (scope: StudyScope): [string, string, string] => [scope.userId, scope.language, scope.threadId];
 const material = (value: string) => target(value).replace(/[\p{P}\p{Z}\s]/gu, '');
 const invalid = (message: string) => new BusinessError('E_CLOZE_SCOPE', message, 'LEARNER_STATE');
@@ -59,19 +58,17 @@ export function createClozeStore(deps: RepoDeps) {
     return hit.title;
   }
 
-  // Only the latest answer per target can request a revisit. A successful delayed
-  // exercise closes this reminder, without becoming independent assessment evidence.
-  function due(scope: StudyScope) {
-    if (current(scope)) return null;
-    return db.query<{ target: string; answeredAt: number; format: 'cloze' | 'choice' }, [string, string, string, number]>(`
-      SELECT c.answer AS target, c.answered_at AS answeredAt,
-        CASE WHEN c.matches_original=0 THEN 'choice' ELSE 'cloze' END AS format FROM coach_cloze c
-      WHERE user_id=? AND language=? AND thread_id=? AND answered_at<=?
-        AND (changed_material=0 OR matches_original=0 OR choices_json IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM coach_cloze n WHERE n.user_id=c.user_id AND n.language=c.language
-          AND n.thread_id=c.thread_id AND n.target_key=c.target_key AND n.id>c.id)
-      ORDER BY c.answered_at, c.id LIMIT 1
-    `).get(...identity(scope), Date.now() - delayMs);
+  const evidenceQuery = `
+    SELECT target_key AS key, answer AS target, answered_at AS answeredAt,
+      matches_original AS matched, choices_json IS NOT NULL AS choice, changed_material AS changed
+    FROM coach_cloze WHERE user_id=? AND language=? AND thread_id=? AND answered_at IS NOT NULL`;
+
+  function outlook(scope: StudyScope) {
+    if (current(scope)) return { pending: true } as const;
+    const rows = db.query<CoachEvidence, [string, string, string]>(
+      evidenceQuery + ' ORDER BY target_key, id'
+    ).iterate(...identity(scope));
+    return reviewOutlook(rows, Date.now());
   }
 
   function inspect(scope: StudyScope, exercise: Cloze) {
@@ -80,7 +77,7 @@ export function createClozeStore(deps: RepoDeps) {
       WHERE user_id=? AND language=? AND thread_id=? AND target_key=? AND answered_at IS NOT NULL
       ORDER BY id DESC LIMIT 1
     `).get(...identity(scope), target(exercise.answer));
-    if (!prior || prior.answeredAt + delayMs > Date.now()) return false;
+    if (!prior || prior.answeredAt + minimumSpacing > Date.now()) return false;
     const seen = db.query(`SELECT 1 FROM coach_cloze WHERE user_id=? AND language=? AND thread_id=?
       AND material_key=? LIMIT 1`).get(...identity(scope), material(exercise.quote));
     if (seen) throw invalid('这句话已练过，请换一个语境；缺少其他原句时说明材料不足。');
@@ -115,14 +112,19 @@ export function createClozeStore(deps: RepoDeps) {
       const now = Date.now();
       db.run('UPDATE coach_cloze SET answered_at=?, matches_original=? WHERE id=? AND answered_at IS NULL',
         [now, Number(matchesOriginal), id]);
+      const history = db.query<CoachEvidence, [string, string, string, string]>(
+        evidenceQuery + ' AND target_key=? ORDER BY id'
+      ).iterate(...identity(scope), target(row.answer));
+      const [next] = reviewTargets(history);
+      if (!next) throw invalid('无法核对本次练习记录。');
       return { kind: 'assisted', format: row.choices ? 'choice' : 'cloze', selected, matchesOriginal, correctAnswer: row.answer, quote: row.quote,
         changedMaterial: !!row.changed,
-        revisitAt: !row.choices && row.changed && matchesOriginal ? null : new Date(now + delayMs).toISOString(),
+        revisitAt: next.dueAt, nextStrategy: next.strategy,
         guidance: '只核对是否符合原文。不同表达可能合理，请结合语境说明，不判定总体掌握度。' };
     }).immediate();
   }
 
-  return { pending: current, due, inspect, present, answer };
+  return { pending: current, outlook, inspect, present, answer };
 }
 
 export type ClozeStore = ReturnType<typeof createClozeStore>;

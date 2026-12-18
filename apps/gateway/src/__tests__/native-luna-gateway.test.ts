@@ -490,3 +490,57 @@ it.skipIf(mode !== 'study-news')('selects a phrase from a public summary and del
     for (const [index, option] of options.entries()) expect(finalOutput).toContain('ABC'[index] + '. ' + option);
     expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
   }), 160_000);
+
+it.skipIf(mode !== 'study-week')('plans a week from the active thread without issuing a question or recording a grade', () =>
+  withGateway(async (gateway, repo, sessionId) => {
+    const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
+    if (!track.ok) throw track.error;
+    const coach = { ...agentOptions, lane: 'coach', approvalPolicy: 'never' };
+    const send = (input: string, threadId?: string) =>
+      gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+        userId, intent: 'FREE_COACH', input, agentOptions: { ...coach, ...(threadId ? { threadId } : {}) },
+      }));
+    const start = await send('我想规划英语复习，等我下一条再开始。只回复“好的”。');
+    if (!start.ok) throw start.error;
+    const session = gateway.sessionManager.getAgentSession(sessionId, 'coach');
+    if (!(session instanceof AcpAgentSession) || !session.threadId) throw new Error('Missing study thread');
+    for (const token of session.listMcpTokens()) gateway.sessionToolBridge.takeRecords(token);
+    const db = repo.getRawDb();
+    const now = Date.now();
+    const add = (answer: string, daysAgo: number, matched: boolean, changed: boolean, thread = session.threadId) => {
+      if (!thread) throw new Error('Missing fixture thread');
+      const at = now - daysAgo * 86_400_000;
+      db.run(`INSERT INTO coach_cloze(user_id,language,thread_id,news_title,source_ref,quote,answer,target_key,
+        material_key,issued_at,answered_at,matches_original,changed_material) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [userId, 'en', thread, 'Sample', crypto.randomUUID(), 'A sentence with ' + answer + '.', answer, answer,
+          crypto.randomUUID(), at - 1000, at, Number(matched), Number(changed)]);
+    };
+    // Rotate the priorities. The prompt contains no target names.
+    const swap = crypto.randomUUID().charCodeAt(0) % 2 === 0;
+    const priority = swap ? 'although' : 'unless';
+    const other = swap ? 'unless' : 'although';
+    add(other, 3, true, false);
+    add(priority, 4, false, false);
+    add(priority, 2, false, true);
+    add('meanwhile', 0.25, true, false);
+    add('otherwise', 20, false, false, 'other-thread');
+    const history = () => db.query('SELECT * FROM coach_cloze ORDER BY id').all();
+    const before = history();
+    const result = await send('根据这个会话里的实际练习，帮我安排未来一周英语复习。先列今天到期的词，最优先的写在第一位并说明原因和题型，再列未来几天到期的词及日期。只排计划，先别出题、联网或记录成绩。', session.threadId);
+    if (!result.ok) throw result.error;
+    const { status, finalOutput } = result.value.payload as { status: string; finalOutput: string };
+    const text = finalOutput.toLowerCase();
+    const records = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+    console.info('live weekly plan', { status, calls: records.map(call => [call.toolName, call.ok]),
+      priorityFirst: text.indexOf(priority) >= 0 && text.indexOf(priority) < text.indexOf(other) });
+    expect(status).toBe('COMPLETED');
+    expect(records.some(call => call.ok && call.toolName === 'learning.plan' && (call.args as { action: string }).action === 'next')).toBe(true);
+    expect(records.some(call => ['learning.news', 'learning.progress', 'learning.check_cloze'].includes(call.toolName))).toBe(false);
+    expect(text).toContain(priority);
+    expect(text.indexOf(priority)).toBeLessThan(text.indexOf(other));
+    expect(text.indexOf(other)).toBeLessThan(text.indexOf('meanwhile'));
+    expect(text).toMatch(/选择|选一|选项|choice/u);
+    expect(text).not.toContain('otherwise');
+    expect(history()).toEqual(before);
+    expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
+  }), 260_000);
