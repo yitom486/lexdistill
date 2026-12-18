@@ -31,12 +31,12 @@ export class TurnActions {
     return true;
   }
 
-  async run(id: string, tool: ToolDefinition, args: unknown, revoked: AbortSignal, execute: () => Promise<Outcome>): Promise<Outcome> {
+  async run(id: string, tool: ToolDefinition, args: unknown, revoked: AbortSignal, execute: (signal: AbortSignal) => Promise<Outcome>): Promise<Outcome> {
     const turn = this.turns.get(id);
     if (!turn || revoked.aborted) return denied('当前学习回合已结束。');
     const signal = AbortSignal.any([turn.controller.signal, revoked]);
     if (!await turn.approve(tool.name, args, signal) || signal.aborted) return denied('操作未获授权或已取消。');
-    const result = await execute();
+    const result = await execute(signal);
     if (!result.ok || tool.location !== 'CLIENT') return result;
     if (signal.aborted) return denied('界面操作已取消。');
 

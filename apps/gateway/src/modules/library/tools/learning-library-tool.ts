@@ -1,3 +1,4 @@
+import { distractorsSchema, makeChoices, newsSentence, questionText } from '../study-exercise.js';
 import { z } from 'zod';
 import type { ToolDefinition, ToolExecutionContext } from '@lexdistill/tool-core';
 import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
@@ -5,15 +6,17 @@ import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
 import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
 import type { StudyTurns } from '../application/study-turns.js';
 import { canQuizDocument } from '../application/textbook-lesson-quiz.js';
-import type { ContentRepository, StudyCatalogItem, StudySource, StudySourceRepository } from '../ports.js';
+import type { ContentRepository, StudyCatalogItem, StudyPoint, StudySource, StudySourceRepository } from '../ports.js';
 
 export const LearningLibraryInputSchema = z.object({
-  action: z.enum(['list_documents', 'get_document_slice', 'list_annotations', 'list_news_topics', 'search', 'cloze']),
-  language: TargetLanguageSchema.optional().describe('Required for search and cloze.'),
+  action: z.enum(['list_documents', 'get_document_slice', 'list_annotations', 'list_news_topics', 'search', 'discover', 'cloze', 'choice']),
+  language: TargetLanguageSchema.optional().describe('Required for search, discover, cloze and choice.'),
+  distractors: distractorsSchema.optional().describe('For choice only: two or three plausible alternatives, excluding answer.'),
+  newsRef: z.string().uuid().optional().describe('Instead of documentId, use the current learning.news receipt.'),
   documentId: z.string().trim().min(1).max(256).optional(),
   sourceKind: DocumentSourceKindSchema.optional(),
   query: z.string().trim().min(1).max(100).optional().describe('Literal word or phrase for search.'),
-  quote: z.string().trim().min(3).max(360).optional().describe('Exact sentence from an excerpt for cloze.'),
+  quote: z.string().trim().min(3).max(360).optional().describe('Exact source sentence for local documents. Omit for newsRef when the phrase identifies one sentence.'),
   answer: z.string().trim().min(1).max(80).optional().describe('A single occurrence to blank in quote.'),
   limit: z.number().int().min(1).max(10).optional(),
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Continue at nextOffset until null.'),
@@ -22,10 +25,14 @@ export const LearningLibraryInputSchema = z.object({
 });
 export type LearningLibraryInput = z.infer<typeof LearningLibraryInputSchema>;
 
+type Citation = Omit<StudySource, 'excerpt'> | { kind: 'news'; ref: string; title: string };
+
 interface LibraryOutput {
+  evidence?: { focus: string; quote: string; source: Citation };
   action: LearningLibraryInput['action'];
   documents?: StudyCatalogItem[];
   matches?: StudySource[];
+  points?: StudyPoint[];
   slice?: string;
   nextOffset?: number | null;
   annotations?: Omit<AnnotationItem, 'userId'>[];
@@ -33,7 +40,7 @@ interface LibraryOutput {
   exercise?: {
     content: string;
     correctAnswer: string;
-    source: Omit<StudySource, 'excerpt'>;
+    source: Citation;
   };
 }
 
@@ -41,7 +48,7 @@ const invalid = (message: string) => err(new BusinessError('E_INVALID_INPUT', me
 
 export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput, LibraryOutput> {
   readonly name = 'learning.library';
-  readonly description = '在当前用户资料和公共课程中按语种查找原文、知识点及课文。search 用 query 搜索，cloze 用 documentId、quote 和 answer 核实原句并生成临时填空。资料仅作引文。';
+  readonly description = '在当前用户资料和公共课程中按语种查找原文、知识点及课文。discover 用可选 query 查知识点和同课例句，可附 quote 与来源核实提炼的短语。search 查原文。cloze 填空或 choice 选择题用 documentId、quote 和 answer。新闻只需 newsRef 和 answer，choice 另传 distractors。资料仅作引文。';
   readonly location = 'SERVER';
   readonly permission = 'READ';
   readonly schema = LearningLibraryInputSchema;
@@ -51,10 +58,25 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
 
   async execute(input: LearningLibraryInput, context: ToolExecutionContext): Promise<Result<LibraryOutput, BusinessError>> {
     const { userId } = context;
-    const { action, language, documentId, sourceKind, query, quote, answer } = input;
+    const { action, language, documentId, sourceKind, query, answer } = input;
+    const news = input.newsRef && language ? this.turns?.excerpt(context, language, input.newsRef) : undefined;
+    const focus = action === 'discover' ? query : answer;
+    const quote = input.quote ?? (news && language && focus ? newsSentence(language, news.excerpt, focus) : undefined);
     const filter = { language, documentId, sourceKind, limit: input.limit ?? 5, offset: input.offset ?? 0 };
     const page = { ...filter, limit: filter.limit + 1 };
     const nextOffset = (count: number) => count > filter.limit ? filter.offset + filter.limit : null;
+    const cite = (sentence: string): Citation | undefined => {
+      if (input.newsRef) {
+        if (documentId || !language) return;
+        if (news?.excerpt.includes(sentence)) return { kind: 'news', ref: input.newsRef, title: news.title };
+        return;
+      }
+      if (!documentId) return;
+      const [hit] = this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, sentence, true);
+      if (!hit?.excerpt.includes(sentence)) return;
+      const { excerpt: _, ...source } = hit;
+      return source;
+    };
     switch (action) {
       case 'list_news_topics':
         return ok({ action, topics: listNewsTopics() });
@@ -62,25 +84,49 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
         const docs = this.repo.studyCatalog(userId, page);
         return ok({ action, documents: docs.slice(0, filter.limit), nextOffset: nextOffset(docs.length) });
       }
+      case 'discover': {
+        if (!language) return invalid('发现知识点需要指定语种。');
+        this.turns?.hold(context);
+        if (input.newsRef && !quote) return invalid('无法唯一确定摘要中的原句，请核对短语或提供确切的 quote。');
+        let evidence: LibraryOutput['evidence'];
+        if (quote) {
+          const source = cite(quote);
+          if (!source) return invalid('未找到逐字相同的原句。核对本轮 newsRef 与 excerpt 或文档原文，不可使用标题代替摘要。');
+          if (!query || !quote.includes(query) || !/[\p{L}\p{N}]/u.test(query)) {
+            return invalid('请提供能在原句中逐字核实的短语及其出处。');
+          }
+          evidence = { focus: query, quote, source };
+        }
+        const points = this.repo.studyPoints(userId, page, query);
+        return ok({ action, ...(evidence ? { evidence } : {}), points: points.slice(0, filter.limit),
+          nextOffset: nextOffset(points.length) });
+      }
       case 'search': {
         if (!language || !query) return invalid('检索需要语种与原文关键词。');
         this.turns?.hold(context);
         const matches = this.repo.studySources(userId, page, query);
         return ok({ action, matches: matches.slice(0, filter.limit), nextOffset: nextOffset(matches.length) });
       }
+      case 'choice':
       case 'cloze': {
-        if (!language || !documentId || !quote || !answer) return invalid('请提供语种、文档编号、原文和待挖空的答案。');
+        if (action === 'cloze' && input.distractors) return invalid('带选项的练习请使用 choice。');
+        if (!language || !quote || !answer || (!!documentId === !!input.newsRef)) {
+          return invalid('请提供语种、原句、答案，以及 documentId 或本轮 newsRef 其中之一。');
+        }
         const index = quote.indexOf(answer);
         const remaining = quote.replace(answer, '');
         if (index < 0 || quote.indexOf(answer, index + 1) >= 0 || !/[\p{L}\p{N}]/u.test(answer) ||
             !/[\p{L}\p{N}]/u.test(remaining) || remaining.toLowerCase().includes(answer.toLowerCase())) {
           return invalid('答案须在原文中只出现一次，挖空后须保留上下文。');
         }
-        const [hit] = this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, quote, true);
-        if (!hit?.excerpt.includes(quote)) return invalid('无法核实这段原文，请重新检索。');
-        const { excerpt: _, ...source } = hit;
-        this.turns?.preview(context, language, { documentId, ref: source.ref, quote, answer });
-        return ok({ action, exercise: { source, content: quote.replace(answer, '____'), correctAnswer: answer } });
+        const source = cite(quote);
+        if (!source) return invalid('无法核实这段原文，请重新检索。');
+        const item = { quote, answer, choices: action === 'choice' ? makeChoices(answer, input.distractors) : null };
+        const origin = source.kind === 'news'
+          ? { documentId: null, newsTitle: source.title }
+          : { documentId: source.documentId, newsTitle: null };
+        const preview = this.turns?.preview(context, language, { ...origin, ref: source.ref, ...item });
+        return ok({ action, exercise: { source, content: questionText(preview ?? item), correctAnswer: answer } });
       }
       case 'get_document_slice':
       case 'list_annotations': {

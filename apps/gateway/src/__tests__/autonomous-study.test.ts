@@ -83,6 +83,13 @@ for (const [language, quote, answer] of [
       const found = await library({ action: 'search', query: answer });
       expect(found).toMatchObject({ ok: true, value: { matches: [{ documentId: 'book', excerpt: expect.stringContaining(quote) }] } });
       expect(JSON.stringify(found).length).toBeLessThan(1100);
+      const point = { action: 'discover', documentId: 'book', quote, query: answer };
+      expect(await library(point)).toMatchObject({ value: {
+        evidence: { focus: answer, quote, source: { documentId: 'book', title: 'Notebook' } }, points: [],
+      } });
+      for (const changed of [{ query: 'not-in-quote' }, { quote: 'invented ' + quote }, { documentId: 'private' }]) {
+        expect((await library({ ...point, ...changed })).ok).toBe(false);
+      }
       const cloze = { action: 'cloze', documentId: 'book', quote, answer };
       const exercise = await library(cloze);
       expect(exercise).toMatchObject({ ok: true, value: { exercise: { content: quote.replace(answer, '____'), correctAnswer: answer } } });
@@ -112,6 +119,12 @@ it('retrieves structured lessons with their source and omits printed solutions',
       if (!written.ok) throw written.error;
     }
     const read = (query: string) => tools.execute('learning.library', { action: 'search', query, language: 'ja' }, owner);
+    const points = await tools.execute('learning.library', { action: 'discover', language: 'ja', query: 'まで' }, owner);
+    expect(points).toMatchObject({ ok: true, value: { points: [
+      { title: 'まで', explanation: '表示终点。', chapterId: 'lesson', documentId: 'textbook',
+        examples: expect.arrayContaining([expect.objectContaining({ quote: '公園まで行きましょう。' })]) },
+    ] } });
+    expect(JSON.stringify(points)).not.toContain('hidden key');
     const found = await read('まで');
     expect(found).toMatchObject({ ok: true, value: { matches: [
       { kind: 'article', chapterId: 'lesson' }, { kind: 'knowledge', chapterId: 'lesson' },

@@ -7,6 +7,7 @@ export interface ToolExecutionContext {
   sessionId: string;
   /** Only the host may mark background reference lookups. */
   referenceOnly?: boolean;
+  signal?: AbortSignal;
   turnId?: string;
   callId?: string;
 }

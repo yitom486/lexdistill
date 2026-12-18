@@ -1,7 +1,7 @@
 import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { documents } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
-import type { StudySource, StudySourceFilter } from '../ports.js';
+import type { StudyPoint, StudySource, StudySourceFilter } from '../ports.js';
 
 export const visibleDocuments = (userId: string) =>
   or(eq(documents.userId, userId), eq(documents.sourceKind, 'curriculum_textbook'));
@@ -46,4 +46,27 @@ export function studySources({ db }: RepoDeps, userId: string, filter: StudySour
     WHERE ${needle} > 0
     ORDER BY v.updated_at DESC, v.id, s.kind, s.ref
     LIMIT ${filter.limit} OFFSET ${filter.offset}`);
+}
+
+// Join examples only within the same lesson and require literal evidence.
+// Same-chapter proximity alone is not evidence of the same knowledge point.
+export function studyPoints({ db }: RepoDeps, userId: string, filter: StudySourceFilter, query = ''): StudyPoint[] {
+  const rows = db.all<Omit<StudyPoint, 'examples'>>(sql`
+    WITH visible AS (
+      SELECT id, title, updated_at FROM documents WHERE ${scope(userId, filter)}
+    )
+    SELECT v.id AS documentId, v.title AS documentTitle, k.chapter_id AS chapterId, k.id AS ref,
+      substr(k.title,1,120) AS title, substr(k.explanation,1,420) AS explanation
+    FROM textbook_knowledge k JOIN visible v ON k.document_id=v.id
+    WHERE instr(lower(k.title),lower(${query})) OR instr(lower(k.explanation),lower(${query}))
+    ORDER BY v.updated_at DESC, v.id, k.chapter_id, k.id LIMIT ${filter.limit} OFFSET ${filter.offset}`);
+  return rows.map(point => {
+    const needle = point.title.trim() || query;
+    const examples = !needle ? [] : db.all<{ ref: string; quote: string }>(sql`
+      SELECT id AS ref, text AS quote FROM textbook_sentences
+      WHERE document_id=${point.documentId} AND chapter_id=${point.chapterId}
+        AND length(text) BETWEEN 3 AND 360 AND instr(lower(text),lower(${needle}))
+      ORDER BY id LIMIT 3`);
+    return { ...point, examples };
+  });
 }

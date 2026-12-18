@@ -5,6 +5,7 @@ import { DrizzleLearnerRepository } from '../../infrastructure/drizzle-learner-r
 import { registerPracticeTools } from '../../modules/practice/tools/register-practice-tools.js';
 import { registerLearningProgressTools } from '../../modules/learning-progress/tools/register-learning-progress-tools.js';
 import { registerCurriculumTools } from '../../modules/curriculum/tools/register-curriculum-tools.js';
+import { LearningNewsTool } from './learning-news-tool.js';
 import { registerLibraryTools } from '../../modules/library/tools/register-library-tools.js';
 import { registerDictionaryTools } from '../../modules/dictionary/tools/register-dictionary-tools.js';
 import { registerVocabularyLearningTools } from '../../modules/vocabulary-learning/tools/vocabulary-learning-tools.js';
@@ -38,6 +39,7 @@ export function registerGatewayTools(
   registry.register(new LearningContentTool(learnerRepo));
   registerLearningProgressTools(registry, learnerRepo, drizzle);
   const studyTurns = registerLibraryTools(registry, drizzle);
+  registry.register(new LearningNewsTool(studyTurns));
   registry.register(new LearningPlanTool(learnerRepo, studyTurns));
   registry.register(new CompletePlanStepTool(learnerRepo));
   registry.register(new FlashcardReviewTool(drizzle));

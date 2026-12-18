@@ -3,7 +3,7 @@ import {
   type StudyContentLanguage,
   normalizeContentLanguage,
 } from '../application/content-language-policy.js';
-import { assertPublicWebUrl } from '../../library/application/document-import/web-url.js';
+import { assertPublicWebUrl, readBoundedText } from '../../library/application/document-import/web-url.js';
 
 export interface RssItem {
   title: string;
@@ -182,6 +182,7 @@ export function resolveNewsFeed(
 }
 
 type Fetcher = typeof fetch;
+interface RssOptions { timeoutMs?: number; limit?: number; fetcher?: Fetcher; signal?: AbortSignal; redirect?: 'error' }
 
 /**
  * 按候选列表依次拉取 RSS，首个成功即返回（带实际命中的 feed）。
@@ -189,7 +190,7 @@ type Fetcher = typeof fetch;
  */
 export async function fetchRssItemsWithFallback(
   feeds: NewsFeedRef[],
-  options?: { timeoutMs?: number; limit?: number; fetcher?: Fetcher }
+  options?: RssOptions
 ): Promise<Result<{ items: RssItem[]; feed: NewsFeedRef }, BusinessError>> {
   if (feeds.length === 0) {
     return err(
@@ -198,11 +199,8 @@ export async function fetchRssItemsWithFallback(
   }
   let lastErr: BusinessError | null = null;
   for (const feed of feeds) {
-    const fetchOpts: { timeoutMs?: number; limit?: number; fetcher?: typeof fetch } = {};
-    if (options?.timeoutMs !== undefined) fetchOpts.timeoutMs = options.timeoutMs;
-    if (options?.limit !== undefined) fetchOpts.limit = options.limit;
-    if (options?.fetcher) fetchOpts.fetcher = options.fetcher;
-    const res = await fetchRssItems(feed.url, fetchOpts);
+    if (options?.signal?.aborted) break;
+    const res = await fetchRssItems(feed.url, options);
     if (isOk(res) && res.value.length > 0) {
       return ok({ items: res.value, feed });
     }
@@ -221,7 +219,7 @@ export async function fetchRssItemsWithFallback(
 
 export async function fetchRssItems(
   feedUrl: string,
-  options?: { timeoutMs?: number; limit?: number; fetcher?: Fetcher }
+  options?: RssOptions
 ): Promise<Result<RssItem[], BusinessError>> {
   const timeoutMs = options?.timeoutMs ?? 10_000;
   const limit = options?.limit ?? 8;
@@ -240,15 +238,17 @@ export async function fetchRssItems(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    options?.signal?.throwIfAborted();
     const res = await fetcher(feedUrl, {
-      signal: controller.signal,
-      redirect: 'follow',
+      signal: options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+      redirect: options?.redirect ?? 'follow',
       headers: {
         Accept: 'application/rss+xml, application/xml, text/xml, */*',
         'User-Agent': 'LexDistill/0.1 (language-learning; personal study use)',
       },
     });
     if (!res.ok) {
+      await res.body?.cancel();
       return err(
         new BusinessError(
           'E_NEWS_RSS_HTTP',
@@ -258,7 +258,7 @@ export async function fetchRssItems(
         )
       );
     }
-    const xml = await res.text();
+    const xml = await readBoundedText(res);
     const items = parseRssItems(xml).slice(0, limit);
     if (items.length === 0) {
       return err(

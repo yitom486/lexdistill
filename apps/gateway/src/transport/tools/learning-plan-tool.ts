@@ -74,8 +74,11 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
         if (!base.ok || 'daily' in base.value) return base;
         const followUp = this.study?.followUp(context, base.value.language);
         if (!followUp) return base;
+        const practice = followUp.format === 'choice'
+          ? '上次作答与原文不同，建议用 choice 给出语境相近的选项。'
+          : '建议用 cloze 做无选项填空，检验能否主动回忆。';
         return ok({ ...base.value, next: 'review_cloze', followUp,
-          guidance: '上次辅助练习已经间隔至少 24 小时。检索相同目标的不同原句，核实后再挖空。出题时只发题干和来源，开头和学习建议中也不能出现目标词。找不到则说明缺少材料，不能用旧句充当新题。' });
+          guidance: practice + '已间隔至少 24 小时，检索相同目标的不同原句，遵循用户指定题型。只发 content 和出处，选项外不要泄露答案。缺少新材料就说明。' });
       }
       case 'get':
         return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });

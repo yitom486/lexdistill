@@ -199,3 +199,82 @@ it('resumes a Japanese cloze after reopening SQLite only for the original learne
     } finally { reopened.getRawDb().close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+it('offers recognition after a miss and requires fresh unaided recall after a correct choice', async () => {
+  const { db, tools, ask, reply, studyTurns, save, connect } = await fixture();
+  const later = () => db.run('UPDATE coach_cloze SET issued_at=issued_at-90000000, answered_at=answered_at-90000000');
+  const plan = () => studyTurns.run(context, { ...scope, text: '复习' }, async () => {
+    const advice = await tools.execute('learning.plan', { action: 'next' }, context);
+    return advice.ok ? ok(JSON.stringify(advice.value)) : advice;
+  });
+  try {
+    await ask();
+    await reply('before');
+    later();
+    expect((await plan())).toMatchObject({ ok: true, value: expect.stringContaining('"format":"choice"') });
+    const choice = { action: 'choice', language: 'en', documentId: 'book', quote: second, answer: 'until' };
+    for (const distractors of [['UNTIL','near'], ['near','ＮＥＡＲ'], ['near'], ['A','near'], ['near','bad\nline']]) {
+      expect((await tools.execute('learning.library', { ...choice, distractors }, context)).ok).toBe(false);
+    }
+    const question = await studyTurns.run(context, { ...scope, text: '选择题' }, async () => {
+      const res = await tools.execute('learning.library', { ...choice, distractors: ['during','since'] }, context);
+      if (!res.ok) return res;
+      return ok('答案是 until。Read ____ sunset.');
+    });
+    if (!question.ok) throw question.error;
+    expect(question.value).not.toContain('答案是');
+    expect(question.value).toContain('Read ____ sunset.');
+    for (const option of ['during', 'since', 'until']) expect(question.value.split(option)).toHaveLength(2);
+    const key = /([A-C])\. until/u.exec(question.value)?.[1];
+    if (!key) throw new Error('No option for target');
+    const next = connect();
+    await next.studyTurns.run(context, { ...scope, text: '提示' }, async guide => {
+      expect(guide).toContain(key + '. until');
+      return ok('hint');
+    });
+    const checked = await next.reply(key.toLowerCase());
+    if (!checked.ok) throw checked.error;
+    expect(JSON.parse(checked.value)).toMatchObject({ matchesOriginal: true, format: 'choice', revisitAt: expect.any(String) });
+    later();
+    expect(await plan()).toMatchObject({ value: expect.stringContaining('"format":"cloze"') });
+    const fresh = 'They spoke until dawn.';
+    await save([quote, second, fresh].join(' '));
+    await ask(fresh);
+    const done = await reply('until');
+    if (!done.ok) throw done.error;
+    expect(JSON.parse(done.value)).toMatchObject({ matchesOriginal: true, format: 'cloze', revisitAt: null });
+    expect(JSON.stringify(await plan())).not.toContain('review_cloze');
+  } finally { db.close(); }
+});
+
+it('limits online discovery to an active turn, known topics and a closed input schema', async () => {
+  const { db, tools } = await fixture();
+  try {
+    const news = tools.get('learning.news');
+    expect(news).toMatchObject({ name: 'learning.news', location: 'SERVER', permission: 'READ' });
+    const request = { language: 'en', topic: 'world' };
+    expect(news!.schema.safeParse(request).success).toBe(true);
+    for (const extra of [{ url: 'https://example.org' }, { topic: 'other' }, { query: 'private' }]) {
+      expect(news!.schema.safeParse({ ...request, ...extra }).success).toBe(false);
+    }
+    expect((await tools.execute('learning.news', request, context)).ok).toBe(false);
+  } finally { db.close(); }
+});
+
+it('keeps the same option letters on repeated previews within a single turn', async () => {
+  const { db, studyTurns, tools } = await fixture();
+  try {
+    const result = await studyTurns.run(context, { ...scope, text: '出一道选择题' }, async () => {
+      const make = () => tools.execute('learning.library', {
+        action: 'choice', language: 'en', documentId: 'book', quote,
+        answer: 'until', distractors: ['during','since'],
+      }, context);
+      const original = await make();
+      if (!original.ok) throw original.error;
+      for (let i = 0; i < 16; i++) expect(await make()).toEqual(original);
+      return ok('We waited ____ noon.');
+    });
+    expect(result.ok).toBe(true);
+    expect(db.query('SELECT id FROM coach_cloze').all()).toHaveLength(1);
+  } finally { db.close(); }
+});

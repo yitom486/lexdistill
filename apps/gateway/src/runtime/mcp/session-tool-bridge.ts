@@ -30,6 +30,7 @@ export interface SessionToolCallContext {
   userId: string;
   sessionId: string;
   referenceOnly?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface SessionToolBridgeDeps {
@@ -183,7 +184,7 @@ export class SessionToolBridge {
 
   private async executeTool(token: string, toolName: string, args: unknown, context: SessionToolCallContext,
     action: ToolDefinition | undefined, revoked: AbortSignal) {
-    const execute = () => this.deps.execute(toolName, args, context);
+    const execute = (signal?: AbortSignal) => this.deps.execute(toolName, args, signal ? { ...context, signal } : context);
     const executeTool = () => action
       ? this.deps.coach!.turns.run(context.sessionId, action, args, revoked, execute)
       : execute();

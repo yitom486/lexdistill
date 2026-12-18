@@ -190,7 +190,18 @@ export interface StudySource {
   excerpt: string;
 }
 
+export interface StudyPoint {
+  documentId: string;
+  documentTitle: string;
+  chapterId: string;
+  ref: string;
+  title: string;
+  explanation: string;
+  examples: { ref: string; quote: string }[];
+}
+
 export interface StudySourceRepository {
+  studyPoints(userId: string, filter: StudySourceFilter, query?: string): StudyPoint[];
   studyCatalog(userId: string, filter: StudySourceFilter): StudyCatalogItem[];
   studySources(userId: string, filter: StudySourceFilter, query: string, exact?: boolean): StudySource[];
 }

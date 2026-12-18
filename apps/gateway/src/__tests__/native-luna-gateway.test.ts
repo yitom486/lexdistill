@@ -359,7 +359,8 @@ it.skipIf(mode !== 'coach-tools')('discovers due cards, reads a random card and 
     expect(calls).not.toContain('flashcards.review');
   }), 160_000);
 
-it.skipIf(mode !== 'study' && mode !== 'study-loop')('chooses an observed skill, retrieves a private example and waits for an answer', () =>
+const studyLoop = mode === 'study-loop' || mode === 'study-choice';
+it.skipIf(mode !== 'study' && !studyLoop)('chooses an observed skill, retrieves a private example and waits for an answer', () =>
   withGateway(async (gateway, repo, sessionId) => {
     const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
     if (!track.ok) throw track.error;
@@ -398,7 +399,7 @@ it.skipIf(mode !== 'study' && mode !== 'study-loop')('chooses an observed skill,
     expect(turn.finalOutput).toContain('Travel notes');
     expect(turn.finalOutput).not.toMatch(/until/i);
     expect(streamed).toBe(turn.finalOutput);
-    if (mode === 'study-loop') {
+    if (studyLoop) {
       const db = repo.getRawDb();
       const history = () => db.query('SELECT changed_material, matches_original FROM coach_cloze ORDER BY id').all();
       const follow = async (input: string) => {
@@ -426,14 +427,66 @@ it.skipIf(mode !== 'study' && mode !== 'study-loop')('chooses an observed skill,
       const other = await repo.saveDocument({ id: crypto.randomUUID(), userId, language: 'en', sourceKind: 'user_import',
         title: 'Museum rules', createdAt: now, updatedAt: now, content: 'The gallery ' + newMarker + ' stays open until nine.' });
       if (!other.ok) throw other.error;
-      const question = await follow('我今天该复习什么？请用我的资料换一句没练过的原文填空，等我答，先不要给答案。');
+      const question = await follow(mode === 'study-choice'
+        ? '今天该巩固什么？请根据我上次的作答安排一道题，题型你来定。用我的资料换一句新原文，别提前揭晓答案。'
+        : '我今天该复习什么？请用我的资料换一句没练过的原文填空，等我答，先不要给答案。');
       expect(question).toContain(newMarker);
-      expect(question).not.toMatch(/until/i);
-      await follow('until');
+      if (mode === 'study-choice') {
+        const option = /^([A-D])\. until$/imu.exec(question)?.[1];
+        if (!option) throw new Error('No matching choice on the delivered exercise');
+        expect(question.match(/until/gi)).toHaveLength(1);
+        expect(question).toContain('Museum rules');
+        expect(question).toContain('____');
+        await follow(option);
+      } else {
+        expect(question).not.toMatch(/until/i);
+        await follow('until');
+      }
       expect(history()).toEqual([{ changed_material: 0, matches_original: 0 }, { changed_material: 1, matches_original: 1 }]);
       expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
     }
     const profile = await repo.getProfileSnapshot(userId, 'en');
     if (!profile.ok) throw profile.error;
     expect(profile.value.allMetrics.find(m => m.id === skill.id)).toMatchObject(skill);
-  }), mode === 'study-loop' ? 360_000 : 160_000);
+  }), studyLoop ? 360_000 : 160_000);
+
+it.skipIf(mode !== 'study-news')('selects a phrase from a public summary and delivers a verified choice', () =>
+  withGateway(async (gateway, repo, sessionId) => {
+    const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
+    if (!track.ok) throw track.error;
+    const response = await gateway.handleClientMessage(envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never' },
+      input: '请从应用的英语国际新闻栏目找一条公开摘要，提炼并核实一个有用的英语短语及其原句。把这个短语挖空，给我一道有三个选项的选择题和出处。等我回答再解释。',
+    }));
+    if (!response.ok) throw response.error;
+    const session = gateway.sessionManager.getAgentSession(sessionId, 'coach');
+    if (!(session instanceof AcpAgentSession)) throw new Error('Missing news session');
+    const trace = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+    const calls = trace.filter(call => call.ok).map(call => [call.toolName, (call.args as { action?: string }).action].join('/'));
+    const { status, finalOutput } = response.value.payload as { status: string; finalOutput: string };
+    const feed = trace.find(call => call.toolName === 'learning.news' && call.ok)?.result;
+    console.info('live news', { status, calls, failed: trace.filter(c => !c.ok).map(c => {
+      const args = c.args as { action?: string; newsRef?: string; quote?: string; query?: string };
+      return { action: args.action, reason: c.result?.slice(0, 100), knownRef: !!args.newsRef && feed?.includes(args.newsRef),
+        quoted: !!args.quote && feed?.includes(JSON.stringify(args.quote).slice(1, -1)) };
+    }) });
+    expect(status).toBe('COMPLETED');
+    expect(calls).toContain('learning.news/');
+    expect(calls).toContain('learning.library/discover');
+    expect(calls).toContain('learning.library/choice');
+    const db = repo.getRawDb();
+    const row = db.query<{ quote: string; answer: string; source_ref: string; choices_json: string }, []>(
+      'SELECT quote, answer, source_ref, choices_json FROM coach_cloze WHERE news_title IS NOT NULL AND answered_at IS NULL'
+    ).get();
+    if (!row) throw new Error('No verified news question');
+    expect(trace.some(call => {
+      const args = call.args as { action?: string; newsRef?: string; query?: string; quote?: string };
+      return call.ok && args.action === 'discover' && args.newsRef === row.source_ref &&
+        args.query === row.answer && !!call.result?.includes('"quote":' + JSON.stringify(row.quote));
+    })).toBe(true);
+    expect(finalOutput).toContain(row.quote.replace(row.answer, '____'));
+    const options: string[] = JSON.parse(row.choices_json);
+    expect(options).toHaveLength(3);
+    for (const [index, option] of options.entries()) expect(finalOutput).toContain('ABC'[index] + '. ' + option);
+    expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
+  }), 160_000);

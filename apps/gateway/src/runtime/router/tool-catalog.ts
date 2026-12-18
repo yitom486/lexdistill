@@ -21,7 +21,7 @@ export const READ_BY_INTENT: Record<string, string[]> = {
 
 // These operations never enter the read sandbox. The live turn authorizes each invocation.
 export const COACH_ACTIONS = [
-  'learning.assess', 'learning.check_cloze', 'learning.progress', 'learning.complete_step', 'mistakes.resolve', 'vocabulary.learning.submit',
+  'learning.assess', 'learning.check_cloze', 'learning.news', 'learning.progress', 'learning.complete_step', 'mistakes.resolve', 'vocabulary.learning.submit',
   'flashcards.review', 'flashcards.collect', 'flashcards.anki_push', 'flashcards.apkg_analyze',
   'flashcards.draft_propose', 'flashcards.draft_accept', 'flashcards.draft_dismiss',
   'ui.navigate', 'ui.present',

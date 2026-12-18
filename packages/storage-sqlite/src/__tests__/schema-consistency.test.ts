@@ -112,6 +112,7 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         { version: 12, name: 'assessment-pdf-ranges' },
         { version: 13, name: 'textbook-printed-key' },
         { version: 14, name: 'coach-cloze' },
+        { version: 15, name: 'coach-practice' },
       ]);
     } finally {
       fresh.close();

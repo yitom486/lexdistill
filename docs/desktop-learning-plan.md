@@ -8,7 +8,7 @@
 
 **V2 已验证双轮原音、录音清理和本地音高对照，教师标注对照待验证。E1 专项训练已完成。S1 桌面更新进行中。** 2026-12-16，从 origin/master a2211693 接手。A1、A2、O1 已完成。模型统一由 @yitom/acp-client 0.4.11 管理，ChatGPT 使用 SDK 内置 codex-native，旧桥 ID 仅用于偏好迁移。CLI 0.177.4 通过已登录 ChatGPT 的 gpt-6-luna low 实测两步传码、恢复后写入、教材整章事务、中断和全局词及教材行讲解。原生 ChatGPT 已加入固定词汇工具运行时清单。用户已授权本项目真实模型验证，常规门禁仍跳过外部模型请求。D1 采用 SQLite v002 对账，未决请求需用户确认，强制覆盖也不会自动重发。暂不引入 Pi Durable。Gateway 独占任务调度，H1 未触发。第 3 节 C3 验收与第 7 节是历史数据，整合后的状态见下方 I0 验收。
 
-**下一项。** AS2 已用真实模型跑通主聊原文填空、反馈和换句复习。下一轮在安装版中复核重启续答、手动审批与材料不足时的提示。MCP3 已通过本地门禁与真实模型联调。待在安装版中核对主聊手动审批、界面执行与回执的完整链路。Merge Voice 正式发布后再锁定 npm 和 Rust 依赖，核验真麦克风、实时服务和连续打断。H5 已统一到 Hono 5.0.3。AC2 的 Linux 解包桌面程序已通过真实 Codex 联调。AC1、QT1 还需在主聊天与导师面板分别触发审批，核对归属与处理结果。AP18 的 v0.3.0 仍是草稿。按用户要求停止请求 macOS 运行器，保留现有产物。AP19 已增加并行构建和平台补发，待 GitHub 验证只读模式。AP16 已完成本机桌面试用。继续用独立材料盲测，重点看跨页听力、双语辅导、知识点合并、首次清点与正文同漏、重复项和人工介入比例。整本连续运行、断网恢复及干净系统安装仍需另验。
+**下一项。** AS3 已用真实模型核对公开新闻出题和换句选择题。下一轮在安装版中复核重启续答、新闻手动审批、材料不足提示和跨日无选项复习。MCP3 已通过本地门禁与真实模型联调。待在安装版中核对主聊手动审批、界面执行与回执的完整链路。Merge Voice 正式发布后再锁定 npm 和 Rust 依赖，核验真麦克风、实时服务和连续打断。H5 已统一到 Hono 5.0.3。AC2 的 Linux 解包桌面程序已通过真实 Codex 联调。AC1、QT1 还需在主聊天与导师面板分别触发审批，核对归属与处理结果。AP18 的 v0.3.0 仍是草稿。按用户要求停止请求 macOS 运行器，保留现有产物。AP19 已增加并行构建和平台补发，待 GitHub 验证只读模式。AP16 已完成本机桌面试用。继续用独立材料盲测，重点看跨页听力、双语辅导、知识点合并、首次清点与正文同漏、重复项和人工介入比例。整本连续运行、断网恢复及干净系统安装仍需另验。
 
 **题目质量。** Z1 至 Z3 已核对导入边界与 AgentPools，完成 AI 题面校验、讲解报错区分和三语事件归属对照。后续扩展人物、动作、否定和时间条件的独立题目审核，保留人工批准。Y1 至 Y3 已完成 54 组回放、33 道题对照和其中 12 道原生盲答。按[多语评测说明](learning-evaluation.md)收集独立人工标注，当前 0/33。另请评审者核对推荐与等待时机。下一步按[学习者模型](learner-model.md)核对真实随访中的独立首答、同题纠正及跨材料表现，评估样本覆盖和误判。真实随访需单独记录当时的自评，当前档位也可能来自定级。继续用多语人工标注样本测量盲答误拦截与漏检。保留逐题确认。公网验证仍需正常解析环境，见下方 M2。
 
@@ -29,6 +29,7 @@
 
 | ID | 状态 | 前置 | 工作与完成条件 |
 | --- | --- | --- | --- |
+| AS3 | 本地通过 | AS2 | 2026-12-18 Codex，主聊核对知识点与例句、发现新闻摘要、选择与无提示填空分层复习 |
 | AS2 | 本地通过 | AS1 | 2026-12-18 Codex，主聊填空作答反馈、重连恢复、换句复习及独立计量 |
 | AS1 | 本地通过 | MCP3 | 2026-12-18 Codex，主聊根据练习记录选下一步，检索本地资料、核实出处与生成练习 |
 | MCP3 | 本地通过 | M2SDK | 工具写入真实性、按需发现、权限与界面回执 |
@@ -140,6 +141,7 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-18 / Codex / AS3 | [主聊自主安排练习](agent-runtime.md#主聊自主安排练习)新增教材知识点与引文核实、按回合授权的新闻摘要、选项乱序与按字母核对、提示后再做无选项填空。SQLite v15 保留旧待答题。 | 初始三项因缺工具和选题规则失败。修正持久层向上依赖、同题重试乱序。新闻实测首轮日语超时、韩语请求失败，主聊入口复核英日韩各五条。真实模型初次未核实摘要，复现后按同一引用与短语从原文取句。用 `LEXDISTILL_LUNA_PROBE` 单独运行 `native-luna-gateway.test.ts`，`study-choice` 四轮 27 项断言，`study-news` 英语公开摘要 11 项断言通过。时间只回拨合成记录 25 小时。专项 80 项通过，常规测试跳过 3 项联网。首轮全量捕获重试顺序失败，已补去重。按工程手册复跑，定向 403 项、类型检查、全量 2198 项通过，35 项跳过。Web 构建、锁定依赖、脚本类型检查、供应商扫描、网关构建与冒烟、Rust 13 项通过。 | 安装版、多语种真实模型出题及自然跨日体验待做。 |
 | 2026-12-18 / Codex / AS2 | [主聊练习](agent-runtime.md#主聊自主安排练习)按用户、语种和线程保存待答原句，学习者直接作答后经 `learning.check_cloze` 反馈。满 24 小时换句复习，正式成绩和 FSRS 保持独立。 | 初始 3 项因缺回合绑定失败。补齐绑定、迁移和原文复核，修正迁移测试库未开启外键。真实联调先发现引言透露答案，再遇仅查错题本。对检索后的正文做核验并明确选题证据来源后，`LEXDISTILL_LUNA_PROBE=study-loop bun test --timeout 365000 apps/gateway/src/__tests__/native-luna-gateway.test.ts` 四轮通过，25 项断言。只在合成库回拨记录 25 小时。定向 52 项含日语文件库重开、跨用户隔离、流式正文与旧原文。按工程手册复核，定向 402 项、类型检查、全量 2191 项通过，34 项跳过。Web 构建、锁定依赖、脚本类型检查、供应商扫描、网关构建与冒烟、Rust 13 项通过。 | 安装版验证和自然跨日体验待做。 |
 | 2026-12-18 / Codex / AS1 | 主聊复用今日练习和学情快照，增加 [next、search、cloze](agent-runtime.md#主聊自主安排练习)。修复文档切片归属、目录整书返回、只读出题允许入库。 | 初始 6 项失败，新增教材测试按既有契约补齐样题难度。手册定向 401 过，类型检查及全量 2184 过、34 跳过。Web、锁定依赖、网关冒烟和 Rust 13 项通过。最后补齐翻页及工具声明后，8 文件 48 项与网关类型通过。真实模型用合成英语学习档案主动选点，原句保留随机编号、正确引用标题、未透出答案或改动指标。三语和两种 Code Mode 组合用 MCP 客户端验证。未验收安装版、多轮教学效果或公网检索。 |
 | 2026-12-18 / Codex / MCP3 | 主聊按需发现，Code Mode 限读。按活动回合审批，界面命令等待前端回执。复习与 HTTP 共用 FSRS 事务，计划预览和完成步骤分离，技能练习累计。 | MCP v2 默认工具清单的 JSON 从 8132 字符降到 1690。真实主聊最初误选浏览器，补充通用入口说明后自行读出合成卡片随机编号并请求导航。界面回执模拟，前端另经 WebSocket 测试。修正复习模块依赖断言后，定向 401 项、类型检查、全量 2175 通过 33 跳过、构建和网关冒烟、Rust 13 项通过。追加 25 个参数说明与评分重放断言后，定向 63 项及网关类型检查通过。安装版人工审批待核验，未发布。 |
@@ -819,12 +821,12 @@
 
 ### 当前 MCP 工具范围
 
-[网关](../apps/gateway/src/transport/tools/register-tools.ts) 注册 31 个常驻工具。默认主聊通过 4 个 MCP 入口按需查找和使用下列 26 个工具。关闭 Code Mode 时保留 3 个入口。题目导师与词汇讲解继续使用独立的固定集合。详情见[主聊工具与执行回执](agent-runtime.md#主聊工具与执行回执)。
+[网关](../apps/gateway/src/transport/tools/register-tools.ts) 注册 32 个常驻工具。默认主聊通过 4 个 MCP 入口按需查找和使用下列 27 个工具。关闭 Code Mode 时保留 3 个入口。题目导师与词汇讲解继续使用独立的固定集合。详情见[主聊工具与执行回执](agent-runtime.md#主聊工具与执行回执)。
 
 | 范围 | 工具 |
 | --- | --- |
 | 主聊读取（11） | learning.content、learning.plan、learning.curriculum、learning.library、dictionary.lookup、flashcards.drafts_list、mistakes.list、flashcards.due、flashcards.render、learning.encounters、vocabulary.learning.context |
-| 按回合授权（15） | learning.assess、learning.check_cloze、learning.progress、learning.complete_step、mistakes.resolve、vocabulary.learning.submit、flashcards.review、flashcards.collect、flashcards.anki_push、flashcards.apkg_analyze、flashcards.draft_propose、flashcards.draft_accept、flashcards.draft_dismiss、ui.navigate、ui.present |
+| 按回合授权（16） | learning.assess、learning.check_cloze、learning.news、learning.progress、learning.complete_step、mistakes.resolve、vocabulary.learning.submit、flashcards.review、flashcards.collect、flashcards.anki_push、flashcards.apkg_analyze、flashcards.draft_propose、flashcards.draft_accept、flashcards.draft_dismiss、ui.navigate、ui.present |
 | 专用入口（5） | learning.submit_grade、library.propose_toc、tutor_current_question、tutor_read_material、tutor_lookup_word |
 
 ### C3 清理明细

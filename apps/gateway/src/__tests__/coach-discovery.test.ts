@@ -49,6 +49,9 @@ for (const codeMode of ['on', 'off'] as const) {
       if (codeMode === 'on') {
         expect((await call('codemode', { code: 'return await tools["ui.navigate"]({target:"CARDS"})' })).isError).toBe(true);
       }
+      if (codeMode === 'on') {
+        expect((await call('codemode', { code: 'return await tools["learning.news"]({language:"en",topic:"world"})' })).isError).toBe(true);
+      }
       const navigate = () => invoke('ui.navigate', { target: 'CARDS' });
       expect((await navigate()).isError).toBe(true);
       const approvals: string[] = [];
@@ -66,7 +69,8 @@ for (const codeMode of ['on', 'off'] as const) {
       });
       expect((await invoke('ui.present', { surface: 'quiz' })).isError).toBe(true);
       expect((await navigate()).isError).toBe(true);
-      expect(approvals).toEqual(['ui.navigate']);
+      expect((await invoke('learning.news', { language: 'en', topic: 'world' })).isError).toBe(true);
+      expect(approvals).toEqual(['ui.navigate', 'learning.news']);
       expect(delivered).toBe(0);
       accept = true;
       expect((await navigate()).isError).toBeFalsy();
