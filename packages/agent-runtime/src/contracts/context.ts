@@ -8,6 +8,11 @@ export interface ContextFocusItem {
   kind: 'QUESTION' | 'CARD' | 'MISTAKE' | 'KANA_CELL' | 'TEXTBOOK_SPAN' | 'READING_PASSAGE' | 'SENTENCE';
   id?: string | undefined;
   surface: string;
+  questionType?: string | undefined;
+  prompt?: string | undefined;
+  options?: Array<{ key: string; text: string }> | undefined;
+  chunks?: string[] | undefined;
+  passage?: string | undefined;
   reading?: string | undefined;
   userAnswer?: string | undefined;
   correctAnswer?: string | undefined;

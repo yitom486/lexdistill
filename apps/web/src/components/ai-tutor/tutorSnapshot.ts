@@ -23,6 +23,12 @@ export function buildTutorClientSnapshot(
     focus: {
       kind: 'QUESTION',
       surface: ctx.questionText,
+      id: ctx.id,
+      questionType: ctx.questionType ?? ctx.skillTag,
+      prompt: ctx.prompt,
+      options: ctx.options,
+      chunks: ctx.chunks,
+      passage: ctx.passage,
       correctAnswer: ctx.correctAnswer,
       userAnswer: ctx.userAnswer,
       explanation: ctx.explanation,

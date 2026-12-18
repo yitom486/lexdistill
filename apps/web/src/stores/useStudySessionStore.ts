@@ -80,6 +80,7 @@ export interface StudySessionState {
   resetReviewCardState: () => void;
   openTutor: (ctx?: AiTutorContext | null) => void;
   closeTutor: () => void;
+  closePanel: (surface: TutorSurface) => void;
   presentQuiz: (pkg: Omit<PresentedQuizPackage, 'presentedAt'> & { presentedAt?: string }) => void;
   clearPresentedQuiz: () => void;
   setPlanIntent: (intent: PlanIntent | null) => void;
@@ -111,6 +112,10 @@ function snapshotTutorContext(ctx: AiTutorContext): TutorSnapshot {
   const { userId, targetLanguage } = useUserProfileStore.getState().profile;
   return {
     scope: { userId, language: targetLanguage },
+    tab: useStudySessionStore.getState().activeTab,
+    id: ctx.id, questionType: ctx.questionType, prompt: ctx.prompt,
+    options: ctx.options?.map(({ key, text }) => ({ key, text })),
+    chunks: ctx.chunks?.slice(), passage: ctx.passage,
     questionText: ctx.questionText,
     ...(ctx.userAnswer !== undefined ? { userAnswer: ctx.userAnswer } : {}),
     correctAnswer: ctx.correctAnswer,
@@ -156,26 +161,27 @@ export const useStudySessionStore = create<StudySessionState>()(
     const prefs = usePreferencesStore.getState();
     const ctx = tutorContext && snapshotTutorContext(tutorContext);
     if (ctx) {
+      if (prefs.coachPanelOpen && typeof window !== 'undefined' && window.matchMedia?.('(width < 64rem)').matches) {
+        prefs.setCoachPanelOpen(false);
+      }
       set({ isTutorOpen: true, tutorSurface: 'question', tutorContext: ctx, readingQuote: null });
       prefs.setTutorContextSnapshot(ctx);
       prefs.setTutorDrawerOpen(true);
-      prefs.setCoachPanelOpen(false);
       return;
     }
-    // 自由教练：不清掉已有题目上下文（仅切换 surface），便于再开题目抽屉
+    // 两个面板可以同时打开，记录最近一次操作的面板供快捷键使用。
     set({ isTutorOpen: true, tutorSurface: 'free' });
     prefs.setCoachPanelOpen(true);
-    prefs.setTutorDrawerOpen(false);
   },
-  closeTutor: () => {
-    const { tutorSurface } = get();
+  closeTutor: () => get().closePanel(get().tutorSurface),
+  closePanel: (surface) => {
     const prefs = usePreferencesStore.getState();
-    // 只关显隐，保留 tutorContext，避免卸载丢气泡
-    set({ isTutorOpen: false, readingQuote: null });
-    if (tutorSurface === 'question') {
+    if (surface === 'question') {
       prefs.setTutorDrawerOpen(false);
+      set({ isTutorOpen: prefs.coachPanelOpen, tutorSurface: 'free' });
     } else {
       prefs.setCoachPanelOpen(false);
+      set({ isTutorOpen: prefs.tutorDrawerOpen, tutorSurface: 'question', readingQuote: null });
     }
   },
   presentQuiz: (pkg) =>

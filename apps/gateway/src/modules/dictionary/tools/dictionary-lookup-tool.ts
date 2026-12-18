@@ -61,7 +61,7 @@ export class DictionaryLookupTool
 
     // 查词历史（画像信号；伪用户不记；失败静默不影响主路径）
     // 相遇词弱信号（见过）与 history 同 provenance、同定级：只记真人发起的查词。
-    if (context.userId && context.userId !== 'dictionary_http') {
+    if (!context.referenceOnly && context.userId && context.userId !== 'dictionary_http') {
       const entries = result.value;
       void this.learnerRepo
         .recordDictionarySearch(

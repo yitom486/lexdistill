@@ -1,3 +1,4 @@
+import { Input } from '../ui/input.js';
 import { Send, Square } from 'lucide-react';
 import { Button } from '../ui/button.js';
 
@@ -54,13 +55,14 @@ export function TutorComposer({
           }}
           className="flex items-center gap-2"
         >
-          <input
+          <Input
             type="text"
             value={inputText}
-            onChange={(e) => onInputChange(e.target.value)}
-            placeholder="向导师追问（例如：请解释和『に関して』的区别）..."
+            onChange={onInputChange}
+            label="向导师追问"
+            placeholder="追问本题，例如为什么其他选项不对？"
             aria-label="向导师追问"
-            className="flex-1 py-2.5 px-3.5 bg-surface-stone-100-stone-900 text-ink rounded-xl border border-line-soft text-xs sm:text-sm outline-none focus:border-tone-amber-500 transition-all"
+            className="min-w-0 flex-1 [&>label]:sr-only"
           />
           {isTyping ? (
             <Button

@@ -5,6 +5,8 @@ import type { ToolLocation, ToolPermission } from './permissions.js';
 export interface ToolExecutionContext {
   userId: string;
   sessionId: string;
+  /** Only the host may mark background reference lookups. */
+  referenceOnly?: boolean;
   turnId?: string;
   callId?: string;
 }

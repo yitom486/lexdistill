@@ -1,3 +1,4 @@
+import { QuestionTurns } from './context/question-turns.js';
 import type { AgentRuntimeOptions } from './router/runtime-options.js';
 import { ActiveTurns, type TurnLimits } from './session/active-turns.js';
 import { SessionManager } from './session/session-manager.js';
@@ -56,6 +57,7 @@ export class GatewayServer {
   public readonly contextBuilder = new ContextBuilder();
   public readonly vocabularyTurns: ReturnType<typeof registerGatewayTools>;
   public readonly toolRegistry = new ToolRegistry();
+  public readonly questionTurns = new QuestionTurns(this.toolRegistry);
   public readonly toolRouter = new ToolRouter(this.toolRegistry);
   /** 统一 OpenTelemetry 运行时（Traces + SpanExporter + 日志 traceId 关联） */
   public readonly telemetry: TelemetryRuntime;
@@ -192,7 +194,7 @@ export class GatewayServer {
     nextCursor: string | null;
   }, BusinessError>> {
     // 会话历史唯一来源：网关台账（ACP 会话 id 为键）。
-    const sessions = this.acpLedger.listConversations(params?.limit ?? 50).map(item => ({
+    const sessions = this.acpLedger.listConversations(params?.limit ?? 50, { lanes: ['coach'] }).map(item => ({
       id: item.id,
       preview: item.preview,
       name: item.name as string | null,
@@ -215,7 +217,7 @@ export class GatewayServer {
     nextCursor: string | null;
   }, BusinessError>> {
     // 会话回放唯一来源：网关台账 transcript；未知 id 报不存在。
-    const items = this.acpLedger.has(params.sessionId)
+    const items = this.acpLedger.isCoachSession(params.sessionId)
       ? this.acpLedger.getTranscriptItems(params.sessionId, params.limit ?? 200)
       : null;
     if (!items) {
@@ -225,7 +227,7 @@ export class GatewayServer {
   }
 
   public async setAgentSessionName(sessionId: string, name: string) {
-    if (!this.acpLedger.has(sessionId)) {
+    if (!this.acpLedger.isCoachSession(sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     const renamed = this.acpLedger.rename(sessionId, name);
@@ -236,7 +238,7 @@ export class GatewayServer {
   }
 
   public async archiveAgentSession(sessionId: string) {
-    if (!this.acpLedger.has(sessionId)) {
+    if (!this.acpLedger.isCoachSession(sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     const archived = this.acpLedger.archive(sessionId);
@@ -252,7 +254,7 @@ export class GatewayServer {
     clientUserMessageId?: string;
   }) {
     // 网关侧 ACP 队列（与旧 queue 同 DTO，前端零改动）。
-    if (!this.acpLedger.has(params.sessionId)) {
+    if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     try {
@@ -268,7 +270,7 @@ export class GatewayServer {
   }
 
   public async listAgentQueue(params: { sessionId: string; limit?: number }) {
-    if (!this.acpLedger.has(params.sessionId)) {
+    if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     const items = this.acpLedger.queueList(params.sessionId, params.limit ?? 20).map(item => ({
@@ -283,7 +285,7 @@ export class GatewayServer {
     sessionId: string;
     queuedSubmissionId: string;
   }) {
-    if (!this.acpLedger.has(params.sessionId)) {
+    if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     const removed = this.acpLedger.queueRemove(params.sessionId, params.queuedSubmissionId);
@@ -299,7 +301,7 @@ export class GatewayServer {
   }) {
     // ACP 队列消费走 WS 流（handleQueueStart 的 ACP 分支，带流式回放）；
     // HTTP 启不动无 emit 的 turn，大声指路，不静默吞掉。
-    if (!this.acpLedger.has(params.sessionId)) {
+    if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
     return err(new BusinessError('E_ACP_QUEUE_HTTP_UNSUPPORTED', 'ACP 队列请走工作区消息流消费（自动续跑）', 'VALIDATION'));

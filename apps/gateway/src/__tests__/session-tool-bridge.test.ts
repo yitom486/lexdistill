@@ -200,3 +200,42 @@ it('links a detached MCP request to its turn without storing identity, arguments
   await telemetry.shutdown();
   repo.getRawDb().close();
 });
+
+it('导师 MCP 在会话命名空间中仅提供三个只读工具，拒绝跨题取数和回合外调用', async () => {
+  const { tutorTools } = await import('../runtime/context/question-turns.js');
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const server = new GatewayServer(repo);
+  const bridge = server.sessionToolBridge;
+  const owner = { userId: 'u', sessionId: 'study:learning' };
+  const { token, spec } = bridge.create(owner.userId, owner.sessionId,
+    tutorTools.map(name => server.toolRegistry.get(name)!), { codeMode: 'off' });
+  try {
+    expect(spec.name).toBe('lexdistill-session');
+    const init = await rpc(bridge, token, 'initialize',
+      { protocolVersion:'2025-06-18', capabilities:{}, clientInfo:{name:'tutor',version:'1'} });
+    const list = await rpc(bridge, token, 'tools/list', {}, init.sessionId);
+    const tools = list.payload.result.tools as Array<{name:string;annotations:{readOnlyHint:boolean}}>;
+    expect(tools.map(t => t.name).sort()).toEqual([...tutorTools].sort());
+    expect(tools.every(t => t.annotations.readOnlyHint)).toBe(true);
+    expect(bridge.canRequestTool(token, 'tutor_current_question')).toBe(true);
+    expect(bridge.canRequestTool(token, 'elsewhere.tutor_current_question')).toBe(false);
+    const call = async (name:string, args = {}) =>
+      (await rpc(bridge, token, 'tools/call', {name, arguments:args}, init.sessionId)).payload.result;
+    await server.questionTurns.run(owner, {
+      language:'en',question:{kind:'QUESTION',surface:'What happened?',passage:'a'.repeat(6000)+'final line'},
+    }, async () => {
+      expect((await call('tutor_current_question')).content[0].text).toContain('What happened?');
+      const lookup = await call('tutor_lookup_word', { query: 'happen' });
+      expect(lookup.isError).not.toBe(true);
+      expect(lookup.content[0].text).toContain('entries');
+      expect(repo.getRawDb().query('SELECT COUNT(*) AS n FROM dictionary_search_history').get()).toEqual({ n: 0 });
+      expect((await call('tutor_read_material', { offset: -1 })).isError).toBe(true);
+      expect((await call('tutor_read_material', {offset:6000})).content[0].text).toContain('final line');
+    });
+    expect((await call('tutor_current_question')).isError).toBe(true);
+    expect((await call('tutor_lookup_word', { query: 'happen' })).isError).toBe(true);
+  } finally {
+    await bridge.revokeAndDrain(token);
+    repo.getRawDb().close();
+  }
+});

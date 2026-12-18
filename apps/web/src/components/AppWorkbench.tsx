@@ -84,7 +84,7 @@ export function AppWorkbench({
   const panelEnterDuration = readCssDurationSeconds('--motion-layout-enter-duration');
 
   return (
-        <main className="@container/work flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <main className="@container/work flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain">
           <div className="w-full max-w-6xl mx-auto px-4 py-5 @min-[42rem]/work:px-6 @min-[58rem]/work:px-8 @min-[58rem]/work:py-7 flex flex-col gap-5">
           {activeTab !== 'SETTINGS' && shell.copy.interimBanner && (
             <div

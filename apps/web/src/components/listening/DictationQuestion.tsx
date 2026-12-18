@@ -1,3 +1,4 @@
+import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js';
 import { CheckCircle2, Pause, Play } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import { useObjectiveAnswer } from '../../hooks/useObjectiveAnswer.js';
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function DictationQuestion({ item, language, onNext, last, onOpenTutor }: Props) {
+  useTutorQuestionBoundary(item.id);
   const answer = useObjectiveAnswer(item.id, language);
   const audio = useListeningPlayback(item.fullJapanese, trackToSpeechLang(language));
   return <section className="space-y-5 border-t border-line-soft py-5">
@@ -38,7 +40,8 @@ export function DictationQuestion({ item, language, onNext, last, onOpenTutor }:
       </div>
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => { audio.stop(); onNext(); }}>{last ? '完成本轮' : '下一题'}</Button>
-        {onOpenTutor && <Button variant="outline" onClick={() => onOpenTutor({ questionText: item.clozeDisplay,
+        {onOpenTutor && <Button variant="outline" onClick={() => onOpenTutor({ id: item.id, questionType: 'DICTATION',
+          questionText: item.clozeDisplay, prompt: item.blankPrompt, passage: [item.fullJapanese, item.chinese].filter(Boolean).join('\n'),
           userAnswer: answer.answer, correctAnswer: answer.result!.correctAnswer,
           explanation: answer.result!.explanation, skillTag: item.categoryTag })}>询问导师</Button>}
       </div>

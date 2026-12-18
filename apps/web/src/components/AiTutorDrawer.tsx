@@ -1,6 +1,6 @@
 import type { PanelResize } from '../hooks/useAppPanelResize.js';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { Button } from './ui/button.js';
 import { sound } from '../utils/audio.js';
 import { useAgentGateway } from '../hooks/useAgentGateway.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
@@ -19,7 +19,6 @@ export type { AiTutorContext };
 
 import { useTutorStream } from './ai-tutor/useTutorStream.js';
 import { useTutorPanelFocus } from './ai-tutor/useTutorPanelFocus.js';
-import { useDragPanel, resolvePanelPos } from './ai-tutor/useDragPanel.js';
 import { normalizeTutorLanguage, buildTutorClientSnapshot } from './ai-tutor/tutorSnapshot.js';
 import { buildQuizMePrompt, buildExpandAskPrompt } from './ai-tutor/tutorQuickPrompts.js';
 import { TutorDrawerHeader } from './ai-tutor/TutorDrawerHeader.js';
@@ -59,6 +58,7 @@ export function AiTutorDrawer({
   }, [context, activeTab, profile.targetLanguage]);
 
   const {
+    approval,
     messages,
     setMessages,
     isTyping,
@@ -71,14 +71,14 @@ export function AiTutorDrawer({
 
   const bootstrappedRef = useRef<string | null>(null);
   useEffect(() => () => { bootstrappedRef.current = null; }, []);
-  const { panelPos, handleDragStart, handleDragMove, handleDragEnd } = useDragPanel(widthPx);
+
 
   useEffect(() => {
     // 关闭时不清 bootstrappedRef，避免再次打开同一题时重跑 bootstrap 冲掉本地气泡
     if (!isOpen || !context) return;
 
     const track = normalizeTutorLanguage(profile.targetLanguage);
-    const sessionKey = JSON.stringify([track, context.skillTag, context.questionText, context.correctAnswer, context.userAnswer]);
+    const sessionKey = JSON.stringify([profile.userId, track, context]);
     if (bootstrappedRef.current === sessionKey) return;
     if (bootstrappedRef.current !== null) interruptStream();
     bootstrappedRef.current = sessionKey;
@@ -102,20 +102,7 @@ export function AiTutorDrawer({
       ]);
       setIsTyping(true);
       const prompt = buildTutorBootstrapPrompt(track, context);
-      const sent = attachStreamToMessage(aiMsgId, prompt, 'EXPLAIN');
-      if (!sent) {
-        setMessages([
-          {
-            id: 'msg-init-offline',
-            sender: 'ai',
-            text: buildTutorOpeningGreeting(track, context, true),
-            timestamp: '刚刚',
-            offline: true,
-            retryInput: prompt,
-          },
-        ]);
-        setIsTyping(false);
-      }
+      attachStreamToMessage(aiMsgId, prompt, 'EXPLAIN');
       return;
     }
 
@@ -137,7 +124,7 @@ export function AiTutorDrawer({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && panelRef.current?.contains(e.target as Node)) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -176,14 +163,13 @@ export function AiTutorDrawer({
     setIsTyping(true);
 
     if (gateway && gateway.isConnected) {
-      const sent = attachStreamToMessage(aiMsgId, content, 'EXPLAIN');
-      if (sent) return;
+      attachStreamToMessage(aiMsgId, content, 'EXPLAIN');
+      return;
     }
 
       const track = normalizeTutorLanguage(profile.targetLanguage);
       const replyText = buildTutorOfflineReply(track, content, context?.skillTag);
 
-      sound.playCorrect();
       setMessages((prev) =>
         prev.map((m) =>
           m.id === aiMsgId
@@ -214,48 +200,30 @@ export function AiTutorDrawer({
     return null;
   }
 
-  if (typeof document === 'undefined') {
-    return null;
-  }
-  const panelWidth = Math.min(window.innerWidth, widthPx);
-  const { right, top } = resolvePanelPos(panelPos, panelWidth, {
-    w: window.innerWidth,
-    h: window.innerHeight,
-  });
-
-  return createPortal(
-    <div
+  return (
+    <aside
       ref={panelRef}
       tabIndex={-1}
-      role="dialog"
       aria-label="题目导师"
       aria-hidden={!isOpen}
       inert={!isOpen}
-      className="fixed right-0 top-14 z-40 flex max-w-full flex-col border-l border-line bg-surface shadow-xl outline-none sm:top-15 lg:shadow-none"
-      style={{ ...(panelPos ? { right, top: Math.max(top, 64), height: 'calc(100dvh - 5.5rem)' } : { bottom: 0 }),
-        width: widthPx, display: isOpen ? 'flex' : 'none' }}
+      className="relative h-[52%] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-line bg-surface outline-none @min-[54rem]/study:h-full @min-[54rem]/study:w-[min(var(--question-width),45%)] @min-[54rem]/study:border-l @min-[54rem]/study:border-t-0"
+      style={{ '--question-width': widthPx + 'px', display: isOpen ? 'flex' : 'none' } as React.CSSProperties}
     >
         <div
           role="separator"
           aria-orientation="vertical"
           aria-label="调整题目导师宽度"
           tabIndex={isOpen ? 0 : -1}
-          className="absolute inset-y-0 left-0 z-20 w-1.5 touch-none cursor-ew-resize hover:bg-selection focus-visible:bg-action"
+          className="absolute inset-y-0 left-0 z-20 hidden @min-[54rem]/study:block w-1.5 touch-none cursor-ew-resize hover:bg-selection focus-visible:bg-action"
           {...resize?.handle}
         />
         <TutorDrawerHeader
           trackName={tutorCopy.trackName}
-          headerHint={tutorCopy.headerHint}
-          skillTag={context.skillTag}
-          questionText={context.questionText}
-          correctAnswer={context.correctAnswer}
-          userAnswer={context.userAnswer}
+          context={context}
+          language={track}
           isGatewayConnected={gateway.isConnected}
           onClose={onClose}
-          onPointerDown={handleDragStart}
-          onPointerMove={handleDragMove}
-          onPointerUp={handleDragEnd}
-          onPointerCancel={handleDragEnd}
         />
 
         <TutorMessageList
@@ -268,7 +236,14 @@ export function AiTutorDrawer({
           onInterrupt={handleInterrupt}
         />
 
-        <TutorComposer
+        {approval ? <section role="alert" className="max-h-[38%] shrink-0 space-y-2 overflow-y-auto border-t border-line bg-paper-soft p-3 text-sm">
+          <p className="font-medium">需要确认 · {approval.action}</p>
+          <p className="break-words text-ink-muted">{approval.description}</p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => gateway.respondApproval(approval.approvalId, 'accept', 'learning')}>允许</Button>
+            <Button size="sm" variant="outline" onClick={() => gateway.respondApproval(approval.approvalId, 'decline', 'learning')}>拒绝</Button>
+          </div>
+        </section> : <TutorComposer
           isTyping={isTyping}
           inputText={inputText}
           onInputChange={setInputText}
@@ -276,8 +251,7 @@ export function AiTutorDrawer({
           onExpandAsk={handleExpandAsk}
           onSend={() => handleSendMessage()}
           onInterrupt={handleInterrupt}
-        />
-    </div>,
-    document.body
+        />}
+    </aside>
   );
 }

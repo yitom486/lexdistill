@@ -1,3 +1,4 @@
+import { ApprovalPolicy } from './approval-policy.js';
 import type { ToolDefinition } from '@lexdistill/tool-core';
 import { audioBlockReason, audioSupport, BusinessError, err, ok, type Result } from '@lexdistill/shared';
 import type { AgentAdapter, CreateSessionOptions } from '../../contracts/adapter.js';
@@ -82,6 +83,10 @@ export interface AcpSessionHandleLike {
 }
 
 export interface AcpPermissionPayload {
+  params?: Record<string, unknown>;
+  kind?: 'permission' | 'question' | 'elicitation';
+  securityWarning?: { title?: string; message?: string };
+  rememberReadOnlyTool?: boolean;
   mcpToolName?: string;
   sessionId?: string;
   toolCall?: { id?: string; title?: string; kind?: string };
@@ -256,6 +261,7 @@ function chunkTextOf(params: Record<string, unknown>): { kind: 'text' | 'thought
 
 interface PendingApproval {
   approvalId: string;
+  confirmed: (decision: string) => void;
   action: string;
   description: string;
   allowOptionId: string | null;
@@ -286,7 +292,7 @@ export class AcpAgentSession implements AgentSession {
   private draining?: Promise<boolean>;
   private closing?: Promise<Result<void, BusinessError>>;
   private cancelling?: Promise<Result<void, BusinessError>>;
-  private readonly autoApprove: boolean;
+  private readonly policy: ApprovalPolicy;
 
   constructor(
     sessionId: string,
@@ -300,7 +306,7 @@ export class AcpAgentSession implements AgentSession {
     this.sessionId = sessionId;
     this.threadId = acpSessionId;
     this.toolSpecs = toolSpecs;
-    this.autoApprove = !approvalPolicy || approvalPolicy === 'never';
+    this.policy = new ApprovalPolicy(approvalPolicy);
   }
 
   get audioPromptSupport() {
@@ -377,7 +383,9 @@ export class AcpAgentSession implements AgentSession {
     if (!allowOptionId || signal?.aborted || this.stopping || !this.activePrompt || this.promptDone) {
       return Promise.resolve({ outcome: 'cancelled' });
     }
-    if (this.autoApprove && !payload.nonAutoApprovable) {
+    if (payload.sessionId && payload.sessionId !== this.threadId) return Promise.resolve({ outcome: 'cancelled' });
+    const policy = this.policy.evaluate(payload);
+    if (policy.automatic) {
       return Promise.resolve({ outcome: 'selected', optionId: allowOptionId });
     }
     return new Promise<AcpPermissionResolution>((resolve) => {
@@ -386,8 +394,10 @@ export class AcpAgentSession implements AgentSession {
       signal?.addEventListener('abort', abort, { once: true });
       const approval: PendingApproval = {
         approvalId,
+        confirmed: policy.confirmed,
         action: payload.toolCall?.title || payload.toolCall?.kind || '工具调用',
-        description: `Agent 请求${payload.toolCall?.title ? `“${payload.toolCall.title}”` : '执行工具'}`,
+        description: [payload.securityWarning?.title, payload.securityWarning?.message].filter(Boolean).join(' · ') ||
+          `Agent 请求${payload.toolCall?.title ? `“${payload.toolCall.title}”` : '执行工具'}`,
         allowOptionId,
         resolve: resolution => {
           signal?.removeEventListener('abort', abort);
@@ -408,6 +418,7 @@ export class AcpAgentSession implements AgentSession {
     this.inflight.delete(approvalId);
     clearTimeout(approval.timer);
     if (decision === 'accept' || decision === 'acceptForSession') {
+      if (reason === 'user') approval.confirmed(decision);
       if (approval.allowOptionId) approval.resolve({ outcome: 'selected', optionId: approval.allowOptionId });
       else approval.resolve({ outcome: 'cancelled' });
     } else {

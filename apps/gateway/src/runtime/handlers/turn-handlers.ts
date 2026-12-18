@@ -25,6 +25,7 @@ import { needsSessionToolUpgrade, resolveResumeThreadId } from '../router/sessio
 import { buildTurnExecutionSummary, formatAgentLocalFallbackNote } from '../turn-summary-builder.js';
 
 import { decodeCoachAudio } from './coach-audio.js';
+import { parseQuestion, questionPrompt, tutorTools } from '../context/question-turns.js';
 import { streamAgent } from './agent-stream.js';
 import type { ActiveTurn } from '../session/active-turns.js';
 
@@ -84,7 +85,11 @@ async function handleTurnSendInner(
     return err(new BusinessError('E_AUDIO_SCOPE', '录音仅用于导师对话。', 'VALIDATION'));
   }
   const audio = payload.audio === undefined ? undefined : decodeCoachAudio(payload.audio);
-  const userId = payload.userId || 'student_web_01';
+  const connected = server.sessionManager.getSession(envelope.sessionId);
+  if (connected.ok && payload.userId && connected.value.userId !== payload.userId) {
+    return err(new BusinessError('E_SESSION_OWNER', '当前学习账户与连接不一致，请重新连接。', 'VALIDATION'));
+  }
+  const userId = connected.ok ? connected.value.userId : payload.userId || 'student_web_01';
   const text = String(payload.input || '').trim();
   const userPrompt = audio ? '【原音】' + (text || '请听这段录音并用中文回应，听不清时请说明。') : text;
   const preferredModel =
@@ -112,9 +117,7 @@ async function handleTurnSendInner(
       : undefined;
   // 全回合一律走 ACP 池：运行时 id 由池归一，缺席即 codex-native。
   const runtimeId = resolveAgentRuntimeId(requestedRuntimeId);
-  const owns = (id: string) => server.acpLedger.owns(id, userId, turn.lane, runtimeId);
   const mismatch = () => err(new BusinessError('E_SESSION_OWNER', '无法确认原会话归属，请重新选择对话。', 'VALIDATION'));
-  if (preferredThreadId && !owns(preferredThreadId)) return mismatch();
   const wantedAdapter = 'acp' as const;
   const preferPersistent =
     payload.agentOptions?.ephemeral === false
@@ -136,6 +139,18 @@ async function handleTurnSendInner(
   const intent = payload.intent || snapshot.userIntentHint || 'EXPLAIN';
   turn.check();
   const agentLane = turn.lane;
+
+  const track = normalizeTrackLanguage(snapshot.targetLanguage);
+  // Only after visibility checks. The tutor validates its own longer fields separately.
+  const question = agentLane === 'learning' && intent === 'EXPLAIN' &&
+    !payload.agentOptions?.task && snapshot.focus?.kind === 'QUESTION' ? parseQuestion(rawSnapshot.focus) : undefined;
+  if (agentLane === 'learning' && snapshot.ui?.openTutor && intent === 'EXPLAIN' && !question) {
+    return err(new BusinessError('E_QUESTION_CONTEXT', '无法读取当前题目，请重新打开本题追问。', 'VALIDATION'));
+  }
+  const topic = question ? JSON.stringify([track, question.questionType ?? question.skillTag]) : undefined;
+  const historyLane = topic ? 'tutor:' + topic : agentLane;
+  const owns = (id: string) => server.acpLedger.owns(id, userId, historyLane, runtimeId);
+  if (preferredThreadId && !owns(preferredThreadId)) return mismatch();
   const startEnvelope: WsEnvelope = {
     version: '1.0',
     id: generateId('turn'),
@@ -164,7 +179,7 @@ async function handleTurnSendInner(
   // ACP 新会话首轮身份前置（session/new 无 systemPrompt 字段，身份只能随首条消息下达）。
   let isNewAcpConversation = false;
 
-  const track = normalizeTrackLanguage(snapshot.targetLanguage);
+
   // 所有在线回合一律直达 ACP 主通路（ResponsesAdapter / lite 旁路已退役）。
   let streamedFromAgent = false;
   let agentFailHint = '';
@@ -177,10 +192,11 @@ async function handleTurnSendInner(
   const fixedTaskTools = resolveTaskTools(fixedTaskId);
   const requestedTools = fixedTaskTools ?? preferredTools;
   // 意图感知 Tool 子集（READ 按意图、WRITE 须明示；只在建新会话时生效）
-  const resolvedNames = requestedTools.length > 0 ? requestedTools : resolveSessionTools({
+  const standardNames = requestedTools.length > 0 ? requestedTools : resolveSessionTools({
     ...(typeof intent === 'string' ? { intent } : {}),
     userPrompt,
   });
+  const resolvedNames = question ? [...tutorTools] : standardNames.filter(name => !tutorTools.some(tool => tool === name));
   const dropped = resolvedNames.filter((name) => !server.toolRegistry.get(name));
   if (dropped.length > 0) {
     toolWarnings = [...dropped];
@@ -224,7 +240,7 @@ async function handleTurnSendInner(
   // 固定任务升级：复用会话缺本轮解析集即关旧建新；升级必换线程
   //（续接旧线程工具不变，换会话不换线程等于没升）。
   let resumeThreadId = resolveResumeThreadId(preferredThreadId, requestedTools);
-  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferredApproval, preferPersistent]);
+  const selection = JSON.stringify([runtimeId, preferredModel, preferredEffort, preferredApproval, preferPersistent, userId, topic]);
   const upgradeWanted = resolvedNames.filter((name) => server.toolRegistry.get(name));
   if (agentSession && !reply) {
     const have = (agentSession.toolSpecs ?? []).map(spec => spec.businessName || spec.name);
@@ -233,7 +249,7 @@ async function handleTurnSendInner(
     const changeThread = preferredThreadId && agentSession.threadId !== preferredThreadId;
     const changeSelection = !server.sessionManager.matchesSelection(agentSession, selection);
     if (changeTools || changeThread || changeSelection) {
-      if (changeTools || changeSelection) resumeThreadId = undefined;
+      if (!question && (changeTools || changeSelection)) resumeThreadId = undefined;
       server.sessionManager.detachAgentSession(envelope.sessionId, agentLane);
       const closed = await agentSession.close();
       if (!closed.ok) return err(closed.error);
@@ -247,6 +263,7 @@ async function handleTurnSendInner(
       sessionId: string;
       userId: string;
       tools?: ToolDefinition[];
+      codeMode?: 'off';
       model?: string;
       effort?: string;
       approvalPolicy?: string;
@@ -258,6 +275,7 @@ async function handleTurnSendInner(
       sessionId: `${envelope.sessionId}:${agentLane}`,
       userId,
       tools: learningTools,
+      ...(question ? { codeMode: 'off' as const } : {}),
     };
     if (preferredModel) sessionOpts.model = preferredModel;
     if (preferredEffort) sessionOpts.effort = preferredEffort;
@@ -302,7 +320,7 @@ async function handleTurnSendInner(
         isNewAcpConversation = server.acpLedger.recordSessionCreated({
           acpSessionId: sessionRes.value.threadId,
           userId,
-          lane: agentLane,
+          lane: historyLane,
           runtimeId,
           ...(preferredModel ? { model: preferredModel } : {}),
           ...(preferredEffort ? { effort: preferredEffort } : {}),
@@ -338,7 +356,10 @@ async function handleTurnSendInner(
       target === undefined ? emit : event => {
         if (event.type !== WsEventTypes.AGENT_TEXT_DELTA) emit?.(event);
       });
-    const output = target === undefined ? await send() : await server.vocabularyTurns.generate(
+    const output = question ? await server.questionTurns.run(
+      { userId, sessionId: agentSession.sessionId }, { question, language: track },
+      () => send(questionPrompt(question)),
+    ) : target === undefined ? await send() : await server.vocabularyTurns.generate(
       { userId, sessionId: agentSession.sessionId }, target, send);
     if (target !== undefined && output.ok) {
       emit?.({ version: '1.0', id: generateId('delta'), sessionId: envelope.sessionId,
@@ -384,7 +405,7 @@ async function handleTurnSendInner(
     server.acpLedger.recordTurn(agentThreadId, { user: userPrompt, agent: reply, source: replySource });
   }
   let queueRemaining = 0;
-  if (agentThreadId) {
+  if (agentThreadId && agentLane === 'coach') {
     const queued = await server.listAgentQueue({ sessionId: agentThreadId, limit: 20 });
     if (isOk(queued)) queueRemaining = queued.value.items.length;
   }

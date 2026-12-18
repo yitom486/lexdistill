@@ -1,3 +1,5 @@
+import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js';
+import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, RotateCcw, Save, X } from 'lucide-react';
 import type { AssessmentPaper } from '@lexdistill/protocol';
@@ -28,6 +30,7 @@ export function AssessmentPaperView({ scope, id, ordinal }: { scope: AssessmentS
 function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: number; reload: () => void }) {
   const nav = useAssessmentNavigation(paper);
   const [index, setIndex] = useState(() => paper.items[ordinal] ? ordinal : 0);
+  useTutorQuestionBoundary(JSON.stringify([paper.id, index]));
   const { input, answer, update, submit, save, writeFailed, dirty, complete, conflict, resolve } = usePaperDraft(paper);
   const item = paper.items[index]!;
   const reviewed = paper.status === 'submitted';
@@ -81,6 +84,14 @@ function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: nu
         {result.variants && <p className="break-words">还接受 {result.variants.join('、')}</p>}
         {result.evidence?.quote && <p className="break-words text-ink-muted">原文依据 · {result.evidence.quote}</p>}
         <p className="whitespace-pre-wrap break-words">{result.explanation}</p>
+        <Button variant="outline" size="sm" onClick={() => useStudySessionStore.getState().openTutor({
+          id: JSON.stringify([paper.id, index]), questionType: item.passage ? 'READING' : item.type.toUpperCase(),
+          questionText: item.prompt, passage: item.passage ?? undefined,
+          options: item.options?.map((text, i) => ({ key: key(i), text })),
+          userAnswer: paper.answers[index], correctAnswer: result.answer,
+          skillTag: item.passage ? '阅读理解' : item.type === 'choice' ? '选择题' : '填空题',
+          explanation: [result.explanation, result.evidence?.quote, result.variants?.join('、')].filter(Boolean).join('\n'),
+        })}>追问本题</Button>
         <EvidenceDecision key={index} paper={paper} ordinal={index} />
       </div>}
       <div className="flex justify-between gap-2">

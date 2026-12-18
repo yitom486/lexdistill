@@ -2,7 +2,6 @@ import { importTiming } from './import-timing.js';
 import { createRuntimeClient, sessionConfig } from './client.js';
 import {
   DEFAULT_RUNTIME_REGISTRY,
-  pickAllowOptionId,
   type AcpAgentQuota,
   type AcpClientCallbacks,
 } from '@yitom/acp-client';
@@ -10,6 +9,7 @@ import { BusinessError } from '@lexdistill/shared';
 import { DEFAULT_RUNTIME_ID, resolveAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
 import { AcpAdapter } from '@lexdistill/agent-runtime';
 import type { AcpAdapterOptions } from '@lexdistill/agent-runtime';
+import { tutorTools } from '../../runtime/context/question-turns.js';
 import { nativeMcpCallbacks } from './native-mcp.js';
 import { SESSION_MCP_SERVER_NAME, type SessionToolBridge } from '../../runtime/mcp/session-tool-bridge.js';
 import { RuntimeOptionsCache, type AgentRuntimeOptions } from '../../runtime/router/runtime-options.js';
@@ -28,6 +28,7 @@ export function acpCallbacks(callbacks: ClientCallbacks, runtimeId?: string): Ac
     ...nativeMcpCallbacks(runtimeId ?? '', async (sessionId, server, tool, signal) => {
       if (server !== SESSION_MCP_SERVER_NAME) return false;
       const resolution = await callbacks.onPermissionRequest({
+        rememberReadOnlyTool: tutorTools.some(name => name === tool),
         sessionId, signal, mcpToolName: tool, toolCall: { title: tool }, allowOptionId: 'allow_once',
       });
       return resolution.outcome === 'selected' && resolution.optionId === 'allow_once';
@@ -35,9 +36,15 @@ export function acpCallbacks(callbacks: ClientCallbacks, runtimeId?: string): Ac
     ...(callbacks.onSessionEvent
       ? { onSessionEvent: callbacks.onSessionEvent as NonNullable<AcpClientCallbacks['onSessionEvent']> }
       : {}),
-    onPermissionRequest: payload => callbacks.onPermissionRequest({
-      ...payload, allowOptionId: pickAllowOptionId(payload.params),
-    }),
+    onPermissionRequest: payload => {
+      const options: unknown = payload.params['options'];
+      const choices = Array.isArray(options) ? options : [];
+      const grants = choices.filter(option => option?.kind === 'allow_once');
+      const id = grants[0]?.optionId;
+      const unique = typeof id === 'string' && id.trim() && grants.length === 1 &&
+        choices.filter(option => option?.optionId === id).length === 1;
+      return callbacks.onPermissionRequest({ ...payload, allowOptionId: unique ? id : null });
+    },
     onLog: callbacks.onLog,
     onStderrLine: callbacks.onStderrLine,
   };

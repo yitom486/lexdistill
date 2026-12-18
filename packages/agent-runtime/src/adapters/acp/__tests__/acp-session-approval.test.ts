@@ -421,3 +421,42 @@ it('rechecks support before every audio send and never substitutes a text-only r
   expect(prompts).toBe(1);
   expect((await Array.fromAsync(session.send({ message: 'text' }))).at(-1)?.type).toBe('COMPLETED');
 });
+
+it('会话审批只复用相同工具与参数，带警告的请求每次都询问', async () => {
+  const session = makeSession('session');
+  const asks: string[] = [];
+  async function run(path: string, securityWarning?: { message: string }) {
+    const consume = (async () => {
+      for await (const event of session.send({ message: 'test' })) {
+        if (event.type !== 'APPROVAL_REQUESTED') continue;
+        asks.push(path);
+        await session.submitApproval(event.approvalId, 'accept');
+      }
+    })();
+    const outcome = await session.requestPermission({
+      ...PERMISSION, ...(securityWarning ? { securityWarning } : {}),
+      params: { toolCall: { name: 'read', toolCallId: crypto.randomUUID(), rawInput: { path } } },
+    });
+    await consume;
+    expect(outcome.outcome).toBe('selected');
+  }
+  await run('a');
+  await run('a');
+  await run('b');
+  await run('a', { message: 'risk' });
+  expect(asks).toEqual(['a', 'b', 'a']);
+});
+
+it('自动审批不代答问题，也不跳过安全警告', async () => {
+  for (const extra of [{kind: 'question' as const}, {securityWarning: {message: 'risk'}}]) {
+    const session = makeSession('never');
+    const consume = (async () => {
+      for await (const event of session.send({message:'test'})) {
+        if (event.type === 'APPROVAL_REQUESTED') await session.submitApproval(event.approvalId, 'decline');
+      }
+    })();
+    const result = await session.requestPermission({...PERMISSION, ...extra});
+    await consume;
+    expect(result.outcome).toBe('cancelled');
+  }
+});

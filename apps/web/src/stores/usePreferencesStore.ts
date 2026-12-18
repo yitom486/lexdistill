@@ -113,6 +113,8 @@ export interface PreferencesState {
   ensureCoachScope: (language: string) => void;
   /** 学习闭环（题目导师 / 出题批改）Agent 会话；与聊天隔离 */
   learningThreadId: string;
+  questionThreads: Record<string, string>;
+  rememberQuestionThread: (topic: string, thread: string) => void;
   /** false=ephemeral 临时；true=落盘持久化 */
   coachPersistThread: boolean;
   /** 复习页卡片模板 id（默认 study-basic；持久化偏好） */
@@ -304,6 +306,10 @@ export const usePreferencesStore = create<PreferencesState>()(
       coachThreadId: '',
       coachScopes: {},
       learningThreadId: '',
+      questionThreads: {},
+      rememberQuestionThread: (topic, thread) => set(state => ({
+        questionThreads: { ...state.questionThreads, [topic]: thread },
+      })),
       coachPersistThread: true,
       reviewCardFormatId: 'study-basic',
       soundEffectsEnabled: true,

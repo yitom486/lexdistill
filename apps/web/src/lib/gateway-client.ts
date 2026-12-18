@@ -437,12 +437,14 @@ export class GatewayClient {
 
   public respondApproval(
     approvalId: string,
-    decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel'
+    decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel',
+    lane: 'coach' | 'learning' = 'coach',
   ): boolean {
     const normalized =
       typeof decision === 'boolean' ? (decision ? 'accept' : 'decline') : decision;
     return this.sendEnvelope(WsEventTypes.CLIENT_APPROVAL_RESPOND, {
       approvalId,
+      lane,
       decision: normalized,
       approved: normalized === 'accept' || normalized === 'acceptForSession',
     });

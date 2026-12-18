@@ -369,7 +369,8 @@ it('阅读重开后可以听读、查看错项、追问并单独完成换题复�
     await click('誤答');
     await click('提交本题');
     await click('追问导师');
-    expect(tutor[0]).toMatchObject({ userAnswer: '誤答', correctAnswer: '正解',
+    expect(tutor[0]).toMatchObject({ questionType: 'READING', passage: 'これはテスト本文です。',
+      options: [{ key: 'A', text: '正解' }, { key: 'B', text: '誤答' }], userAnswer: '誤答', correctAnswer: '正解',
       explanation: expect.stringContaining('https://example.org/test') });
     expect(doc.body.textContent).toContain('下一题');
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(1);

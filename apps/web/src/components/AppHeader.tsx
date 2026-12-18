@@ -21,8 +21,8 @@ export function AppHeader({ onOpenMobileNav }: AppHeaderProps) {
   const toggleTheme = usePreferencesStore(s => s.toggleTheme);
   const openSearch = useStudySessionStore(s => s.setIsCommandOpen);
   const openTutor = useStudySessionStore(s => s.openTutor);
-  const closeTutor = useStudySessionStore(s => s.closeTutor);
-  const coachVisible = useStudySessionStore(s => s.isTutorOpen && s.tutorSurface === 'free');
+  const closePanel = useStudySessionStore(s => s.closePanel);
+  const coachVisible = usePreferencesStore(s => s.coachPanelOpen);
   const connected = useGatewayStore(s => s.isConnected);
   const latency = useGatewayStore(s => s.latencyMs);
   const profile = useUserProfileStore(s => s.setProfileModalOpen);
@@ -54,7 +54,7 @@ export function AppHeader({ onOpenMobileNav }: AppHeaderProps) {
           </Button>
         </div>
         <Button variant="ghost" aria-label="语言助教" title={coachVisible ? '收起语言助教' : '打开语言助教'}
-          aria-pressed={coachVisible} onClick={() => { sound.playClick(); coachVisible ? closeTutor() : openTutor(null); }}
+          aria-pressed={coachVisible} onClick={() => { sound.playClick(); coachVisible ? closePanel('free') : openTutor(null); }}
           className={cn('rounded-lg px-2 text-[13px] @min-[33rem]/bar:px-3',
             coachVisible ? 'bg-action text-on-action hover:bg-action-hover hover:text-on-action' : 'bg-selection text-selection-ink')}>
           <Sparkles className="size-4" />

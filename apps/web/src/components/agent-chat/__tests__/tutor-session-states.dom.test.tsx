@@ -330,11 +330,13 @@ it('题目导师面板：关闭不可 Tab 到达 + 焦点恢复 + 重开不隐�
   mockInfra();
   const sendCalls: any[] = [];
   const interruptCalls: string[] = [];
+  const replies: string[][] = [];
   mock.module('../../../hooks/useAgentGateway.js', () => ({
     useAgentGateway: () => ({
       isConnected: true,
       sendTurnStream: (opts: any) => { sendCalls.push(opts); return true; },
       interruptTurn: (lane: string) => { interruptCalls.push(lane); },
+      respondApproval: (...args: string[]) => replies.push(args),
       connect: () => {},
     }),
   }));
@@ -342,7 +344,12 @@ it('题目导师面板：关闭不可 Tab 到达 + 焦点恢复 + 重开不隐�
   const { useUserProfileStore } = await import('../../../stores/useUserProfileStore.js');
   useUserProfileStore.setState({ profile: { ...useUserProfileStore.getState().profile, targetLanguage: 'ja' } });
   const doc = dom!.dom.window.document;
-  const context = { questionText: '「に」和「で」怎么选？', correctAnswer: 'に', userAnswer: 'で', explanation: '存在用に。', skillTag: '助词' };
+  const { usePreferencesStore: prefs } = await import('../../../stores/usePreferencesStore.js');
+  const oldPreferences = prefs.getState();
+  prefs.getState().setCoachScope('ja', {approvalPolicy:'session', threadId:'main-only', runtimeId:'codex-native'});
+  prefs.getState().setLearningThreadId('word-only');
+  const context = { id:'q-1', questionType:'READING', options:[{key:'B',text:'other option'}],
+    passage:'source material', questionText: '「に」和「で」怎么选？', correctAnswer: 'に', userAnswer: 'で', explanation: '存在用に。', skillTag: '助词' };
 
   const opener = doc.createElement('button');
   opener.textContent = '打开导师';
@@ -367,6 +374,22 @@ it('题目导师面板：关闭不可 Tab 到达 + 焦点恢复 + 重开不隐�
   expect(dialog!.style.display).toBe('flex');
   expect(sendCalls.length).toBe(1);
   expect(sendCalls[0].intent).toBe('EXPLAIN');
+  expect(sendCalls[0].agentOptions.approvalPolicy).toBe('session');
+  expect(sendCalls[0].agentOptions.threadId).toBeUndefined();
+  expect(sendCalls[0].contextSnapshot.focus).toMatchObject({id:'q-1',options: context.options, passage:'source material'});
+  expect(dialog!.tagName).toBe('ASIDE');
+  await act(async () => { sendCalls[0].onApprovalRequest({
+    approvalId: 'question-approval', action: '读题', description: '确认读取本题',
+  }); });
+  const approval = dialog!.querySelector('[role="alert"]')!;
+  expect(approval.textContent).toContain('确认读取本题');
+  await act(async () => { approval.querySelector('button')!.click(); });
+  expect(replies).toEqual([['question-approval', 'accept', 'learning']]);
+  await act(async () => { sendCalls[0].onApprovalResolved({ approvalId: 'question-approval' }); });
+  expect(dialog!.textContent).not.toContain('确认读取本题');
+  await act(async () => { (dialog!.querySelector('button[aria-expanded="false"]:not([aria-haspopup])') as HTMLElement).click(); });
+  expect(dialog!.textContent).toContain('source material');
+  expect(dialog!.textContent).toContain('other option');
 
   // 关闭：焦点回到打开者，且 bootstrap 不重跑
   await act(async () => {
@@ -386,6 +409,17 @@ it('题目导师面板：关闭不可 Tab 到达 + 焦点恢复 + 重开不隐�
   expect(interruptCalls).toContain('learning');
   await act(async () => { previous.onComplete({ finalOutput: '旧题结果', threadId: 'wrong-thread' }); });
   expect(doc.body.textContent).not.toContain('旧题结果');
+  await act(async () => { sendCalls[1].onComplete({finalOutput:'新题',threadId:'reading-only', outcome:'streamed'}); });
+  await act(async () => {
+    dom!.root.render(<AiTutorDrawer isOpen mounted onClose={() => {}} context={{...context, id:'q-2'}} />);
+  });
+  expect(sendCalls.at(-1).agentOptions.threadId).toBe('reading-only');
+  expect(prefs.getState().learningThreadId).toBe('word-only');
+  await act(async () => {
+    dom!.root.render(<AiTutorDrawer isOpen mounted onClose={() => {}} context={{...context, questionType:'DICTATION'}} />);
+  });
+  expect(sendCalls.at(-1).agentOptions.threadId).toBeUndefined();
+  await act(async () => { prefs.setState(oldPreferences); });
   // 输入态提示由包的运行状态行统一给出（旧的「导师正在组织讲解」已随自维护列表退役）
   expect(doc.body.textContent).toContain('正在思考');
 });

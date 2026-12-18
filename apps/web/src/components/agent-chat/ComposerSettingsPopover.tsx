@@ -45,7 +45,7 @@ export function ComposerSettingsPopover({
     {
       id: 'approval',
       label: '审批',
-      value: approvalPolicy || 'never',
+      value: approvalPolicy === 'untrusted' ? 'on-request' : approvalPolicy || 'never',
       options: APPROVAL_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
       onChange: onApprovalPolicyChange,
       ...(disabled ? { disabled: true } : {}),
@@ -75,7 +75,7 @@ export function ComposerSettingsPopover({
       nonDefault={nonDefault}
       triggerLabel="会话设置"
       title="会话参数"
-      description="设置仅影响后续发送的消息"
+      description="审批设置按语种保存，适用于自由对话和题目导师。自动模式可批准命令与文件写入。"
       settings={settings}
     />
   );

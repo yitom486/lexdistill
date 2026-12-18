@@ -18,7 +18,8 @@ describe('tool-catalog（中央目录）', () => {
         intent: 'FREE_COACH',
         userPrompt: '收藏，标为已会，整理成卡片，确认入库，丢弃，推送到 Anki，导入牌组，保存讲解',
       });
-      const dedicated = ['learning.submit_grade', 'library.propose_toc'];
+      const dedicated = ['learning.submit_grade', 'library.propose_toc',
+        'tutor_current_question', 'tutor_lookup_word', 'tutor_read_material'];
       expect(registry.list().map(tool => tool.name).sort()).toEqual([...session, ...dedicated].sort());
     } finally {
       repo.getRawDb().close();

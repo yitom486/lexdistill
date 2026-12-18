@@ -14,7 +14,7 @@ it('题目导师仅在档案就绪且快照匹配时恢复，切换语种后立�
   const { useStudySessionStore: session } = await import('../../stores/useStudySessionStore.js');
   const { usePreferencesStore: prefs } = await import('../../stores/usePreferencesStore.js');
   const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
-  const { useQuestionTutorContext } = await import('../../hooks/useQuestionTutorContext.js');
+  const { useQuestionTutorContext, useTutorQuestionBoundary } = await import('../../hooks/useQuestionTutorContext.js');
   const exercise = { questionText: 'Which flower?', correctAnswer: 'Iris', skillTag: 'flower', explanation: 'A plant.' };
   const profile = users.getState().profile;
   const seen: string[] = [];
@@ -25,6 +25,12 @@ it('题目导师仅在档案就绪且快照匹配时恢复，切换语种后立�
   }
   try {
     session.getState().openTutor(exercise);
+    session.getState().openTutor(null);
+    expect(prefs.getState().coachPanelOpen).toBe(true);
+    expect(prefs.getState().tutorDrawerOpen).toBe(true);
+    session.getState().closePanel('free');
+    expect(prefs.getState().coachPanelOpen).toBe(false);
+    expect(prefs.getState().tutorDrawerOpen).toBe(true);
     const snapshot = prefs.getState().tutorContextSnapshot;
     expect(snapshot?.scope).toEqual({ userId: profile.userId, language: profile.targetLanguage });
     session.setState({ isTutorOpen: false, tutorContext: null });
@@ -47,6 +53,20 @@ it('题目导师仅在档案就绪且快照匹配时恢复，切换语种后立�
       expect(prefs.getState().tutorContextSnapshot).toEqual(value);
       await act(async () => dom.root.render(null));
     }
+    function Question({ id }: { id: string }) {
+      useTutorQuestionBoundary(id);
+      return null;
+    }
+    await act(async () => dom.root.render(<Question id="old" />));
+    await act(async () => {
+      session.getState().openTutor({ ...exercise, id: 'old' });
+      session.getState().openTutor(null);
+    });
+    expect(prefs.getState().tutorDrawerOpen).toBe(true);
+    await act(async () => dom.root.render(<Question id="new" />));
+    expect(prefs.getState().tutorDrawerOpen).toBe(false);
+    expect(session.getState().tutorContext).toBeNull();
+    expect(prefs.getState().coachPanelOpen).toBe(true);
     const { useAppPanelResize } = await import('../../hooks/useAppPanelResize.js');
     function Panels() {
       const { coach, tutor } = useAppPanelResize();

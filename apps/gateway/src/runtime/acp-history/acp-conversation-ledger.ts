@@ -172,6 +172,11 @@ export class AcpConversationLedger {
       normalizeAgentRuntimeId(entry.runtimeId) === normalizeAgentRuntimeId(runtimeId);
   }
 
+  public isCoachSession(id: string): boolean {
+    this.ensureLoaded();
+    return this.conversations.get(id)?.lane === 'coach';
+  }
+
   public has(acpSessionId: string): boolean {
     if (!acpSessionId) return false;
     this.ensureLoaded();

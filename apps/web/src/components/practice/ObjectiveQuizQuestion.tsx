@@ -1,3 +1,4 @@
+import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js';
 import React, { useState } from 'react';
 import { ArrowRight, Bot, CheckCircle2, XCircle } from 'lucide-react';
 import { Button } from '../ui/button.js';
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function ObjectiveQuizQuestion({ question: q, language, position, total, onRecorded, onNext, onOpenTutor }: Props) {
+  useTutorQuestionBoundary(q.id);
   const flow = useObjectiveAnswer(q.id, language, onRecorded);
   const [picked, setPicked] = useState<number[]>([]);
   const disabled = flow.isPending || Boolean(flow.result);
@@ -59,7 +61,10 @@ export function ObjectiveQuizQuestion({ question: q, language, position, total, 
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={onNext}>{position === total ? '完成本轮' : '下一题'}<ArrowRight className="h-4 w-4" /></Button>
-          <Button variant="outline" onClick={() => onOpenTutor({ questionText: q.content, userAnswer: flow.answer,
+          <Button variant="outline" onClick={() => onOpenTutor({
+            id: q.id, questionType: q.reading ? 'READING' : q.type, prompt: q.prompt,
+            options: q.options, chunks: q.chunks, passage: q.reading && [q.reading.title, q.reading.body].join('\n'),
+            questionText: q.content, userAnswer: flow.answer,
             correctAnswer: flow.result!.correctAnswer, skillTag: q.category, explanation: flow.result!.explanation })}><Bot className="h-4 w-4" />询问导师</Button>
         </div>
       </> : <Button disabled={!flow.answer.trim() || flow.isPending} onClick={() => void flow.submit()}>{flow.isPending ? '正在保存…' : '提交答案'}</Button>}

@@ -47,7 +47,8 @@ export function useAgentGateway() {
       gatewayClient.steerTurn(message, lane),
     respondApproval: (
       approvalId: string,
-      decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel'
-    ) => gatewayClient.respondApproval(approvalId, decision),
+      decision: boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel',
+      lane: 'coach' | 'learning' = 'coach',
+    ) => gatewayClient.respondApproval(approvalId, decision, lane),
   };
 }

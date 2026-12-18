@@ -28,9 +28,9 @@ export type AgentTurnHealth =
   | { state: 'failed'; message: string };
 
 export const APPROVAL_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'never', label: 'Approve for me' },
-  { value: 'on-request', label: 'Ask for approval' },
-  { value: 'untrusted', label: 'Untrusted' },
+  { value: 'never', label: '自动批准普通请求' },
+  { value: 'on-request', label: '每次询问' },
+  { value: 'session', label: '本会话记住相同操作' },
 ];
 
 export function effortLabel(v: string): string {

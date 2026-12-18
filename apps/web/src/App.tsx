@@ -40,10 +40,9 @@ export function App() {
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
   const isCommandOpen = useStudySessionStore((s) => s.isCommandOpen);
   const setIsCommandOpen = useStudySessionStore((s) => s.setIsCommandOpen);
-  const isTutorOpen = useStudySessionStore((s) => s.isTutorOpen);
-  const tutorSurface = useStudySessionStore((s) => s.tutorSurface);
+  const questionOpen = usePreferencesStore(s => s.tutorDrawerOpen);
   const tutorContext = useQuestionTutorContext();
-  const closeTutor = useStudySessionStore((s) => s.closeTutor);
+  const closePanel = useStudySessionStore((s) => s.closePanel);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useAppBootstrapEffects(shell.track, activeTab, setActiveTab);
@@ -61,7 +60,7 @@ export function App() {
   const unresolvedMistakesCount = mistakesQuery.data?.filter(m => !m.isResolved).length;
   const commandActions = useCommandActions(unresolvedMistakesCount);
 
-  const freeCoachVisible = isTutorOpen && tutorSurface === 'free';
+  const freeCoachVisible = coachPanelOpen;
   const freeCoachEverOpened = useRef(false);
   if (freeCoachVisible) freeCoachEverOpened.current = true;
   // 关闭仅隐藏；有 thread / 曾打开偏好时 keep-alive，避免丢本地气泡与断会话感知
@@ -70,8 +69,8 @@ export function App() {
   const freeCoachPanelRef = useTutorPanelFocus(freeCoachVisible, freeCoachMounted, true);
 
   const questionTutorVisible =
-    isTutorOpen && tutorSurface === 'question' && Boolean(tutorContext);
-  const dockWidth = freeCoachVisible ? panel.coach.width : questionTutorVisible ? panel.tutor.width : 0;
+    questionOpen && Boolean(tutorContext) && (!tutorContext?.tab || tutorContext.tab === activeTab);
+  const dockWidth = freeCoachVisible ? panel.coach.width : 0;
 
 
   return (
@@ -90,13 +89,6 @@ export function App() {
         onClose={() => setIsCommandOpen(false)}
         actions={commandActions}
       />
-      {tutorContext && <AiTutorDrawer
-        isOpen={questionTutorVisible}
-        onClose={closeTutor}
-        context={tutorContext}
-        resize={panel.tutor}
-      />}
-
       {/* 自由教练：关闭=隐藏不卸载；宽度可拖；Gateway 不断连 */}
       {freeCoachMounted ? (
         <div
@@ -124,7 +116,7 @@ export function App() {
             className="absolute inset-y-0 left-0 z-10 w-1.5 touch-none cursor-ew-resize border-l border-line hover:bg-selection focus-visible:bg-action"
           />
           <div className="min-w-0 flex-1 overflow-hidden">
-            <AgentChatPanel className="h-full" visible={freeCoachVisible} onClose={closeTutor} />
+            <AgentChatPanel className="h-full" visible={freeCoachVisible} onClose={() => closePanel('free')} />
           </div>
         </div>
       ) : null}
@@ -137,8 +129,9 @@ export function App() {
       <div className="flex-1 min-w-0 min-h-0 flex flex-col relative z-10">
         <AppHeader onOpenMobileNav={() => setMobileNavOpen(true)} />
 
-        <div className="flex min-h-0 flex-1 flex-col lg:pr-[var(--tutor-dock)]"
+        <div className="@container/study flex min-h-0 flex-1 flex-col lg:pr-[var(--tutor-dock)]"
           style={{ '--tutor-dock': dockWidth + 'px' } as React.CSSProperties}>
+          <div className="flex min-h-0 flex-1 flex-col @min-[54rem]/study:flex-row">
           <AppWorkbench
             activeTab={activeTab}
             shell={shell}
@@ -149,6 +142,13 @@ export function App() {
             addCards={addCards}
             startLessonQuiz={startLessonQuiz}
           />
+          {tutorContext && <AiTutorDrawer
+            isOpen={questionTutorVisible}
+            onClose={() => closePanel('question')}
+            context={tutorContext}
+            resize={panel.tutor}
+          />}
+          </div>
         </div>
         <OnboardingDialog />
         <LessonDialog />

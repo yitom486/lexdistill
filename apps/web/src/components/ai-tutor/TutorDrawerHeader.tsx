@@ -1,110 +1,67 @@
-import { Bot, Wifi, WifiOff, X } from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, ChevronDown, X } from 'lucide-react';
+import { ChatSettingsMenu } from '@yitom/chat-ui';
 import { Badge } from '../ui/badge.js';
-import { SheetHeader } from '../ui/sheet.js';
+import { Button } from '../ui/button.js';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible.js';
+import { APPROVAL_OPTIONS } from '../agent-chat/chat-shared.js';
+import { coachScopeOf, usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import type { AiTutorContext } from '../../stores/tutor-context.js';
 
-interface TutorDrawerHeaderProps {
+interface Props {
   trackName: string;
-  headerHint: string;
-  skillTag: string;
-  questionText: string;
-  correctAnswer: string;
-  userAnswer?: string | undefined;
+  language: string;
+  context: AiTutorContext;
   isGatewayConnected: boolean;
   onClose: () => void;
-  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-/** 题目导师头：标题 + 连接状态 + 关闭；下方为当前题目上下文条。 */
-export function TutorDrawerHeader({
-  trackName,
-  headerHint,
-  skillTag,
-  questionText,
-  correctAnswer,
-  userAnswer,
-  isGatewayConnected,
-  onClose,
-  onPointerDown,
-  onPointerMove,
-  onPointerUp,
-  onPointerCancel,
-}: TutorDrawerHeaderProps) {
-  return (
-    <>
-      <SheetHeader
-        className="bg-wash-amber-500o10-amber-500o15 p-4 border-b border-line-amber-900o10-amber-500o10 shrink-0 cursor-move select-none"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
-      >
-        <div className="flex items-center justify-between pr-8">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-tone-amber-500 text-tone-stone-950 shadow-sm">
-              <Bot className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="flex items-center gap-1.5 text-base font-bold font-serif leading-none tracking-tight text-ink">
-                {trackName}题目导师 · 专属追问
-              </h2>
-              <p className="text-xs text-ink-ghost">
-                {headerHint} · 聚焦：{skillTag}
-                <span className="ml-1 text-ink-stone-500">· 关闭保留会话</span>
-              </p>
-            </div>
-          </div>
-          <Badge
-            variant={isGatewayConnected ? 'emerald' : 'outline'}
-            className="text-xs gap-1 px-2 py-0.5"
-          >
-            {isGatewayConnected ? (
-              <>
-                <Wifi className="w-2.5 h-2.5" />
-                服务已连接
-              </>
-            ) : (
-              <>
-                <WifiOff className="w-2.5 h-2.5 text-ink-stone-400" />
-                未连接
-              </>
-            )}
-          </Badge>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭题目导师"
-            title="关闭（保留会话）"
-            className="rounded-xl p-1.5 text-ink-stone-400 transition-colors hover:bg-veil-stone-200o60 hover:text-tone-stone-700 dark:hover:bg-tone-stone-800 dark:hover:text-ink-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-      </SheetHeader>
+export function TutorDrawerHeader({ trackName, language, context, isGatewayConnected, onClose }: Props) {
+  const [expanded, setExpanded] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const policy = usePreferencesStore(s => coachScopeOf(s, language).approvalPolicy);
+  const setScope = usePreferencesStore(s => s.setCoachScope);
+  const answer = (value: string) => {
+    const option = context.options?.find(o => o.key === value);
+    return option ? value + ' · ' + option.text : value;
+  };
 
-      <div className="p-3 bg-wash-amber-50o70-stone-900o70 border-b border-line-amber-900o10-amber-500o10 text-xs space-y-1 shrink-0">
-        <p className="text-xs font-semibold text-ink-soft">正在讲解的题目</p>
-        <p className="text-ink-soft font-medium">
-          {questionText}
-        </p>
-        <div className="flex items-center gap-3 text-xs text-ink-stone-500 pt-0.5">
-          <span>
-            标准答案：
-            <strong className="text-ink-emerald-700-emerald-400">
-              {correctAnswer}
-            </strong>
-          </span>
-          {userAnswer && (
-            <span>
-              你的提交：
-              <strong className="text-ink-rose-600">{userAnswer}</strong>
-            </span>
-          )}
-        </div>
+  return (
+    <header className="max-h-[42%] shrink-0 overflow-y-auto border-b border-line bg-paper-soft px-4 py-3">
+      <div className="flex items-center gap-2">
+        <BookOpen className="size-4 shrink-0 text-accent-ink" />
+        <h2 className="mr-auto text-sm font-semibold text-ink">{trackName} · 本题追问</h2>
+        {!isGatewayConnected && <Badge variant="outline">未连接</Badge>}
+        <ChatSettingsMenu
+          open={settings} onOpenChange={setSettings} triggerLabel="题目导师审批设置"
+          nonDefault={policy !== 'never'} title="工具审批"
+          description="按语种保存，适用于本题追问和自由对话。自动模式可批准命令与文件写入。安全警告仍需确认。"
+          settings={[{ id: 'approval', label: '审批方式', value: policy === 'untrusted' ? 'on-request' : policy || 'never', options: APPROVAL_OPTIONS,
+            onChange: value => setScope(language, { approvalPolicy: value }) }]}
+        />
+        <Button size="icon" variant="ghost" onClick={onClose} aria-label="关闭题目导师" title="关闭并保留本题对话">
+          <X className="size-4" />
+        </Button>
       </div>
-    </>
+      <Collapsible open={expanded} onOpenChange={setExpanded} className="mt-1 text-sm">
+        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md py-1 text-left focus-visible:ring-2 focus-visible:ring-focus-ring">
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs text-ink-muted">{context.skillTag} · {expanded ? '收起题目' : '查看题目'}</span>
+            <span className={expanded ? 'hidden' : 'line-clamp-2 break-words text-ink'}>{context.questionText}</span>
+          </span>
+          <ChevronDown className={expanded ? 'size-4 rotate-180' : 'size-4'} />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-2 whitespace-pre-wrap break-words py-2 leading-relaxed text-ink-soft">
+          {context.prompt && <p>{context.prompt}</p>}
+          {context.passage && <blockquote className="border-l-2 border-line-accent pl-3">{context.passage}</blockquote>}
+          <p className="font-medium">{context.questionText}</p>
+          {context.options?.map(option => <p key={option.key}>{option.key}. {option.text}</p>)}
+          {context.chunks?.length ? <p>{context.chunks.join(' / ')}</p> : null}
+          {context.userAnswer && <p>你的答案　{answer(context.userAnswer)}</p>}
+          {context.correctAnswer && <p>参考答案　{answer(context.correctAnswer)}</p>}
+          {context.explanation && <p>{context.explanation}</p>}
+        </CollapsibleContent>
+      </Collapsible>
+    </header>
   );
 }

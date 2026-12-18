@@ -3,7 +3,9 @@ import { toast } from 'sonner';
 import type { ContextSnapshot } from '@lexdistill/agent-runtime';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
 import { sound } from '../../utils/audio.js';
-import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
+import type { StreamTurnOptions } from '../../lib/gateway-client.js';
+import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
+import { coachScopeOf, usePreferencesStore } from '../../stores/usePreferencesStore.js';
 
 type Gateway = ReturnType<typeof useAgentGateway>;
 
@@ -40,6 +42,7 @@ const PREDICTED_FOLLOWUP_SUFFIX =
  * 发送/重试/中断等编排留在容器，绘制下沉 ai-tutor 展示组件。
  */
 export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions) {
+  const [approvals, setApprovals] = useState<Parameters<NonNullable<StreamTurnOptions['onApprovalRequest']>>[0][]>([]);
   const [messages, setMessages] = useState<TutorStreamMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const activeStreamMsgIdRef = useRef<string | null>(null);
@@ -59,19 +62,34 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
       activeStreamMsgIdRef.current = aiMsgId;
       const isCurrent = () => streamEpoch.current === epoch;
 
-      const threadId = usePreferencesStore.getState().learningThreadId;
-      const setLearningThreadId = usePreferencesStore.getState().setLearningThreadId;
+      const snapshot = buildSnapshot();
+      const profile = useUserProfileStore.getState().profile;
+      const prefs = usePreferencesStore.getState();
+      const language = snapshot?.targetLanguage ?? profile.targetLanguage;
+      const scope = coachScopeOf(prefs, language);
+      const runtimeId = scope.runtimeId || prefs.agentRuntimeId;
+      const topic = JSON.stringify([profile.userId, language, runtimeId, snapshot?.focus?.questionType ?? snapshot?.focus?.skillTag]);
+      const threadId = prefs.questionThreads[topic];
+      setApprovals([]);
 
       return gateway.sendTurnStream({
         // 短问题直接发送；长问题追加【追问】预测指令。
         input:
           input.length > SHORT_PROMPT_MAX ? input + PREDICTED_FOLLOWUP_SUFFIX : input,
         intent,
-        contextSnapshot: buildSnapshot(),
+        contextSnapshot: snapshot,
         agentOptions: {
           lane: 'learning',
-          ephemeral: false,
+          ephemeral: false, runtimeId, approvalPolicy: scope.approvalPolicy || 'never',
+          ...(scope.modelId ? { model: scope.modelId } : {}),
+          ...(scope.effort ? { effort: scope.effort } : {}),
           ...(threadId ? { threadId } : {}),
+        },
+        onApprovalRequest: info => {
+          if (isCurrent()) setApprovals(prev => [...prev, info]);
+        },
+        onApprovalResolved: info => {
+          if (isCurrent()) setApprovals(prev => prev.filter(item => item.approvalId !== info.approvalId));
         },
         onDelta: (_delta, accumulated) => {
           if (!isCurrent()) return;
@@ -110,10 +128,11 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
         onComplete: (data) => {
           if (!isCurrent()) return;
           streamEpoch.current++;
+          setApprovals([]);
           if (data.status === 'COMPLETED' && !data.failure) sound.playCorrect();
           setIsTyping(false);
           activeStreamMsgIdRef.current = null;
-          if (data.threadId) setLearningThreadId(data.threadId);
+          if (data.threadId) prefs.rememberQuestionThread(topic, data.threadId);
           const outcome = data.outcome;
           const source =
             outcome === 'streamed'
@@ -135,9 +154,10 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
             )
           );
         },
-        onError: () => {
+        onError: (error) => {
           if (!isCurrent()) return;
           streamEpoch.current++;
+          setApprovals([]);
           setIsTyping(false);
           activeStreamMsgIdRef.current = null;
           setMessages((prev) =>
@@ -146,8 +166,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
                 ? {
                     ...m,
                     text:
-                      m.text ||
-                      '导师回复失败，请检查连接后重试。',
+                      m.text || (error instanceof Error ? error.message : '导师回复失败，请检查连接后重试。'),
                     isStreaming: false,
                     failed: true,
                     retryInput: input,
@@ -182,22 +201,13 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
           m.id === msg.id ? { ...m, text: '', isStreaming: true, offline: false, failed: false } : m
         )
       );
-      const sent = attachStreamToMessage(msg.id, msg.retryInput, 'EXPLAIN');
-      if (!sent) {
-        setIsTyping(false);
-        activeStreamMsgIdRef.current = null;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === msg.id ? { ...m, text: msg.text, isStreaming: false, offline: true } : m
-          )
-        );
-        toast.error('仍未连接，请检查连接后重试。');
-      }
+      attachStreamToMessage(msg.id, msg.retryInput, 'EXPLAIN');
     },
     [gateway, attachStreamToMessage]
   );
 
   return {
+    approval: approvals[0],
     messages,
     setMessages,
     isTyping,
