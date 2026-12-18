@@ -1,4 +1,5 @@
 import { initFsrsState } from '@lexdistill/learning-algorithms';
+import { visibleDocuments } from './study-sources.js';
 import { eq, and, desc, or, sql } from 'drizzle-orm';
 import {
   ok,
@@ -109,7 +110,7 @@ export async function listDocuments(
   try {
     const query = deps.db.select().from(documents);
     // 内置课程是公共资产：curriculum_textbook 对所有用户可见（用户自有文档仍按 userId 隔离）
-    const conditions = [or(eq(documents.userId, userId), eq(documents.sourceKind, 'curriculum_textbook'))];
+    const conditions = [visibleDocuments(userId)];
     if (sourceKind) {
       conditions.push(eq(documents.sourceKind, sourceKind));
     }

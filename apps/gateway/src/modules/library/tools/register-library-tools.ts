@@ -1,5 +1,5 @@
 import type { ToolRegistry } from '@lexdistill/tool-core';
-import type { ContentRepository } from '../ports.js';
+import type { ContentRepository, StudySourceRepository } from '../ports.js';
 import { LearningLibraryTool } from './learning-library-tool.js';
 import { LibraryProposeTocTool } from './library-propose-toc-tool.js';
 
@@ -10,7 +10,7 @@ import { LibraryProposeTocTool } from './library-propose-toc-tool.js';
  */
 export function registerLibraryTools(
   registry: ToolRegistry,
-  drizzle: ContentRepository
+  drizzle: ContentRepository & StudySourceRepository
 ): void {
   registry.register(new LearningLibraryTool(drizzle));
   registry.register(new LibraryProposeTocTool());

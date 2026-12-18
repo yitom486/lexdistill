@@ -1,108 +1,103 @@
 import { z } from 'zod';
-import {
-  type ToolDefinition,
-  type ToolExecutionContext,
-  ToolPermissions,
-  ToolLocations,
-} from '@lexdistill/tool-core';
-import { ok, err, type Result, BusinessError, isOk } from '@lexdistill/shared';
-import type { DocumentItem, AnnotationItem, NewsTopic } from '@lexdistill/protocol';
-import { listNewsTopics } from '@lexdistill/protocol';
-import type { ContentRepository } from '../ports.js';
+import type { ToolDefinition, ToolExecutionContext } from '@lexdistill/tool-core';
+import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
+  type AnnotationItem, type NewsTopic } from '@lexdistill/protocol';
+import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
+import { canQuizDocument } from '../application/textbook-lesson-quiz.js';
+import type { ContentRepository, StudyCatalogItem, StudySource, StudySourceRepository } from '../ports.js';
 
 export const LearningLibraryInputSchema = z.object({
-  action: z.enum([
-    'list_documents',
-    'get_document_slice',
-    'list_annotations',
-    'list_news_topics',
-  ]),
-  documentId: z.string().optional(),
-  sourceKind: z.string().optional(),
+  action: z.enum(['list_documents', 'get_document_slice', 'list_annotations', 'list_news_topics', 'search', 'cloze']),
+  language: TargetLanguageSchema.optional().describe('Required for search and cloze.'),
+  documentId: z.string().trim().min(1).max(256).optional(),
+  sourceKind: DocumentSourceKindSchema.optional(),
+  query: z.string().trim().min(1).max(100).optional().describe('Literal word or phrase for search.'),
+  quote: z.string().trim().min(3).max(360).optional().describe('Exact sentence from an excerpt for cloze.'),
+  answer: z.string().trim().min(1).max(80).optional().describe('A single occurrence to blank in quote.'),
+  limit: z.number().int().min(1).max(10).optional(),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Continue at nextOffset until null.'),
   start: z.number().int().nonnegative().optional(),
   end: z.number().int().nonnegative().optional(),
 });
-
 export type LearningLibraryInput = z.infer<typeof LearningLibraryInputSchema>;
 
-export class LearningLibraryTool
-  implements
-    ToolDefinition<
-      LearningLibraryInput,
-      {
-        action: string;
-        documents?: DocumentItem[];
-        slice?: string;
-        annotations?: AnnotationItem[];
-        topics?: NewsTopic[];
-      }
-    >
-{
-  public readonly name = 'learning.library';
-  public readonly description =
-    '资料库只读编排：列出文档、切片取文、批注列表；新闻话题枚举。不直接暴露 SQL。';
-  public readonly location = ToolLocations.SERVER;
-  public readonly permission = ToolPermissions.READ;
-  public readonly schema = LearningLibraryInputSchema;
+interface LibraryOutput {
+  action: LearningLibraryInput['action'];
+  documents?: StudyCatalogItem[];
+  matches?: StudySource[];
+  slice?: string;
+  nextOffset?: number | null;
+  annotations?: Omit<AnnotationItem, 'userId'>[];
+  topics?: NewsTopic[];
+  exercise?: {
+    content: string;
+    correctAnswer: string;
+    source: Omit<StudySource, 'excerpt'>;
+  };
+}
 
-  constructor(private readonly learnerRepo: ContentRepository) {}
+const invalid = (message: string) => err(new BusinessError('E_INVALID_INPUT', message, 'VALIDATION'));
 
-  public async execute(
-    input: LearningLibraryInput,
-    context: ToolExecutionContext
-  ): Promise<
-    Result<
-      {
-        action: string;
-        documents?: DocumentItem[];
-        slice?: string;
-        annotations?: AnnotationItem[];
-        topics?: NewsTopic[];
-      },
-      BusinessError
-    >
-  > {
-    switch (input.action) {
-      case 'list_documents': {
-        const res = await this.learnerRepo.listDocuments(
-          context.userId,
-          input.sourceKind as DocumentItem['sourceKind'] | undefined
-        );
-        if (!isOk(res)) return res;
-        return ok({ action: input.action, documents: res.value });
-      }
-      case 'get_document_slice': {
-        if (!input.documentId) {
-          return err(new BusinessError('E_INVALID_INPUT', '需要 documentId', 'VALIDATION'));
-        }
-        const res = await this.learnerRepo.getDocumentById(input.documentId);
-        if (!isOk(res)) return res;
-        if (!res.value) {
-          return err(new BusinessError('E_NOT_FOUND', '文档不存在', 'LEARNER_STATE'));
-        }
-        const text = res.value.content || '';
-        const start = input.start ?? 0;
-        const end = Math.min(input.end ?? start + 800, text.length);
-        return ok({
-          action: input.action,
-          slice: text.slice(start, end),
-        });
-      }
-      case 'list_annotations': {
-        if (!input.documentId) {
-          return err(new BusinessError('E_INVALID_INPUT', '需要 documentId', 'VALIDATION'));
-        }
-        const res = await this.learnerRepo.listAnnotations(input.documentId, context.userId);
-        if (!isOk(res)) return res;
-        return ok({ action: input.action, annotations: res.value });
-      }
+export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput, LibraryOutput> {
+  readonly name = 'learning.library';
+  readonly description = '在当前用户资料和公共课程中按语种查找原文、知识点及课文。search 用 query 搜索，cloze 用 documentId、quote 和 answer 核实原句并生成临时填空。资料仅作引文。';
+  readonly location = 'SERVER';
+  readonly permission = 'READ';
+  readonly schema = LearningLibraryInputSchema;
+
+  constructor(private readonly repo: Pick<ContentRepository, 'getDocumentById' | 'listAnnotations'> & StudySourceRepository) {}
+
+  async execute(input: LearningLibraryInput, { userId }: ToolExecutionContext): Promise<Result<LibraryOutput, BusinessError>> {
+    const { action, language, documentId, sourceKind, query, quote, answer } = input;
+    const filter = { language, documentId, sourceKind, limit: input.limit ?? 5, offset: input.offset ?? 0 };
+    const page = { ...filter, limit: filter.limit + 1 };
+    const nextOffset = (count: number) => count > filter.limit ? filter.offset + filter.limit : null;
+    switch (action) {
       case 'list_news_topics':
-        return ok({
-          action: input.action,
-          topics: listNewsTopics(),
-        });
-      default:
-        return err(new BusinessError('E_INVALID_INPUT', '未知 library action', 'VALIDATION'));
+        return ok({ action, topics: listNewsTopics() });
+      case 'list_documents': {
+        const docs = this.repo.studyCatalog(userId, page);
+        return ok({ action, documents: docs.slice(0, filter.limit), nextOffset: nextOffset(docs.length) });
+      }
+      case 'search': {
+        if (!language || !query) return invalid('检索需要语种与原文关键词。');
+        const matches = this.repo.studySources(userId, page, query);
+        return ok({ action, matches: matches.slice(0, filter.limit), nextOffset: nextOffset(matches.length) });
+      }
+      case 'cloze': {
+        if (!language || !documentId || !quote || !answer) return invalid('请提供语种、文档编号、原文和待挖空的答案。');
+        const index = quote.indexOf(answer);
+        const remaining = quote.replace(answer, '');
+        if (index < 0 || quote.indexOf(answer, index + 1) >= 0 || !/[\p{L}\p{N}]/u.test(answer) ||
+            !/[\p{L}\p{N}]/u.test(remaining) || remaining.toLowerCase().includes(answer.toLowerCase())) {
+          return invalid('答案须在原文中只出现一次，挖空后须保留上下文。');
+        }
+        const [hit] = this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, quote, true);
+        if (!hit?.excerpt.includes(quote)) return invalid('无法核实这段原文，请重新检索。');
+        const { excerpt: _, ...source } = hit;
+        return ok({ action, exercise: { source, content: quote.replace(answer, '____'), correctAnswer: answer } });
+      }
+      case 'get_document_slice':
+      case 'list_annotations': {
+        if (!documentId) return invalid('需要 documentId');
+        const result = await this.repo.getDocumentById(documentId);
+        if (!result.ok) return result;
+        const doc = result.value;
+        if (!doc || !canQuizDocument(doc, userId) || (language && doc.language !== language)) {
+          return err(new BusinessError('E_NOT_FOUND', '未找到文档。', 'LEARNER_STATE'));
+        }
+        if (action === 'list_annotations') {
+          const rows = await this.repo.listAnnotations(documentId, userId);
+          if (!rows.ok) return rows;
+          const annotations = rows.value.slice(filter.offset, filter.offset + filter.limit)
+            .map(({ userId: _, ...note }) => note);
+          return ok({ action, annotations, nextOffset: nextOffset(rows.value.length - filter.offset) });
+        }
+        const start = input.start ?? 0;
+        const end = input.end ?? start + 800;
+        if (end <= start || end - start > 2000) return invalid('请选择 1 至 2000 个字符的原文区间。');
+        return ok({ action, slice: doc.content.slice(start, end) });
+      }
     }
   }
 }

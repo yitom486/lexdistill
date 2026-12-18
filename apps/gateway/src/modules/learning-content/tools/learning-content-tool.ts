@@ -30,7 +30,8 @@ export class LearningContentTool
   public readonly description = MSG.description;
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.READ;
-  public readonly schema = LearningContentInputSchema;
+  // Only the internal collection workflow may persist questions. Every registered tool call is a preview.
+  public readonly schema = LearningContentInputSchema.omit({ collect: true, collectionTitle: true }).strict();
 
   constructor(private readonly learnerRepo: LearnerRepository) {}
 
@@ -38,6 +39,9 @@ export class LearningContentTool
     input: LearningContentInput,
     context: ToolExecutionContext
   ): Promise<Result<LearningContentOutput, BusinessError>> {
+    if (input.collect && context.referenceOnly) {
+      return err(new BusinessError('E_TOOL_SCOPE', '当前只允许预览练习，不能直接入库。', 'VALIDATION'));
+    }
     if (!supportsContentCommand(this.learnerRepo)) {
       return err(new BusinessError(
         'E_TOOL_UNSUPPORTED',

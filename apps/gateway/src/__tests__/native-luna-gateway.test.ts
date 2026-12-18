@@ -358,3 +358,41 @@ it.skipIf(mode !== 'coach-tools')('discovers due cards, reads a random card and 
     expect(calls).toContain('ui.navigate');
     expect(calls).not.toContain('flashcards.review');
   }), 160_000);
+
+it.skipIf(mode !== 'study')('chooses an observed skill, retrieves a private example and waits for an answer', () =>
+  withGateway(async (gateway, repo, sessionId) => {
+    const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'en', learnerLevel: 'INTERMEDIATE' });
+    if (!track.ok) throw track.error;
+    const skill = { id: 'en.grammar.time', name: 'until', dimension: 'GRAMMAR' as const, totalAttempts: 4,
+      correctAttempts: 1, consecutiveErrors: 2, status: 'WEAKNESS' as const, proficiency: 0.25 };
+    const metric = await repo.saveSkillMetric(userId, skill);
+    if (!metric.ok) throw metric.error;
+    const marker = 'Z' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+    const saved = await repo.saveDocument({ id: 'book-' + crypto.randomUUID(), userId, language: 'en',
+      title: 'Travel notes', sourceKind: 'user_import', createdAt: now, updatedAt: now,
+      content: 'We waited at gate ' + marker + ' until noon.' });
+    if (!saved.ok) throw saved.error;
+    const request = envelope(sessionId, WsEventTypes.CLIENT_TURN_SEND, {
+      userId, intent: 'FREE_COACH', agentOptions: { ...agentOptions, lane: 'coach', approvalPolicy: 'never' },
+      input: '根据我的练习记录，选一个需要巩固的英语词，从我的资料中找一句原话，把这个词挖空。只发一道题和资料标题，等我回答，先别透露答案。',
+    });
+    const reply = await gateway.handleClientMessage(request);
+    if (!reply.ok) throw reply.error;
+    const turn = reply.value.payload as { status: string; finalOutput: string };
+    const session = gateway.sessionManager.getAgentSession(sessionId, 'coach');
+    if (!(session instanceof AcpAgentSession)) throw new Error('Missing study session');
+    const calls = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token))
+      .filter(call => call.ok).map(call => [call.toolName, (call.args as { action?: string }).action].join('/'));
+    console.info('live study', { status: turn.status, calls, found: turn.finalOutput?.includes(marker) });
+    expect(turn.status).toBe('COMPLETED');
+    expect(calls).toContain('learning.plan/next');
+    expect(calls).toContain('learning.library/search');
+    expect(calls).toContain('learning.library/cloze');
+    expect(turn.finalOutput).toContain(marker);
+    expect(turn.finalOutput).toContain('Travel notes');
+    expect(turn.finalOutput).not.toMatch(/until/i);
+    const profile = await repo.getProfileSnapshot(userId, 'en');
+    if (!profile.ok) throw profile.error;
+    expect(profile.value.allMetrics.find(m => m.id === skill.id)).toMatchObject(skill);
+  }), 160_000);

@@ -9,11 +9,13 @@ import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
 import type { DailyStudyPlan, LearnerRepository } from '@lexdistill/learner-core';
 import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { PracticeBlockSpecSchema } from '@lexdistill/protocol';
+import { nextStudy, type StudyCoachRepository } from '../../modules/learning-progress/application/next-study.js';
 import { buildAnalysisSnapshot } from '../../modules/learning-progress/application/learning-analysis.js';
 import { createProposal, type PracticeProposal } from '../../modules/practice/application/practice-proposal.js';
 
 export const LearningPlanInputSchema = z.object({
   action: z.enum([
+    'next',
     'get',
     // P5：模板与运行只读查询（AI 只读层）
     'list_templates',
@@ -52,18 +54,20 @@ export interface LearningPlanPreview {
 export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unknown> {
   public readonly name = 'learning.plan';
   public readonly description =
-    '查看今日计划、练习模板与运行，或生成计划建议。模板保存/删除走 HTTP Mutation。';
+    'next 根据当前语种的练习证据和今日进度推荐下一步，get 预览计划。也可查询练习模板和运行或生成建议。';
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
 
-  constructor(private readonly learnerRepo: LearnerRepository) {}
+  constructor(private readonly learnerRepo: LearnerRepository & Partial<StudyCoachRepository>) {}
 
   public async execute(
     input: LearningPlanInput,
     context: ToolExecutionContext
   ): Promise<Result<unknown, BusinessError>> {
     switch (input.action) {
+      case 'next':
+        return nextStudy(this.learnerRepo, context.userId, input.language);
       case 'get':
         return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });
       case 'list_templates':
@@ -99,7 +103,7 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
     userId: string,
     language: 'en' | 'ja' | 'ko' | undefined
   ): Promise<Result<PracticeProposal, BusinessError>> {
-    const snapRes = await buildAnalysisSnapshot(this.learnerRepo, userId);
+    const snapRes = await buildAnalysisSnapshot(this.learnerRepo, userId, language);
     if (!isOk(snapRes)) return snapRes;
     const snapshot = snapRes.value;
     const lang: 'en' | 'ja' | 'ko' =

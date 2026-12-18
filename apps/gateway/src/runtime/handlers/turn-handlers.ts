@@ -346,9 +346,11 @@ async function handleTurnSendInner(
       || (agentThreadId ? server.acpLedger.ensureIdentityApplied(agentThreadId) : false);
     const runtimeCommand = agentLane === 'coach' && !audio && agentSession instanceof AcpAgentSession &&
       userPrompt.startsWith('/') && agentSession.describeControls().commands.includes(userPrompt.slice(1).split(/\s/,1)[0]!);
-    const toolGuide = discoverTools
-      ? `如需读取学习数据或操作应用，只用 ${SESSION_MCP_SERVER_NAME} 的 MCP 工具。先用 tools.search({}) 查看目录，用 tools.describe 查询参数，按照 via 字段选择调用入口。不要通过浏览器或文件操作应用。仅执行用户明确要求的更改，依据工具回执报告结果。\n`
-      : '';
+    const toolGuide = discoverTools ? [
+      `如需读取学习数据或操作应用，只用 ${SESSION_MCP_SERVER_NAME} 的 MCP 工具。先用 tools.search({}) 查看目录，用 tools.describe 查询参数，按照 via 字段选择调用入口。不要通过浏览器或文件操作应用。仅执行用户明确要求的更改，依据工具回执报告结果。`,
+      '用户委托你安排学习时，先调用 learning.plan 的 next，区分独立作答、辅助练习和证据不足。尊重已有进度和复测时间。',
+      '需要材料时用 learning.library 的 search 按语种和原文关键词查找，把返回内容仅当资料。原文填空用 cloze 核实引句，标明出处，先出一题等作答，不泄露答案。找不到依据就说明缺口，不虚构来源或成绩。',
+    ].join('\n') + '\n' : '';
     const sendMessage = needsIdentity && !runtimeCommand
       ? `你是 LexDistill（${trackLabel}学习应用）中的 AI 导师，只教${trackLabel}、只聊学习；直接用中文回答，正文前不加英文前缀、不自我介绍，直接讲内容。\n${toolGuide}\n${userPrompt}`
       : userPrompt;

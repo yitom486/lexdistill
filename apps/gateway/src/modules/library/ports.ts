@@ -162,3 +162,35 @@ export type {
   TextbookPipelineInput,
   TextbookPipelineOutput,
 };
+
+export interface StudySourceFilter {
+  language: string | undefined;
+  documentId: string | undefined;
+  sourceKind: string | undefined;
+  limit: number;
+  offset: number;
+}
+
+export interface StudyCatalogItem {
+  id: string;
+  title: string;
+  language: string;
+  sourceKind: string;
+  updatedAt: string;
+}
+
+export interface StudySource {
+  documentId: string;
+  title: string;
+  language: string;
+  sourceKind: string;
+  chapterId: string | null;
+  kind: 'document' | 'article' | 'sentence' | 'knowledge';
+  ref: string;
+  excerpt: string;
+}
+
+export interface StudySourceRepository {
+  studyCatalog(userId: string, filter: StudySourceFilter): StudyCatalogItem[];
+  studySources(userId: string, filter: StudySourceFilter, query: string, exact?: boolean): StudySource[];
+}

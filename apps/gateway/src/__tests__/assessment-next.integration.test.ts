@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import { TodayPracticeSchema } from '@lexdistill/protocol';
+import { LearningPlanTool } from '../transport/tools/learning-plan-tool.js';
 import { assessmentFixture } from './assessment-fixture.js';
 
 const detail = 'en.reading.detail';
@@ -199,11 +200,14 @@ it('links the optional daily practice to a verified paper, without changing the 
       return TodayPracticeSchema.parse(await response.json());
     };
     expect((await today()).result.state).toBe('none');
+    const coach = new LearningPlanTool(repo);
+    const advise = () => coach.execute({ action: 'next' }, { userId: 'tester', sessionId: 'coach' });
     const ids = add(detail,'local',10);
     await submit(ids.slice(0,3),['B','A','B'],'baseline');
     const { day, result } = await today();
     if (result.state !== 'suggested') throw new Error('expected practice');
     expect(result.plan).toMatchObject({ status: 'ready', reason: 'practice', recent: { correct: 1, total: 3 } });
+    expect(await advise()).toMatchObject({ ok: true, value: { next: 'practice', daily: { status: 'ready', skillId: detail } } });
     expect(day).toBe(original.value.planDate);
     expect(JSON.stringify(result)).not.toMatch(/Private|Secret|Morning/);
     expect(service.list()).toHaveLength(1);
@@ -219,11 +223,14 @@ it('links the optional daily practice to a verified paper, without changing the 
     expect((await request('papers', { ...input, requestId: 'second' })).status).toBe(400);
     await service.answer(id, { revision: 0, answers: ['A','',''], assistance: 'unknown' }, 'draft');
     expect((await today()).result).toEqual({ state: 'resume', paperId: id });
+    expect(await advise()).toMatchObject({ ok: true, value: { next: 'resume' } });
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     db.run('UPDATE assessment_papers SET opened_at=? WHERE id=?', [yesterday, id]);
     expect((await today()).result.state).toBe('resume');
     await service.answer(id, { revision: 1, answers: ['A','B','A'], assistance: 'assisted' }, 'submit');
     expect((await today()).result).toEqual({ state: 'submitted', paperId: id, assistance: 'assisted', correct: 2, total: 3 });
+    expect(await advise()).toMatchObject({ ok: true, value: { next: 'review_result',
+      daily: { assistance: 'assisted', correct: 2, total: 3 } } });
     const after = await repo.getOrCreateDailyStudyPlan('tester', undefined, 'en');
     if (!after.ok) throw after.error;
     expect(after.value.steps.map(s => s.id)).toEqual(original.value.steps.map(s => s.id));

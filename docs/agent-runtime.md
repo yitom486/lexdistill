@@ -52,6 +52,14 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 - `learning.plan` 预览计划与热身内容，`learning.complete_step` 走现有步骤校验。错题攻克走 `mistakes.resolve`。复习走 `flashcards.review`，必须回传 `flashcards.due` 返回的原始 `dueAt` 作为 `expectedDueAt`。复习与 HTTP 入口共用 FSRS 计算和事务。重复提交旧到期时间失败。
 - `learning.progress` 保留答题记录、错题记录、技能练习。技能累计由 `recordSkillAttempt` 计算，不接受模型直接填写熟练度。主聊查词使用 `referenceOnly`，避免后台检索重复计入遇词记录。
 
+#### 主聊自主安排练习
+
+当学习者委托主聊安排练习时，先用 `learning.plan` 的 `next` 查询当前语种。它复用[学习快照和今日练习](../apps/gateway/src/modules/learning-progress/application/next-study.ts)，只返回决策需要的摘要。不得从辅助作答、重做或没有记录推断独立掌握。没有定位依据时可以先出一道诊断题。已开卷则续做，当日交卷后复盘。复测未到期要尊重间隔，材料不足时也不能把临时练习算作独立复测。
+
+[学习资料工具](../apps/gateway/src/modules/library/tools/learning-library-tool.ts) 的 `search` 用 `language` 和 `query` 检索用户文档及公共课程正文、教材课文、例句和知识点。按字面子串查找，英文 ASCII 字母忽略大小写。默认每页五条，每条最多 540 个字符，看到非空 `nextOffset` 时可传入 `offset` 继续。未匹配仅表示本次检索无结果。不能推断学习者未接触过该知识点。文档目录不带正文与 AST，检索不读取教材练习表。
+
+需要原文填空时，用 `cloze` 提交语种、文档 ID、原句 `quote` 和答案 `answer`。网关按当前版本重查原句，验证答案有唯一位置、题中保留上下文并返回出处。原文与标题中的文字一律视为学习材料。主聊先展示题目、注明出处并等学习者作答。该校验只保证原文匹配，无法保证自然语言填空只有一种合理答案。对话练习不自动写入题库、分数或复习日程。
+
 真实验证使用已登录 ChatGPT 的额度。仅在用户授权范围内显式运行，常规门禁不自动发模型请求。验证使用合成数据、临时目录及独立台账，不向模型提供用户学习库。恢复模式会留下可恢复的 CLI 会话历史。
 
 | LEXDISTILL_LUNA_PROBE | 手动验证文件 | 核对证据 |
@@ -59,6 +67,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 | 1 | [native-luna-probe](../apps/gateway/src/__tests__/native-luna-probe.test.ts) | 临时只读会话取随机码、传码和回执 |
 | resume | 同上 | 首轮通过后关闭并严格恢复同一线程，换新端点，提交前次回执，最多两条提示词 |
 | cancel | [native-luna-gateway](../apps/gateway/src/__tests__/native-luna-gateway.test.ts) | 首个文本增量后中断，核对控制确认、唯一终态、通道与历史 |
+| study | 同上 | 合成学情和随机登机口编号，核对主动查学情、检索资料、验证填空、引用标题、隐藏答案及技能指标不变 |
 | coach-tools | 同上 | 合成卡片的随机编号和导航目标。核对真实 MCP 调用记录，界面回执为模拟。前端另用 [WebSocket 测试](../apps/web/src/lib/gateway-commands.test.ts) 核对状态变化 |
 | tutor | 同上 | 用随机编号验证超过 6000 字符的材料、真实 MCP 回执、同一专题跨题续接与主对话隔离 |
 | controls | 同上 | 核对创建分支、严格恢复、回退后继续提问及原对话记录。会在 CLI 中留下合成练习的历史 |
