@@ -1,4 +1,5 @@
-import { groupPracticeV1, hasRecentRetryMiss } from '@lexdistill/learning-algorithms';
+import { practiceReason, priority } from '../application/practice-reason.js';
+import { groupPracticeV1 } from '@lexdistill/learning-algorithms';
 import { NextPracticeSchema, PracticeSetSize } from '@lexdistill/protocol';
 import { nowIso } from '@lexdistill/shared';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
@@ -10,7 +11,6 @@ import { libraryRows } from './library.js';
 
 const key = (skill: string, kind: string, type: string, level: string | null) =>
   JSON.stringify([skill, kind, type, level]);
-const priority = { recheck: 0, 'transfer-practice': 1, practice: 2, transfer: 3, retest: 4, collect: 5, unknown: 6 };
 
 function availableItems(deps: RepoDeps, scope: Scope) {
   const opened = openedMaterials(deps, scope);
@@ -36,10 +36,7 @@ export function nextPractice(deps: RepoDeps, scope: Scope, now = nowIso(), entry
   const candidates = groups.flatMap(group => {
     const { skillId, task, stage, followUp, transfer } = group;
     if (!task || task.kind === 'bundled' || !stage) return [];
-    // A later independent set supersedes this priority, without erasing the retry record.
-    const reason = hasRecentRetryMiss(group)
-      ? 'recheck' : transfer?.state === 'practice' ? 'transfer-practice'
-      : transfer?.state === 'collect' ? 'transfer' : stage.state;
+    const reason = practiceReason(group);
     if (reason === 'reproduced') return [];
     const { kind, type, level } = task;
     const id = key(skillId, kind, type, level);

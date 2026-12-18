@@ -1,3 +1,4 @@
+import { tutorTopic, type TargetLanguageCode, type TutorActivity, type TutorTopic } from '@lexdistill/protocol';
 import { normalizeAgentRuntimeId } from '../router/runtime-catalog.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -170,6 +171,30 @@ export class AcpConversationLedger {
     const entry = this.conversations.get(threadId);
     return entry?.userId === userId && entry.lane === lane &&
       normalizeAgentRuntimeId(entry.runtimeId) === normalizeAgentRuntimeId(runtimeId);
+  }
+
+  /** Only successful replies in retained tutor conversations count as interest.
+   * Never read or forward message text, titles, IDs or free-form focus labels. */
+  public tutorActivity(userId: string, language: TargetLanguageCode): TutorActivity[] {
+    this.ensureLoaded();
+    const topics = new Map<TutorTopic, TutorActivity>();
+    for (const entry of this.conversations.values()) {
+      if (entry.archived || entry.userId !== userId || typeof entry.lane !== 'string' || !entry.lane.startsWith('tutor:')) continue;
+      let key: unknown;
+      try { key = JSON.parse(entry.lane.slice(6)); } catch { continue; }
+      if (!Array.isArray(key) || key.length !== 2 || key[0] !== language) continue;
+      const topic = tutorTopic(key[1] === language + '.vocab' ? 'VOCABULARY' : key[1]);
+      if (!topic) continue;
+      for (const turn of entry.turns) {
+        if (turn?.role !== 'assistant' || turn.source !== 'agent' || !Number.isSafeInteger(turn.at) ||
+            turn.at < 0 || turn.at > Date.now()) continue;
+        const at = new Date(turn.at).toISOString();
+        const previous = topics.get(topic);
+        topics.set(topic, { topic, followUps: (previous?.followUps ?? 0) + 1,
+          lastTutoredAt: previous && previous.lastTutoredAt > at ? previous.lastTutoredAt : at });
+      }
+    }
+    return [...topics.values()].sort((a, b) => b.lastTutoredAt.localeCompare(a.lastTutoredAt) || a.topic.localeCompare(b.topic));
   }
 
   public isCoachSession(id: string): boolean {

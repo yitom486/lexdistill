@@ -1,9 +1,10 @@
 import type { LearnerRepository } from '@lexdistill/learner-core';
-import { PracticeSetSize, TargetLanguageSchema, type TodayPractice, type TargetLanguageCode } from '@lexdistill/protocol';
+import { PracticeSetSize, TargetLanguageSchema, type TodayPractice, type PracticeGroup, type TutorTopic, type TargetLanguageCode } from '@lexdistill/protocol';
 import { BusinessError, err, ok } from '@lexdistill/shared';
 import { buildAnalysisSnapshot } from './learning-analysis.js';
 
 export interface StudyCoachRepository {
+  topicGroups(userId: string, language: TargetLanguageCode): Map<TutorTopic, PracticeGroup[]>;
   assessment(userId: string, language: TargetLanguageCode): { todayPractice(): TodayPractice };
 }
 

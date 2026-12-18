@@ -11,6 +11,7 @@ import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { PracticeBlockSpecSchema } from '@lexdistill/protocol';
 import { practiceGuidance } from '../../modules/library/study-review.js';
 import type { StudyTurns } from '../../modules/library/application/study-turns.js';
+import { topicMemory } from '../../modules/learning-progress/application/topic-memory.js';
 import { nextStudy, type StudyCoachRepository } from '../../modules/learning-progress/application/next-study.js';
 import { buildAnalysisSnapshot } from '../../modules/learning-progress/application/learning-analysis.js';
 import { createProposal, type PracticeProposal } from '../../modules/practice/application/practice-proposal.js';
@@ -56,7 +57,7 @@ export interface LearningPlanPreview {
 export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unknown> {
   public readonly name = 'learning.plan';
   public readonly description =
-    'next 根据当前语种的练习证据和今日进度推荐下一步，附本会话到期项与未来七天的复习展望 outlook。get 预览计划。也可查询练习模板和运行或生成建议。';
+    'next 根据当前语种的练习证据和今日进度推荐下一步，主聊可查跨专题摘要 topicMemory，附本会话到期项与未来七天的复习展望 outlook。get 预览计划。也可查询练习模板和运行或生成建议。';
   public readonly location = ToolLocations.SERVER;
   public readonly permission = ToolPermissions.READ;
   public readonly schema = LearningPlanInputSchema;
@@ -73,15 +74,19 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
         this.study?.hold(context);
         const base = await nextStudy(this.learnerRepo, context.userId, input.language);
         if (!base.ok) return base;
-        const outlook = this.study?.outlook(context, base.value.language);
-        if (!outlook) return base;
-        if ('pending' in outlook) {
+        const planning = this.study?.planning(context, base.value.language);
+        if (!planning) return base;
+        const { outlook, activity } = planning;
+        if (outlook && 'pending' in outlook) {
           if ('daily' in base.value) return base;
           return ok({ ...base.value, next: 'resume_cloze',
             guidance: '先等当前题作答，不提前公布答案。用户明确要换题时再换。' });
         }
-        const [followUp] = outlook.due;
-        const advice = { ...base.value, outlook };
+        const memory = activity
+          ? topicMemory(activity, this.learnerRepo.topicGroups?.(context.userId, base.value.language) ?? new Map())
+          : undefined;
+        const followUp = outlook?.due[0];
+        const advice = { ...base.value, ...(outlook && { outlook }), ...(memory && { topicMemory: memory }) };
         if ('daily' in base.value || !followUp || base.value.next === 'review_mistakes' || base.value.next === 'review_cards') {
           return ok(advice);
         }

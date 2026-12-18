@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
 import { createLearningProgressRoutes } from '../modules/learning-progress/http/learning-progress-routes.js';
 import type { GatewayDeps } from '../composition/gateway-deps.js';
+import { topicMemory } from '../modules/learning-progress/application/topic-memory.js';
 import { PracticeHistorySchema } from '@lexdistill/protocol';
 
 it('reconstructs first and repeat receipts without writes, cross-track data, keys or self-assessment scores', async () => {
@@ -37,6 +38,13 @@ it('reconstructs first and repeat receipts without writes, cross-track data, key
     const raw = repo.getRawDb().query('SELECT * FROM reading_attempts').all();
     const before = repo.getRawDb().query('SELECT total_changes() AS n').get();
     expect((await read('xx')).status).toBe(400);
+    const summary = topicMemory([], repo.topicGroups(user, 'en'));
+    expect(summary?.topics).toMatchObject([
+      { topic: 'READING', unknown: { total: 2 * answers.length + 1 }, soloNew: { total: 0 }, strategy: 'diagnose' },
+      { topic: 'WRITING', selfReported: 1, unknown: { total: 0 }, soloNew: { total: 0 } },
+    ]);
+    expect(JSON.stringify(summary)).not.toContain('private');
+    expect(repo.topicGroups(user, 'ja').size).toBe(0);
     const res = await read('en');
     expect(res.status).toBe(200);
     const data = PracticeHistorySchema.parse(await res.json());

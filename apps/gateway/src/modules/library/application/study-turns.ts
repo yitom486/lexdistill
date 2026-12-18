@@ -1,6 +1,7 @@
 import { masked, questionText } from '../study-exercise.js';
 import { z } from 'zod';
 import { BusinessError, err, ok, type Result } from '@lexdistill/shared';
+import type { TutorActivity } from '@lexdistill/protocol';
 import type { ToolExecutionContext, ToolRegistry } from '@lexdistill/tool-core';
 import type { Cloze, ClozeStore, StudyScope } from '../persistence/coach-cloze.js';
 
@@ -10,6 +11,7 @@ interface Prompt {
   text: string;
   active: () => boolean;
   flush?: (text: string) => void;
+  tutorActivity?: () => TutorActivity[];
 }
 
 interface NewsExcerpt { title: string; excerpt: string }
@@ -92,10 +94,10 @@ export class StudyTurns {
     return exercise;
   }
 
-  outlook(context: ToolExecutionContext, language: string) {
+  planning(context: ToolExecutionContext, language: string) {
     const turn = this.turns.get(key(context));
     if (!turn?.active() || turn.language !== language) return null;
-    return this.store.outlook(turn.scope);
+    return { outlook: this.store.outlook(turn.scope), activity: turn.tutorActivity?.() };
   }
 
   async run(context: ToolExecutionContext, prompt: Prompt,

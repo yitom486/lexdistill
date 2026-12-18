@@ -2,7 +2,7 @@ import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, RotateCcw, Save, X } from 'lucide-react';
-import type { AssessmentPaper } from '@lexdistill/protocol';
+import { assessmentTutorType, type AssessmentPaper } from '@lexdistill/protocol';
 import { useAssessmentPaper, type AssessmentScope } from '../../queries/assessment.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
@@ -85,7 +85,7 @@ function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: nu
         {result.evidence?.quote && <p className="break-words text-ink-muted">原文依据 · {result.evidence.quote}</p>}
         <p className="whitespace-pre-wrap break-words">{result.explanation}</p>
         <Button variant="outline" size="sm" onClick={() => useStudySessionStore.getState().openTutor({
-          id: JSON.stringify([paper.id, index]), questionType: item.passage ? 'READING' : item.type.toUpperCase(),
+          id: JSON.stringify([paper.id, index]), questionType: assessmentTutorType(item),
           questionText: item.prompt, passage: item.passage ?? undefined,
           options: item.options?.map((text, i) => ({ key: key(i), text })),
           userAnswer: paper.answers[index], correctAnswer: result.answer,

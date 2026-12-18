@@ -15,7 +15,7 @@ export function readingProfile(deps: RepoDeps, scope: Scope) {
   if (scope.language !== 'en') invalid('当前阅读小测仅覆盖英语。');
   return deps.sqlite.transaction(() => {
     // Keep the reading report and outstanding coach previews independent of bank retry links.
-    const events = assessmentEvents(deps, scope).flatMap(({ originId: _originId, ...e }) =>
+    const events = assessmentEvents(deps, scope).flatMap(({ originId: _originId, tutorType: _tutorType, ...e }) =>
       e.judgment && e.skillId === READING_SKILL ? [{ ...e, judgment: e.judgment }] : []);
     const measure = assessReadingV1(events);
     const anchor = deps.db.select({ at: requests.finishedAt }).from(requests)

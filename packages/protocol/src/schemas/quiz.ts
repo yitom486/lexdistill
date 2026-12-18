@@ -1,5 +1,30 @@
 import { z } from 'zod';
 
+// Stable categories for cross-topic planning. Free-form skill labels must
+// never be forwarded to another conversation as a topic or instruction.
+export type TutorTopic = UiQuizQuestionType | 'READING' | 'DICTATION' | 'LISTENING' | 'TRANSLATION' | 'WRITING' | 'VOCABULARY' | 'GRAMMAR' | 'SPEAKING';
+export interface TutorActivity {
+  topic: TutorTopic;
+  followUps: number;
+  lastTutoredAt: string;
+}
+
+export function tutorTopic(value: unknown): TutorTopic | undefined {
+  switch (value) {
+    case 'FILL': case 'FILL_IN_BLANK': case 'FILL_BLANK': return 'FILL_BLANK';
+    case 'CHOICE': case 'MULTIPLE_CHOICE': return 'CHOICE';
+    case 'SENTENCE_REORDER': case 'REORDER': return 'REORDER';
+    case 'DICTATION': case 'LISTENING_DICTATION': return 'DICTATION';
+    case 'READING': case 'LISTENING': case 'TRANSLATION': case 'WRITING': case 'VOCABULARY': case 'GRAMMAR': case 'SPEAKING': return value;
+    default: return undefined;
+  }
+}
+
+// Match the topic used by the question drawer, including passage-based items.
+export function assessmentTutorType(item: { passage: string | null; type: 'choice' | 'fill' }) {
+  return item.passage ? 'READING' : item.type === 'choice' ? 'CHOICE' : 'FILL';
+}
+
 export const QuizQuestionTypeSchema = z.enum([
   'MULTIPLE_CHOICE',
   'FILL_IN_BLANK',

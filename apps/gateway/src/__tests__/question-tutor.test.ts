@@ -7,6 +7,7 @@ import { GatewayServer } from '../runtime/gateway-runtime.js';
 import { memoryAcpLedgerBackend } from '../runtime/acp-history/acp-conversation-ledger.js';
 
 it('short followups receive live question facts, scoped read-only tools and no stale grants', async () => {
+  let plan: unknown;
   const messages: string[] = [];
   const reads: unknown[] = [];
   const sets: string[][] = [];
@@ -21,6 +22,10 @@ it('short followups receive live question facts, scoped read-only tools and no s
         toolSpecs: names.map(name => ({ name, businessName:name, description:name, inputSchema:{} })),
         async *send(input: {message: string}): AsyncIterable<AgentEvent> {
           messages.push(input.message);
+          if (names.includes('learning.plan')) {
+            plan = await server.toolRegistry.execute('learning.plan', { action: 'next' },
+              { userId: owner.userId, sessionId: options.sessionId });
+          }
           reads.push(await read(), await read({ ...owner, userId: 'other' }),
             await read({ ...owner, sessionId: 'ws:coach' }),
             await server.toolRegistry.execute('tutor_read_material', { offset: 0 }, owner));
@@ -35,6 +40,7 @@ it('short followups receive live question facts, scoped read-only tools and no s
     },
   } as AgentAdapter;
   const repo = new DrizzleLearnerRepository(':memory:');
+  await repo.updateLearnerProfile(owner.userId, { targetLanguage: 'en' });
   const server = new GatewayServer(repo, adapter, memoryAcpLedgerBackend());
   const created = server.sessionManager.createSession(owner.userId, 'en', 'UNKNOWN');
   if (!created.ok) throw created.error;
@@ -73,6 +79,10 @@ it('short followups receive live question facts, scoped read-only tools and no s
     expect((await send('Private question', 'coach')).ok).toBe(true);
     expect(sets.at(-1)).not.toContain('tutor_current_question');
     expect(messages[2]).not.toContain('Private question');
+    expect(plan).toMatchObject({ ok: true, value: { topicMemory: {
+      topics: [{ topic: 'READING', followUps: 2, strategy: 'diagnose' }],
+    } } });
+    expect(JSON.stringify(plan)).not.toMatch(/First question|Second question|blue|Rain fell|explained/);
     expect(await server.listAgentSessions({})).toMatchObject({ok:true,value:{sessions:[{id:'thread-2'}]}});
     expect((await server.listAgentSessionItems({sessionId:'thread-1'})).ok).toBe(false);
     expect((await server.queueAgentAdd({sessionId:'thread-1', message:'coach'})).ok).toBe(false);

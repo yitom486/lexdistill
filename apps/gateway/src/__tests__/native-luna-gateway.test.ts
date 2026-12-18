@@ -544,3 +544,30 @@ it.skipIf(mode !== 'study-week')('plans a week from the active thread without is
     expect(history()).toEqual(before);
     expect(repo.practiceHistory(userId, 'en').observations).toBe(0);
   }), 260_000);
+
+it.skipIf(mode !== 'study-topics')('plans from retained tutor activity without reading a hidden transcript or inventing grades', () =>
+  withGateway(async (gateway, repo, id) => {
+    const track = await repo.updateLearnerProfile(userId, { targetLanguage: 'ja', learnerLevel: 'BEGINNER' });
+    if (!track.ok) throw track.error;
+    expect(track.value.targetLanguage).toBe('ja');
+    const send = liveSend(gateway, id);
+    const marker = crypto.randomUUID().slice(0, 12);
+    const tutor = await send('只回答题干里的受付番号。', undefined, {
+      kind: 'QUESTION', questionType: 'READING', skillTag: 'reading', surface: '受付番号は ' + marker + ' です。番号は何ですか。',
+    });
+    expect(tutor.finalOutput).toContain(marker);
+    const main = await send('请查一下我当前语种各专题的实际学习记录。哪个专题有导师追问，追问了几次？能判断独立掌握程度吗？只建议下一步，不出题、不联网、不写成绩。');
+    expect(main.threadId).not.toBe(tutor.threadId);
+    const session = gateway.sessionManager.getAgentSession(id, 'coach');
+    if (!(session instanceof AcpAgentSession)) throw new Error('Missing coach session');
+    const records = session.listMcpTokens().flatMap(token => gateway.sessionToolBridge.takeRecords(token));
+    const plan = records.find(call => call.ok && call.toolName === 'learning.plan' && (call.args as {action:string}).action === 'next');
+    expect(plan?.result).toContain('topicMemory');
+    expect(JSON.stringify(records)).not.toContain(marker);
+    expect(main.finalOutput).not.toContain(marker);
+    expect(main.finalOutput).toMatch(/阅读|読解|READING/iu);
+    expect(main.finalOutput).toMatch(/[一1１]/u);
+    expect(main.finalOutput).toMatch(/不足|不够|无法|缺少|没有|不能|还[没不]|暂无|难以|不代表/u);
+    expect((await gateway.listAgentSessionItems({ sessionId: tutor.threadId })).ok).toBe(false);
+    expect(repo.practiceHistory(userId, 'ja').observations).toBe(0);
+  }), 260_000);

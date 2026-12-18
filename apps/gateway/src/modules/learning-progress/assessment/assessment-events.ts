@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, like, min, sql } from 'drizzle-orm';
 import { assessmentOrigins as origins, assessmentVersions as versions, assessmentPapers as papers } from '@lexdistill/storage-sqlite';
-import type { AssessmentContent, PracticeEntry } from '@lexdistill/protocol';
+import { assessmentTutorType, type AssessmentContent, type PracticeEntry } from '@lexdistill/protocol';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
 import { corrupt, type Scope } from './item-versions.js';
@@ -66,6 +66,7 @@ export function assessmentEvents(deps: RepoDeps, scope: Scope) {
         paperId: paper.id, ordinal, openedAt: paper.openedAt, submittedAt: paper.submittedAt, skillId: content.skillId,
         originId: origin.id, materialKey: version.materialKey, itemKey: version.itemKey, versionId: version.id, correct, seen, newMaterial,
         assistance: saved.assistance, confusion, state,
+        tutorType: assessmentTutorType(content),
         task: { kind: provenance.kind, type: content.type, level: content.level },
         judgment: paper.mode === 'check' && provenance.kind === 'bundled' && provenance.parser === 'reading-v1'
           ? readingJudgment(content) : null,
@@ -80,17 +81,24 @@ export function archiveTimes(deps: RepoDeps, scope: Scope) {
 }
 
 export function assessmentRecords(deps: RepoDeps, scope: Scope, archived = archiveTimes(deps, scope)): PracticeEntry[] {
+  return assessmentTopicRecords(deps, scope, archived).map(row => row.entry);
+}
+
+export function assessmentTopicRecords(deps: RepoDeps, scope: Scope, archived = archiveTimes(deps, scope)) {
   const savedBy = (key: string, submittedAt: string) => {
     const at = archived.get(key);
     return at != null && at <= submittedAt;
   };
   return assessmentEvents(deps, scope).filter(e => e.state === 'approved').map(e => ({
-    source: 'assessment', ref: e.ref, skillId: e.skillId, day: e.submittedAt.slice(0, 10),
-    target: { versionId: e.versionId, originId: e.originId, paperId: e.paperId, ordinal: e.ordinal,
-      openedAt: e.openedAt, submittedAt: e.submittedAt,
-      archived: savedBy(e.materialKey, e.submittedAt) },
-    round: null, seen: e.seen ? 'repeat' : 'first-recorded', assistance: e.assistance,
-    task: e.task, newMaterial: e.newMaterial,
-    grading: 'key', correct: Number(e.correct), total: 1,
+    type: e.tutorType,
+    entry: {
+      source: 'assessment', ref: e.ref, skillId: e.skillId, day: e.submittedAt.slice(0, 10),
+      target: { versionId: e.versionId, originId: e.originId, paperId: e.paperId, ordinal: e.ordinal,
+        openedAt: e.openedAt, submittedAt: e.submittedAt,
+        archived: savedBy(e.materialKey, e.submittedAt) },
+      round: null, seen: e.seen ? 'repeat' : 'first-recorded', assistance: e.assistance,
+      task: e.task, newMaterial: e.newMaterial,
+      grading: 'key', correct: Number(e.correct), total: 1,
+    } satisfies PracticeEntry,
   }));
 }

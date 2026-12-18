@@ -1,5 +1,5 @@
 import { assessment } from '../../modules/learning-progress/assessment/assessment.js';
-import { practiceHistory } from '../../modules/learning-progress/persistence/practice-history.js';
+import { practiceHistory, topicGroups } from '../../modules/learning-progress/persistence/practice-history.js';
 import {
   examBoard,
   examReview,
@@ -63,6 +63,7 @@ export function createProgressRepository(deps: RepoDeps) {
       return assessment(deps, { userId, language });
     },
     practiceHistory: practiceHistory.bind(undefined, deps),
+    topicGroups: topicGroups.bind(undefined, deps),
     examBoard: examBoard.bind(undefined, deps),
     examReview: examReview.bind(undefined, deps),
     submitExam: submitExam.bind(undefined, deps),

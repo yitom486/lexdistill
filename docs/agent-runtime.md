@@ -72,6 +72,14 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 
 同一用户、语种和主聊线程只保留一道待答题。下次打开会话时从 [SQLite 练习记录](../apps/gateway/src/modules/library/persistence/coach-cloze.ts)恢复，本地文档题重新核对资料归属和原句。学习者在下一轮单独发送答案时，导师通过按回合授权的 `learning.check_cloze` 提交原话。参数只接受 `userAnswer`，须匹配当前输入，提示和闲聊不应提交。工具按 Unicode NFKC、大小写和空白归一后核对原文，不同表达仍可讨论。辅助记录包含原句、原文答案、时间、是否吻合与是否换句，不另存学习者的答案文本。聊天历史沿用会话设置。删除来源文档会级联删除对应的辅助记录。
 
+##### 跨专题教学记忆
+
+可以在主聊问「结合各专题的追问和实际练习，我接下来先练什么？哪些还需要独立测试？」主聊文本回合查询 `learning.plan` 的 `next` 时，网关按当前用户和学习语种[生成专题摘要](../apps/gateway/src/modules/learning-progress/application/topic-memory.ts)。切换语种导致回合与档案不符、仍有待答原文题或无可用记录时，省略 `topicMemory`。摘要不写回成绩，也不改变正式今日练习、错题、闪卡与到期复习的顺序。
+
+- `followUps` 计入[本地会话台账](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts)里未归档的专题会话中已完成的 Agent 答复。台账最多保留 100 个会话，每个会话最多 100 条消息，首轮答疑也计入。次数可随归档和淘汰减少，只表示曾经关注。台账只提供预定义题型、次数与末次时间。题干、答案、对话正文、线程标识和自定义标签均不随摘要传入主聊。
+- [练习记录](../apps/gateway/src/modules/learning-progress/persistence/practice-history.ts)按题型归组。带篇章的选择题归入阅读，同一技能标签下的普通选择题单独统计。只统计可识别题型，归档会话不删除已保存的练习。独立新题 `soloNew`、独立旧题 `soloKnown`、辅助 `assisted`、条件未知 `unknown` 分开计数。模型批改与自评只列次数。首次留有记录不能证明独立作答。
+- 每个专题按其中优先级最高的练习组给出策略，和今日练习共用[判定规则](../apps/gateway/src/modules/learning-progress/application/practice-reason.ts)。仅有追问或辅助记录时建议诊断。复测时间与当前任务以正式安排为准。各专题仍独立续聊，主聊无需打开专题会话。
+
 ##### 主聊的长期复习安排
 
 当学习者问下一步或本周计划时，导师用 `learning.plan` 的 `next` 查询。主聊从当前用户、语种和线程的已答记录[重新计算复习安排](../apps/gateway/src/modules/library/study-review.ts)。同一个原文目标按 Unicode NFKC、大小写和空白归一汇总。删除本地来源后，对应记录不再参与下次计算。没有答题依据时仍按已有学情给建议。有待答题时暂不展示计划中的目标词。正式今日练习优先，已有错题和到期闪卡也保留原建议。
@@ -93,6 +101,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 | study | 同上 | 合成学情和随机登机口编号，核对主动查学情、检索资料、验证填空、引用标题、隐藏答案及技能指标不变 |
 | study-loop | 同上 | 同一线程完成出题、作答不符、换句复习、作答吻合。仅把临时库时间前移 25 小时，核对流式正文与最终回复一致、正式指标不变 |
 | study-choice | 同上 | 同一线程四轮，首答不符后由模型自行选题型，验证换句选择题和按字母反馈。使用合成学情，临时记录回拨 25 小时 |
+| study-topics | 同上 | 合成日语阅读题带随机编号，核对真实主聊读取留存次数、说明掌握证据不足、隔离原题且不写成绩 |
 | study-week | 同上 | 临时库模拟多日练习，随机分配优先目标，核对真实模型选择顺序、选择题建议、其他线程隔离及记录不变 |
 | study-news | 同上 | 真实英语新闻栏目，核对摘要、短语、来源、选项和交付题目，需外网 |
 | coach-tools | 同上 | 合成卡片的随机编号和导航目标。核对真实 MCP 调用记录，界面回执为模拟。前端另用 [WebSocket 测试](../apps/web/src/lib/gateway-commands.test.ts) 核对状态变化 |
