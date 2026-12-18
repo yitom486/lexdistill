@@ -12,18 +12,18 @@ describe('Learner Core - adaptive kana review', () => {
 
     expect(memory.fsrs.state).toBe('LEARNING');
     expect(memory.fsrs.reps).toBe(1);
-    expect(memory.fsrs.lapses).toBe(1);
+    expect(memory.fsrs.lapses).toBe(0);
     expect(memory.consecutiveErrors).toBe(1);
-    expect(memory.fsrs.dueAt).toBe('2026-09-07T12:10:00.000Z');
+    expect(memory.fsrs.dueAt).toBe('2026-09-07T12:01:00.000Z');
   });
 
   it('increases the interval after a correct review and clears the error streak', () => {
     const wrong = updateKanaPracticeMemory(undefined, false, NOW);
     const corrected = updateKanaPracticeMemory(wrong, true, new Date('2026-09-07T12:10:00.000Z'));
 
-    expect(corrected.fsrs.state).toBe('REVIEW');
+    expect(corrected.fsrs.state).toBe('LEARNING');
     expect(corrected.fsrs.reps).toBe(2);
-    expect(corrected.fsrs.lapses).toBe(1);
+    expect(corrected.fsrs.lapses).toBe(0);
     expect(corrected.consecutiveErrors).toBe(0);
     expect(corrected.fsrs.dueAt > wrong.fsrs.dueAt).toBe(true);
   });

@@ -71,8 +71,7 @@ describe('importParsedApkgNotes', () => {
     expect(card.front).toBe('食べる');
     expect(card.back).toBe('to eat [sound:a.mp3]');
     expect(JSON.parse(card.tagsJson)).toEqual(['Anki 导入：D1', 't1']);
-    const fsrs = JSON.parse(card.fsrsJson) as Record<string, unknown>;
-    expect(fsrs).toMatchObject({ stability: 1, difficulty: 5, reps: 0, lapses: 0, dueAt: NOW, state: 'NEW' });
+    expect(card.dueAt).toBe(NOW);
     expect(db.storedMedia).toEqual([{ collection: 'apkg:D1', filename: 'a.mp3' }]);
   });
 

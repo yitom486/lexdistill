@@ -133,6 +133,53 @@ describe('教材词汇 → 词汇库 → 复习：真实数据库与 HTTP', () =
     expect(count()).toBe(1);
   });
 
+  it('跨请求保持短期学习步进，第二次 GOOD 进入长期复习', async () => {
+    const { card } = await collect(await vocabularyId());
+    const url = `/api/cards/${userId}/${card.id}/review`;
+    const submit = async () => {
+      const response = await request(url, { rating: 'GOOD' });
+      expect(response.status).toBe(200);
+      return z.object({ nextFsrs: FlashcardSchema.shape.fsrs }).parse(await response.json()).nextFsrs;
+    };
+    const first = await submit();
+    expect(first.state).toBe('LEARNING');
+    expect(first.learningSteps).toBe(1);
+    expect(Date.parse(first.dueAt) - Date.parse(first.lastReviewedAt!)).toBe(600_000);
+    const second = await submit();
+    expect(second.state).toBe('REVIEW');
+    expect(second.scheduledDays).toBeGreaterThan(0);
+    expect(second.reps).toBe(2);
+    const stored = await repo.getFlashcard(userId, card.id);
+    expect(stored.ok && stored.value.fsrs).toEqual(second);
+  });
+
+  it('先选出到期卡再限制数量，避免排在未来卡之后的到期卡被漏掉', async () => {
+    const { card } = await collect(await vocabularyId());
+    const { vocabularyId: _id, ...plain } = card;
+    const future = '2099-01-01T00:00:00.000Z';
+    const past = '2000-01-01T00:00:00.000Z';
+    for (const [id, dueAt] of [['a', future], ['b', future], ['z', past]] as const) {
+      expect((await repo.saveCard({ ...plain, id, language: 'en', fsrs: { ...card.fsrs, dueAt } })).ok).toBe(true);
+    }
+    const result = await repo.getDueCards(userId, 1, { language: 'en', dueOnly: true });
+    expect(result.ok && result.value.map(entry => entry.id)).toEqual(['z']);
+  });
+
+  it('新卡初始化与评分由服务端负责，重存卡面不会抹掉复习进度', async () => {
+    const { card } = await collect(await vocabularyId());
+    const url = `/api/cards/${userId}`;
+    const { fsrs: _fsrs, vocabularyId: _link, ...content } = card;
+    const draft = { ...content, id: 'new-study-card' };
+    expect((await request(url, draft)).status).toBe(200);
+    const response = await request(`${url}/${draft.id}/review`, { rating: 'EASY' });
+    const { nextFsrs } = z.object({ nextFsrs: FlashcardSchema.shape.fsrs }).parse(await response.json());
+    expect(nextFsrs.reps).toBe(1);
+    expect((await request(url, { ...draft, back: '改过的释义', fsrs: card.fsrs })).status).toBe(200);
+    const updated = await repo.getFlashcard(userId, draft.id);
+    expect(updated.ok && updated.value.back).toBe('改过的释义');
+    expect(updated.ok && updated.value.fsrs).toEqual(nextFsrs);
+  });
+
   it('复习直接读取所属单卡，超过200张卡、不同语种仍可复习，跨用户仍拒绝', async () => {
     const first = await collect(await vocabularyId());
     const sqlite = repo.getRawDb();

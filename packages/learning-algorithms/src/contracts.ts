@@ -7,7 +7,7 @@ import type { BusinessError, Result } from '@lexdistill/shared';
  * - 每个算法有稳定 `algorithmId` + 语义化 `algorithmVersion`；
  * - 算法输入与输出必须携带版本戳，便于按历史版本重算与审计；
  * - 每次排程附带 `SchedulingTrace`（输入快照 + 输出 + 评估时刻），可序列化；
- * - 升级算法只新增版本化入口，绝不静默改变旧版本行为；
+ * - 变更排程规则时更新版本戳，拒绝未知版本；
  * - 本包只做纯计算：不触存储、不触网络、不触 Agent、不引厂商 SDK（单测锁定）。
  */
 

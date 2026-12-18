@@ -90,14 +90,16 @@ export function useReviewActions(input: ReviewActionsInput) {
           if (!mounted.current || latestCard.current !== `${track}:${activeCard.id}`) return;
           setCardFlipped(false);
           setDeepStudyOpen(false);
-          const nextDays = data.nextReviewDays ?? Math.round(data.nextFsrs.stability);
+          const due = new Date(data.nextFsrs.dueAt).toLocaleString('zh-CN', {
+            dateStyle: 'medium', timeStyle: 'short',
+          });
           if (rating === 'GOOD' || rating === 'EASY') {
             sound.playSuccess();
             fireSuccessConfetti();
-            toast.success(`评级成功：下次复习将在 ${nextDays} 天后`);
+            toast.success(`下次复习时间为 ${due}`);
           } else {
             sound.playMistake();
-            toast('已加入今日重练队列，稍后将再次强化。');
+            toast(`下次复习时间为 ${due}`);
           }
           if (!planIsCards && currentCardIndex < filteredCards.length - 1) {
             setCurrentCardIndex(currentCardIndex + 1);

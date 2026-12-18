@@ -1,13 +1,16 @@
+import type { ReviewRepository } from '../../../infrastructure/repositories/review.js';
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError } from '@lexdistill/shared';
-import { scheduleFsrsReviewV1 } from '@lexdistill/learning';
+import { scheduleFsrsReview } from '@lexdistill/learning';
 import { FlashcardSchema } from '@lexdistill/protocol';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
-/** 复习域路由：FSRS 闪卡存取与复习（G2 迁移，行为不变）。 */
-export function createReviewRoutes(deps: GatewayDeps) {
+// 创建和编辑卡片只能提交内容，复习状态由服务端独立维护。
+const CardContentSchema = FlashcardSchema.omit({ fsrs: true });
+
+export function createReviewRoutes(deps: GatewayDeps<ReviewRepository>) {
   return new Hono()
   // 3. FSRS 闪卡存取
   .get('/api/cards/:userId', async (c) => {
@@ -25,7 +28,7 @@ export function createReviewRoutes(deps: GatewayDeps) {
         const body = c.req.valid('json');
         const cardsToSave = Array.isArray(body) ? body : [body];
         for (const card of cardsToSave) {
-          const parsed = FlashcardSchema.safeParse(card);
+          const parsed = CardContentSchema.safeParse(card);
           if (!parsed.success) {
             return formatBusinessErrorResponse(
               c,
@@ -62,21 +65,8 @@ export function createReviewRoutes(deps: GatewayDeps) {
         const cardRes = await deps.repo.getFlashcard(userId, cardId);
         if (!isOk(cardRes)) return formatBusinessErrorResponse(c, cardRes.error, 'reviewCard');
         const targetCard = cardRes.value;
-        const currentFsrs = {
-          stability: targetCard.fsrs.stability,
-          difficulty: targetCard.fsrs.difficulty,
-          reps: targetCard.fsrs.reps,
-          lapses: targetCard.fsrs.lapses,
-          dueAt: targetCard.fsrs.dueAt,
-          state: targetCard.fsrs.state,
-          ...(targetCard.fsrs.lastReviewedAt
-            ? { lastReviewedAt: targetCard.fsrs.lastReviewedAt }
-            : {}),
-        };
-        // M3-3：复习排程经版本化入口（单次请求共用一个 now；版本门失败走
-        //  envelope 错误链返回，不抛原始异常、不静默回退；不持久化版本/trace）。
         const now = new Date();
-        const scheduledRes = scheduleFsrsReviewV1({ state: currentFsrs, rating, now });
+        const scheduledRes = scheduleFsrsReview({ state: targetCard.fsrs, rating, now });
         if (!isOk(scheduledRes)) {
           return formatBusinessErrorResponse(c, scheduledRes.error, 'reviewCard');
         }
@@ -92,7 +82,6 @@ export function createReviewRoutes(deps: GatewayDeps) {
           success: true,
           cardId,
           nextFsrs,
-          nextReviewDays: Math.max(1, Math.round(nextFsrs.stability)),
         });
       } catch (e: unknown) {
         return formatBusinessErrorResponse(c, e, 'reviewCard');

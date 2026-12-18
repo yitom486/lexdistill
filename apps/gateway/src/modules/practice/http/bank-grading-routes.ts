@@ -1,14 +1,17 @@
+import type { TextbookPracticeRepository } from '@lexdistill/learner-core';
 import { Hono } from 'hono';
 import { BankGradeSubmitSchema } from '@lexdistill/protocol';
 import { BusinessError, isOk } from '@lexdistill/shared';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { BankGrading } from '../application/bank-grading.js';
 import { TextbookGrading } from '../application/textbook-grading.js';
 import { SubmitExerciseGradeTool } from '../tools/submit-exercise-grade.js';
 
+type Dependencies = RouteDeps<'readBankGradingContext' | 'settleBankSubjectiveGrade', TextbookPracticeRepository>;
+
 /** Explicit grading/retry is separate from saving an answer: no implicit model cost. */
-export function createBankGradingRoutes(deps: GatewayDeps) {
+export function createBankGradingRoutes(deps: Dependencies) {
   // 按运行时缓存（running 去重表＋adapterId 记账随实例，跨运行时互不干扰）。
   const gradingByRuntime = new Map<string, BankGrading>();
   return new Hono().post('/api/generation/tasks/:userId/:taskId/papers/:paperId/answers/subjective/:submissionId/grade', async c => {

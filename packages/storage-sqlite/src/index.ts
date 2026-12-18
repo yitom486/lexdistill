@@ -14,7 +14,7 @@ export { completeTextbookChapter, textbookViewInTx, type CommitLessonKnowledgeOu
 export { createDrizzleDb, type DrizzleDb, type DrizzleInstance } from './connection.js';
 export { initSchema, runMigrations, ensureDictionaryFts } from './ddl.js';
 export { SCHEMA_MIGRATIONS, type SchemaMigration } from './migrations/index.js';
-export { seedInitialData, pitchMeaningToGlosses } from './seed-bootstrap.js';
+export { seedStarterCards, seedInitialData, pitchMeaningToGlosses } from './seed-bootstrap.js';
 export { runDoctor, formatDoctorReport, type DoctorFinding, type DoctorReport } from './doctor.js';
 export {
   exportDatabaseSnapshot,

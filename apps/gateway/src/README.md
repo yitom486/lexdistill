@@ -436,25 +436,13 @@ FSRS 算法由 `packages/learner-core` 掌握，本模块只调用领域契约�
 |---|---|
 | `app-paths.ts` | 数据库和应用数据路径处理，兼容 Web 开发与 Tauri 桌面环境。 |
 | `repo-context.ts` | 向各领域 persistence 提供共享的数据库依赖和 Repository 上下文。 |
-| `repo-utils.ts` | 日期、JSON、种子等通用持久化辅助。 |
-| `language.ts` | 语种归一和持久化边界处理。 |
+| `savepoints.ts` | 同一连接上的异步事务和回滚沙盒。 |
 
-### Repository 门面
+### 仓储装配
 
-`infrastructure/drizzle-learner-repository.ts` 实现 `packages/learner-core` 定义的 Repository 契约，并把具体操作委托给各领域的 `persistence/`。
+[数据库装配入口](infrastructure/drizzle-learner-repository.ts) 为每个 Gateway 创建一套连接。[各领域仓储](infrastructure/repositories/) 绑定对应的查询和命令。路由按需要声明操作和接口，跨领域持久化调用受 [RepoDeps](infrastructure/persistence/repo-context.ts) 限制。
 
-可以把它理解为：
-
-```mermaid
-flowchart TD
-    Contract["learner-core Repository 契约"] -->|"implemented by"| Facade["infrastructure/drizzle-learner-repository.ts"]
-    Facade -->|"delegates to"| Persistence["modules/*/persistence/"]
-    Persistence --> Database["SQLite / Drizzle"]
-```
-
-`infrastructure/sqlite-learner-repository.ts` 是旧的兼容门面，已经 deprecated。新代码不应优先使用它。
-
-持久层的一个关键要求是：练习运行、作答记录、统计和学习进度需要保持正确的事务边界，不能为了拆模块而牺牲一次业务操作的原子性。
+例如复习评分通过 [review.ts](infrastructure/repositories/review.ts) 绑定到 [commitReviewOutcome](modules/review/persistence/review-outcome.ts)，用一次事务提交卡片状态、排程事件和每日计数。任何一步失败都要回滚。
 
 ---
 

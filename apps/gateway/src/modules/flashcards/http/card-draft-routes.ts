@@ -1,3 +1,4 @@
+import type { FlashcardsRepository } from '../../../infrastructure/repositories/flashcards.js';
 import { Hono } from 'hono';
 import { BusinessError, isOk } from '@lexdistill/shared';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
@@ -75,7 +76,7 @@ function narrowPatchBody(body: Record<string, unknown> | null): UpdateCardDraftP
 }
 
 /** 生词草稿域路由：提议 → 列表 → 逐字段改 → 接受入库 / 驳回（与草稿 Tool 同命令）。 */
-export function createCardDraftRoutes(deps: GatewayDeps) {
+export function createCardDraftRoutes(deps: GatewayDeps<FlashcardsRepository>) {
   return (
     new Hono()
       .post('/api/flashcards/drafts/propose', async (c) => {

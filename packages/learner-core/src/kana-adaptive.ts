@@ -1,11 +1,4 @@
-import { initFsrsState, type FsrsState } from './fsrs.js';
-import { isOk } from '@lexdistill/shared';
-import {
-  createFsrsSchedulerV1,
-  FSRS_ALGORITHM_ID,
-  FSRS_ALGORITHM_VERSION,
-} from '@lexdistill/learning-algorithms';
-import type { CardReviewRating } from '@lexdistill/protocol';
+import { initFsrsState, scheduleNextReview, type FsrsState } from '@lexdistill/learning-algorithms';
 
 export type KanaPracticeScriptType = 'HIRAGANA' | 'KATAKANA' | 'ROMAJI';
 
@@ -27,48 +20,14 @@ export interface AdaptiveKanaCandidate {
   memory?: KanaPracticeMemory;
 }
 
-/**
- * 假名采用二级反馈：答对视为 GOOD，答错视为 AGAIN；错误另外保留短重学间隔，
- * 让下一轮仍能优先看到，而不是等到完整的一天后才再次出现。
- */
 export function updateKanaPracticeMemory(
   current: KanaPracticeMemory | undefined,
   isCorrect: boolean,
   now: Date = new Date()
 ): KanaPracticeMemory {
-  // 与 `@lexdistill/learning` 的 scheduleFsrsReviewV1 逐行同义（同内核、
-  // 同版本 pin、同入参）：kana-adaptive 留在 learner-core，直接调 learning 会
-  // 形成 learner-core → learning 项目引用环（tsc TS6202 禁止），故内联此 7 行
-  // 委托。版本升级时两处必须同步；行为一致性由 kana-adaptive.test.ts 锁定。
-  const rating: CardReviewRating = isCorrect ? 'GOOD' : 'AGAIN';
-  const scheduled = createFsrsSchedulerV1().schedule({
-    algorithmId: FSRS_ALGORITHM_ID,
-    algorithmVersion: FSRS_ALGORITHM_VERSION,
-    state: current?.fsrs ?? initFsrsState(),
-    rating,
-    now,
-  });
-  if (!isOk(scheduled)) {
-    // 版本门失败属契约错误：同步返回形状无法承载 Result，直接抛出，
-    // 绝不静默回退裸算（正常路径版本恒匹配，此分支不可达）。
-    throw scheduled.error;
-  }
-  const nextFsrs = scheduled.value.state;
-
-  if (!isCorrect) {
-    return {
-      fsrs: {
-        ...nextFsrs,
-        dueAt: new Date(now.getTime() + 10 * 60 * 1000).toISOString(),
-        state: nextFsrs.reps === 1 ? 'LEARNING' : 'RELEARNING',
-      },
-      consecutiveErrors: (current?.consecutiveErrors ?? 0) + 1,
-    };
-  }
-
   return {
-    fsrs: nextFsrs,
-    consecutiveErrors: 0,
+    fsrs: scheduleNextReview(current?.fsrs ?? initFsrsState(now), isCorrect ? 'GOOD' : 'AGAIN', now),
+    consecutiveErrors: isCorrect ? 0 : (current?.consecutiveErrors ?? 0) + 1,
   };
 }
 

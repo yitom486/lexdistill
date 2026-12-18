@@ -5,7 +5,7 @@ export * from './skill-gate.js';
 export * from './vocab-gate.js';
 export * from './course-units.js';
 export * from './profile.js';
-export * from './fsrs.js';
+export { initFsrsState, scheduleNextReview, type FsrsState } from '@lexdistill/learning-algorithms';
 export * from './kana-adaptive.js';
 export * from './mistake.js';
 export * from './repository.js';

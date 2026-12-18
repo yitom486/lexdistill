@@ -3,7 +3,9 @@ import { validator } from 'hono/validator';
 import { BusinessError, isOk } from '@lexdistill/shared';
 import type { LearnerLevel } from '@lexdistill/protocol';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
+
+type Dependencies = RouteDeps<'startPlacementExam' | 'finishPlacementExam'>;
 
 const LEVELS: LearnerLevel[] = ['NOVICE', 'BEGINNER', 'INTERMEDIATE', 'ADVANCED'];
 
@@ -13,7 +15,7 @@ const LEVELS: LearnerLevel[] = ['NOVICE', 'BEGINNER', 'INTERMEDIATE', 'ADVANCED'
  * - 答题走既有 run 提交口（draft/submit-objective/subjective）与既有 runner UI；
  * - 交卷 finalize 后按准确率 + 字母线判定，过线写档（可重考）。
  */
-export function createPlacementRoutes(deps: GatewayDeps) {
+export function createPlacementRoutes(deps: Dependencies) {
   return (
     new Hono()
       .post(

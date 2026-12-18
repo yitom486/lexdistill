@@ -54,7 +54,7 @@ export interface ApkgImportCardInput {
   front: string;
   back: string;
   tagsJson: string;
-  fsrsJson: string;
+  dueAt: string;
 }
 
 /** 导入编排所需的最小写能力（Gateway 用 Drizzle/媒体库实现）。 */
@@ -152,7 +152,7 @@ export async function importParsedApkgNotes(
       front: front.slice(0, 2000),
       back: (back || front).slice(0, 8000),
       tagsJson: JSON.stringify(tags),
-      fsrsJson: JSON.stringify({ stability: 1, difficulty: 5, reps: 0, lapses: 0, dueAt: now, state: 'NEW' }),
+      dueAt: now,
     });
     created += 1;
     decks.add(note.deckName);

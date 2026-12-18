@@ -1,3 +1,4 @@
+import { initFsrsState } from '@lexdistill/learning-algorithms';
 import {
   ok,
   err,
@@ -114,7 +115,7 @@ export async function importApkgNotes(
             .all(userId)
             .map((r) => r.front),
         createCard: async (card) => {
-          // 持久化方言在此收口：包内 tagsJson/fsrsJson → 表列 tags/fsrs。
+          // 持久化方言在此收口：包内 tagsJson/dueAt → 表列 tags/fsrs。
           await deps.db.insert(flashcards).values({
             id: card.id,
             userId: card.userId,
@@ -126,7 +127,7 @@ export async function importApkgNotes(
             audioUrl: null,
             sourceEntryId: null,
             tags: card.tagsJson,
-            fsrs: card.fsrsJson,
+            fsrs: JSON.stringify(initFsrsState(new Date(card.dueAt))),
           });
         },
         storeMediaFile: async ({ collection, filename, blob, mediaRoot }) => {

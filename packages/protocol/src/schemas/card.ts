@@ -33,8 +33,10 @@ export const FlashcardSchema = z.object({
   fsrs: z.object({
     stability: z.number(),
     difficulty: z.number(),
-    reps: z.number(),
-    lapses: z.number(),
+    reps: z.number().int().nonnegative(),
+    lapses: z.number().int().nonnegative(),
+    learningSteps: z.number().int().nonnegative().optional(),
+    scheduledDays: z.number().int().nonnegative().optional(),
     lastReviewedAt: z.string().optional(),
     dueAt: z.string(),
     state: z.enum(['NEW', 'LEARNING', 'REVIEW', 'RELEARNING']),

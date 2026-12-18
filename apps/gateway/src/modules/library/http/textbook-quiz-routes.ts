@@ -3,9 +3,11 @@ import { validator } from 'hono/validator';
 import { BusinessError, isOk } from '@lexdistill/shared';
 import { parseTextbookAST } from '@lexdistill/document-model';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 import { buildTextbookLessonQuestions, canQuizDocument } from '../application/textbook-lesson-quiz.js';
 import { normalizeTrackLanguage } from '@lexdistill/shared';
+
+type Dependencies = RouteDeps<'getDocumentById' | 'collectPracticeQuestions'>;
 
 /**
  * 教材本课真出题：POST /api/textbook-quiz/:userId { documentId, lessonId, count? }。
@@ -13,7 +15,7 @@ import { normalizeTrackLanguage } from '@lexdistill/shared';
  * 题目同步收进练习队列（转卡防线不变），同时返回给前端即时开练。
  * 无语料（未抽生词/课文不足）如实报错并指路「AI 抽生词」，不断链伪造。
  */
-export function createTextbookQuizRoutes(deps: GatewayDeps) {
+export function createTextbookQuizRoutes(deps: Dependencies) {
   return new Hono().post(
     '/api/textbook-quiz/:userId',
     validator('json', (value) => value as Record<string, unknown>),

@@ -268,14 +268,13 @@ describe('gateway module boundaries (G5)', () => {
     for (const file of oldFiles) expect(existsSync(join(SRC, ...file.split('/')))).toBe(false);
   });
 
-  it('getRawDb 原生直通仅限三处 legacy（禁新增生产调用方）', () => {
-    // D3 getRawDb 决议：方法保留作测试/装配/词典包管理逃生口；
+  it('getRawDb 原生直通仅限连接和启动装配（禁新增生产调用方）', () => {
+    // D3 getRawDb 决议：方法保留作测试和启动装配使用；
     // 新增生产调用必须先走 ports 评审（词典包管理收口为 ports 方法）。
-    // 允许集合：门面定义本身、启动装配、词典路由三处 legacy 直通；
+    // 允许集合：连接定义和启动装配；
     // 测试与脚本不在此断言（测试探针另有归属，脚本走包导入）。
     const allowed = new Set([
       'bootstrap/create-gateway.ts',
-      'modules/dictionary/http/dictionary-routes.ts',
       'infrastructure/drizzle-learner-repository.ts',
     ]);
     const bad: string[] = [];

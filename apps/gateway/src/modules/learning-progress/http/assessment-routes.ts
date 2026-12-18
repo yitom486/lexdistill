@@ -11,8 +11,10 @@ import { readAssessmentSource } from '../assessment/source.js';
 import { ArchiveMaterialSchema, AssessmentSourceSchema, ReadingMaterialSchema, EvidenceChangeSchema, ReviewQuestionSchema, GenerateQuestionsSchema, AssessmentSyllabusSchema, QuestionFileSchema, CommitFileSchema, AnswerAssessmentSchema, OpenAssessmentSchema, TargetLanguageSchema } from '@lexdistill/protocol';
 import { BusinessError } from '@lexdistill/shared';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 import { invalid } from '../assessment/item-versions.js';
+
+type Dependencies = RouteDeps<'assessment'>;
 
 async function body<T>(c: Context, schema: z.ZodType<T, z.ZodTypeDef, unknown>) {
   const result = schema.safeParse(await c.req.json().catch(() => null));
@@ -20,7 +22,7 @@ async function body<T>(c: Context, schema: z.ZodType<T, z.ZodTypeDef, unknown>) 
   return result.data;
 }
 
-export function createAssessmentRoutes(deps: GatewayDeps) {
+export function createAssessmentRoutes(deps: Dependencies) {
   function session(c: Context) {
     const userId = c.req.param('userId');
     const lang = TargetLanguageSchema.safeParse(c.req.param('lang'));

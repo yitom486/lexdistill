@@ -1,8 +1,8 @@
+import { FlashcardSchema } from '@lexdistill/protocol';
 import { and, eq } from 'drizzle-orm';
 import type {
   KanaPracticeMemory,
   KanaPracticeScriptType,
-  FsrsState,
 } from '@lexdistill/learner-core';
 import { kanaPracticeStates } from '../../schema.js';
 import type { DrizzleDb } from '../../connection.js';
@@ -13,24 +13,10 @@ import type { DrizzleDb } from '../../connection.js';
  * 引用（commander 特批计入类型边，见包 README）。
  */
 
-function parseFsrsState(value: unknown): FsrsState['state'] | undefined {
-  if (value === 'NEW' || value === 'LEARNING' || value === 'REVIEW' || value === 'RELEARNING') {
-    return value;
-  }
-  return undefined;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** DB TEXT → FSRS：损坏状态只视为未练习，读侧不把坏数据传入调度器。 */
 export function parseKanaPracticeMemory(
@@ -39,41 +25,13 @@ export function parseKanaPracticeMemory(
 ): KanaPracticeMemory | undefined {
   if (typeof fsrsJson !== 'string' || fsrsJson.trim() === '') return undefined;
 
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(fsrsJson) as unknown;
+    const result = FlashcardSchema.shape.fsrs.safeParse(JSON.parse(fsrsJson));
+    if (!result.success) return undefined;
+    return { fsrs: result.data, consecutiveErrors: isNonNegativeInteger(consecutiveErrors) ? consecutiveErrors : 0 };
   } catch {
     return undefined;
   }
-  if (!isRecord(parsed)) return undefined;
-
-  const state = parseFsrsState(parsed.state);
-  if (
-    !isFiniteNumber(parsed.stability) ||
-    !isFiniteNumber(parsed.difficulty) ||
-    !isNonNegativeInteger(parsed.reps) ||
-    !isNonNegativeInteger(parsed.lapses) ||
-    typeof parsed.dueAt !== 'string' ||
-    !state
-  ) {
-    return undefined;
-  }
-
-  const lastReviewedAt = parsed.lastReviewedAt;
-  const fsrs: FsrsState = {
-    stability: parsed.stability,
-    difficulty: parsed.difficulty,
-    reps: parsed.reps,
-    lapses: parsed.lapses,
-    dueAt: parsed.dueAt,
-    state,
-    ...(typeof lastReviewedAt === 'string' ? { lastReviewedAt } : {}),
-  };
-
-  return {
-    fsrs,
-    consecutiveErrors: isNonNegativeInteger(consecutiveErrors) ? consecutiveErrors : 0,
-  };
 }
 
 export async function readKanaPracticeMemories(

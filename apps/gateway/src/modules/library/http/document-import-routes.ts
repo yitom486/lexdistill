@@ -7,13 +7,15 @@ import {
   type DocumentSourceKind,
 } from '@lexdistill/content';
 import { readDocumentFileBytes } from '../application/document-import/document-import-service.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
+
+type Dependencies = RouteDeps<'getImportTask' | 'importDocumentFile'>;
 
 /**
  * 文档统一导入路由（PDF/EPUB/文本同一命令；任务落库可轮询）。
  * 既有 PDF 专线路由保持不变（行为不变），新来源走本统一入口。
  */
-export function createDocumentImportRoutes(deps: GatewayDeps) {
+export function createDocumentImportRoutes(deps: Dependencies) {
   return (
     new Hono()
       .post('/api/library/import', async (c) => {

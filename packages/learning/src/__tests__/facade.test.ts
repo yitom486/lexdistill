@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  scheduleFsrsReviewV1 as viaFacade,
+  scheduleFsrsReview as viaFacade,
   blueprintFor as blueprintViaFacade,
   buildLocalRunSummary as summaryViaFacade,
   gradeObjectiveAnswer as gradeViaFacade,
@@ -16,7 +16,7 @@ import {
   buildProfileSnapshot as snapshotViaFacade,
   type FsrsState as FsrsStateViaFacade,
 } from '../index.js';
-import { scheduleFsrsReviewV1 as viaCore } from '../scheduling/index.js';
+import { scheduleFsrsReview as viaCore } from '../scheduling/index.js';
 import {
   blueprintFor as blueprintViaCore,
   buildLocalRunSummary as summaryViaCore,

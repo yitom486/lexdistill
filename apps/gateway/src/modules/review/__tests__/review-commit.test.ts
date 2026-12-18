@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
 import { isOk } from '@lexdistill/shared';
-import { scheduleFsrsReviewV1, type FsrsState } from '@lexdistill/learning';
+import { scheduleFsrsReview, type FsrsState } from '@lexdistill/learning';
 import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
 import type { Flashcard } from '@lexdistill/protocol';
 
@@ -18,6 +18,7 @@ describe('M4-2 commitReviewOutcome', () => {
     stability: 1,
     difficulty: 5,
     reps: 1,
+    lastReviewedAt: '2026-09-06T11:00:00.000Z',
     lapses: 0,
     dueAt: '2026-09-07T11:00:00.000Z',
     state: 'REVIEW',
@@ -69,7 +70,7 @@ describe('M4-2 commitReviewOutcome', () => {
   });
 
   it('成功时三项同写：卡片 state、事件全字段、activity 计数', async () => {
-    const scheduled = scheduleFsrsReviewV1({
+    const scheduled = scheduleFsrsReview({
       state: SEED_FSRS,
       rating: 'GOOD',
       now: NOW,
@@ -98,7 +99,7 @@ describe('M4-2 commitReviewOutcome', () => {
     expect(ev['card_id']).toBe('card-1');
     expect(ev['language']).toBe('ja');
     expect(ev['algorithm_id']).toBe('fsrs');
-    expect(ev['algorithm_version']).toBe('1.0.0');
+    expect(ev['algorithm_version']).toBe('6.0.1');
     expect(ev['rating']).toBe('GOOD');
     expect(JSON.parse(ev['input_state_json'] as string)).toEqual(SEED_FSRS);
     expect(JSON.parse(ev['output_state_json'] as string)).toEqual(scheduled.value.state);
@@ -109,7 +110,7 @@ describe('M4-2 commitReviewOutcome', () => {
   });
 
   it('同一输入重放：事件冲突则卡片与 activity 均回滚', async () => {
-    const scheduled = scheduleFsrsReviewV1({
+    const scheduled = scheduleFsrsReview({
       state: SEED_FSRS,
       rating: 'GOOD',
       now: NOW,
@@ -126,7 +127,7 @@ describe('M4-2 commitReviewOutcome', () => {
 
     // 第二次用更进一步的 state 但同一 evaluatedAt：存卡本可成功，
     // 事件主键冲突必须整体回滚。
-    const further = scheduleFsrsReviewV1({
+    const further = scheduleFsrsReview({
       state: scheduled.value.state,
       rating: 'AGAIN',
       now: NOW,

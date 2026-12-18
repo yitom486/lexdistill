@@ -12,8 +12,10 @@ import { generatePracticeQuiz } from '../application/generate-practice-quiz.js';
 import { buildAnalysisSnapshot } from '../../learning-progress/public.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
+type Dependencies = GatewayDeps<Parameters<typeof assemblePracticeRun>[0]>;
+
 /** 练习域路由：模板、运行、题目集合、题库（G2 迁移，行为不变）。 */
-export function createPracticeRoutes(deps: GatewayDeps) {
+export function createPracticeRoutes(deps: Dependencies) {
   return new Hono()
   // P5：可配置练习计划——模板 CRUD（HTTP Mutation，暂不暴露给 Agent）
   .get('/api/practice/templates/:userId', async (c) => {

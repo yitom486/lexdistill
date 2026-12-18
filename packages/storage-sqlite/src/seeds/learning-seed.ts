@@ -15,8 +15,6 @@ export interface CardSeed {
   exampleJp?: string;
   exampleHighlight?: string;
   exampleZh?: string;
-  stability: number;
-  reps: number;
 }
 
 export interface QuestionSeed {
@@ -74,8 +72,6 @@ export const INITIAL_CARD_SEEDS: CardSeed[] = [
     exampleJp: 'ごはんを食べます。',
     exampleHighlight: '食べます',
     exampleZh: '我吃饭。',
-    stability: 1.0,
-    reps: 0,
   },
   {
     id: 'card_02',
@@ -87,8 +83,6 @@ export const INITIAL_CARD_SEEDS: CardSeed[] = [
     exampleJp: '私は学生です。',
     exampleHighlight: 'は',
     exampleZh: '我是学生。',
-    stability: 1.0,
-    reps: 0,
   },
 ];
 
@@ -107,8 +101,6 @@ export const INITIAL_EN_CARD_SEEDS: CardSeed[] = [
     exampleJp: 'I drink water every day.',
     exampleHighlight: 'water',
     exampleZh: '我每天喝水。',
-    stability: 1.0,
-    reps: 0,
   },
   {
     id: 'card_en_02',
@@ -120,8 +112,6 @@ export const INITIAL_EN_CARD_SEEDS: CardSeed[] = [
     exampleJp: 'The children are happy today.',
     exampleHighlight: 'happy',
     exampleZh: '孩子们今天很高兴。',
-    stability: 1.0,
-    reps: 0,
   },
 ];
 

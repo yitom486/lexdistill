@@ -1,3 +1,4 @@
+import type { ContentRepository } from '../ports.js';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { BusinessError, generateId, isOk, logger } from '@lexdistill/shared';
@@ -38,7 +39,7 @@ import { createTextbookMcpRoutes } from '../mcp/textbook-mcp-routes.js';
  *   同机网关（本机 dev / Tauri sidecar）请用 filePath 直读，零 HTTP 拷贝。
  */
 export function createPdfImportRoutes(
-  deps: GatewayDeps,
+  deps: GatewayDeps<ContentRepository>,
   pdfOverrides?: {
     loadInspector?: () => Promise<PdfInspectorLike>;
     runtimeDir?: string;

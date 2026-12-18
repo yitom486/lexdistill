@@ -1,3 +1,4 @@
+import { initFsrsState } from '@lexdistill/learning-algorithms';
 import { eq, and, desc, or, sql } from 'drizzle-orm';
 import {
   ok,
@@ -387,14 +388,7 @@ export async function convertAnnotationToCard(
       tags: [cardData.tag || '课文批注', cardData.pos || '重点词句'],
       // 划词摘录=用户亲手组装卡面，天然讲透
       studiedAt: now,
-      fsrs: {
-        stability: 1.0,
-        difficulty: 5.0,
-        reps: 0,
-        lapses: 0,
-        dueAt: now,
-        state: 'NEW',
-      },
+      fsrs: initFsrsState(new Date(now)),
     };
 
     // 1. 插入 flashcards（跨域：走外观 saveCard）

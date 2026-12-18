@@ -102,6 +102,22 @@ async function waitForHealth(baseUrl: string, childExited: () => number | null):
   throw new Error(`等待 sidecar /api/health 超时（${STARTUP_TIMEOUT_MS}ms）：${lastError}`);
 }
 
+async function checkFlashcards(baseUrl: string) {
+  const userId = 'smoke_fsrs';
+  const url = baseUrl + '/api/cards/' + userId;
+  const post = async (path: string, data: object) => {
+    const response = await fetch(url + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000), body: JSON.stringify(data),
+    });
+    assert(response.ok, `闪卡 ${path} 返回 HTTP ${response.status}`);
+    await response.arrayBuffer();
+  };
+  await post('', { id: 'smoke-card', userId, language: 'en', type: 'VOCABULARY', front: 'book', back: '书', tags: [] });
+  await post('/smoke-card/review', { rating: 'GOOD' });
+  await post('/smoke-card/review', { rating: 'GOOD' });
+}
+
 async function checkAssessment(baseUrl: string): Promise<string> {
   const read = async (path: string, body?: object) => {
     const res = await fetch(baseUrl + '/api/assessment/smoke_user_01/en/' + path, {
@@ -413,6 +429,7 @@ async function main(): Promise<void> {
       throw new Error('/api/agent/tools 未返回已注册工具列表');
     }
 
+    await checkFlashcards(baseUrl);
     const paperId = await checkAssessment(baseUrl);
     if (LIVE_ASSESSMENT) await checkNativeAssessment(baseUrl, paperId, workDir);
 
@@ -434,6 +451,15 @@ async function main(): Promise<void> {
       assert.deepEqual(snapshot.query('PRAGMA foreign_key_check').all(), []);
       assert.deepEqual(snapshot.query("SELECT revision,body FROM reading_materials WHERE user_id='smoke_user_01'").all(),
         [{ revision: 1, body: material.text }]);
+      const events = snapshot.query(`SELECT algorithm_id AS algorithm, algorithm_version AS version,
+        json_extract(output_state_json, '$.state') AS state,
+        json_extract(output_state_json, '$.learningSteps') AS step
+        FROM review_schedule_events WHERE user_id='smoke_fsrs' AND card_id='smoke-card'
+        ORDER BY evaluated_at`).all();
+      assert.deepEqual(events, [
+        { algorithm: 'fsrs', version: '6.0.1', state: 'LEARNING', step: 1 },
+        { algorithm: 'fsrs', version: '6.0.1', state: 'REVIEW', step: 0 },
+      ], '编译产物未能持久保存短期学习和长期复习事件');
       if (LIVE_ASSESSMENT) verifyNativeBackup(snapshot);
       const paper = snapshot.query(`SELECT count(*) AS items FROM assessment_papers p
         JOIN assessment_paper_items i ON p.id=i.paper_id WHERE p.id=? AND p.user_id='smoke_user_01'
@@ -465,7 +491,7 @@ async function main(): Promise<void> {
       }
     }
     console.log(
-      `[smoke-sidecar] OK (${binaryPath}, port=${port}, tools=${toolsList.length}, assessment=verified, backup=verified, graceful-exit=0)`,
+      `[smoke-sidecar] OK (${binaryPath}, port=${port}, tools=${toolsList.length}, assessment=verified, fsrs=verified, backup=verified, graceful-exit=0)`,
     );
   } catch (error) {
     const stopped = await stop().catch(() => 'error' as const);

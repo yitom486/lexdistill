@@ -128,14 +128,6 @@ export function useAddCardsMutation(userIdOverride?: string) {
           partOfSpeech: c.pos,
           examples: c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : [],
           tags: [c.tag].filter(Boolean),
-          fsrs: {
-            stability: c.stability,
-            difficulty: 5.0,
-            reps: c.reps,
-            lapses: 0,
-            dueAt: new Date().toISOString(),
-            state: 'NEW',
-          },
         }));
         const response = await apiClient.api.cards[':userId'].$post({
           param: { userId },
@@ -174,13 +166,12 @@ export function useUpdateCardMutation(userIdOverride?: string) {
       const body = (await res.json().catch(() => null)) as {
         success?: boolean;
         nextFsrs?: FsrsState;
-        nextReviewDays?: number;
         error?: { userMessage?: string };
       } | null;
       if (!res.ok || !body?.success || !body.nextFsrs) {
         throw new Error(body?.error?.userMessage ?? '保存闪卡复习状态失败，请稍后重试。');
       }
-      return { id: patch.id, rating: patch.rating, nextFsrs: body.nextFsrs, nextReviewDays: body.nextReviewDays };
+      return { id: patch.id, rating: patch.rating, nextFsrs: body.nextFsrs };
     },
     onSuccess: (patch) => {
       queryClient.setQueryData<StudyCardItem[]>([

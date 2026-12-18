@@ -1,20 +1,18 @@
+import type { VocabularyRepository } from '../../../infrastructure/repositories/vocabulary.js';
+import type { DictionaryRepository } from '../../../infrastructure/repositories/dictionary.js';
 import { Hono } from 'hono';
 import { VocabularyScopeSchema, DailyPickRequestSchema } from '@lexdistill/protocol';
 import { isOk, BusinessError } from '@lexdistill/shared';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import { pickDailyWords, formatLockedPayload } from '../application/daily-pick.js';
-import {
-  installDictionaryPackage,
-  listDictionaryPackages,
-} from '../application/dictionary-packages.js';
-import { buildCustomMeta, installYomitanFromBytes } from '../application/yomitan.js';
+import { pickDailyWords, formatLockedPayload, type DailyPickDeps } from '../application/daily-pick.js';
+import { buildCustomMeta } from '../application/yomitan.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
 // 词典安装任务表：进程级单例（随模块常驻，不随请求重建），G2 迁移时原样搬入本域。
-const dictionaryInstallTasks = new Map<string, ReturnType<typeof installDictionaryPackage>>();
+const dictionaryInstallTasks = new Map<string, ReturnType<DictionaryRepository['installDictionaryPackage']>>();
 
 /** 词典域路由（G2：由 index.ts 链式注册迁移而来，行为不变）。 */
-export function createDictionaryRoutes(deps: GatewayDeps) {
+export function createDictionaryRoutes(deps: GatewayDeps<DictionaryRepository & DailyPickDeps & Pick<VocabularyRepository, 'listVocabulary' | 'collectGlobalVocabulary'>>) {
   return new Hono()
   .get('/api/vocabulary/:userId', async c => {
     const language = c.req.query('lang') ?? 'ja';
@@ -46,13 +44,13 @@ export function createDictionaryRoutes(deps: GatewayDeps) {
   })
   // 词典包默认不预装；客户端可先查询状态，再由用户显式触发一次下载与 SQLite 导入。
   .get('/api/dictionary/packages', (c) =>
-    c.json({ packages: listDictionaryPackages(deps.repo.getRawDb()) })
+    c.json({ packages: deps.repo.listDictionaryPackages() })
   )
   .post('/api/dictionary/packages/:packageId/install', async (c) => {
     const packageId = c.req.param('packageId');
     let task = dictionaryInstallTasks.get(packageId);
     if (!task) {
-      task = installDictionaryPackage(deps.repo.getRawDb(), packageId);
+      task = deps.repo.installDictionaryPackage(packageId);
       dictionaryInstallTasks.set(packageId, task);
       void task.finally(() => dictionaryInstallTasks.delete(packageId));
     }
@@ -182,7 +180,7 @@ export function createDictionaryRoutes(deps: GatewayDeps) {
         ...(licenseName ? { licenseName } : {}),
         ...(attribution ? { attribution } : {}),
       });
-      const result = await installYomitanFromBytes(deps.repo.getRawDb(), meta, zipBytes);
+      const result = await deps.repo.installYomitanFromBytes(meta, zipBytes);
       if (isOk(result)) return c.json(result.value);
       return formatBusinessErrorResponse(c, result.error, 'dictionaryCustomInstall');
     } catch (e) {

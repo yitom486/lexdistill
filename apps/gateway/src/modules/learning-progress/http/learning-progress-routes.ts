@@ -1,3 +1,4 @@
+import type { LearnerRepository } from '@lexdistill/learner-core';
 import { createPrintedAnswerRoutes } from './printed-answer-routes.js';
 import { createAssessmentRoutes } from './assessment-routes.js';
 import { Hono } from 'hono';
@@ -9,7 +10,14 @@ import type { MistakeEntry } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { buildLocalRuleReport } from '@lexdistill/ai-content';
 import { buildAnalysisSnapshot, runLearningAnalysis } from '../application/learning-analysis.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
+
+type Dependencies = RouteDeps<
+  'getActivityHistory' | 'getBeginnerTrail' | 'getCourseRoute' | 'getLevelInfo' |
+  'practiceHistory' | 'resolveMistake' | 'retryMistake' | 'submitExam' | 'examBoard' |
+  'examReview' | 'updateDailyWarmup' | 'assessment' | 'readPrintedContext' | 'confirmPrintedKey',
+  LearnerRepository
+>;
 
 const examParams = z.object({ userId: z.string().trim().min(1), goal: ExamGoalSchema });
 const reviewParams = examParams.extend({
@@ -18,7 +26,7 @@ const reviewParams = examParams.extend({
 const invalidExam = () => new BusinessError('E_EXAM_REQUEST', '专项练习参数不正确。', 'VALIDATION');
 
 /** 学习进度域路由：画像、每日任务/计划、学习分析、错题（G2 迁移，行为不变）。 */
-export function createLearningProgressRoutes(deps: GatewayDeps) {
+export function createLearningProgressRoutes(deps: Dependencies) {
   return new Hono()
   .route('/api/textbook-keys', createPrintedAnswerRoutes(deps))
   .route('/api/assessment', createAssessmentRoutes(deps))

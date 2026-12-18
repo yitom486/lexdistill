@@ -1,4 +1,5 @@
-import { eq, and } from 'drizzle-orm';
+import { initFsrsState } from '@lexdistill/learning-algorithms';
+import { eq, and, sql } from 'drizzle-orm';
 import {
   ok,
   err,
@@ -12,8 +13,7 @@ import {
   flashcards,
   globalVocabulary,
   flashcardFromRow,
-  INITIAL_CARD_SEEDS,
-  INITIAL_EN_CARD_SEEDS,
+  seedStarterCards,
 } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { normalizeTrackLanguage } from '@lexdistill/shared';
@@ -64,64 +64,22 @@ export async function getDueCards(
     const language = options?.language
       ? normalizeTrackLanguage(options.language)
       : await resolveActiveLanguage(deps, userId);
-    let rows = await deps.db
-      .select()
-      .from(flashcards)
-      .where(and(eq(flashcards.userId, userId), eq(flashcards.language, language)))
+    // 到期卡必须在 LIMIT 前排到前面，否则较大的卡库会遗漏复习。
+    const due = sql`json_extract(${flashcards.fsrs}, '$.dueAt')`;
+    const isDue = sql`(${due} IS NULL OR ${due} = '' OR julianday(${due}) <= julianday(${now}))`;
+    const loadCards = () => deps.db.select().from(flashcards)
+      .where(and(eq(flashcards.userId, userId), eq(flashcards.language, language),
+        options?.dueOnly ? isDue : undefined))
+      .orderBy(sql`${isDue} DESC`, flashcards.id)
       .limit(limit);
+    let rows = await loadCards();
 
     const demoUser = userId === 'student_web_01' || userId === 'default_user';
     if (rows.length === 0 && demoUser && (language === 'ja' || language === 'en')) {
-      const seeds = language === 'en' ? INITIAL_EN_CARD_SEEDS : INITIAL_CARD_SEEDS;
-      for (const c of seeds) {
-        const fsrsObj = {
-          stability: c.stability,
-          difficulty: 5.0,
-          reps: c.reps,
-          lapses: 0,
-          dueAt: nowIso(),
-          state: c.reps > 0 ? 'REVIEW' : 'NEW',
-        };
-        const tags = [...c.tags];
-
-        await deps.db.insert(flashcards).values({
-          id: c.id,
-          userId,
-          language,
-          type: c.type,
-          front: c.front,
-          back: c.back,
-          phonetic: c.phonetic ?? null,
-          audioUrl: c.audioUrl ?? null,
-          tags: JSON.stringify(tags),
-          partOfSpeech: c.tags[1] ?? null,
-          examplesJson: JSON.stringify(c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : []),
-          fsrs: JSON.stringify(fsrsObj),
-        });
-      }
-      rows = await deps.db
-        .select()
-        .from(flashcards)
-        .where(and(eq(flashcards.userId, userId), eq(flashcards.language, language)))
-        .limit(limit);
+      seedStarterCards(deps.sqlite, userId, language, new Date(now));
+      rows = await loadCards();
     }
-
-    const cards: Flashcard[] = rows.map(flashcardFromRow);
-
-    // 如果显式要求仅待复习，则过滤到期卡片；否则返回全量卡片（优先展示待复习）
-    if (options?.dueOnly) {
-      return ok(cards.filter((c) => !c.fsrs.dueAt || c.fsrs.dueAt <= now));
-    }
-
-    cards.sort((a, b) => {
-      const aDue = !a.fsrs.dueAt || a.fsrs.dueAt <= now;
-      const bDue = !b.fsrs.dueAt || b.fsrs.dueAt <= now;
-      if (aDue && !bDue) return -1;
-      if (!aDue && bDue) return 1;
-      return a.id.localeCompare(b.id);
-    });
-
-    return ok(cards);
+    return ok(rows.map(flashcardFromRow));
   } catch (error) {
     return err(
       translateToBusinessError(error, {
@@ -134,7 +92,7 @@ export async function getDueCards(
 }
 export async function saveCard(
   deps: RepoDeps,
-  card: Flashcard
+  card: Omit<Flashcard, 'fsrs'> & Partial<Pick<Flashcard, 'fsrs'>>
 ): Promise<Result<void, BusinessError>> {
   try {
     const existing = await deps.db
@@ -168,7 +126,8 @@ export async function saveCard(
           ...(card.vocabularyId ? { vocabularyId: card.vocabularyId } : {}),
           ...(card.partOfSpeech !== undefined ? { partOfSpeech: card.partOfSpeech } : {}),
           ...(card.examples !== undefined ? { examplesJson: JSON.stringify(card.examples) } : {}),
-          fsrs: JSON.stringify(card.fsrs),
+          // 卡面编辑不改复习进度，只有排程命令会带上新状态。
+          ...(card.fsrs ? { fsrs: JSON.stringify(card.fsrs) } : {}),
           // 讲透只升不降：saveCard 透传已有值，不主动清零（清零无入口）。
           ...(card.studiedAt ? { studiedAt: card.studiedAt } : {}),
         })
@@ -191,7 +150,7 @@ export async function saveCard(
         partOfSpeech: card.partOfSpeech ?? null,
         examplesJson: JSON.stringify(card.examples ?? []),
         tags: JSON.stringify(card.tags),
-        fsrs: JSON.stringify(card.fsrs),
+        fsrs: JSON.stringify(card.fsrs ?? initFsrsState()),
         studiedAt: card.studiedAt ?? null,
       });
     }

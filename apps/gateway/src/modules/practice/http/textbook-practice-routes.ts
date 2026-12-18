@@ -1,12 +1,15 @@
+import type { TextbookPracticeRepository } from '@lexdistill/learner-core';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { QuizGradingResultSchema, SubmitTextbookExerciseSchema } from '@lexdistill/protocol';
 import { createMistakeEntry, summarizeTextbookGrowth } from '@lexdistill/learner-core';
 import { BusinessError, inferLanguageFromSkillId, isOk, normalizeTrackLanguage } from '@lexdistill/shared';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { TextbookGrading } from '../application/textbook-grading.js';
 import { SubmitExerciseGradeTool } from '../tools/submit-exercise-grade.js';
+
+type Dependencies = RouteDeps<'getLearnerProfile' | 'writingReceipts', TextbookPracticeRepository>;
 
 const GradeSubjectiveRequestSchema = z.object({
   requestId: z.string().uuid().optional(),
@@ -23,7 +26,7 @@ const GradeSubjectiveRequestSchema = z.object({
 }).strict();
 
 async function resolveSubjectiveLanguage(
-  deps: GatewayDeps,
+  deps: Dependencies,
   userId: string,
   explicitLanguage: 'ja' | 'en' | 'ko' | undefined,
   skillId: string
@@ -36,7 +39,7 @@ async function resolveSubjectiveLanguage(
   return isOk(profileRes) ? normalizeTrackLanguage(profileRes.value.targetLanguage) : 'ja';
 }
 
-export function createTextbookPracticeRoutes(deps: GatewayDeps) {
+export function createTextbookPracticeRoutes(deps: Dependencies) {
   // 按运行时缓存批改服务（running 去重表随实例，跨运行时互不干扰）。
   // 无 runtimeId 走 server 默认适配器（产品为 codex-native 池实例；测试可注入）。
   const gradingByRuntime = new Map<string, TextbookGrading>();

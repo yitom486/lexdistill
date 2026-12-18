@@ -5,7 +5,7 @@ import { act, setupDom, type DomHandle } from '../toc/__tests__/dom-setup.js';
 /**
  * UI-R09a 复习/词汇/词典一致性：受控 fetch + 真容器行为（非样式断言）。
  * 覆盖：复习列表读取中/失败/空/分类空、翻卡与连续评级键盘、隐藏面不可聚焦、
- * 评级示例间隔说明、词典查询四态与词表状态、收藏/草稿接受与失败重试、
+ * 评级间隔、词典查询四态与词表状态、收藏/草稿接受与失败重试、
  * 模板读取失败与名称显示、切轨道占位。隔离环境，不做真实评级写入、
  * 付费 TTS、录音、词典上传或 Anki 推送。
  */
@@ -165,7 +165,7 @@ it('翻卡键盘：空格/回车翻卡、数字连续评级、隐藏面不可聚
   expect(flips.length).toBe(2);
 }, 30000);
 
-it('评级按钮：示例间隔有说明、点击与快捷键语义一致', async () => {
+it('评级按钮：无固定示例间隔、点击与快捷键语义一致', async () => {
   await freshDom();
   mockInfra([]);
   const { FsrsRatingButtons } = await import('../FsrsRatingButtons.js');
@@ -174,9 +174,8 @@ it('评级按钮：示例间隔有说明、点击与快捷键语义一致', asyn
   await act(async () => { dom!.root.render(<FsrsRatingButtons onReview={(r) => seen.push(r)} />); });
   const goods = [...doc.querySelectorAll('button')].find((b) => b.textContent?.includes('良好')) as HTMLButtonElement;
   expect(goods?.title).toContain('快捷键 3');
-  const intervals = [...doc.querySelectorAll('button span[title]')];
-  expect(intervals.length).toBe(4);
-  for (const s of intervals) expect(s.getAttribute('title')).toContain('示例');
+  expect(doc.body.textContent).not.toContain('示例');
+  expect(doc.querySelectorAll('button').length).toBe(4);
   await act(async () => { goods.click(); });
   expect(seen).toEqual(['GOOD']);
 }, 30000);
@@ -496,12 +495,12 @@ it('rapid rating submits once and old completion does not advance a different ca
   await act(async () => { actions.handleCardReview('GOOD'); actions.handleCardReview('GOOD'); });
   expect(submissions).toBe(1);
   await act(async () => { dom!.root.render(<Probe id="two" />); });
-  await act(async () => { callbacks.onSuccess({ nextReviewDays: 3, nextFsrs: { stability: 3 } }); callbacks.onSettled(); });
+  await act(async () => { callbacks.onSuccess({ nextFsrs: { dueAt: '2026-12-19T00:00:00Z' } }); callbacks.onSettled(); });
   expect(moved).toBe(0);
   await act(async () => { actions.handleCardReview('GOOD'); });
   expect(submissions).toBe(2);
   await act(async () => { dom!.root.render(null); });
-  await act(async () => { callbacks.onSuccess({ nextReviewDays: 3, nextFsrs: { stability: 3 } }); callbacks.onSettled(); });
+  await act(async () => { callbacks.onSuccess({ nextFsrs: { dueAt: '2026-12-19T00:00:00Z' } }); callbacks.onSettled(); });
   expect(moved).toBe(0);
 });
 

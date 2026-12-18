@@ -1,7 +1,7 @@
 import type { BankGradeSubmit, BankSubjectiveAnswerResult, ExerciseGrade } from '@lexdistill/protocol';
 import { BankGradeSubmitSchema, ExerciseSnapshotSchema } from '@lexdistill/protocol';
 import { BusinessError, err, isOk, ok, translateToBusinessError, type Result } from '@lexdistill/shared';
-import type { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learner-repository.js';
+import type { createPracticeRepository } from '../../../infrastructure/repositories/practice.js';
 import { bankReference, bankSubjectiveResult } from '../persistence/bank-submission.js';
 import { validateBankWriting } from '../persistence/bank-grade.js';
 import type { TextbookGrading } from './textbook-grading.js';
@@ -10,7 +10,7 @@ type GradeResult = Result<BankSubjectiveAnswerResult, BusinessError>;
 /** Reuses the established native grading tool; model prose never becomes a persisted grade. */
 export class BankGrading {
   private readonly running = new Map<string, { model: string; effort?: string | undefined; promise: Promise<GradeResult> }>();
-  constructor(private readonly deps: { repo: DrizzleLearnerRepository; grading: TextbookGrading; adapterId: string }) {}
+  constructor(private readonly deps: { repo: Pick<ReturnType<typeof createPracticeRepository>, 'readBankGradingContext' | 'settleBankSubjectiveGrade'>; grading: TextbookGrading; adapterId: string }) {}
   async grade(userId: string, raw: BankGradeSubmit): Promise<GradeResult> {
     try {
       const input = BankGradeSubmitSchema.parse(raw);

@@ -65,7 +65,7 @@ export interface LearnerRepository {
     language: string
   ): Promise<
     Result<
-      { documentId: string; bookTitle: string; lessonId: string; lessonTitle: string; lessonNumber: number } | null,
+      { documentId: string; bookTitle: string; lessonId: string; lessonTitle: string; displayTitle: string | null; lessonNumber: number } | null,
       BusinessError
     >
   >;
@@ -88,6 +88,8 @@ export interface LearnerRepository {
       listeningMinutes?: number;
       mistakesResolved?: number;
       reading?: number;
+      kanaDrills?: number;
+      hangulDrills?: number;
       date?: string;
       language?: string;
     }

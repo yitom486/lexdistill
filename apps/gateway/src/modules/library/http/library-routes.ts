@@ -1,3 +1,4 @@
+import type { ContentRepository } from '../ports.js';
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError, generateId } from '@lexdistill/shared';
@@ -6,7 +7,9 @@ import {
   DocumentSourceKindSchema,
 } from '@lexdistill/protocol';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
+
+type Dependencies = RouteDeps<'listContentSegments' | 'recordReadingExposures', ContentRepository>;
 
 /** 文库域路由：文档与批注（G2 迁移，行为不变）。 */
 
@@ -64,7 +67,7 @@ function coerceDocumentSourceKind(value: unknown): 'user_import' | 'system' | 'a
   const parsed = DocumentSourceKindSchema.safeParse(value);
   return parsed.success ? parsed.data : 'user_import';
 }
-export function createLibraryRoutes(deps: GatewayDeps) {
+export function createLibraryRoutes(deps: Dependencies) {
   return new Hono()
   // 6. 文档与教材 (Documents)
   .get('/api/documents/:userId', async (c) => {

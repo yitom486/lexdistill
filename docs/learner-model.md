@@ -58,31 +58,11 @@ export interface SkillMetric {
 
 ## 三、学习卡片与 FSRS 记忆衰减调度
 
-卡片不仅用于背单词，还支持语法和混淆句型复习：
+闪卡和假名练习共用 [FSRS-6 调度器](../packages/learning-algorithms/src/fsrs.ts)。使用 ts-fsrs 6.0.1 默认参数，目标记忆保留率为 90%，启用短期学习，关闭随机扰动。同一状态、评分与复习时刻得到相同结果。90% 是排程目标，实际记忆保留率需要长期随访验证。
 
-```typescript
-export interface FlashcardItem {
-  id: string;
-  userId: string;
-  type: 'VOCABULARY' | 'GRAMMAR' | 'CONFUSION_PAIR';
-  front: string;                   // 正面提示 (词汇、句型骨架)
-  back: string;                    // 背面解析 (释义、接续公式、例句)
-  phonetic?: string;               // 假名注音或音标
-  audioUrl?: string;               // 示范发音
-  tags: string[];                  // 技能与考点标签
-  
-  // FSRS (Free Spaced Repetition Scheduler) 记忆状态
-  fsrs: {
-    stability: number;             // 记忆稳定度 (S)
-    difficulty: number;            // 难度因子 (D, 1~10)
-    reps: number;                  // 总复习次数
-    lapses: number;                // 遗忘重学次数
-    lastReviewedAt?: string;       // 上次复习时间戳
-    dueAt: string;                 // 下次应复习时间戳
-    state: 'NEW' | 'LEARNING' | 'REVIEW' | 'RELEARNING';
-  };
-}
-```
+[闪卡协议](../packages/protocol/src/schemas/card.ts) 定义持久化状态。新卡的稳定性和难度均为 0，首次评分后才估计。学习步数 `learningSteps` 和间隔天数 `scheduledDays` 随卡片保存。复习时读取上次评分时间，按实际经过的时间更新记忆状态。新卡首次选「良好」会在 10 分钟后再学，长期复习阶段选「重来」进入重学。短期学习期间答错计入假名连续错误次数，只有既学卡片遗忘才增加 `lapses`。
+
+闪卡评分只接受用户评分，由网关读取当前状态并计算下次到期时间。编辑卡面不会重置排程。卡片状态、带版本及输入输出的排程事件和每日计数同事务提交。界面以 `dueAt` 显示当地复习时间。此版本没有旧倍率算法的回放入口和历史转换任务。
 
 ---
 

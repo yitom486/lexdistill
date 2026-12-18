@@ -1,3 +1,4 @@
+import type { FlashcardsRepository } from '../../../infrastructure/repositories/flashcards.js';
 import { Hono } from 'hono';
 import { isOk } from '@lexdistill/shared';
 import type { AnkiCardFormat } from '@lexdistill/flashcards';
@@ -8,7 +9,7 @@ import { toDetachedArrayBuffer } from './response-bytes.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
 /** 卡片模板域路由（呈现资产 CRUD + 预览；FSRS 调度仍走 review 域）。 */
-export function createCardFormatRoutes(deps: GatewayDeps) {
+export function createCardFormatRoutes(deps: GatewayDeps<FlashcardsRepository>) {
   return (
     new Hono()
       .get('/api/flashcards/formats', async (c) => {

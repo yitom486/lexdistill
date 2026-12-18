@@ -11,7 +11,7 @@ packages/
 ├── storage-sqlite         # [持久化层] Drizzle Schema、DDL、迁移与 Repository 实现
 ├── protocol               # [契约模型] 客户端 ↔ Gateway 通信信封与事件协议
 ├── document-model         # [契约模型] 教材 AST、目录正典化与任务规划契约
-├── learning-algorithms    # [核心算法] FSRS v1 调度算法与版本化算法契约
+├── learning-algorithms    # [核心算法] FSRS-6 调度算法与版本化算法契约
 ├── learner-core           # [学习领域] 学习者画像、错题本、音调图谱与卡片模板
 ├── learning               # [学习领域] 学习领域编排 Facade（排程、组卷与评分）
 ├── flashcards             # [学习领域] 闪卡模板渲染、AnkiConnect 同步与 APKG 解析
@@ -34,7 +34,7 @@ packages/
 | **6. 终端与网关** | `apps/gateway`, `apps/web` | 服务装配、HTTP/WS 路由、UI 呈现与状态管理 |
 | **5. Agent 运行时** | `agent-runtime`, `tool-core` | Agent 契约抽象、引擎协议适配（ACP）、工具注册与调度 |
 | **4. 垂直业务领域** | `learner-core`, `learning`, `flashcards`, `lexicon`, `content`, `speech`, `ai-content` | 学习闭环、语言形态学、闪卡制作、教材解析、发音与内容提炼 |
-| **3. 核心算法层** | `learning-algorithms` | 纯数学与统计调度（FSRS v1 等），无 IO、无平台绑定 |
+| **3. 核心算法层** | `learning-algorithms` | 纯数学与统计调度（FSRS-6 等），无 IO、无平台绑定 |
 | **2. 契约与持久化** | `protocol`, `document-model`, `storage-sqlite` | 通信协议（WS 信封/事件）、文档模型 AST、SQLite 存储与 Drizzle Schema |
 | **1. 基础支撑层** | `shared`, `archive` | Result/BusinessError 范式、日志门面、安全内存解包 |
 
@@ -197,7 +197,7 @@ flowchart TD
 - **定位**：纯计算的认知记忆与复习调度算法包。
 - **核心模块**：
   - `contracts.ts`：版本化排程器契约接口 (`Scheduler`)。
-  - `fsrs-v1.ts`：Free Spaced Repetition Scheduler (FSRS) v1 完整数学实现，纯函数运算，零 IO。
+  - [fsrs.ts](learning-algorithms/src/fsrs.ts) 通过固定版本的 ts-fsrs 实现 FSRS-6。排程接收显式复习时间，保留短期学习步数与复习间隔。
 
 #### `packages/learner-core`
 - **定位**：学习者领域持久状态与长期资产模型。
@@ -299,19 +299,15 @@ storage-sqlite (单课事务写入 textbook_articles, textbook_vocabulary 等)
 ### 4.2 每日复习与 FSRS 卡片调度流
 
 ```text
-apps/web (用户作答评级: Again / Hard / Good / Easy)
-      │
-      ▼
-protocol (WS 信封发送 card.review.submit)
-      │
-      ▼
-learning (调用学习领域门面)
-      │
-      ▼
-learning-algorithms (fsrs-v1 纯数学计算新的 stability, difficulty, due)
-      │
-      ▼
-storage-sqlite (写入 review_logs，更新 user_cards 状态)
+apps/web 提交 AGAIN、HARD、GOOD 或 EASY
+  ↓
+Gateway POST /api/cards/:userId/:cardId/review 读取该用户的单张卡
+  ↓
+learning → learning-algorithms → ts-fsrs 计算状态和到期时间
+  ↓
+commitReviewOutcome 在同一事务更新 flashcards、review_schedule_events 和 study_activity_logs
+  ↓
+apps/web 显示服务端返回的 dueAt
 ```
 
 ---

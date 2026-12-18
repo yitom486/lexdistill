@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { PrintedConfirmSchema, PrintedDraftSchema, PrintedPreviewRequestSchema, PrintedPreviewSchema,
   PrintedReadSchema, PrintedRefSchema, type PrintedRef } from '@lexdistill/protocol';
 import { BusinessError } from '@lexdistill/shared';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { CoachPreviews } from '../application/coach-previews.js';
 import { checkGroup, identifyExercise, resolveHeading } from '../application/printed-answer.js';
@@ -12,6 +12,8 @@ import { previewPrintedPage } from '../application/printed-page.js';
 import { runIsolatedText } from '../application/isolated-text.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
 import { modelHost } from './assessment-model.js';
+
+type Dependencies = RouteDeps<'readPrintedContext' | 'confirmPrintedKey'>;
 
 async function body<T>(c:Context, schema:z.ZodType<T>) {
   const result = schema.safeParse(await c.req.json().catch(() => null));
@@ -22,7 +24,7 @@ function verify(expected:string, actual:string) {
   if (expected !== actual) throw new BusinessError('E_PRINTED_STALE','题目或预览已变化，请重新核对。','VALIDATION');
 }
 
-export function createPrintedAnswerRoutes(deps:GatewayDeps) {
+export function createPrintedAnswerRoutes(deps: Dependencies) {
   const receipts = new CoachPreviews();
   const app = new Hono();
   app.use('*',bodyLimit({ maxSize:15*1024*1024 }));

@@ -14,7 +14,7 @@
 | 练习指标 | [普通题](../packages/learner-core/src/profile.ts)累计正确率加连续错误惩罚。[阅读](../apps/gateway/src/modules/learning-progress/persistence/reading-practice.ts)按整篇累计到理解技能。[组卷题](../apps/gateway/src/modules/practice/persistence/bank-submission.ts)记录第一个技能 | 实测首题答错成为弱项，连续五次正确成为优势。计算函数无题目身份，无法区分五道新题和同一题五次。不能据此断定总体水平 |
 | 学习分析 | [快照](../packages/learning/src/analysis-snapshot.ts)与[分析服务](../apps/gateway/src/modules/learning-progress/application/learning-analysis.ts)提供模型建议、缓存和本地规则。普通助教与批改[暂停上送画像](agent-runtime.md#五上游学习者画像注入状态与多视角路线图) | 模拟同一用户英语转日语，第二次仍返回英语缓存。到期卡及错题查询失败会填 0。独立分析组件未找到正式页面挂载点 |
 | 题库和组卷 | [表结构](../packages/storage-sqlite/src/ddl.ts)有题目、材料、试卷快照与提交。[蓝图校验](../apps/gateway/src/modules/question-generation/blueprint.ts)覆盖题数、类别和听力模式。客观题判分、主观题留答后显式批改、按已答题复盘有实现 | [导航守卫](../apps/web/src/learning/learning-shell.ts)对英日韩的 GENERATION 都返回 TODAY，侧栏均隐藏。没有找到通用网络题库导入或考试大纲逐项覆盖验收 |
-| 学习算法 | [版本契约](../packages/learning-algorithms/src/contracts.ts)、[卡片排程](../packages/learning-algorithms/src/fsrs-v1.ts)、[难度门](../packages/learner-core/src/skill-gate.ts)与[学习证据汇总](../packages/learner-core/src/learning-evidence.ts)可复用 | 记忆排程、准入规则和累计练习表现回答不同问题。未发现已经校准的跨题能力模型 |
+| 学习算法 | [版本契约](../packages/learning-algorithms/src/contracts.ts)、[卡片排程](../packages/learning-algorithms/src/fsrs.ts)、[难度门](../packages/learner-core/src/skill-gate.ts)与[学习证据汇总](../packages/learner-core/src/learning-evidence.ts)可复用 | 记忆排程、准入规则和累计练习表现回答不同问题。未发现已经校准的跨题能力模型 |
 
 复核范围为 12 文件、76 项测试、458 个断言。另以纯函数和模拟仓储复核导航、弱项及跨语种缓存。未用真实账户生成试卷，未验证题目内容质量。旧版 [learner-model.md](learner-model.md) 第 2 节描述的自动注入与当前实现有差异，以实际回合构建器和该文第 6 节为准。
 

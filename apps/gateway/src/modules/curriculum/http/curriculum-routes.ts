@@ -1,3 +1,4 @@
+import type { CurriculumRepository } from '../../../infrastructure/repositories/curriculum.js';
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError, generateId } from '@lexdistill/shared';
@@ -32,7 +33,7 @@ function parseKanaScriptType(value: string | undefined): KanaPracticeScriptType 
 }
 
 /** 课程域路由：假名、阅读、发音（G2 迁移，行为不变）。 */
-export function createCurriculumRoutes(deps: GatewayDeps) {
+export function createCurriculumRoutes(deps: GatewayDeps<CurriculumRepository>) {
   return new Hono()
   // 8. 五十音与假名课程底座 (Curriculum Kana)
   .get(

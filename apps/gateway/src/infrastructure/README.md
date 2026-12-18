@@ -1,10 +1,11 @@
-# infrastructure/ — 基础设施（非领域）
+# Gateway 基础设施
 
-| 路径 | 作用 |
+| 路径 | 职责 |
 |---|---|
-| `drizzle-learner-repository.ts` | 门面：实现 `learner-core` Repository 契约，向各域 `persistence` 委托；保持 run 完成/统计写回的事务边界 |
-| `sqlite-learner-repository.ts` | 旧兼容门面（deprecated），SSOT 为 Drizzle 实现 |
-| `persistence/` | 共享基础：`repo-context`（RepoDeps）、`repo-utils`（日期/JSON/种子辅助）、`language`（语种归一；统一复用 `@lexdistill/shared` 的 `normalizeTrackLanguage`） |
-| `@lexdistill/storage-sqlite`（M4/D2 起，见 `packages/storage-sqlite/README.md`） | SQLite schema、连接、迁移、seed（整体迁入，未拆表；DB 文件位置与 ID 不变） |
+| [drizzle-learner-repository.ts](drizzle-learner-repository.ts) | 打开共享连接，组合领域仓储，提供事务、沙盒和备份 |
+| [repositories/](repositories/) | 按复习、词典、教材、练习等领域绑定查询和命令 |
+| [persistence/repo-context.ts](persistence/repo-context.ts) | 定义跨领域读取、写入和事务回调可用的最小接口 |
+| [persistence/savepoints.ts](persistence/savepoints.ts) | 在同一 SQLite 连接上处理异步事务 |
+| [persistence/app-paths.ts](persistence/app-paths.ts) | 解析应用数据路径 |
 
-约束：`persistence/` 不得反向依赖 `modules/*`；`storage-sqlite` 不得依赖 Gateway/ports/编排/Agent/Web，仅允许经白名单列出的纯叶子领域包（见 10 号卡 D3 叶子规则）；门面是唯一的过渡期委托方。
+新增操作在对应领域维护，在该领域仓储中绑定。路由通过 `GatewayDeps<Repository>` 或 `RouteDeps` 声明依赖。共享的 `persistence/` 不引用领域模块。生产代码只在连接定义和启动装配中直接使用 `getRawDb()`。

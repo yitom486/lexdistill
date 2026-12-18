@@ -1,3 +1,4 @@
+import { initFsrsState } from '@lexdistill/learning-algorithms';
 import type { Database } from 'bun:sqlite';
 import { KANA_SEEDS } from './seeds/kana-seed.js';
 import { HANGUL_SEEDS } from './seeds/hangul-seed.js';
@@ -38,6 +39,30 @@ export function pitchMeaningToGlosses(meaning: string): string[] {
     if (english) return [english];
   }
   return [trimmed];
+}
+
+export function seedStarterCards(
+  sqlite: Database, userId: 'student_web_01' | 'default_user', language: 'ja' | 'en', now: Date,
+): void {
+  const seeds = language === 'ja' ? INITIAL_CARD_SEEDS : INITIAL_EN_CARD_SEEDS;
+  const state = JSON.stringify(initFsrsState(now));
+  sqlite.transaction(() => {
+    const existing = sqlite.query('SELECT 1 FROM flashcards WHERE user_id=? AND language=? LIMIT 1');
+    if (existing.get(userId, language)) return;
+    const insert = sqlite.query(`
+      INSERT INTO flashcards (id, user_id, language, type, front, back, phonetic, audio_url, tags, fsrs, part_of_speech, examples_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const card of seeds) {
+      const examples = card.exampleJp
+        ? [{ text: card.exampleJp, ...(card.exampleZh ? { translation: card.exampleZh } : {}) }] : [];
+      insert.run(
+        userId === 'student_web_01' ? card.id : userId + '_' + card.id,
+        userId, language, card.type, card.front, card.back, card.phonetic ?? null, card.audioUrl ?? null,
+        JSON.stringify(card.tags), state, card.tags[1] ?? null, JSON.stringify(examples),
+      );
+    }
+  })();
 }
 
 /**
@@ -206,73 +231,9 @@ export function seedInitialData(sqlite: Database): void {
 
     // 3. 自动填充 FSRS 闪卡初始种子（按语种分仓）
     try {
-      const now = new Date().toISOString();
-      const insertCardStmt = sqlite.prepare(`
-        INSERT INTO flashcards (id, user_id, language, type, front, back, phonetic, audio_url, tags, fsrs, part_of_speech, examples_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      const jaCardCount = sqlite
-        .query<{ count: number }, []>("SELECT COUNT(*) as count FROM flashcards WHERE language = 'ja'")
-        .get();
-      if (!jaCardCount || jaCardCount.count === 0) {
-        for (const c of INITIAL_CARD_SEEDS) {
-          const fsrsObj = {
-            stability: c.stability,
-            difficulty: 5.0,
-            reps: c.reps,
-            lapses: 0,
-            dueAt: now,
-            state: c.reps > 0 ? 'REVIEW' : 'NEW',
-          };
-          const tags = [...c.tags];
-
-          insertCardStmt.run(
-            c.id,
-            'student_web_01',
-            'ja',
-            c.type,
-            c.front,
-            c.back,
-            c.phonetic ?? null,
-            c.audioUrl ?? null,
-            JSON.stringify(tags),
-            JSON.stringify(fsrsObj), c.tags[1] ?? null,
-            JSON.stringify(c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : [])
-          );
-        }
-      }
-
-      const enCardCount = sqlite
-        .query<{ count: number }, []>("SELECT COUNT(*) as count FROM flashcards WHERE language = 'en'")
-        .get();
-      if (!enCardCount || enCardCount.count === 0) {
-        for (const c of INITIAL_EN_CARD_SEEDS) {
-          const fsrsObj = {
-            stability: c.stability,
-            difficulty: 5.0,
-            reps: c.reps,
-            lapses: 0,
-            dueAt: now,
-            state: c.reps > 0 ? 'REVIEW' : 'NEW',
-          };
-          const tags = [...c.tags];
-
-          insertCardStmt.run(
-            c.id,
-            'student_web_01',
-            'en',
-            c.type,
-            c.front,
-            c.back,
-            c.phonetic ?? null,
-            c.audioUrl ?? null,
-            JSON.stringify(tags),
-            JSON.stringify(fsrsObj), c.tags[1] ?? null,
-            JSON.stringify(c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : [])
-          );
-        }
-      }
+      const now = new Date();
+      seedStarterCards(sqlite, 'student_web_01', 'ja', now);
+      seedStarterCards(sqlite, 'student_web_01', 'en', now);
     } catch (e) {
       console.warn('[initSchema] Failed to auto-seed flashcards:', e);
     }

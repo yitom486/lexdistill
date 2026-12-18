@@ -186,6 +186,11 @@ describe('DrizzleLearnerRepository', () => {
     if (!isOk(cardsRes)) return;
     expect(cardsRes.value.length).toBeGreaterThanOrEqual(2);
     expect(cardsRes.value[0]?.front).toBeDefined();
+    for (const card of cardsRes.value) {
+      expect(card.fsrs).toMatchObject({
+        state: 'NEW', stability: 0, difficulty: 0, learningSteps: 0, scheduledDays: 0, reps: 0, lapses: 0,
+      });
+    }
 
     // 2. 验证题库自动灌库与读取（种子挂在 student_web_01 + ja）
     const questionsRes = await repo.getQuestions('student_web_01');

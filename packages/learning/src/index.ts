@@ -12,8 +12,8 @@
  * - M7-10 起含快照组装用例（最小读取 port + 确定性映射；时钟与异常翻译归调用方）。
  */
 
-/** 版本化复习排程（FSRS v1，纯排程不写库）。 */
-export { scheduleFsrsReviewV1, type FsrsReviewInput } from './scheduling/index.js';
+/** 版本化复习排程（FSRS-6，纯排程不写库）。 */
+export { scheduleFsrsReview, type FsrsReviewInput } from './scheduling/index.js';
 
 /** 排程调用所需的公共状态类型（规范源 learning-algorithms）。 */
 export { type FsrsState } from '@lexdistill/learning-algorithms';

@@ -87,9 +87,9 @@ describe('practice collections / collect', () => {
     expect(pqCards[0]!.tags).toContain('练习队列');
     expect(pqCards[0]!.front.length).toBeGreaterThan(0);
     expect(pqCards[0]!.back.length).toBeGreaterThan(0);
-    // M6：转卡 NEW 初始化与旧字面量语义一致（canonical initFsrsState 形状）
-    expect(pqCards[0]!.fsrs.stability).toBe(1);
-    expect(pqCards[0]!.fsrs.difficulty).toBe(5);
+    // 转卡使用标准 FSRS 新卡状态
+    expect(pqCards[0]!.fsrs.stability).toBe(0);
+    expect(pqCards[0]!.fsrs.difficulty).toBe(0);
     expect(pqCards[0]!.fsrs.reps).toBe(0);
     expect(pqCards[0]!.fsrs.lapses).toBe(0);
     expect(pqCards[0]!.fsrs.state).toBe('NEW');

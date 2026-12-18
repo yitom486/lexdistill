@@ -99,8 +99,8 @@ describe('card-drafts（生词草稿）', () => {
       dueAt: string;
       state: string;
     };
-    expect(fsrs.stability).toBe(1);
-    expect(fsrs.difficulty).toBe(5);
+    expect(fsrs.stability).toBe(0);
+    expect(fsrs.difficulty).toBe(0);
     expect(fsrs.reps).toBe(0);
     expect(fsrs.lapses).toBe(0);
     expect(fsrs.state).toBe('NEW');

@@ -7,14 +7,16 @@ import { listPresets, resolvePreset } from '../presets.js';
 import type { GenerationTaskService } from '../service.js';
 import type { GenerationRunManager } from '../run-manager.js';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
-import type { GatewayDeps } from '../../../composition/gateway-deps.js';
+import type { RouteDeps } from '../../../composition/gateway-deps.js';
 
-function tasksOf(deps: GatewayDeps): GenerationTaskService {
+type Dependencies = RouteDeps<'submitBankObjectiveAnswer' | 'submitBankSubjectiveAnswer' | 'suggestGenerationPreset'>;
+
+function tasksOf(deps: Dependencies): GenerationTaskService {
   if (!deps.generation) throw new BusinessError('E_NOT_FOUND', '专用出题服务未启用', 'ROUTING');
   return deps.generation.service;
 }
 
-function runsOf(deps: GatewayDeps): GenerationRunManager | undefined {
+function runsOf(deps: Dependencies): GenerationRunManager | undefined {
   return deps.generation?.runs;
 }
 
@@ -24,7 +26,7 @@ function runsOf(deps: GatewayDeps): GenerationRunManager | undefined {
  *   后端在 P2 学习闭环中决定，不接受客户端参数自行放行。本批不设宿主全文读口。
  * - 模型驱动经后台调度异步执行（POST …/run 返回 202），不经 HTTP 同步触发。
  */
-export function createGenerationRoutes(deps: GatewayDeps) {
+export function createGenerationRoutes(deps: Dependencies) {
   return new Hono()
     .post('/api/generation/tasks',
       validator('json', value => value as Record<string, unknown>),

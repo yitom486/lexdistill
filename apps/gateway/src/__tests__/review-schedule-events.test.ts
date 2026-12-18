@@ -48,24 +48,26 @@ const ROW = {
   cardId: 'card-test-1',
   language: 'ja',
   algorithmId: 'fsrs',
-  algorithmVersion: '1.0.0',
+  algorithmVersion: '6.0.1',
   rating: 'GOOD',
   inputStateJson: JSON.stringify({
-    stability: 1,
-    difficulty: 5,
+    stability: 0,
+    difficulty: 0,
     reps: 0,
     lapses: 0,
     dueAt: '2026-01-01T00:00:00.000Z',
     state: 'NEW',
   }),
   outputStateJson: JSON.stringify({
-    stability: 2.2,
-    difficulty: 4.8,
+    stability: 2.3065,
+    difficulty: 2.11810397,
+    learningSteps: 1,
+    scheduledDays: 0,
     reps: 1,
     lapses: 0,
     lastReviewedAt: '2026-01-01T00:00:00.000Z',
-    dueAt: '2026-01-03T00:00:00.000Z',
-    state: 'REVIEW',
+    dueAt: '2026-01-01T00:10:00.000Z',
+    state: 'LEARNING',
   }),
   evaluatedAt: '2026-01-01T00:00:00.000Z',
   createdAt: '2026-01-01T00:00:01.000Z',
@@ -89,7 +91,7 @@ describe('review_schedule_events schema & CRUD', () => {
     const byCard = db
       .query(`SELECT algorithm_version AS v FROM review_schedule_events WHERE card_id = ?`)
       .all('card-test-1') as Array<{ v: string }>;
-    expect(byCard.map((r) => r.v)).toEqual(['1.0.0']);
+    expect(byCard.map((r) => r.v)).toEqual(['6.0.1']);
     // 重跑幂等
     expect(runMigrations(db).applied).toEqual([]);
   });
