@@ -23,9 +23,9 @@
   --color-selection-ink: var(--selection-ink);
   --color-ember: var(--ember);
   --color-land-sky: var(--land-sky);
-  --font-sans: 'Geist', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans JP', 'Noto Sans KR', sans-serif;
-  --font-serif: 'Newsreader', Georgia, 'Songti SC', 'Source Han Serif SC', serif;
-  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: 'Geist Variable', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans JP Variable', 'Noto Sans KR Variable', sans-serif;
+  --font-serif: 'Newsreader Variable', Georgia, 'Songti SC', 'Source Han Serif SC', serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /*
@@ -439,7 +439,7 @@
   }
 
   body {
-    font-family: 'Geist', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans JP', 'Noto Sans KR', sans-serif;
+    font-family: var(--font-sans);
     line-height: var(--leading-body);
     letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;

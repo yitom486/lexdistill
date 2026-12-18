@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { PLATFORM_ARTIFACTS, PDF_INSPECTOR_MAIN, PDF_INSPECTOR_VERSION, currentRuntimePlatform } from '../../../infrastructure/pdf-runtime/pdf-artifacts.js';
 import { defaultPdfRuntimeDir, ensurePdfRuntime } from '../../../infrastructure/pdf-runtime/pdf-runtime.js';
-import { fetchRuntimeArtifact, preparePdfRuntime } from '../../../infrastructure/pdf-runtime/pdf-runtime-provision.js';
+import { fetchRuntimeArtifact, isPdfiumRuntimeFile, preparePdfRuntime } from '../../../infrastructure/pdf-runtime/pdf-runtime-provision.js';
 
 const platform = currentRuntimePlatform();
 const pins = PLATFORM_ARTIFACTS[platform];
@@ -144,4 +144,11 @@ it('reuses only digest-verified archives and rejects corrupted cache bytes offli
   await fsp.writeFile(path.join(cacheDir, sha256), 'tampered');
   expect((await fetchRuntimeArtifact(url, options)).ok).toBe(false);
   expect(requests).toBe(2);
+});
+
+it('PDFium 安装资源只剔除开发文件，保留各平台动态库和许可', () => {
+  const runtime = ['lib/libpdfium.so', './lib/libpdfium.dylib', 'bin/pdfium.dll',
+    'VERSION', 'PROVENANCE.json', 'LICENSE', 'licenses/pdfium.txt', 'licenses/icu.txt'];
+  const sdk = ['include/fpdfview.h', './include/fpdfview.h.orig', 'lib/pdfium.dll.lib', 'args.gn', 'PDFiumConfig.cmake'];
+  expect([...runtime, ...sdk].filter(isPdfiumRuntimeFile)).toEqual(runtime);
 });

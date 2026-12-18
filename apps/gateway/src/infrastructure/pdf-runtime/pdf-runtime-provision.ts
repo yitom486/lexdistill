@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { promises as fsp } from 'node:fs';
+import { existsSync, promises as fsp } from 'node:fs';
 import { BusinessError, ok, err, type Result } from '@lexdistill/shared';
 import { extractTarGz, type ArchiveEntry } from '@lexdistill/archive';
 import { PDF_INSPECTOR_MAIN, PDF_INSPECTOR_VERSION, PLATFORM_ARTIFACTS, assertArtifactUrlAllowed, currentRuntimePlatform, type PdfRuntimePlatform } from './pdf-artifacts.js';
@@ -91,6 +91,10 @@ async function writeEntries(baseDir: string, entries: ArchiveEntry[]): Promise<v
   }
 }
 
+// 桌面端只动态加载 PDFium。保留上游许可、版本和来源记录。
+export function isPdfiumRuntimeFile(file: string): boolean {
+  return !file.split('/').includes('include') && !/\.(?:cmake|gn|lib)$/i.test(file);
+}
 
 /** 仅构建脚本调用；固定版本构件完整校验后才能写入安装资源目录。 */
 export async function preparePdfRuntime(options: {
@@ -105,7 +109,8 @@ export async function preparePdfRuntime(options: {
     throw new BusinessError('E_RUNTIME_PIN_MISSING', 'PDF 构件缺少固定摘要，拒绝构建', 'TOOL_EXECUTION');
   }
   const existing = await readManifest(runtimeDir);
-  if (existing?.pdfInspector === PDF_INSPECTOR_VERSION && existing.platform === platform) {
+  const hasSdk = existsSync(path.join(runtimeDir, 'pdfium', 'include'));
+  if (existing?.pdfInspector === PDF_INSPECTOR_VERSION && existing.platform === platform && !hasSdk) {
     // 缓存也须真实加载；缺失/损坏即让构建失败，不能生成缺组件的安装包。
     await ensurePdfRuntime({ runtimeDir, platform, needPdfium: true });
     return;
@@ -134,7 +139,8 @@ export async function preparePdfRuntime(options: {
     ...extractTarGz(mainPkg).map(e => ({ path: path.join('pdf-inspector', e.path.replace(/^package\//, '')), data: e.data })),
     ...extractTarGz(napiPkg).map(e => ({ path: path.join(napiDirName(pins.napiPkg), e.path.replace(/^package\//, '')), data: e.data })),
   ]);
-  await writeEntries(path.join(runtimeDir, 'pdfium'), extractTarGz(pdfiumPkg));
+  const pdfiumFiles = extractTarGz(pdfiumPkg).filter(entry => isPdfiumRuntimeFile(entry.path));
+  await writeEntries(path.join(runtimeDir, 'pdfium'), pdfiumFiles);
   await fsp.writeFile(path.join(runtimeDir, 'manifest.json'), JSON.stringify({ version: 1, pdfInspector: PDF_INSPECTOR_VERSION, platform }));
   try {
     await ensurePdfRuntime({ runtimeDir, platform, needPdfium: true });

@@ -39,3 +39,8 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"

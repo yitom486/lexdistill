@@ -208,7 +208,8 @@ const result = await Bun.build({
   // jsdom resolves ./xhr-sync-worker.js relative to the compiled entry point.
   naming: { entry: '[name].[ext]' },
   compile: { outfile },
-  minify: false,
+  minify: true,
+  keepNames: true,
 });
 
 if (!result.success) {

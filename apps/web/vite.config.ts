@@ -9,10 +9,28 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
+  css: {
+    postcss: {
+      plugins: [{
+        postcssPlugin: 'desktop-woff2',
+        Once(root) {
+          // 在 Vite 收集资源前移除 KaTeX 的旧浏览器回退字体，保留每个字形的 WOFF2。
+          root.walkAtRules('font-face', face => {
+            face.walkDecls('src', decl => {
+              const primary = /^url\([^)]+\.woff2["']?\)\s*format\(["']woff2["']\)(?=\s*,)/i.exec(decl.value);
+              if (primary) decl.value = primary[0];
+            });
+          });
+        },
+      }],
     },
+  },
+  resolve: {
+    alias: [
+      { find: '@', replacement: path.resolve(__dirname, './src') },
+      // Streamdown 对未收录的语言保留纯文本。只替换入口，保留引擎子路径。
+      { find: /^shiki$/, replacement: 'shiki/bundle/web' },
+    ],
   },
   server: {
     port: Number(process.env.VITE_PORT || process.env.PORT || 3000),
