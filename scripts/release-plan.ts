@@ -17,13 +17,14 @@ export function bundleFiles(version: string, platform: Platform): string[] {
   }
 }
 
-// Only a complete release may become the shared /latest target of existing desktop clients.
+// Both default desktop builds must be complete before the shared updater feed moves.
 export function releasePlan(input: {
   version: string; latest: string; live: boolean; managed: boolean; names: string[];
 }) {
   const { version, latest, live, managed, names } = input;
   if (live && !managed) throw new Error('Refusing to change an existing public release');
-  if (Bun.semver.order(stableVersion(latest), stableVersion(version)) >= 0)
+  const order = Bun.semver.order(stableVersion(latest), stableVersion(version));
+  if (order > 0 || (order === 0 && !(live && managed)))
     throw new Error('Release must advance the installed version');
   const remaining = new Set(names);
   if (remaining.size !== names.length) throw new Error('Duplicate release asset');
@@ -34,5 +35,22 @@ export function releasePlan(input: {
     return true;
   });
   if (!ready.length || remaining.size) throw new Error('Incomplete or unexpected release assets: ' + [...remaining].join(', '));
-  return { ready, promote: ready.length === platforms.length };
+  const promote = ready.includes('windows') && ready.includes('linux');
+  if (order === 0 && !promote) throw new Error('Cannot drop a published desktop platform');
+  return { ready, promote };
+}
+
+// A later Apple build must reproduce the already published feed byte for byte
+// after removing just the two new aliases. Binary uploads are never replaced.
+export function extendsDesktopFeed(before: string, next: { version: string; platforms: Record<string, unknown> }) {
+  const { 'darwin-aarch64-app': app, 'darwin-aarch64': alias, ...desktop } = next.platforms;
+  return !!app && !!alias && !!desktop['linux-x86_64'] && !!desktop['windows-x86_64'] &&
+    JSON.stringify({ ...next, platforms: desktop }) === before;
+}
+
+export function deltaBase(current: string, latest: string, body: string) {
+  if (current !== latest) return latest;
+  const base = /^<!-- lexdistill-delta-base v([0-9.]+) -->$/m.exec(body)?.[1];
+  if (!base || Bun.semver.order(stableVersion(base), current) >= 0) throw new Error('Missing or invalid delta base');
+  return base;
 }

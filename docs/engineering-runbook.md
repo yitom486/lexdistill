@@ -200,6 +200,6 @@ bun apps/gateway/src/modules/library/__tests__/chapter-soak.ts 240 3 3000
 
 构建任务只读仓库，签名后把文件作为 Actions 产物保留三天。独立发布任务串行写入同一个 GitHub Release，上传前验证每个平台所有所需文件，逐一验证更新包的 minisign 签名。DMG 为手动安装介质，macOS 更新包使用签名的 app.tar.gz。重跑上传只跳过内容一致的已有文件，冲突时停止。上传中断时优先重跑发布任务，复用同一运行中的构建产物，避免因重新构建改变文件摘要。完整发布不允许覆盖。
 
-未集齐三平台时，发布页标注缺失的平台，保持 `--latest=false`。旧客户端共享一个 `releases/latest/download/latest.json`，暂时都继续使用上一份完整清单。三平台齐全后，重新验签、生成并还原差分、上传清单，最后切换 Latest。请勿绕过脚本手动更改 Latest，也不要把旧包标成新版本。
+Windows 和 Linux 两个默认平台的签名文件齐全、更新清单与差分核验通过后切换 Latest。仅有一个默认平台时可先下载，自动更新仍使用上个版本。缺少 macOS 时清单不提供该平台，旧 Mac 客户端可能提示找不到更新目标。补发时使用同一标签和原差分基线，重新验证签名与差分。只有新增 macOS 条目且其余清单逐字节不变时，才允许更新现有 latest.json。安装包和签名始终不可覆盖。
 
 在 Linux 上安装 `minisign`、`zstd` 后，使用 `bun test scripts/release-*.test.ts` 运行签名、增量还原及策略测试。运行 `actionlint` 校验工作流。

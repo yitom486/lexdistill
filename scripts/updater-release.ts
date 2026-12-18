@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { bundleFiles, platforms as systems, releasePlan, stableVersion, type Platform } from './release-plan';
+import { deltaBase, extendsDesktopFeed, bundleFiles, platforms as systems, releasePlan, stableVersion, type Platform } from './release-plan';
 import { copyFileSync, mkdirSync, lstatSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -132,10 +132,11 @@ function finalize(dir: string) {
   if (!notes) throw new Error('No release notes for tag');
   const body = '## ' + notes.trim();
   const marker = '<!-- lexdistill-partial ' + sha + ' -->';
-  const from = latest();
+  const latestVersion = latest();
   const tags = run('gh', 'api', '--paginate', 'repos/' + repository + '/releases', '--jq', '.[].tag_name').split('\n');
   const existing = tags.includes(tag) ? view(tag) : undefined;
   if (existing && (existing.tagName !== tag || existing.isPrerelease)) throw new Error('Unexpected release');
+  const from = deltaBase(current, latestVersion, existing?.body ?? '');
   const assets = existing?.assets ?? [];
   const remoteDir = join(dir, 'remote');
   mkdirSync(remoteDir);
@@ -157,7 +158,7 @@ function finalize(dir: string) {
       if (!names.includes(name)) names.push(name);
     }
   }
-  const plan = releasePlan({ version: current, latest: from, live: !!existing && !existing.isDraft,
+  const plan = releasePlan({ version: current, latest: latestVersion, live: !!existing && !existing.isDraft,
     managed: existing?.body.includes(marker) ?? false, names });
   for (const asset of assets) {
     if (asset.state !== 'uploaded' || !asset.size || asset.size > limit || (!plan.promote && metadata.has(asset.name)))
@@ -170,29 +171,42 @@ function finalize(dir: string) {
   const { entries, patches } = verifyPackages(dir, current, config.plugins.updater.pubkey, plan.ready,
     plan.promote ? view('v' + from) : undefined,
     name => run('gh', 'release', 'download', 'v' + from, '--dir', dir, '--pattern', name));
+  let extension: string | undefined;
   if (plan.promote) {
     const manifest = join(dir, 'latest.json');
     const pub_date = run('git', 'show', '-s', '--format=%cI', sha);
-    writeFileSync(manifest, JSON.stringify({ version: current, notes: body, pub_date, platforms: entries }));
-    patches.push(manifest);
+    const feed = { version: current, notes: body, pub_date, platforms: entries };
+    writeFileSync(manifest, JSON.stringify(feed));
+    if (current === latestVersion && remote.includes('latest.json') &&
+        extendsDesktopFeed(readFileSync(join(remoteDir, 'latest.json'), 'utf8'), feed)) {
+      extension = manifest;
+    } else {
+      patches.push(manifest);
+    }
   }
   const generated = missingUploads(patches, remote, remoteDir);
+  if (extension) patches.push(extension);
   if (remote.some(n => metadata.has(n) && !patches.some(p => basename(p) === n))) throw new Error('Unexpected release metadata');
   console.log(write ? 'Publish' : 'Dry run', tag, plan.ready.join(', '), 'promote:', plan.promote);
   if (!write) return;
 
   // Build jobs never share write access. Only the serialized publisher mutates the release.
-  if (latest() !== from || (existing && identity(view(tag)) !== identity(existing)))
+  if (latest() !== latestVersion || (existing && identity(view(tag)) !== identity(existing)))
     throw new Error('Remote release changed during verification');
   const notePath = join(dir, 'notes.md');
   const missing = systems.filter(p => !plan.ready.includes(p));
+  const status = plan.promote
+    ? 'Windows 和 Linux 已开放自动更新。macOS 暂无本版安装包。'
+    : '自动更新仍指向上一版本。';
   const info = missing.length
-    ? marker + '\n\n**当前可下载平台** ' + plan.ready.join('、') + '。尚未发布 ' + missing.join('、') + '，自动更新仍指向上一个完整版本。\n\n'
+    ? marker + '\n<!-- lexdistill-delta-base v' + from + ' -->\n\n**当前可下载平台** ' + plan.ready.join('、') +
+      '。尚未发布 ' + missing.join('、') + '。' + status + '\n\n'
     : '';
   writeFileSync(notePath, info + body);
   if (!existing) run('gh', 'release', 'create', tag, '--verify-tag', '--draft', '--title', 'LexDistill ' + tag, '-F', notePath);
   if (incoming.length) run('gh', 'release', 'upload', tag, ...incoming);
   if (generated.length) run('gh', 'release', 'upload', tag, ...generated);
+  if (extension) run('gh', 'release', 'upload', tag, extension, '--clobber');
   run('gh', 'release', 'edit', tag, '--draft=false', '--latest=' + plan.promote, '-F', notePath);
 }
 
