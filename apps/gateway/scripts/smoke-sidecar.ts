@@ -102,6 +102,32 @@ async function waitForHealth(baseUrl: string, childExited: () => number | null):
   throw new Error(`等待 sidecar /api/health 超时（${STARTUP_TIMEOUT_MS}ms）：${lastError}`);
 }
 
+// Exercise the external speech sub-app through the packaged gateway, without a provider request.
+async function checkSpeechRoutes(baseUrl: string) {
+  const url = baseUrl + '/api/tts-studio';
+  const providers = await fetch(url + '/providers', { signal: AbortSignal.timeout(5000) });
+  if (!providers.ok || !providers.headers.has('X-Trace-Id')) {
+    throw new Error('语音子应用未通过网关路由或追踪中间件');
+  }
+  const catalog = await providers.json() as { providers?: { id: string }[] };
+  const defaults = await fetch(url + '/defaults', { signal: AbortSignal.timeout(5000) });
+  const settings = await defaults.json() as { defaultProvider?: string };
+  if (!defaults.ok || !settings.defaultProvider || !catalog.providers?.some(p => p.id === settings.defaultProvider)) {
+    throw new Error('网关默认语音服务未出现在语音子应用的目录中');
+  }
+  const preflight = await fetch(url + '/tts', {
+    method: 'OPTIONS', signal: AbortSignal.timeout(5000),
+    headers: {
+      Origin: 'tauri://localhost', 'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type,x-tts-region',
+    },
+  });
+  const allowed = preflight.headers.get('Access-Control-Allow-Headers')?.toLowerCase().split(/,\s*/);
+  if (!preflight.ok || !allowed?.includes('x-tts-region')) {
+    throw new Error('语音接口预检未放行服务商请求头');
+  }
+}
+
 async function checkFlashcards(baseUrl: string) {
   const userId = 'smoke_fsrs';
   const url = baseUrl + '/api/cards/' + userId;
@@ -429,6 +455,7 @@ async function main(): Promise<void> {
       throw new Error('/api/agent/tools 未返回已注册工具列表');
     }
 
+    await checkSpeechRoutes(baseUrl);
     await checkFlashcards(baseUrl);
     const paperId = await checkAssessment(baseUrl);
     if (LIVE_ASSESSMENT) await checkNativeAssessment(baseUrl, paperId, workDir);
@@ -491,7 +518,7 @@ async function main(): Promise<void> {
       }
     }
     console.log(
-      `[smoke-sidecar] OK (${binaryPath}, port=${port}, tools=${toolsList.length}, assessment=verified, fsrs=verified, backup=verified, graceful-exit=0)`,
+      `[smoke-sidecar] OK (${binaryPath}, port=${port}, tools=${toolsList.length}, tts=verified, assessment=verified, fsrs=verified, backup=verified, graceful-exit=0)`,
     );
   } catch (error) {
     const stopped = await stop().catch(() => 'error' as const);

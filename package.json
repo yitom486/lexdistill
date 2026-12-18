@@ -6,6 +6,10 @@
     "apps/*",
     "packages/*"
   ],
+  "overrides": {
+    "hono": "5.0.3",
+    "@hono/node-server": "2.1.13"
+  },
   "scripts": {
     "dev:web": "bun scripts/dev-run.ts",
     "dev:web:parallel": "bun --parallel --filter @lexdistill/web --filter @lexdistill/gateway dev",
