@@ -1,0 +1,18 @@
+[package]
+name = "lexdistill-storage"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+lexdistill-core = { path = "../lexdistill-core" }
+rusqlite = { version = "=0.44.0", features = ["bundled", "backup", "hooks"] }
+tempfile = "3"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[target.'cfg(not(unix))'.dependencies]
+same-file = "1.0"

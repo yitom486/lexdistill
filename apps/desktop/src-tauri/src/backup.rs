@@ -1,7 +1,6 @@
-use super::{dev_gateway_command, gateway_db_path, gateway_sidecar_path, GatewaySidecar};
-use std::process::{Command, Stdio};
+use super::gateway_db_path;
+use lexdistill_storage::snapshot;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
@@ -14,13 +13,13 @@ impl BackupState {
     }
 }
 
-fn backup_result(code: Option<i32>, bytes: u64) -> Result<(), String> {
-    match code {
-        Some(0) if bytes > 0 => Ok(()),
-        Some(2) => Err("请选择新的备份文件，避开原库和已有数据库日志。".into()),
-        Some(3) => Err("学习库正在写入，请稍后重试。".into()),
-        _ => Err("备份未完成，请检查学习库、保存权限和磁盘空间。".into()),
+fn backup_error(error: snapshot::Error) -> String {
+    match error {
+        snapshot::Error::UnsafeDestination => "请选择新的备份文件，避开原库和已有数据库日志。",
+        snapshot::Error::Busy => "学习库忙或备份超时，请稍后重试。",
+        _ => "备份未完成，请检查学习库、保存权限和磁盘空间。",
     }
+    .into()
 }
 
 fn save(app: AppHandle) -> Result<Option<String>, String> {
@@ -42,44 +41,8 @@ fn save(app: AppHandle) -> Result<Option<String>, String> {
         _ => return Err("请选择本机文件。".into()),
     };
     let path = dest.to_str().ok_or("备份文件名无效。")?;
-    // 一次性进程只做快照，开发态也不能带 --watch。
-    let mut command = if let Some((program, args, root)) = dev_gateway_command() {
-        let mut cmd = Command::new(program);
-        cmd.current_dir(root)
-            .args(args.iter().filter(|a| a.as_str() != "--watch"));
-        cmd
-    } else {
-        Command::new(gateway_sidecar_path(&app)?)
-    };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(super::CREATE_NO_WINDOW);
-    }
-    let mut child = command
-        .arg("--backup-database")
-        .arg(src)
-        .arg(&dest)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "无法启动随应用安装的备份工具。")?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let bytes = dest.metadata().map(|m| m.len()).unwrap_or(0);
-                backup_result(status.code(), bytes)?;
-                return Ok(Some(path.to_owned()));
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                GatewaySidecar::force_stop(&mut child);
-                return Err("无法确认备份完成，请检查目标文件。".into());
-            }
-        }
-    }
+    snapshot::backup(&src, &dest).map_err(backup_error)?;
+    Ok(Some(path.to_owned()))
 }
 
 #[tauri::command]
@@ -93,12 +56,11 @@ pub async fn platform_backup_database(app: AppHandle) -> Result<Option<String>, 
 mod tests {
     use super::*;
     #[test]
-    fn requires_successful_exit_and_nonempty_output() {
-        assert!(backup_result(Some(0), 4096).is_ok());
-        assert!(backup_result(Some(0), 0).is_err());
-        for code in [None, Some(1), Some(2), Some(3)] {
-            assert!(backup_result(code, 4096).is_err());
-        }
+    fn backup_errors_offer_safe_actions_without_internal_paths() {
+        assert!(backup_error(snapshot::Error::UnsafeDestination).contains("原库"));
+        assert!(backup_error(snapshot::Error::Busy).contains("重试"));
+        let err = std::io::Error::other("private-path");
+        assert!(!backup_error(err.into()).contains("private-path"));
     }
 
     #[test]

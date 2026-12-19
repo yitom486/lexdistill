@@ -460,12 +460,12 @@ async function main(): Promise<void> {
     const paperId = await checkAssessment(baseUrl);
     if (LIVE_ASSESSMENT) await checkNativeAssessment(baseUrl, paperId, workDir);
 
-    // 保持网关和 WAL 活跃，验证实际交付的同一二进制能导出单文件，不依赖开发机的 Bun。
+    // 在网关仍持有 WAL 时调用桌面同一 Rust 库，再从恢复的新库检查业务数据。
     const target = join(workDir, '学习 backup.db');
-    const backup = spawnSync(binaryPath, ['--backup-database', dbPath, target], {
-      cwd: workDir, timeout: STARTUP_TIMEOUT_MS, stdio: 'ignore',
-      env: { HOME: workDir, USERPROFILE: workDir, SystemRoot: process.env.SystemRoot, TMPDIR: workDir },
-    });
+    const backup = spawnSync('cargo', [
+      'run', '--locked', '--quiet', '-p', 'lexdistill-storage', '--example', 'verify_snapshot', '--', dbPath, target,
+    ], { cwd: Bun.fileURLToPath(new URL('../../../', import.meta.url)), timeout: 120_000, stdio: 'inherit' });
+    if (backup.error) throw backup.error;
     if (backup.status !== 0 || !existsSync(target) || existsSync(target + '-wal') || existsSync(target + '-shm')) {
       throw new Error('独立备份失败或生成了伴生文件');
     }
