@@ -1,4 +1,5 @@
 //! Profile and daily counters are read from one SQLite snapshot. The host owns the clock.
+pub mod settings;
 use super::{
     Error,
     activity::ensure_profiles,
@@ -10,6 +11,7 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use serde::Serialize;
+use settings::Settings;
 use std::{path::Path, time::Duration};
 
 #[derive(Serialize)]
@@ -23,27 +25,18 @@ pub struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     user_id: String,
-    display_name: String,
-    target_language: Language,
-    study_goal: String,
-    conversation_goal: bool,
-    exam_target_score: Option<f64>,
-    exam_date: Option<String>,
-    learner_level: String,
     overall_level: String,
     overall_proficiency: f64,
     streak_days: u32,
     max_streak_days: u32,
     last_active_date: Option<String>,
     retention_rate: f64,
-    daily_goal_quizzes: u32,
-    daily_goal_cards: u32,
-    daily_goal_new_words: u32,
-    word_level_filter: Option<Vec<String>>,
     total_study_minutes: u32,
     total_cards_reviewed: u32,
     total_quizzes_answered: u32,
     updated_at: String,
+    #[serde(flatten)]
+    settings: Settings,
 }
 
 #[derive(Serialize)]
@@ -76,6 +69,10 @@ struct Activity {
 // Match the Gateway's automatic placement for an absent or malformed JLPT filter.
 fn levels(json: Option<String>) -> Option<Vec<String>> {
     let values: Vec<String> = serde_json::from_str(&json?).ok()?;
+    checked_levels(values)
+}
+
+fn checked_levels(values: Vec<String>) -> Option<Vec<String>> {
     if values.len() > 5 {
         return None;
     }
@@ -121,17 +118,23 @@ fn profile(tx: &Transaction<'_>, user: &str, lang: Language) -> Result<Option<Pr
                 let level: String = r.get("learner_level")?;
                 Ok(Profile {
                     user_id: user.into(),
-                    display_name: r.get("display_name")?,
-                    target_language: lang,
-                    conversation_goal: goal == "DAILY_CONVERSATION"
-                        || r.get("conversation_goal")?,
-                    study_goal: goal,
-                    exam_target_score: r.get("exam_target_score")?,
-                    exam_date: r.get("exam_date")?,
-                    learner_level: if level.is_empty() {
-                        "BEGINNER".into()
-                    } else {
-                        level
+                    settings: Settings {
+                        display_name: r.get("display_name")?,
+                        target_language: lang,
+                        conversation_goal: goal == "DAILY_CONVERSATION"
+                            || r.get("conversation_goal")?,
+                        study_goal: goal,
+                        exam_target_score: r.get("exam_target_score")?,
+                        exam_date: r.get("exam_date")?,
+                        learner_level: if level.is_empty() {
+                            "BEGINNER".into()
+                        } else {
+                            level
+                        },
+                        daily_goal_quizzes: r.get("daily_goal_quizzes")?,
+                        daily_goal_cards: r.get("daily_goal_cards")?,
+                        daily_goal_new_words: r.get("daily_goal_new_words")?,
+                        word_level_filter: levels(r.get("word_level_filter_json")?),
                     },
                     overall_level: r.get("overall_level")?,
                     overall_proficiency: r.get("overall_proficiency")?,
@@ -139,10 +142,6 @@ fn profile(tx: &Transaction<'_>, user: &str, lang: Language) -> Result<Option<Pr
                     max_streak_days: r.get("max_streak_days")?,
                     last_active_date: r.get("last_active_date")?,
                     retention_rate: r.get("retention_rate")?,
-                    daily_goal_quizzes: r.get("daily_goal_quizzes")?,
-                    daily_goal_cards: r.get("daily_goal_cards")?,
-                    daily_goal_new_words: r.get("daily_goal_new_words")?,
-                    word_level_filter: levels(r.get("word_level_filter_json")?),
                     total_study_minutes: r.get("total_study_minutes")?,
                     total_cards_reviewed: r.get("total_cards_reviewed")?,
                     total_quizzes_answered: r.get("total_quizzes_answered")?,
@@ -159,7 +158,7 @@ fn with_activity(tx: &Transaction<'_>, profile: Profile, date: String) -> Result
     )?;
     let mut rows = stmt.query(params![
         profile.user_id,
-        profile.target_language.code(),
+        profile.settings.target_language.code(),
         date
     ])?;
     let activity = if let Some(r) = rows.next()? {
@@ -174,8 +173,9 @@ fn with_activity(tx: &Transaction<'_>, profile: Profile, date: String) -> Result
             is_goal_completed: r.get("is_goal_completed")?,
             intensity_level: r.get("intensity_level")?,
             is_overtime_burst: r.get::<_, bool>("is_overtime_burst")?
-                || u64::from(quizzes) * 2 >= u64::from(profile.daily_goal_quizzes) * 3
-                || (quizzes > profile.daily_goal_quizzes && cards > profile.daily_goal_cards),
+                || u64::from(quizzes) * 2 >= u64::from(profile.settings.daily_goal_quizzes) * 3
+                || (quizzes > profile.settings.daily_goal_quizzes
+                    && cards > profile.settings.daily_goal_cards),
             completed_at: r.get("completed_at")?,
         }
     } else {
@@ -186,9 +186,9 @@ fn with_activity(tx: &Transaction<'_>, profile: Profile, date: String) -> Result
     }
     let daily_task = DailyTask {
         user_id: profile.user_id.clone(),
-        language: profile.target_language,
-        daily_goal_cards: profile.daily_goal_cards,
-        daily_goal_quizzes: profile.daily_goal_quizzes,
+        language: profile.settings.target_language,
+        daily_goal_cards: profile.settings.daily_goal_cards,
+        daily_goal_quizzes: profile.settings.daily_goal_quizzes,
         streak_days: profile.streak_days,
         activity_date: date,
         activity,

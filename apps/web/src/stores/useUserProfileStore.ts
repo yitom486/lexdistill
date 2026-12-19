@@ -6,7 +6,7 @@ import { logger } from '@lexdistill/shared';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { LearnerProfileSchema, studyGoalLanguage } from '@lexdistill/protocol';
 import { DEFAULT_USER_ID } from '../queries/query-keys.js';
-import { localProgress, usesLocalReview } from '../platform/local-review.js';
+import { localProgress, localSaveProfile, usesLocalReview, type ProfileBaseline } from '../platform/local-review.js';
 
 const getTodayDateString = () => new Date().toISOString().slice(0, 10);
 
@@ -59,7 +59,7 @@ export interface UserProfileState {
 
   setProfileModalOpen: (open: boolean) => void;
   fetchProfile: (userId?: string) => Promise<void>;
-  updateProfile: (updates: Partial<LearnerProfile>) => Promise<boolean>;
+  updateProfile: (updates: Partial<LearnerProfile>, baseline?: ProfileBaseline) => Promise<boolean>;
 
 }
 
@@ -98,11 +98,23 @@ export const useUserProfileStore = create<UserProfileState>()(
         }
       },
 
-      updateProfile: async (updates: Partial<LearnerProfile>) => {
+      updateProfile: async (updates: Partial<LearnerProfile>, baseline?: ProfileBaseline) => {
         const current = get().profile;
         const implied = updates.studyGoal && studyGoalLanguage(updates.studyGoal);
         const language = updates.targetLanguage ?? implied ?? current.targetLanguage;
         if (implied && implied !== language) return false;
+        if (baseline && baseline.active.userId !== current.userId) return false;
+        if (usesLocalReview(current.userId)) {
+          const base = baseline ?? {
+            active: current,
+            track: language === current.targetLanguage ? current : (await localProgress(language)).profile,
+          };
+          const saved = await localSaveProfile(base, { ...updates, targetLanguage: language });
+          if (get().profile.userId !== current.userId) return false;
+          latestRead++;
+          set({ ...saved, profileLoaded: true });
+          return true;
+        }
         try {
           const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${encodeURIComponent(current.userId)}`, {
             method: 'POST',

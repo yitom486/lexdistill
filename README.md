@@ -7,7 +7,7 @@
 仓库：<https://github.com/yitom486/lexdistill>
 
 LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FSRS 闪卡、靶向自适应出题、主观题多维批改、
-错题本攻克流转、学情画像雷达。桌面默认档案通过 Rust 读取学习目标、今日进度和卡片，并保存评分，其他学习功能通过 Agent Gateway（HTTP + WebSocket）访问同一份 SQLite 学习库。数据库迁移见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
+错题本攻克流转、学情画像雷达。桌面默认档案通过 Rust 读取学习目标、今日进度和卡片，并保存学习设置和评分，其他学习功能通过 Agent Gateway（HTTP + WebSocket）访问同一份 SQLite 学习库。数据库迁移见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
 
 **产品策略：桌面端是完整产品形态，提供本地学习数据与 Agent 辅导。**浏览器运行态用于共享界面的开发、预览和调试，不是必须独立发行的产品。Android 是后续轻量伴随端方向，首期不要求手机本地运行 Agent / ACP；远程 AI、离线与跨设备同步方案留待 Android 排期前决策。
 

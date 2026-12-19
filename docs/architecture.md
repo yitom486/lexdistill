@@ -10,17 +10,19 @@
 
 - 桌面端通过 Rust 导出[单文件备份](db-backup-recovery.md)。只读回放按学习者检查每条事件的版本、输入和排程结果，供验收使用。[桌面复习命令](../crates/lexdistill-storage/src/desktop.rs)使用 SQLite 写事务核对用户、词汇归属、原到期时间及复习次数，计算 FSRS 并保存排程、事件、按 UTC 日期和卡片语种统计的活动与连续天数。仅当前语种更新主档案镜像。
 - HTTP 与 MCP 通过[同一评分入口](../apps/gateway/src/modules/review/public.ts)提交 `rating` 和原始 `expectedDueAt`。桌面启动的 Gateway 通过[已有进程管道](../apps/desktop/src-tauri/src/review_pipe.rs)请求写入。每次启动有独立通道标识，Rust 宿主选择库路径和时钟。未收到回执时应刷新卡片核对结果，禁止切回 TS 重写。独立启动的 Gateway 仍使用 TS 事务，兼容仅带评分的旧请求。
-- 默认桌面档案 `student_web_01` 的基础档案、今日进度、卡片列表和评分经[宿主命令](../apps/desktop/src-tauri/src/local_review.rs)直接访问 Rust。完整模式每次最多取 500 张。[本地复习](../apps/web/src/components/review/LocalReview.tsx)每次只取一张到期卡，评分后重读。[卡片查询](../crates/lexdistill-storage/src/desktop/cards.rs)在同一 SQLite 快照中按用户和语种读取总数、到期数、下次到期时间与分页结果，到期卡优先，同组按 ID 排序。
+- 默认桌面档案 `student_web_01` 的档案读写、今日进度、卡片列表和评分经[宿主命令](../apps/desktop/src-tauri/src/local_review.rs)直接访问 Rust。完整模式每次最多取 500 张。[本地复习](../apps/web/src/components/review/LocalReview.tsx)每次只取一张到期卡，评分后重读。[卡片查询](../crates/lexdistill-storage/src/desktop/cards.rs)在同一 SQLite 快照中按用户和语种读取总数、到期数、下次到期时间与分页结果，到期卡优先，同组按 ID 排序。
 - `--review-only` 跳过 Gateway 端口选择和进程启动。正常启动连接失败时可手动进入本地复习。桌面构建时用 Bun [导出既有建库 SQL 和入门卡](../apps/desktop/scripts/review-catalog.ts)，运行时由 Rust [创建新库并检查迁移记录](../crates/lexdistill-storage/src/desktop/catalog.rs)。已有库升级由完整模式处理。其他档案、浏览器、HTTP 和 MCP 的读卡仍走 Gateway。Rust 库本身不启动服务。
 - [手机预览](../apps/mobile/README.md)独立使用本机 SQLite 和 Rust 排程。卡片与复习记录不与桌面同步。Bun 用于前端构建和跨语言测试，手机运行时无需网关。
 
 ### 学习目标和今日活动
 
-桌面端通过 [Rust 学习进度查询](../crates/lexdistill-storage/src/desktop/progress.rs)在同一个 SQLite 事务中读取档案及 UTC 当日活动。省略语种时使用主档案的当前语种。已有档案只读，缺失时按评分事务的默认值初始化，重复活动行会使请求失败并回滚。宿主确定账户、文件和时钟，WebView 只可指定查看的语种。
+桌面端通过 [Rust 学习进度查询](../crates/lexdistill-storage/src/desktop/progress.rs)在同一个 SQLite 事务中读取档案及 UTC 当日活动。省略语种时使用主档案的当前语种。已有档案只读，缺失时按评分事务的默认值初始化，重复活动行会使请求失败并回滚。宿主确定账户、文件和时钟，查询时 WebView 只可指定查看的语种。
 
-[完整模式和本地复习](../apps/web/src/queries/language-profile.ts)按作用域分别缓存。完整模式同步到原有档案状态。本地复习临时切换语种，不修改主档案。两种入口都在 UTC 跨日及窗口恢复时刷新。正式保存设置、技能雷达和今日学习计划仍走 Gateway。
+[完整模式和本地复习](../apps/web/src/queries/language-profile.ts)按作用域分别缓存。完整模式同步到原有档案状态。本地复习临时切换语种，不修改主档案。两种入口都在 UTC 跨日及窗口恢复时刷新。学习历史、技能雷达和今日学习计划仍走 Gateway。
 
-当前语种由主档案指示，语种行保留自己的历史水平、考试目标、日常交流设置、可选目标分与考试日期。[档案更新](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 在同一事务内更新语种行与主表镜像。v003 保留原 studyGoal，仅将原来选择日常会话的档案开启交流目标。未设置的分数和日期保持空值，换考试时清除上一考试的分数和日期。旧版备份首次打开按版本前向升级。
+当前语种由主档案指示，语种行保留自己的历史水平、考试目标、日常交流设置、可选目标分与考试日期。默认桌面档案在完整模式和本地复习中都由 [Rust 保存设置](../crates/lexdistill-storage/src/desktop/progress/settings.rs)。宿主传入账户、路径和时间。表单提交打开时的主语种、昵称、所选语种原有设置和修改内容。Rust 在 SQLite 写事务内核对原值，拒绝冲突，保留并发复习产生的最新计数。语种行、主档案镜像和当日进度回读在同一个事务中完成。重复提交相同目标时直接返回当前快照。浏览器、其他档案及网关接口仍使用 [Gateway 档案更新](../apps/gateway/src/modules/learning-progress/persistence/profile.ts)。
+
+v003 保留原 studyGoal，仅将原来选择日常会话的档案开启交流目标。未设置的分数和日期保持空值，换考试时清除上一考试的分数和日期。旧版备份首次打开按版本前向升级。
 
 [首次引导](../apps/web/src/components/user-profile/useStartingPoint.ts) 按语种保留未提交的草稿，确认时只提交当前选择。核对保存回执后，取消旧计划查询并刷新学习数据。对于已预加载的今日计划，[网关](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts) 调用[学习核心](../packages/learner-core/src/daily-plan.ts) 调整与入门水平和字母条件有关的步骤，沿用计划 ID、已完成记录、课程单元和独立练习计划。返回的 focus 仅表示首页优先展示的活动。自评不会写入单元掌握度。
 

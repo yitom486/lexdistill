@@ -6,7 +6,8 @@ import { localCards, localGrade, usesLocalReview } from '../../platform/local-re
 import { findStudyGoalOption } from '../../config/learner-profile-options.js';
 import { useDesktopProgress } from '../../queries/language-profile.js';
 import { studyCardFromRow } from '../../queries/cards-mistakes-questions.js';
-import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
+import { UserProfileModal } from '../UserProfileModal.js';
+import { refreshDesktopProgress, useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DesktopWindowControls } from '../DesktopWindowControls.js';
 import { FsrsCardStage } from '../FsrsCardStage.js';
 import { Button } from '../ui/button.js';
@@ -19,6 +20,14 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
   language: TrackLanguage;
   progress: ProgressQuery;
 }) {
+  const editing = useUserProfileStore(s => s.isProfileModalOpen);
+  const settings = useMutation({
+    networkMode: 'always',
+    retry: false,
+    meta: { reportsErrorInline: true },
+    mutationFn: () => refreshDesktopProgress(),
+    onSuccess: () => useUserProfileStore.getState().setProfileModalOpen(true),
+  });
   const [revealed, setRevealed] = useState<Flashcard>();
   const queue = useQuery({
     queryKey: ['desktop', 'local-review', language],
@@ -50,14 +59,17 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
       await refresh();
     },
   });
-  const busy = grade.isPending || queue.isFetching;
+  const busy = grade.isPending || queue.isFetching || settings.isPending || editing;
   const failure = grade.error ?? queue.error;
   const { profile, dailyTask } = progress.data!;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">本地复习</h1>
-        {onReturn && <Button variant="outline" disabled={busy} onClick={onReturn}>返回连接页</Button>}
+        <div className="flex gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => settings.mutate()}>学习设置</Button>
+          {onReturn && <Button variant="outline" disabled={busy} onClick={onReturn}>返回连接页</Button>}
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabsList>
@@ -69,6 +81,7 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
           待复习 {queue.data.dueCount} / 共 {queue.data.total} 张
         </span>}
       </div>
+      {settings.error && <p role="alert">{settings.error.message}</p>}
       <section aria-label="今日学习进度" className="space-y-1 rounded-2xl border border-line px-5 py-3 text-sm">
         <div className="flex flex-wrap justify-between gap-x-4">
           <span className="font-medium">{profile.displayName} · {findStudyGoalOption(profile.studyGoal, language)?.label ?? profile.studyGoal}</span>
@@ -126,6 +139,7 @@ export function LocalReview({ onReturn }: Navigation) {
         {selected && failure && <Button variant="outline" onClick={() => setSelected(undefined)}>返回当前语种</Button>}
         {onReturn && <Button variant="outline" onClick={onReturn}>返回连接页</Button>}
       </div>}
+      <UserProfileModal onSaved={() => setSelected(undefined)} />
     </main>
   );
 }

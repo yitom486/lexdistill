@@ -5,6 +5,7 @@ import { sound } from '../../utils/audio.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
+import { usesLocalReview } from '../../platform/local-review.js';
 import { fetchLanguageProfile } from '../../queries/language-profile.js';
 import { invalidateAllLearningQueries } from '../../queries/query-keys.js';
 
@@ -14,6 +15,7 @@ function draftFor(profile: LearnerProfile) {
     studyGoal: profile.studyGoal,
     conversationGoal: profile.studyGoal !== 'DAILY_CONVERSATION' && !!profile.conversationGoal,
     savedGoal: profile.studyGoal,
+    original: profile,
     hasExamDetails: profile.examDate != null || profile.examTargetScore != null,
   };
 }
@@ -21,6 +23,8 @@ function draftFor(profile: LearnerProfile) {
 type Draft = ReturnType<typeof draftFor>;
 
 export function useStartingPoint(profile: LearnerProfile) {
+  const [active] = useState(profile);
+  const networkMode = usesLocalReview(profile.userId) ? 'always' : 'online';
   const [track, setTrack] = useState(profile.targetLanguage);
   const [drafts, setDrafts] = useState<Partial<Record<TargetLanguageCode, Draft>>>(
     () => ({ [profile.targetLanguage]: draftFor(profile) }),
@@ -35,7 +39,7 @@ export function useStartingPoint(profile: LearnerProfile) {
   const finish = usePreferencesStore(s => s.completeOnboarding);
   const client = useQueryClient();
   const change = useMutation({
-    retry: false,
+    networkMode, retry: false,
     mutationFn: (lang: TargetLanguageCode) => fetchLanguageProfile(client, profile.userId, lang),
     onSuccess: saved => {
       setDrafts(current => ({ ...current, [saved.targetLanguage]: draftFor(saved) }));
@@ -43,14 +47,14 @@ export function useStartingPoint(profile: LearnerProfile) {
     },
   });
   const save = useMutation({
-    retry: false,
+    networkMode, retry: false,
     mutationFn: async (destination: 'TODAY' | 'RADAR') => {
       change.reset();
       const { learnerLevel, studyGoal, conversationGoal } = draft;
       const saved = await updateProfile({
         targetLanguage: track, learnerLevel, studyGoal,
         conversationGoal: studyGoal === 'DAILY_CONVERSATION' || conversationGoal,
-      });
+      }, { active, track: draft.original });
       if (!saved) throw new Error('学习档案保存失败，请检查学习服务连接后重试。');
       return destination;
     },

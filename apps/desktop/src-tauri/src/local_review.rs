@@ -4,7 +4,7 @@ use lexdistill_storage::desktop::{
     self,
     cards::{self, Language, Page, PageRequest},
     catalog::{Catalog, PrepareError},
-    progress::{self, Snapshot},
+    progress::{self, settings, Snapshot},
     Review, Schedule,
 };
 use std::{
@@ -54,6 +54,26 @@ pub async fn local_learning_progress(
     })
     .await
     .map_err(|_| "读取学习进度的任务异常结束。")?
+}
+
+#[tauri::command]
+pub async fn local_save_profile(app: AppHandle, edit: settings::Edit) -> Result<Snapshot, String> {
+    let path = gateway_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        catalog()?.verify(&path).map_err(setup_error)?;
+        settings::save(&path, OWNER, &edit, now()?).map_err(|error| {
+            match error {
+                desktop::Error::Stale | desktop::Error::NotFound => {
+                    "学习设置已变化，请关闭后重新打开再修改。"
+                }
+                desktop::Error::Invalid => "无法保存，请检查语种、学习目标、配额和考试信息。",
+                desktop::Error::Database(_) => "无法确认保存结果，请重新打开学习设置核对。",
+            }
+            .to_string()
+        })
+    })
+    .await
+    .map_err(|_| "保存学习设置的任务异常结束。")?
 }
 
 #[tauri::command]

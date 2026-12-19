@@ -6,6 +6,7 @@ export function progressFixture(language: TargetLanguageCode, cardsReviewedCount
   const goals = { dailyGoalQuizzes: 5, dailyGoalCards: language === 'ja' ? 8 : 10, streakDays: 3 };
   const profile: LearnerProfile = {
     userId, targetLanguage: language, displayName: '雪',
+    conversationGoal: false, examDate: null, examTargetScore: null,
     studyGoal: language === 'ja' ? 'JLPT_N3' : language === 'ko' ? 'TOPIK_I' : 'CET6',
     learnerLevel: 'NOVICE', overallLevel: '待评测', overallProficiency: 0,
     maxStreakDays: 5, lastActiveDate: null, retentionRate: 1,

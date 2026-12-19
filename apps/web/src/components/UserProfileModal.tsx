@@ -28,7 +28,7 @@ import {
 import { useUserProfileForm } from './user-profile/useUserProfileForm.js';
 import { DailyGoalSettings } from './user-profile/DailyGoalSettings.js';
 
-export function UserProfileModal() {
+export function UserProfileModal({ onSaved }: { onSaved?: () => void }) {
   const {
     isOpen,
     setOpen,
@@ -49,10 +49,10 @@ export function UserProfileModal() {
     setDailyGoalNewWords,
     wordLevels,
     setWordLevels,
-    isSaving,
+    isSaving, error,
     trackGoals,
     handleSave,
-  } = useUserProfileForm();
+  } = useUserProfileForm(onSaved);
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -70,7 +70,7 @@ export function UserProfileModal() {
                 </Badge>
               </DialogTitle>
               <DialogDescription className="text-xs text-ink-ghost">
-                各语种单独保存。可以同时练习日常交流和备考，目标分数不影响当前水平。
+                保存后，所选语种会成为主语种。各语种的目标和进度分别保留。
               </DialogDescription>
             </div>
           </div>
@@ -226,9 +226,11 @@ export function UserProfileModal() {
           />
         </div>
 
+        {error && <p role="alert" className="text-sm text-ink-rose-800-rose-200">{error}</p>}
         <DialogFooter className="gap-2 sm:gap-0 pt-2">
           <Button
             variant="outline"
+            disabled={isSaving}
             size="sm"
             onClick={() => {
               sound.playClick();

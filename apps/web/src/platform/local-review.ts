@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DailyTaskProgressSchema, FlashcardSchema, LearnerProfileSchema, TargetLanguageSchema, type CardReviewRating } from '@lexdistill/protocol';
+import { DailyTaskProgressSchema, FlashcardSchema, LearnerProfileSchema, TargetLanguageSchema, UpdateLearnerProfileSchema, type LearnerProfile, type CardReviewRating } from '@lexdistill/protocol';
 import type { TrackLanguage } from '../learning/learning-shell.js';
 import { DEFAULT_USER_ID } from '../queries/query-keys.js';
 import { detectTauri } from './capabilities.js';
@@ -30,7 +30,11 @@ const snapshotSchema = z.object({
 });
 
 export async function localProgress(language?: TrackLanguage) {
-  const result = snapshotSchema.safeParse(await invoke('local_learning_progress', { language: language ?? null }));
+  return parseProgress(await invoke('local_learning_progress', { language: language ?? null }), language);
+}
+
+function parseProgress(raw: unknown, language?: TrackLanguage) {
+  const result = snapshotSchema.safeParse(raw);
   if (result.success) {
     const { profile, dailyTask } = result.data;
     if (profile.userId === DEFAULT_USER_ID && dailyTask.userId === profile.userId &&
@@ -41,6 +45,37 @@ export async function localProgress(language?: TrackLanguage) {
     }
   }
   throw new Error('学习档案与今日进度不匹配，请重新读取。');
+}
+
+export interface ProfileBaseline {
+  active: LearnerProfile;
+  track: LearnerProfile;
+}
+
+export async function localSaveProfile({ active, track }: ProfileBaseline, updates: Partial<LearnerProfile>) {
+  const parsed = UpdateLearnerProfileSchema.strict().safeParse(updates);
+  if (!parsed.success) throw new Error('请检查昵称、目标分数、日期和每日目标。');
+  const { targetLanguage, ...changes } = parsed.data;
+  if (active.userId !== DEFAULT_USER_ID || track.userId !== DEFAULT_USER_ID || targetLanguage !== track.targetLanguage) {
+    throw new Error('学习档案已切换，请重新打开设置。');
+  }
+  // The global name belongs to the opening snapshot, even if a different
+  // language was fetched later. Never send counters or calculated levels.
+  const expected = UpdateLearnerProfileSchema.parse({
+    ...track, displayName: active.displayName, conversationGoal: track.conversationGoal ?? false,
+  });
+  const edit = { activeLanguage: active.targetLanguage, expected, changes };
+  const saved = parseProgress(await invoke('local_save_profile', { edit }), targetLanguage);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) continue;
+    const actual = saved.profile[key as keyof LearnerProfile];
+    const wanted = key === 'conversationGoal' && saved.profile.studyGoal === 'DAILY_CONVERSATION'
+      ? true : Array.isArray(value) ? [...new Set(value)] : value;
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+      throw new Error('保存回执与修改内容不匹配，请重新打开设置核对。');
+    }
+  }
+  return saved;
 }
 
 export async function localCards(language: TrackLanguage, dueOnly: boolean) {

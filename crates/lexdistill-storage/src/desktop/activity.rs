@@ -108,14 +108,7 @@ pub(super) fn record(
         streak_days=?3,max_streak_days=?4,last_active_date=?5,updated_at=?6 WHERE user_id=?1 AND language=?2",
         params![user,lang,profile.streak,profile.max,profile.last,iso])?)?;
     if active {
-        changed(tx.execute("UPDATE learner_profiles AS p SET
-          study_goal=l.study_goal,learner_level=l.learner_level,overall_level=l.overall_level,overall_proficiency=l.overall_proficiency,
-          streak_days=l.streak_days,max_streak_days=l.max_streak_days,last_active_date=l.last_active_date,retention_rate=l.retention_rate,
-          daily_goal_quizzes=l.daily_goal_quizzes,daily_goal_cards=l.daily_goal_cards,daily_goal_new_words=l.daily_goal_new_words,
-          word_level_filter_json=l.word_level_filter_json,total_study_minutes=l.total_study_minutes,
-          total_cards_reviewed=l.total_cards_reviewed,total_quizzes_answered=l.total_quizzes_answered,updated_at=l.updated_at
-          FROM learner_language_profiles AS l WHERE p.user_id=?1 AND p.target_language=?2 AND l.user_id=p.user_id AND l.language=p.target_language",
-          params![user,lang])?)?;
+        mirror_profile(tx, user, lang, None)?;
     }
     // The published schema has a non-unique lookup index. Fail closed on duplicate logs.
     tx.execute(
@@ -128,4 +121,20 @@ pub(super) fn record(
         intensity_level=?6,is_overtime_burst=?7,completed_at=CASE WHEN ?8 THEN ?9 ELSE completed_at END
         WHERE user_id=?1 AND language=?2 AND activity_date=?3",
         params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso])?)
+}
+
+pub(super) fn mirror_profile(
+    tx: &Transaction<'_>,
+    user: &str,
+    lang: &str,
+    name: Option<&str>,
+) -> Result<(), Error> {
+    changed(tx.execute("UPDATE learner_profiles AS p SET target_language=l.language,display_name=COALESCE(?3,p.display_name),
+          study_goal=l.study_goal,learner_level=l.learner_level,overall_level=l.overall_level,overall_proficiency=l.overall_proficiency,
+          streak_days=l.streak_days,max_streak_days=l.max_streak_days,last_active_date=l.last_active_date,retention_rate=l.retention_rate,
+          daily_goal_quizzes=l.daily_goal_quizzes,daily_goal_cards=l.daily_goal_cards,daily_goal_new_words=l.daily_goal_new_words,
+          word_level_filter_json=l.word_level_filter_json,total_study_minutes=l.total_study_minutes,
+          total_cards_reviewed=l.total_cards_reviewed,total_quizzes_answered=l.total_quizzes_answered,updated_at=l.updated_at
+          FROM learner_language_profiles AS l WHERE p.user_id=?1 AND l.user_id=p.user_id AND l.language=?2",
+          params![user,lang,name])?)
 }
