@@ -550,6 +550,7 @@ pub fn run() {
             backup::platform_backup_database,
             gateway_connection,
             local_review::local_learning_progress,
+            local_review::local_activity_history,
             local_review::local_save_profile,
             local_review::local_review_page,
             local_review::local_review_grade,

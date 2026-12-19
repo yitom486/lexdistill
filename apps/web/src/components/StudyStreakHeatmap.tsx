@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { LearnerProfile } from '@lexdistill/protocol';
 import { CalendarDays } from 'lucide-react';
 import { Button } from './ui/button.js';
 import { cn } from '../lib/utils.js';
@@ -21,10 +22,18 @@ export function StudyStreakHeatmap() {
 }
 
 function History() {
-  const { userId, targetLanguage, streakDays } = useUserProfileStore(s => s.profile);
+  const profile = useUserProfileStore(s => s.profile);
+  const manual = useManualActivity(profile.userId, profile.targetLanguage);
+  return <ActivityHistory profile={profile} manual={manual} />;
+}
+
+export function ActivityHistory({ profile, manual }: {
+  profile: LearnerProfile;
+  manual?: ReturnType<typeof useManualActivity>;
+}) {
+  const { userId, targetLanguage, streakDays } = profile;
   const setOpenProfile = useUserProfileStore(s => s.setProfileModalOpen);
   const history = useActivityHistoryQuery(HISTORY_DAYS, userId, targetLanguage);
-  const manual = useManualActivity(userId, targetLanguage);
   const [selectedId, select] = useState<string | null>(null);
 
   if (!history.data) {

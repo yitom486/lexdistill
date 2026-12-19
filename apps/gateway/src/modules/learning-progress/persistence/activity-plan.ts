@@ -38,6 +38,7 @@ import {
   skillMetrics,
 } from '@lexdistill/storage-sqlite';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
+import { TargetLanguageSchema } from '@lexdistill/protocol';
 import type { TrackLanguage } from '@lexdistill/shared';
 import { normalizeTrackLanguage } from '@lexdistill/shared';
 import {
@@ -143,10 +144,14 @@ export async function getActivityHistory(
   targetLanguage?: TrackLanguage | string
 ): Promise<Result<DailyTaskProgress[], BusinessError>> {
   try {
-    const profileRes = await deps.repo.getLearnerProfile(userId);
+    if (!Number.isInteger(days) || days < 1 || days > 366 ||
+        (targetLanguage !== undefined && !TargetLanguageSchema.safeParse(targetLanguage).success)) {
+      return err(new BusinessError('E_INVALID_INPUT', '学习历史需要有效语种和 1 至 366 天的范围。', 'VALIDATION'));
+    }
+    const profileRes = await deps.repo.getLearnerProfile(userId, targetLanguage);
     if (!isOk(profileRes)) return profileRes;
     const profile = profileRes.value;
-    const language: TrackLanguage = normalizeTrackLanguage(targetLanguage ?? profile.targetLanguage) ?? 'ja';
+    const language = profile.targetLanguage;
 
     const now = new Date();
     const dateList: string[] = [];
@@ -168,10 +173,15 @@ export async function getActivityHistory(
           gte(studyActivityLogs.activityDate, earliestDate),
           lte(studyActivityLogs.activityDate, latestDate)
         )
-      );
+      )
+      .limit(days + 1);
 
+    const dates = new Set(dateList);
     const logMap = new Map<string, (typeof rows)[0]>();
     for (const r of rows) {
+      if (!dates.has(r.activityDate) || logMap.has(r.activityDate)) {
+        return err(new BusinessError('E_ACTIVITY_DATE', '学习记录日期无效或重复。', 'DATABASE'));
+      }
       logMap.set(r.activityDate, r);
     }
 

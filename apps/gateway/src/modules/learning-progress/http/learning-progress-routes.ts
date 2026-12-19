@@ -70,7 +70,7 @@ export function createLearningProgressRoutes(deps: Dependencies) {
   // 2.5 历史足迹热力图 (查询最近 N 天真实 SQLite 打卡记录)
   .get('/api/task/history/:userId', async (c) => {
     const userId = c.req.param('userId');
-    const days = Number(c.req.query('days')) || 28;
+    const days = Number(c.req.query('days') ?? 28);
     const lang = c.req.query('lang');
     const res = await deps.repo.getActivityHistory(userId, days, lang);
     if (isOk(res)) return c.json(res.value);

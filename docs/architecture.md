@@ -18,7 +18,9 @@
 
 桌面端通过 [Rust 学习进度查询](../crates/lexdistill-storage/src/desktop/progress.rs)在同一个 SQLite 事务中读取档案及 UTC 当日活动。省略语种时使用主档案的当前语种。已有档案只读，缺失时按评分事务的默认值初始化，重复活动行会使请求失败并回滚。宿主确定账户、文件和时钟，查询时 WebView 只可指定查看的语种。
 
-[完整模式和本地复习](../apps/web/src/queries/language-profile.ts)按作用域分别缓存。完整模式同步到原有档案状态。本地复习临时切换语种，不修改主档案。两种入口都在 UTC 跨日及窗口恢复时刷新。学习历史、技能雷达和今日学习计划仍走 Gateway。
+[完整模式和本地复习](../apps/web/src/queries/language-profile.ts)按作用域分别缓存。完整模式同步到原有档案状态。本地复习临时切换语种，不修改主档案。两种入口都在 UTC 跨日及窗口恢复时刷新。技能雷达和今日学习计划仍走 Gateway。
+
+默认桌面档案在学情页和本地复习中共用[学习历史查询](../apps/web/src/queries/activity-history.ts)。Rust 在同一个事务内读取所选语种的目标、连续天数和日期范围内的活动，使用宿主时钟，按 UTC 日期升序返回截至当日的记录。查询范围为 1 至 366 天，日历显示最近 28 天。缺少记录的日期按零活动显示，不写入活动表。重复或无效日期会使查询失败。目标和连续天数取该语种当前值，历史达标状态沿用当日记录。浏览器和其他档案继续用 [Gateway 接口](../apps/gateway/src/modules/learning-progress/persistence/activity-plan.ts)。本地复习只展示明细，手动补记仍需 Gateway。
 
 当前语种由主档案指示，语种行保留自己的历史水平、考试目标、日常交流设置、可选目标分与考试日期。默认桌面档案在完整模式和本地复习中都由 [Rust 保存设置](../crates/lexdistill-storage/src/desktop/progress/settings.rs)。宿主传入账户、路径和时间。表单提交打开时的主语种、昵称、所选语种原有设置和修改内容。Rust 在 SQLite 写事务内核对原值，拒绝冲突，保留并发复习产生的最新计数。语种行、主档案镜像和当日进度回读在同一个事务中完成。重复提交相同目标时直接返回当前快照。浏览器、其他档案及网关接口仍使用 [Gateway 档案更新](../apps/gateway/src/modules/learning-progress/persistence/profile.ts)。
 

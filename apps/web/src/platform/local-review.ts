@@ -78,6 +78,10 @@ export async function localSaveProfile({ active, track }: ProfileBaseline, updat
   return saved;
 }
 
+export function localActivityHistory(language: TrackLanguage, days: number): Promise<unknown> {
+  return invoke('local_activity_history', { language, days });
+}
+
 export async function localCards(language: TrackLanguage, dueOnly: boolean) {
   const request = { language, dueOnly, limit: dueOnly ? 1 : 500, offset: 0 };
   const result = pageSchema.safeParse(await invoke('local_review_page', { request }));

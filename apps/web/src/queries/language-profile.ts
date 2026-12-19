@@ -22,6 +22,11 @@ export function fetchLanguageProfile(client: QueryClient, userId: string, lang: 
   });
 }
 
+export function untilNextLearningDay(day: string | undefined) {
+  if (!day) return false;
+  return Math.max(1000, Date.parse(day + 'T00:00:00Z') + 86_400_000 - Date.now());
+}
+
 /** Invalidate with DAILY_TASK after activity. Only the full app updates the persisted profile. */
 export function useDesktopProgress(userId: string, mode: 'app' | 'review', language?: TargetLanguageCode) {
   return useQuery({
@@ -33,11 +38,6 @@ export function useDesktopProgress(userId: string, mode: 'app' | 'review', langu
     refetchOnWindowFocus: true,
     gcTime: 0,
     queryFn: ({ signal }) => mode === 'app' ? refreshDesktopProgress(signal) : localProgress(language),
-    refetchInterval: query => {
-      const day = query.state.data?.dailyTask.activityDate;
-      if (!day || query.state.error) return false;
-      const next = Date.parse(day + 'T00:00:00Z') + 86_400_000;
-      return Math.max(1000, next - Date.now());
-    },
+    refetchInterval: query => query.state.error ? false : untilNextLearningDay(query.state.data?.dailyTask.activityDate),
   });
 }

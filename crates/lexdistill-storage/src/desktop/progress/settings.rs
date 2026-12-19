@@ -119,8 +119,7 @@ pub fn save(path: &Path, user: &str, edit: &Edit, now_ms: i64) -> Result<Snapsho
     let iso = timestamp(now_ms)?;
     let date = DateTime::from_timestamp_millis(now_ms)
         .ok_or(Error::Invalid)?
-        .date_naive()
-        .to_string();
+        .date_naive();
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(Duration::from_millis(1500))?;
     db.pragma_update(None, "foreign_keys", true)?;

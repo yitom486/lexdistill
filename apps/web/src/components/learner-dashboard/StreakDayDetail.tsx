@@ -4,7 +4,7 @@ import type { useManualActivity } from '../../queries/activity-history.js';
 
 interface Props {
   day: HistoryDay;
-  manual: ReturnType<typeof useManualActivity>;
+  manual: ReturnType<typeof useManualActivity> | undefined;
   onOpenProfile: () => void;
   onClose: () => void;
 }
@@ -22,7 +22,7 @@ export function StreakDayDetail({ day, manual, onOpenProfile, onClose }: Props) 
         </div>
         <Button variant="ghost" size="sm" onClick={onClose}>关闭</Button>
       </div>
-      {day.today && <>
+      {day.today && manual && <>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-mute">手动补记已完成的练习</span>
           <Button variant="outline" size="sm" disabled={manual.pending} onClick={() => manual.record('quizzes', day.id)}>答题+1</Button>

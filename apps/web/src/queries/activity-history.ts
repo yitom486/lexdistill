@@ -1,10 +1,12 @@
 import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { DailyTaskProgressSchema, type TargetLanguageCode } from '@lexdistill/protocol';
+import { DailyTaskProgressSchema, type DailyTaskProgress, type TargetLanguageCode } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { sound } from '../utils/audio.js';
 import { fireGoldenBurstConfetti, fireTaskCompletedConfetti } from '../utils/confetti.js';
+import { localActivityHistory, usesLocalReview } from '../platform/local-review.js';
+import { untilNextLearningDay } from './language-profile.js';
 import { QUERY_KEYS } from './query-keys.js';
 
 function parseActivity(value: unknown, userId: string, language: TargetLanguageCode) {
@@ -19,9 +21,29 @@ function parseActivity(value: unknown, userId: string, language: TargetLanguageC
 }
 
 export function useActivityHistoryQuery(days: number, userId: string, language: TargetLanguageCode) {
-  return useQuery({
+  const local = usesLocalReview(userId);
+  return useQuery<DailyTaskProgress[]>({
     queryKey: [...QUERY_KEYS.ACTIVITY_HISTORY, userId, days, language],
+    ...(local ? {
+      networkMode: 'always' as const,
+      retry: false,
+      gcTime: 0,
+      refetchOnWindowFocus: true,
+    } : {}),
+    refetchInterval: query => local && !query.state.error
+      ? untilNextLearningDay(query.state.data?.at(-1)?.activityDate) : false,
     queryFn: async ({ signal }) => {
+      if (local) {
+        const data = await localActivityHistory(language, days);
+        if (!Array.isArray(data) || data.length !== days) throw new Error('学习记录天数不符。');
+        const now = Date.now();
+        return data.map((item, i) => {
+          const row = parseActivity(item, userId, language);
+          const expected = new Date(now - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+          if (row.activityDate !== expected) throw new Error('学习记录日期不连续或已过期。');
+          return row;
+        });
+      }
       const url = new URL(`${GATEWAY_BASE_URL}/api/task/history/${encodeURIComponent(userId)}`);
       url.searchParams.set('days', String(days));
       url.searchParams.set('lang', language);
@@ -33,7 +55,7 @@ export function useActivityHistoryQuery(days: number, userId: string, language: 
       if (new Set(rows.map(row => row.activityDate)).size !== rows.length) throw new Error('学习记录日期重复。');
       return rows;
     },
-    staleTime: 30_000,
+    staleTime: local ? 0 : 30_000,
   });
 }
 

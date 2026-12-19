@@ -104,6 +104,25 @@ describe('活动历史回读', () => {
     repo = new DrizzleLearnerRepository(':memory:');
   });
 
+  it('活动历史按所选语种读取目标，不改变主语种，也不覆盖重复记录', async () => {
+    const user = 'history';
+    expect((await repo.updateLearnerProfile(user, { targetLanguage: 'ja', dailyGoalCards: 29 })).ok).toBe(true);
+    expect((await repo.updateLearnerProfile(user, { targetLanguage: 'en', dailyGoalCards: 6 })).ok).toBe(true);
+    const selected = await repo.getActivityHistory(user, 2, 'ja');
+    if (!selected.ok) throw selected.error;
+    expect(selected.value.map(day => day.dailyGoalCards)).toEqual([29, 29]);
+    const active = await repo.getActivityHistory(user, 1);
+    if (!active.ok) throw active.error;
+    expect(active.value[0]?.language).toBe('en');
+    expect((await repo.getActivityHistory(user, 0, 'ja')).ok).toBe(false);
+    expect((await repo.getActivityHistory(user, 1.5, 'ja')).ok).toBe(false);
+    expect((await repo.getActivityHistory(user, 1, 'xx')).ok).toBe(false);
+    const date = active.value[0]!.activityDate;
+    repo.getRawDb().run(`INSERT INTO study_activity_logs (id,user_id,language,activity_date)
+      VALUES ('first',?,'ja',?),('second',?,'ja',?)`, [user, date, user, date]);
+    expect((await repo.getActivityHistory(user, 2, 'ja')).ok).toBe(false);
+  });
+
   it('recordDailyActivity 当日行可在 getActivityHistory 中找到', async () => {
     expect(isOk(await repo.recordDailyActivity('u_hist', { quizzes: 2, cards: 3 }))).toBe(true);
     const history = await repo.getActivityHistory('u_hist', 28);

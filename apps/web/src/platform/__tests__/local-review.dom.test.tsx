@@ -21,19 +21,30 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
   const calls: string[] = [];
   let japaneseReviews = 4;
   let mismatch = false;
+  let malformed = true;
   let grades = 0;
   let saved = false;
   let replaced = false;
   const now = Date.now();
   const fsrs = { state: 'NEW', stability: 0, difficulty: 0, reps: 0, lapses: 0, dueAt: new Date(now).toISOString() };
   const card = { id: 'first', type: 'VOCABULARY', userId: 'student_web_01', language: 'en', front: 'water', back: '水', tags: [], fsrs };
-  const invoke = async (name: string, args: { language?: 'ja' | 'en' | 'ko' | null; request?: { language: string }; review?: unknown } = {}) => {
+  const invoke = async (name: string, args: { language?: 'ja' | 'en' | 'ko' | null; days?: number; request?: { language: string }; review?: unknown } = {}) => {
     if (name === 'gateway_connection') return null;
     if (name === 'local_learning_progress') {
       const language = args.language ?? 'ja';
       const result = progressFixture(language, language === 'ja' ? japaneseReviews : Number(saved));
       if (mismatch) result.dailyTask.userId = 'another';
       return result;
+    }
+    if (name === 'local_activity_history') {
+      const lang = args.language!;
+      expect(args).toEqual({ language: lang, days: 28 });
+      const cards = lang === 'ja' ? japaneseReviews : Number(saved);
+      return Array.from({ length: 28 }, (_, i) => ({
+        ...progressFixture(lang, i === 27 ? cards : 0).dailyTask,
+        activityDate: new Date(now - (malformed ? 0 : 27 - i) * 86_400_000).toISOString().slice(0, 10),
+        quizzesCount: 0,
+      }));
     }
     if (name === 'local_review_page') {
       if (args.request?.language === 'ja') return { total: 0, dueCount: 0, nextDueAtMs: null, cards: [] };
@@ -54,6 +65,11 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     for (let i = 0; i < 120 && !doc.body.textContent?.includes(text); i++) await act(async () => { await Bun.sleep(10); });
     expect(doc.body.textContent).toContain(text);
   };
+  async function click(text: string) {
+    const button = Array.from(doc.querySelectorAll('button')).find(b => b.textContent === text);
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+  }
   async function flipAndRate() {
     await wait('water');
     await act(async () => (doc.querySelector('.fsrs-card-stage') as HTMLElement).click());
@@ -70,11 +86,22 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await wait('今日复习 4 / 8');
     await wait('这个语种还没有卡片');
     expect(doc.body.textContent).toContain('JLPT N3');
+    await click('学习历史');
+    await wait('学习足迹读取失败');
+    malformed = false;
+    await click('重试');
+    await wait('闪卡 4 / 8');
+    await act(async () => doc.querySelector<HTMLButtonElement>('[aria-current="date"]')!.click());
+    await wait('复习闪卡 4 张');
+    expect(doc.body.textContent).not.toContain('手动补记');
     expect(doc.body.textContent).not.toContain('rain');
     const english = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '英语');
     await act(async () => english!.click());
     await wait('今日复习 0 / 10');
     await wait('rain');
+    await click('学习历史');
+    await wait('闪卡 0 / 10');
+    expect(doc.body.textContent).not.toContain('复习闪卡 4 张');
     await act(async () => (doc.querySelector('.fsrs-card-stage') as HTMLElement).click());
     replaced = true;
     await act(async () => client.invalidateQueries({ queryKey: ['desktop', 'local-review'] }));
@@ -86,6 +113,7 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await flipAndRate();
     await wait('当前没有到期卡片');
     await wait('今日复习 1 / 10');
+    await wait('闪卡 1 / 10');
     const japanese = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '日语');
     await act(async () => japanese!.click());
     await wait('这个语种还没有卡片');

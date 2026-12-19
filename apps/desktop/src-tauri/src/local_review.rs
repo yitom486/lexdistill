@@ -4,7 +4,7 @@ use lexdistill_storage::desktop::{
     self,
     cards::{self, Language, Page, PageRequest},
     catalog::{Catalog, PrepareError},
-    progress::{self, settings, Snapshot},
+    progress::{self, settings, DailyTask, Snapshot},
     Review, Schedule,
 };
 use std::{
@@ -54,6 +54,22 @@ pub async fn local_learning_progress(
     })
     .await
     .map_err(|_| "读取学习进度的任务异常结束。")?
+}
+
+#[tauri::command]
+pub async fn local_activity_history(
+    app: AppHandle,
+    language: Language,
+    days: u32,
+) -> Result<Vec<DailyTask>, String> {
+    let path = gateway_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        catalog()?.verify(&path).map_err(setup_error)?;
+        progress::history(&path, OWNER, language, days, now()?)
+            .map_err(|_| "无法读取学习历史，请检查学习库后重试。".to_string())
+    })
+    .await
+    .map_err(|_| "读取学习历史的任务异常结束。")?
 }
 
 #[tauri::command]

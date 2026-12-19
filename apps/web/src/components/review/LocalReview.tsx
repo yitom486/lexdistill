@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CardReviewRating, Flashcard } from '@lexdistill/protocol';
 import { normalizeTrackLanguage, type TrackLanguage } from '../../learning/learning-shell.js';
 import { localCards, localGrade, usesLocalReview } from '../../platform/local-review.js';
 import { findStudyGoalOption } from '../../config/learner-profile-options.js';
 import { useDesktopProgress } from '../../queries/language-profile.js';
 import { studyCardFromRow } from '../../queries/cards-mistakes-questions.js';
+import { QUERY_KEYS } from '../../queries/query-keys.js';
+import { ActivityHistory } from '../StudyStreakHeatmap.js';
 import { UserProfileModal } from '../UserProfileModal.js';
 import { refreshDesktopProgress, useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DesktopWindowControls } from '../DesktopWindowControls.js';
@@ -20,6 +22,8 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
   language: TrackLanguage;
   progress: ProgressQuery;
 }) {
+  const client = useQueryClient();
+  const [showHistory, setShowHistory] = useState(false);
   const editing = useUserProfileStore(s => s.isProfileModalOpen);
   const settings = useMutation({
     networkMode: 'always',
@@ -42,7 +46,10 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
       return Math.max(1000, Math.min(2_147_483_647, page.nextDueAtMs - Date.now()));
     },
   });
-  const refresh = () => Promise.all([queue.refetch(), progress.refetch()]);
+  const refresh = () => Promise.all([
+    queue.refetch(), progress.refetch(),
+    client.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY }),
+  ]);
   const current = queue.data?.cards[0];
   // A refresh can advance the queue when another window submits a rating.
   const flipped = !!current && revealed === current;
@@ -67,6 +74,9 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">本地复习</h1>
         <div className="flex gap-2">
+          <Button variant="outline" aria-expanded={showHistory} onClick={() => setShowHistory(open => !open)}>
+            {showHistory ? '收起历史' : '学习历史'}
+          </Button>
           <Button variant="outline" disabled={busy} onClick={() => settings.mutate()}>学习设置</Button>
           {onReturn && <Button variant="outline" disabled={busy} onClick={onReturn}>返回连接页</Button>}
         </div>
@@ -94,6 +104,7 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
           {dailyTask.isGoalCompleted && <span className="text-accent-ink">今日已打卡</span>}
         </div>
       </section>
+      {showHistory && <ActivityHistory profile={profile} />}
       {failure ? <div className="space-y-4 rounded-2xl border border-line p-6 text-center">
         <p role="alert">{failure.message}</p>
         <Button disabled={busy} onClick={() => { grade.reset(); setRevealed(undefined); void refresh(); }}>重新读取</Button>

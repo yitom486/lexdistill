@@ -3,9 +3,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use std::process::Command;
 
-#[test]
-#[ignore = "runs the original Gateway repository against an isolated reference database"]
-fn profile_and_day_match_the_gateway_across_languages_and_midnight() {
+fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Value) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("native.db");
     let result = dir.path().join("progress.json");
@@ -19,7 +17,86 @@ fn profile_and_day_match_the_gateway_across_languages_and_midnight() {
             .unwrap()
             .success()
     );
-    let mut expected: Vec<Value> = serde_json::from_slice(&std::fs::read(result).unwrap()).unwrap();
+    let reference = serde_json::from_slice(&std::fs::read(result).unwrap()).unwrap();
+    (dir, path, reference)
+}
+
+#[test]
+#[ignore = "uses the real Gateway history on a frozen UTC day"]
+fn history_matches_each_track_and_rejects_ambiguous_days() {
+    let (_dir, path, reference) = fixture();
+    let user = "student_web_01";
+    let ms = |iso: &str| {
+        chrono::DateTime::parse_from_rfc3339(iso)
+            .unwrap()
+            .timestamp_millis()
+    };
+    let end = ms("2026-12-19T23:59:59.999Z");
+    let read = |lang, days, now| {
+        progress::history(&path, user, lang, days, now)
+            .map(|rows| serde_json::to_value(rows).unwrap())
+    };
+    for (i, lang) in [Language::Ja, Language::En, Language::Ko]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(read(lang, 28, end).unwrap(), reference["history"][i]);
+    }
+    let midnight = read(Language::Ja, 2, end + 1).unwrap();
+    assert_eq!(midnight[0]["cardsReviewedCount"], 7);
+    assert_eq!(midnight[1]["cardsReviewedCount"], 0);
+    assert_eq!(midnight[1]["activityDate"], "2026-12-20");
+    let leap = read(Language::Ko, 2, ms("2028-03-01T00:00:00Z")).unwrap();
+    assert_eq!(leap[0]["activityDate"], "2028-02-29");
+    assert_eq!(leap[0]["cardsReviewedCount"], 5);
+    assert!(read(Language::En, 0, end).is_err());
+    assert!(read(Language::En, 367, end).is_err());
+    assert_eq!(
+        read(Language::En, 366, end)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        366
+    );
+    let mut db = Connection::open(&path).unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute(
+        "UPDATE study_activity_logs SET cards_reviewed_count=88 WHERE id='a'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        read(Language::Ja, 1, end).unwrap()[0]["cardsReviewedCount"],
+        7
+    );
+    tx.rollback().unwrap();
+    db.execute("INSERT INTO study_activity_logs(id,user_id,language,activity_date) VALUES ('corrupt',?1,'ja','2026-11-31')",[user]).unwrap();
+    assert!(read(Language::Ja, 28, end).is_err());
+    db.execute(
+        "UPDATE study_activity_logs SET activity_date='2026-11-22' WHERE id='corrupt'",
+        [],
+    )
+    .unwrap();
+    assert!(read(Language::Ja, 28, end).is_err());
+    assert!(read(Language::Ja, 27, end).is_ok());
+    assert!(read(Language::En, 28, end).is_ok());
+    assert_eq!(
+        db.query_row(
+            "SELECT target_language FROM learner_profiles WHERE user_id=?1",
+            [user],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "ja"
+    );
+}
+
+#[test]
+#[ignore = "runs the original Gateway repository against an isolated reference database"]
+fn profile_and_day_match_the_gateway_across_languages_and_midnight() {
+    let (_dir, path, reference) = fixture();
+    let mut expected = reference["snapshots"].clone();
     let uid = "student_web_01";
     let end = chrono::DateTime::parse_from_rfc3339("2026-12-19T23:59:59.999Z")
         .unwrap()

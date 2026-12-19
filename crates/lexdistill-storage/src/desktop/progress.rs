@@ -6,7 +6,7 @@ use super::{
     cards::{Language, reader},
     timestamp,
 };
-use chrono::DateTime;
+use chrono::{DateTime, Days, NaiveDate};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -152,75 +152,130 @@ fn profile(tx: &Transaction<'_>, user: &str, lang: Language) -> Result<Option<Pr
         .optional()?)
 }
 
-fn with_activity(tx: &Transaction<'_>, profile: Profile, date: String) -> Result<Snapshot, Error> {
+fn activity_days(
+    tx: &Transaction<'_>,
+    profile: &Profile,
+    end: NaiveDate,
+    days: u32,
+) -> Result<Vec<DailyTask>, Error> {
+    let start = end
+        .checked_sub_days(Days::new(u64::from(days - 1)))
+        .ok_or(Error::Invalid)?;
+    let mut tasks: Vec<_> = start
+        .iter_days()
+        .take(days as usize)
+        .map(|date| DailyTask {
+            user_id: profile.user_id.clone(),
+            language: profile.settings.target_language,
+            daily_goal_cards: profile.settings.daily_goal_cards,
+            daily_goal_quizzes: profile.settings.daily_goal_quizzes,
+            streak_days: profile.streak_days,
+            activity_date: date.to_string(),
+            activity: Activity::default(),
+        })
+        .collect();
     let mut stmt = tx.prepare(
-        "SELECT * FROM study_activity_logs WHERE user_id=?1 AND language=?2 AND activity_date=?3 LIMIT 2",
+        "SELECT * FROM study_activity_logs WHERE user_id=?1 AND language=?2
+         AND activity_date BETWEEN ?3 AND ?4 ORDER BY activity_date LIMIT ?5",
     )?;
     let mut rows = stmt.query(params![
         profile.user_id,
         profile.settings.target_language.code(),
-        date
+        start.to_string(),
+        end.to_string(),
+        days + 1
     ])?;
-    let activity = if let Some(r) = rows.next()? {
-        let quizzes: u32 = r.get("quizzes_count")?;
-        let cards: u32 = r.get("cards_reviewed_count")?;
-        Activity {
-            quizzes_count: quizzes,
-            cards_reviewed_count: cards,
+    // The lookup index is not unique. Match each row to one canonical UTC date.
+    let mut remaining = tasks.iter_mut();
+    while let Some(r) = rows.next()? {
+        let date: String = r.get("activity_date")?;
+        let task = remaining
+            .find(|t| t.activity_date == date)
+            .ok_or(Error::Invalid)?;
+        task.activity = Activity {
+            quizzes_count: r.get("quizzes_count")?,
+            cards_reviewed_count: r.get("cards_reviewed_count")?,
             listening_minutes: r.get("listening_minutes")?,
             mistakes_resolved_count: r.get("mistakes_resolved_count")?,
             reading_count: r.get("reading_count")?,
             is_goal_completed: r.get("is_goal_completed")?,
             intensity_level: r.get("intensity_level")?,
-            is_overtime_burst: r.get::<_, bool>("is_overtime_burst")?
-                || u64::from(quizzes) * 2 >= u64::from(profile.settings.daily_goal_quizzes) * 3
-                || (quizzes > profile.settings.daily_goal_quizzes
-                    && cards > profile.settings.daily_goal_cards),
+            is_overtime_burst: r.get("is_overtime_burst")?,
             completed_at: r.get("completed_at")?,
+        };
+        if task.activity.intensity_level > 4 {
+            return Err(Error::Invalid);
         }
-    } else {
-        Activity::default()
-    };
-    if rows.next()?.is_some() {
-        return Err(Error::Invalid);
     }
-    let daily_task = DailyTask {
-        user_id: profile.user_id.clone(),
-        language: profile.settings.target_language,
-        daily_goal_cards: profile.settings.daily_goal_cards,
-        daily_goal_quizzes: profile.settings.daily_goal_quizzes,
-        streak_days: profile.streak_days,
-        activity_date: date,
-        activity,
-    };
+    Ok(tasks)
+}
+
+fn with_activity(
+    tx: &Transaction<'_>,
+    profile: Profile,
+    date: NaiveDate,
+) -> Result<Snapshot, Error> {
+    let mut daily_task = activity_days(tx, &profile, date, 1)?
+        .pop()
+        .ok_or(Error::Invalid)?;
+    // Only today's live feedback considers the current goal. History keeps the logged flag.
+    let activity = &mut daily_task.activity;
+    activity.is_overtime_burst |= u64::from(activity.quizzes_count) * 2
+        >= u64::from(daily_task.daily_goal_quizzes) * 3
+        || (activity.quizzes_count > daily_task.daily_goal_quizzes
+            && activity.cards_reviewed_count > daily_task.daily_goal_cards);
     Ok(Snapshot {
         profile,
         daily_task,
     })
 }
 
-/// Viewing another language does not switch the active profile. Only a missing
-/// profile requires a write, using the same first-run defaults as a rating.
+pub fn history(
+    path: &Path,
+    user: &str,
+    language: Language,
+    days: u32,
+    now_ms: i64,
+) -> Result<Vec<DailyTask>, Error> {
+    if !(1..=366).contains(&days) {
+        return Err(Error::Invalid);
+    }
+    with_profile(path, user, Some(language), now_ms, |tx, profile, date| {
+        activity_days(tx, &profile, date, days)
+    })
+}
+
 pub fn snapshot(
     path: &Path,
     user: &str,
     requested: Option<Language>,
     now_ms: i64,
 ) -> Result<Snapshot, Error> {
+    with_profile(path, user, requested, now_ms, with_activity)
+}
+
+/// Viewing another language does not switch the active profile. Only a missing
+/// profile requires a write, using the same first-run defaults as a rating.
+fn with_profile<T>(
+    path: &Path,
+    user: &str,
+    requested: Option<Language>,
+    now_ms: i64,
+    read: impl FnOnce(&Transaction<'_>, Profile, NaiveDate) -> Result<T, Error>,
+) -> Result<T, Error> {
     if user.trim().is_empty() {
         return Err(Error::Invalid);
     }
     let date = DateTime::from_timestamp_millis(now_ms)
         .ok_or(Error::Invalid)?
-        .date_naive()
-        .to_string();
+        .date_naive();
     {
         let mut db = reader(path)?;
         let tx = db.transaction()?;
         if let Some(current) = active(&tx, user)?
             && let Some(p) = profile(&tx, user, requested.unwrap_or(current))?
         {
-            return with_activity(&tx, p, date);
+            return read(&tx, p, date);
         }
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -230,7 +285,7 @@ pub fn snapshot(
     let language = requested.or(active(&tx, user)?).unwrap_or(Language::En);
     ensure_profiles(&tx, user, language.code(), &timestamp(now_ms)?)?;
     let p = profile(&tx, user, language)?.ok_or(Error::Invalid)?;
-    let result = with_activity(&tx, p, date)?;
+    let result = read(&tx, p, date)?;
     tx.commit()?;
     Ok(result)
 }
