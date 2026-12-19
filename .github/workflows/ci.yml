@@ -69,6 +69,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -89,6 +91,19 @@ jobs:
         run: echo "LEXDISTILL_PDF_DOWNLOAD_CACHE=$RUNNER_TEMP/pdf-archives" >> "$GITHUB_ENV"
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
+
+      - name: Verify standalone Rust scheduling and TypeScript replay
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          deps=$(cargo tree --locked -p lexdistill-core --edges normal,build --target all --prefix none)
+          if grep -Eq '^(tauri|tauri[-_][^ ]+|gpui|gpui-kit|flutter_rust_bridge) ' <<< "$deps"; then
+            echo 'Keep UI dependencies in the host adapter.'
+            exit 1
+          fi
+          cargo test --locked --workspace
+          cargo test --locked -p lexdistill-core --test parity -- --ignored --nocapture
+          bunx tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --allowImportingTsExtensions --skipLibCheck --target ESNext --moduleResolution bundler --module ESNext --types bun crates/lexdistill-core/tests/reference.ts
 
       - name: Typecheck
         run: |
