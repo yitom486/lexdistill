@@ -1,4 +1,5 @@
 //! Profile and daily counters are read from one SQLite snapshot. The host owns the clock.
+pub mod manual;
 pub mod settings;
 use super::{
     Error,
@@ -7,12 +8,10 @@ use super::{
     timestamp,
 };
 use chrono::{DateTime, Days, NaiveDate};
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use settings::Settings;
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,8 +277,7 @@ fn with_profile<T>(
             return read(&tx, p, date);
         }
     }
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.busy_timeout(Duration::from_millis(1500))?;
+    let mut db = super::writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Recheck after acquiring the writer lock in case another window switched tracks.
     let language = requested.or(active(&tx, user)?).unwrap_or(Language::En);

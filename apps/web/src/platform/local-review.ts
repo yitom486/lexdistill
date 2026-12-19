@@ -78,6 +78,15 @@ export async function localSaveProfile({ active, track }: ProfileBaseline, updat
   return saved;
 }
 
+export function localRecordActivity(entry: {
+  language: TrackLanguage;
+  date: string;
+  kind: 'quizzes' | 'cards';
+  expectedCount: number;
+}): Promise<unknown> {
+  return invoke('local_record_activity', { entry });
+}
+
 export function localActivityHistory(language: TrackLanguage, days: number): Promise<unknown> {
   return invoke('local_activity_history', { language, days });
 }

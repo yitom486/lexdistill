@@ -5,7 +5,7 @@ import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { sound } from '../utils/audio.js';
 import { fireGoldenBurstConfetti, fireTaskCompletedConfetti } from '../utils/confetti.js';
-import { localActivityHistory, usesLocalReview } from '../platform/local-review.js';
+import { localActivityHistory, localRecordActivity, usesLocalReview } from '../platform/local-review.js';
 import { untilNextLearningDay } from './language-profile.js';
 import { QUERY_KEYS } from './query-keys.js';
 
@@ -59,14 +59,27 @@ export function useActivityHistoryQuery(days: number, userId: string, language: 
   });
 }
 
-export function useManualActivity(userId: string, language: TargetLanguageCode) {
+type ManualEntry = { kind: 'quizzes' | 'cards'; date: string; expectedCount: number };
+
+export function useManualActivity(userId: string, language: TargetLanguageCode, mode: 'app' | 'review') {
+  const local = usesLocalReview(userId);
   const client = useQueryClient();
   const locked = useRef(false);
   const mutation = useMutation({
     retry: false,
     networkMode: 'always',
-    mutationFn: async ({ kind, date }: { kind: 'quizzes' | 'cards'; date: string }) => {
+    meta: { reportsErrorInline: true },
+    mutationFn: async ({ kind, date, expectedCount }: ManualEntry) => {
       if (date !== new Date().toISOString().slice(0, 10)) throw new Error('学习日已切换，请刷新。');
+      if (local) {
+        const raw = await localRecordActivity({ language, date, kind, expectedCount });
+        const saved = parseActivity(raw, userId, language);
+        const count = kind === 'cards' ? saved.cardsReviewedCount : saved.quizzesCount;
+        if (saved.activityDate !== date || count !== expectedCount + 1) {
+          throw new Error('补记回执不符，请核对最新记录。');
+        }
+        return saved;
+      }
       const res = await fetch(`${GATEWAY_BASE_URL}/api/task/activity/${encodeURIComponent(userId)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [kind]: 1, date, language }),
@@ -79,6 +92,8 @@ export function useManualActivity(userId: string, language: TargetLanguageCode) 
       return saved;
     },
     onSuccess: saved => {
+      // A temporary review language must not replace the active profile in the store.
+      if (mode === 'review') return;
       const current = useUserProfileStore.getState();
       if (current.profile.userId !== userId || current.profile.targetLanguage !== language) return;
       const previous = current.dailyTask;
@@ -101,11 +116,11 @@ export function useManualActivity(userId: string, language: TargetLanguageCode) 
   });
   return {
     pending: mutation.isPending,
-    failed: mutation.isError,
-    record(kind: 'quizzes' | 'cards', date: string) {
+    error: mutation.error?.message,
+    record(kind: ManualEntry['kind'], date: string, expectedCount: number) {
       if (locked.current) return;
       locked.current = true;
-      mutation.mutate({ kind, date }, { onSettled() { locked.current = false; } });
+      mutation.mutate({ kind, date, expectedCount }, { onSettled() { locked.current = false; } });
     },
   };
 }

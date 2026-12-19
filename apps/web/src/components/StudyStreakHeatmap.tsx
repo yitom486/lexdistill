@@ -17,21 +17,16 @@ const tones = [
 ];
 
 export function StudyStreakHeatmap() {
-  const { userId, targetLanguage } = useUserProfileStore(s => s.profile);
-  return <History key={JSON.stringify([userId, targetLanguage])} />;
-}
-
-function History() {
   const profile = useUserProfileStore(s => s.profile);
-  const manual = useManualActivity(profile.userId, profile.targetLanguage);
-  return <ActivityHistory profile={profile} manual={manual} />;
+  return <ActivityHistory key={JSON.stringify([profile.userId, profile.targetLanguage])} profile={profile} mode="app" />;
 }
 
-export function ActivityHistory({ profile, manual }: {
+export function ActivityHistory({ profile, mode }: {
   profile: LearnerProfile;
-  manual?: ReturnType<typeof useManualActivity>;
+  mode: 'app' | 'review';
 }) {
   const { userId, targetLanguage, streakDays } = profile;
+  const manual = useManualActivity(userId, targetLanguage, mode);
   const setOpenProfile = useUserProfileStore(s => s.setProfileModalOpen);
   const history = useActivityHistoryQuery(HISTORY_DAYS, userId, targetLanguage);
   const [selectedId, select] = useState<string | null>(null);
@@ -82,8 +77,8 @@ export function ActivityHistory({ profile, manual }: {
         })}
       </div>
       <p className="text-xs text-ink-mute">选择日期查看明细。颜色深浅反映答题和闪卡投入，单独的阅读、听力或订正也会标记。</p>
-      {selected && <StreakDayDetail day={selected} manual={manual}
-        onOpenProfile={() => setOpenProfile(true)} onClose={() => select(null)} />}
+      {selected && <StreakDayDetail day={selected} manual={history.isError ? undefined : manual}
+        onOpenProfile={mode === 'app' ? () => setOpenProfile(true) : undefined} onClose={() => select(null)} />}
     </section>
   );
 }

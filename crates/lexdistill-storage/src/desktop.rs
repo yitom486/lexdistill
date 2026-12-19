@@ -98,6 +98,13 @@ fn timestamp(ms: i64) -> Result<String, Error> {
         .to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
+fn writer(path: &Path) -> Result<Connection, Error> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.busy_timeout(Duration::from_millis(1500))?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    Ok(db)
+}
+
 /// Atomically grade an existing card. A stale request never advances its state.
 pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Error> {
     let Review {
@@ -112,9 +119,7 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
     }
     let now = DateTime::<Utc>::from_timestamp_millis(now_ms).ok_or(Error::Invalid)?;
     let iso = timestamp(now_ms)?;
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.busy_timeout(Duration::from_millis(1500))?;
-    db.pragma_update(None, "foreign_keys", true)?;
+    let mut db = writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (language, raw, valid): (String, String, bool) = tx
         .query_row(
@@ -155,7 +160,15 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
            grade.as_str().ok_or(Error::Invalid)?, raw, encoded, iso,
        ],
     )?)?;
-    activity::record(&tx, user_id, &language, now.date_naive(), &iso)?;
+    activity::record(
+        &tx,
+        user_id,
+        &language,
+        now.date_naive(),
+        &iso,
+        activity::Kind::Cards,
+        None,
+    )?;
     tx.commit()?;
     Ok(output)
 }

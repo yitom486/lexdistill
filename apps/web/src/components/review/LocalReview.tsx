@@ -104,7 +104,7 @@ function LocalQueue({ language, onReturn, progress }: Navigation & {
           {dailyTask.isGoalCompleted && <span className="text-accent-ink">今日已打卡</span>}
         </div>
       </section>
-      {showHistory && <ActivityHistory profile={profile} />}
+      {showHistory && <ActivityHistory profile={profile} mode="review" />}
       {failure ? <div className="space-y-4 rounded-2xl border border-line p-6 text-center">
         <p role="alert">{failure.message}</p>
         <Button disabled={busy} onClick={() => { grade.reset(); setRevealed(undefined); void refresh(); }}>重新读取</Button>

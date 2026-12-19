@@ -108,7 +108,8 @@ jobs:
           cargo test --locked -p lexdistill-storage --test queue -- --ignored
           cargo test --locked -p lexdistill-storage --test progress -- --ignored
           cargo test --locked -p lexdistill-storage --test settings -- --ignored
-          bunx tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --allowImportingTsExtensions --skipLibCheck --target ESNext --moduleResolution bundler --module ESNext --types bun crates/lexdistill-core/tests/reference.ts crates/lexdistill-storage/tests/mobile_contract.ts apps/gateway/scripts/check-desktop-review.ts crates/lexdistill-storage/tests/desktop_fixture.ts apps/desktop/scripts/review-catalog.ts crates/lexdistill-storage/tests/reopen_desktop.ts crates/lexdistill-storage/tests/progress_reference.ts crates/lexdistill-storage/tests/settings_reference.ts
+          cargo test --locked -p lexdistill-storage --test manual -- --ignored
+          bunx tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --allowImportingTsExtensions --skipLibCheck --target ESNext --moduleResolution bundler --module ESNext --types bun crates/lexdistill-core/tests/reference.ts crates/lexdistill-storage/tests/mobile_contract.ts apps/gateway/scripts/check-desktop-review.ts crates/lexdistill-storage/tests/desktop_fixture.ts apps/desktop/scripts/review-catalog.ts crates/lexdistill-storage/tests/reopen_desktop.ts crates/lexdistill-storage/tests/progress_reference.ts crates/lexdistill-storage/tests/settings_reference.ts crates/lexdistill-storage/tests/manual_reference.ts
 
       - name: Typecheck
         run: |

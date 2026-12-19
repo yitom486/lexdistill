@@ -47,12 +47,21 @@ pub(super) fn ensure_profiles(
     Ok(active == lang)
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Kind {
+    Cards,
+    Quizzes,
+}
+
 pub(super) fn record(
     tx: &Transaction<'_>,
     user: &str,
     lang: &str,
     date: NaiveDate,
     iso: &str,
+    kind: Kind,
+    expected: Option<u32>,
 ) -> Result<(), Error> {
     let active = ensure_profiles(tx, user, lang, iso)?;
     let today = date.to_string();
@@ -71,7 +80,7 @@ pub(super) fn record(
             })
         },
     )?;
-    let (quizzes, cards, was_complete): (i64, i64, bool) = tx
+    let (quizzes, cards, was_complete): (u32, u32, bool) = tx
         .query_row(
             "SELECT quizzes_count,cards_reviewed_count,is_goal_completed FROM study_activity_logs
         WHERE user_id=?1 AND language=?2 AND activity_date=?3",
@@ -80,8 +89,18 @@ pub(super) fn record(
         )
         .optional()?
         .unwrap_or_default();
-    let cards = cards.checked_add(1).ok_or(Error::Invalid)?;
-    let complete = quizzes >= profile.quizzes && cards >= profile.cards;
+    // A manual retry carries the original count for just the selected counter.
+    // Real ratings have already checked the card revision in this transaction.
+    let (add_cards, add_quizzes, original) = match kind {
+        Kind::Cards => (1, 0, cards),
+        Kind::Quizzes => (0, 1, quizzes),
+    };
+    if expected.is_some_and(|count| count != original) {
+        return Err(Error::Stale);
+    }
+    let cards = cards.checked_add(add_cards).ok_or(Error::Invalid)?;
+    let quizzes = quizzes.checked_add(add_quizzes).ok_or(Error::Invalid)?;
+    let complete = i64::from(quizzes) >= profile.quizzes && i64::from(cards) >= profile.cards;
     let first = complete && !was_complete;
     let ratio = (quizzes as f64 / profile.quizzes.max(1) as f64
         + cards as f64 / profile.cards.max(1) as f64)
@@ -104,9 +123,10 @@ pub(super) fn record(
         profile.max = profile.max.max(profile.streak);
         profile.last = Some(today.clone());
     }
-    changed(tx.execute("UPDATE learner_language_profiles SET total_cards_reviewed=total_cards_reviewed+1,
+    changed(tx.execute("UPDATE learner_language_profiles SET total_cards_reviewed=total_cards_reviewed+?7,
+        total_quizzes_answered=total_quizzes_answered+?8,
         streak_days=?3,max_streak_days=?4,last_active_date=?5,updated_at=?6 WHERE user_id=?1 AND language=?2",
-        params![user,lang,profile.streak,profile.max,profile.last,iso])?)?;
+        params![user,lang,profile.streak,profile.max,profile.last,iso,add_cards,add_quizzes])?)?;
     if active {
         mirror_profile(tx, user, lang, None)?;
     }
@@ -117,10 +137,10 @@ pub(super) fn record(
         (SELECT 1 FROM study_activity_logs WHERE user_id=?1 AND language=?2 AND activity_date=?3)",
         params![user, lang, today],
     )?;
-    changed(tx.execute("UPDATE study_activity_logs SET cards_reviewed_count=?4,is_goal_completed=?5,
+    changed(tx.execute("UPDATE study_activity_logs SET cards_reviewed_count=?4,quizzes_count=?10,is_goal_completed=?5,
         intensity_level=?6,is_overtime_burst=?7,completed_at=CASE WHEN ?8 THEN ?9 ELSE completed_at END
         WHERE user_id=?1 AND language=?2 AND activity_date=?3",
-        params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso])?)
+        params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso,quizzes])?)
 }
 
 pub(super) fn mirror_profile(

@@ -20,6 +20,9 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
   const doc = dom.dom.window.document;
   const calls: string[] = [];
   let japaneseReviews = 4;
+  let japaneseQuizzes = 0;
+  let englishExtras = 0;
+  const entries: unknown[] = [];
   let mismatch = false;
   let malformed = true;
   let grades = 0;
@@ -32,19 +35,34 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     if (name === 'gateway_connection') return null;
     if (name === 'local_learning_progress') {
       const language = args.language ?? 'ja';
-      const result = progressFixture(language, language === 'ja' ? japaneseReviews : Number(saved));
+      const result = progressFixture(language, language === 'ja' ? japaneseReviews : Number(saved) + englishExtras);
+      result.dailyTask.quizzesCount = language === 'ja' ? japaneseQuizzes : 0;
       if (mismatch) result.dailyTask.userId = 'another';
       return result;
     }
     if (name === 'local_activity_history') {
       const lang = args.language!;
       expect(args).toEqual({ language: lang, days: 28 });
-      const cards = lang === 'ja' ? japaneseReviews : Number(saved);
+      const cards = lang === 'ja' ? japaneseReviews : Number(saved) + englishExtras;
       return Array.from({ length: 28 }, (_, i) => ({
         ...progressFixture(lang, i === 27 ? cards : 0).dailyTask,
         activityDate: new Date(now - (malformed ? 0 : 27 - i) * 86_400_000).toISOString().slice(0, 10),
-        quizzesCount: 0,
+        quizzesCount: lang === 'ja' && i === 27 ? japaneseQuizzes : 0,
       }));
+    }
+    if (name === 'local_record_activity') {
+      entries.push(args);
+      if (entries.length === 1) {
+        japaneseQuizzes = 1; // Another window advanced the counter.
+        throw '学习日或计数已变化，本次未补记，请核对最新记录。';
+      }
+      if (entries.length === 2) {
+        japaneseQuizzes++;
+        return { ...progressFixture('ja', 4).dailyTask, quizzesCount: japaneseQuizzes };
+      }
+      if (entries.length === 3) return progressFixture('en', 9).dailyTask; // wrong count
+      englishExtras++;
+      return { ...progressFixture('en', 2).dailyTask, quizzesCount: 0 };
     }
     if (name === 'local_review_page') {
       if (args.request?.language === 'ja') return { total: 0, dueCount: 0, nextDueAtMs: null, cards: [] };
@@ -93,7 +111,17 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await wait('闪卡 4 / 8');
     await act(async () => doc.querySelector<HTMLButtonElement>('[aria-current="date"]')!.click());
     await wait('复习闪卡 4 张');
-    expect(doc.body.textContent).not.toContain('手动补记');
+    await wait('手动补记已完成的练习');
+    const date = new Date(now).toISOString().slice(0, 10);
+    const quiz = Array.from(doc.querySelectorAll('button')).find(b => b.textContent === '答题+1')!;
+    await act(async () => { quiz.click(); quiz.click(); });
+    await wait('本次未补记');
+    await wait('今日答题 1 / 5');
+    expect(entries).toEqual([{ entry: { language: 'ja', date, kind: 'quizzes', expectedCount: 0 } }]);
+    await click('答题+1');
+    await wait('今日答题 2 / 5');
+    await wait('答题 2 道');
+    expect(entries[1]).toEqual({ entry: { language: 'ja', date, kind: 'quizzes', expectedCount: 1 } });
     expect(doc.body.textContent).not.toContain('rain');
     const english = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '英语');
     await act(async () => english!.click());
@@ -114,6 +142,15 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await wait('当前没有到期卡片');
     await wait('今日复习 1 / 10');
     await wait('闪卡 1 / 10');
+    await act(async () => doc.querySelector<HTMLButtonElement>('[aria-current="date"]')!.click());
+    await click('卡片+1');
+    await wait('补记回执不符');
+    expect(doc.body.textContent).toContain('今日复习 1 / 10');
+    await click('卡片+1');
+    await wait('今日复习 2 / 10');
+    await wait('复习闪卡 2 张');
+    expect(entries[3]).toEqual({ entry: { language: 'en', date, kind: 'cards', expectedCount: 1 } });
+    expect(entries).toHaveLength(4);
     const japanese = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '日语');
     await act(async () => japanese!.click());
     await wait('这个语种还没有卡片');

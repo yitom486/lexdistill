@@ -3,10 +3,10 @@
 use super::{Language, Snapshot, active, profile, with_activity};
 use crate::desktop::{Error, activity::mirror_profile, changed, timestamp};
 use chrono::{DateTime, NaiveDate};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -120,9 +120,7 @@ pub fn save(path: &Path, user: &str, edit: &Edit, now_ms: i64) -> Result<Snapsho
     let date = DateTime::from_timestamp_millis(now_ms)
         .ok_or(Error::Invalid)?
         .date_naive();
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.busy_timeout(Duration::from_millis(1500))?;
-    db.pragma_update(None, "foreign_keys", true)?;
+    let mut db = crate::desktop::writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = active(&tx, user)?.ok_or(Error::Stale)?;
     let original = profile(&tx, user, lang)?.ok_or(Error::Stale)?;

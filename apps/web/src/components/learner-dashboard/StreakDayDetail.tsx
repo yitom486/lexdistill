@@ -5,7 +5,7 @@ import type { useManualActivity } from '../../queries/activity-history.js';
 interface Props {
   day: HistoryDay;
   manual: ReturnType<typeof useManualActivity> | undefined;
-  onOpenProfile: () => void;
+  onOpenProfile: (() => void) | undefined;
   onClose: () => void;
 }
 
@@ -25,12 +25,12 @@ export function StreakDayDetail({ day, manual, onOpenProfile, onClose }: Props) 
       {day.today && manual && <>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-mute">手动补记已完成的练习</span>
-          <Button variant="outline" size="sm" disabled={manual.pending} onClick={() => manual.record('quizzes', day.id)}>答题+1</Button>
-          <Button variant="outline" size="sm" disabled={manual.pending} onClick={() => manual.record('cards', day.id)}>卡片+1</Button>
-          <Button variant="ghost" size="sm" onClick={onOpenProfile}>目标设置</Button>
+          <Button variant="outline" size="sm" disabled={manual.pending} onClick={() => manual.record('quizzes', day.id, day.record?.quizzesCount ?? 0)}>答题+1</Button>
+          <Button variant="outline" size="sm" disabled={manual.pending} onClick={() => manual.record('cards', day.id, day.record?.cardsReviewedCount ?? 0)}>卡片+1</Button>
+          {onOpenProfile && <Button variant="ghost" size="sm" onClick={onOpenProfile}>目标设置</Button>}
         </div>
         {manual.pending && <p role="status">正在核对今日记录…</p>}
-        {manual.failed && <p role="alert">补记未确认，请先核对今日记录，避免重复补记。</p>}
+        {manual.error && <p role="alert">{manual.error}</p>}
       </>}
     </section>
   );
