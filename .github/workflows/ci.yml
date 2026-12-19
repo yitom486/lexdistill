@@ -103,7 +103,8 @@ jobs:
           fi
           cargo test --locked --workspace
           cargo test --locked -p lexdistill-core --test parity -- --ignored --nocapture
-          bunx tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --allowImportingTsExtensions --skipLibCheck --target ESNext --moduleResolution bundler --module ESNext --types bun crates/lexdistill-core/tests/reference.ts
+          cargo test --locked -p lexdistill-storage --test mobile_contract -- --ignored
+          bunx tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --allowImportingTsExtensions --skipLibCheck --target ESNext --moduleResolution bundler --module ESNext --types bun crates/lexdistill-core/tests/reference.ts crates/lexdistill-storage/tests/mobile_contract.ts
 
       - name: Typecheck
         run: |
@@ -118,6 +119,12 @@ jobs:
 
       - name: Build Web frontend
         run: bun run build:web
+
+      - name: Check the offline review host
+        run: |
+          bun run --filter @lexdistill/web build:mobile
+          cargo fmt --manifest-path apps/mobile/src-tauri/Cargo.toml --check
+          cargo check --locked --manifest-path apps/mobile/src-tauri/Cargo.toml --target-dir apps/desktop/src-tauri/target
 
       - name: Build Gateway sidecar
         run: bun run build:sidecar

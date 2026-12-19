@@ -4,6 +4,13 @@
 
 学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用[请求校验](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主注入遥测与 MCP 依赖。Gateway 独占教材提取调度，SQLite v002 在派发前登记请求，随后将提交回执与整章内容放进同一事务。重启后先核对[章节请求与回执](agent-runtime.md#章节请求与回执)。遥测记录不参与恢复。
 
+### Rust 学习核心和存储
+
+[学习核心](../crates/lexdistill-core)只计算排程。[存储库](../crates/lexdistill-storage/src)负责 SQLite 事务、在线快照和回放。两个库均可脱离 Tauri 编译和测试。宿主选择文件路径，处理用户交互和命令传输。
+
+- 桌面端通过 Rust 导出[单文件备份](db-backup-recovery.md)。只读回放按学习者检查每条事件的版本、输入和排程结果，供验收使用。桌面卡片、调度事件和每日活动仍由 Gateway 在一个事务中更新，HTTP 和 MCP 共用同一入口。
+- [手机预览](../apps/mobile/README.md)独立使用本机 SQLite 和 Rust 排程。卡片与复习记录不与桌面同步。Bun 用于前端构建和跨语言测试，手机运行时无需网关。
+
 ### 学习目标和今日活动
 
 当前语种由主档案指示，语种行保留自己的历史水平、考试目标、日常交流设置、可选目标分与考试日期。[档案更新](../apps/gateway/src/modules/learning-progress/persistence/profile.ts) 在同一事务内更新语种行与主表镜像。v003 保留原 studyGoal，仅将原来选择日常会话的档案开启交流目标。未设置的分数和日期保持空值，换考试时清除上一考试的分数和日期。旧版备份首次打开按版本前向升级。

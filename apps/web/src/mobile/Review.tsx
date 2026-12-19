@@ -1,21 +1,19 @@
 import { useState } from 'react';
 import { ArrowRight, BookOpen, Check, Layers, Plus, RefreshCw } from 'lucide-react';
-import { scheduleNextReview, initFsrsState } from '@lexdistill/learner-core';
 import type { CardReviewRating } from '@lexdistill/protocol';
 import { Button } from '../components/ui/button.js';
 import { Badge } from '../components/ui/badge.js';
 import { Progress } from '../components/ui/progress.js';
 import { AddCard } from './AddCard.js';
 import { rate, type ScheduledCard } from './deck.js';
-import { useDeck } from './useDeck.js';
+import { useDeck, useIntervals } from './useDeck.js';
 
 const grades = [
   ['AGAIN', '重来'], ['HARD', '困难'], ['GOOD', '良好'], ['EASY', '简单'],
 ] satisfies [CardReviewRating, string][];
 
-function interval(card: ScheduledCard, rating: CardReviewRating, now: Date) {
-  const after = scheduleNextReview(card.state ?? initFsrsState(now), rating, now);
-  const minutes = Math.max(1, Math.round((Date.parse(after.dueAt) - now.getTime()) / 60000));
+function interval(delay: number) {
+  const minutes = Math.max(1, Math.round(delay / 60000));
   if (minutes >= 1440) return Math.round(minutes / 1440) + ' 天';
   if (minutes >= 60) return Math.round(minutes / 60) + ' 小时';
   return minutes + ' 分钟';
@@ -27,7 +25,7 @@ function ReviewCard({ card, pending, onRate }: {
   onRate: (grade: CardReviewRating) => void;
 }) {
   const [revealed, setRevealed] = useState(false);
-  const now = new Date();
+  const preview = useIntervals(card, revealed);
   const lang = card.language === 'ja' ? '日语' : card.language === 'en' ? '英语' : '我的卡片';
   return (
     <>
@@ -49,12 +47,13 @@ function ReviewCard({ card, pending, onRate }: {
         </div>}
       </article>
       {revealed ? <section aria-label="回忆难度" className="space-y-3">
-        <p className="text-center text-xs text-ink-muted">选择回忆难度，下方为预计复习间隔</p>
+        <p className="text-center text-xs text-ink-muted">{preview.isError ? '暂时无法预估间隔，请重试。' : '选择回忆难度，下方为预计复习间隔'}</p>
+        {preview.isError && <Button variant="outline" onClick={() => void preview.refetch()}>重新预估</Button>}
         <div className="grid grid-cols-4 gap-2">
           {grades.map(([rating, label]) => (
             <Button key={rating} variant={rating === 'GOOD' ? 'default' : 'outline'}
-              className="h-16 flex-col gap-1 px-1 text-sm" disabled={pending} onClick={() => onRate(rating)}>
-              {label}<span className="text-xs font-normal">{interval(card, rating, now)}</span>
+              className="h-16 flex-col gap-1 px-1 text-sm" disabled={pending || !preview.data} onClick={() => onRate(rating)}>
+              {label}<span className="text-xs font-normal">{preview.data ? interval(preview.data[rating]) : '—'}</span>
             </Button>
           ))}
         </div>

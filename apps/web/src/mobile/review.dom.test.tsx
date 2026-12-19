@@ -10,23 +10,27 @@ test('断网时手机复习等写入确认才切卡，失败可重试', async ()
   const client = new QueryClient();
   const online = onlineManager.isOnline();
   onlineManager.setOnline(false);
-  const cards = [{ id: 'one', front: '明日', back: '明天', language: 'ja' }];
+  const cards = [{ id: 'one', front: '明日', back: '明天', language: 'ja', revision: 0, dueAtMs: null }];
   const reviews: unknown[] = [];
   let reads = 0;
   let rejectWrite = true;
   mockIPC((cmd, args) => {
     if (cmd === 'open_deck') {
       reads++;
-      return { cards, reviews };
+      return { cards };
+    }
+    if (cmd === 'preview_card') {
+      expect(args).toEqual({ cardId: 'one', revision: 0 });
+      return { AGAIN: 60000, HARD: 360000, GOOD: 660000, EASY: 86400000 };
     }
     if (cmd === 'rate_card' && args && 'review' in args) {
       if (rejectWrite) throw new Error('read-only');
       reviews.push(args.review);
-      return;
+      return { ...cards[0], revision: 1, dueAtMs: Date.now() + 660000 };
     }
     if (cmd === 'add_card' && args && 'card' in args) {
       expect(args.card).toMatchObject({ front: 'cat', back: '猫' });
-      return;
+      return { ...args.card as object, revision: 0, dueAtMs: null };
     }
     throw new Error('unexpected command ' + cmd);
   });
@@ -48,6 +52,7 @@ test('断网时手机复习等写入确认才切卡，失败可重试', async ()
     expect(dom.container.textContent).not.toContain('明天');
     await click('查看答案');
     await waitFor('明天');
+    await waitFor('11 分钟');
     await click('良好');
     await waitFor('保存结果尚未确认');
     expect(reviews).toHaveLength(0);
@@ -55,6 +60,7 @@ test('断网时手机复习等写入确认才切卡，失败可重试', async ()
     await click('重新读取');
     await click('查看答案');
     const readsBefore = reads;
+    await waitFor('11 分钟');
     await click('良好');
     await waitFor('当前卡片已完成');
     expect(reads).toBe(readsBefore);

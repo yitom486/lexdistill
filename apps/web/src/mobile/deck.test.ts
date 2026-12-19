@@ -1,40 +1,33 @@
 import { expect, test } from 'bun:test';
-import { scheduleNextReview, initFsrsState } from '@lexdistill/learner-core';
-import { loadDeck, queueAt, rate, starterCards } from './deck.js';
+import { intervals, loadDeck, queueAt, rate, receipt, starterCards } from './deck.js';
 
 const now = Date.UTC(2026, 11, 18, 3);
-const card = { id: 'one', front: '空', back: '天空' };
-const fixture = { cards: [card], reviews: [] };
+const card = { id: 'one', front: '空', back: '天空', revision: 0, dueAtMs: null };
+const next = now + 600000;
+const saved = { ...card, revision: 1, dueAtMs: next };
 
-test('opening a phone deck preserves FSRS learning steps, due time and revision', () => {
-  const first = queueAt(loadDeck(fixture), now).due[0]!;
-  const event = rate(first, 'GOOD', now);
-  const disk = JSON.stringify({ ...fixture, reviews: [event] });
-  const reopened = loadDeck(JSON.parse(disk));
-  const expected = scheduleNextReview(initFsrsState(new Date(now)), 'GOOD', new Date(now));
-  expect(reopened[0]?.state).toEqual(expected);
-  expect(queueAt(reopened, now).due).toHaveLength(0);
-  const next = Date.parse(expected.dueAt);
-  expect(queueAt(reopened, now).next).toBe(next);
+test('native due time and revision determine the next request', () => {
+  expect(rate(card, 'GOOD', now)).toEqual({ cardId: 'one', revision: 1, rating: 'GOOD', at: now });
+  const reopened = loadDeck({ cards: [receipt(saved, 'one', 1)] });
+  expect(queueAt(reopened, now)).toEqual({ due: [], next });
   const again = queueAt(reopened, next).due[0]!;
   expect(rate(again, 'AGAIN', next).revision).toBe(2);
   expect(() => rate(again, 'GOOD', now)).toThrow();
 });
 
-test('rejects malformed, orphaned and out-of-order ratings instead of resetting the deck', () => {
-  const event = { cardId: card.id, rating: 'HARD', at: now, revision: 1 };
-  for (const change of [{ cardId: 'unknown' }, { revision: 2 }, { rating: 'typo' }, { at: -1 }]) {
-    expect(() => loadDeck({ ...fixture, reviews: [{ ...event, ...change }] })).toThrow();
+test('invalid receipts cannot advance the local queue', () => {
+  for (const change of [{ id: 'unknown' }, { revision: 2 }, { dueAtMs: null }, { dueAtMs: -1 }]) {
+    expect(() => receipt({ ...saved, ...change }, 'one', 1)).toThrow();
   }
-  expect(() => loadDeck({ ...fixture, reviews: [event, event] })).toThrow();
+  expect(() => intervals.parse({ AGAIN: 60_000, HARD: 360_000, GOOD: 600_000 })).toThrow();
+  expect(() => loadDeck({ cards: [card, card] })).toThrow();
+  expect(() => loadDeck({ cards: [card], reviews: [] })).toThrow();
 });
 
-test('Japanese and English starter cards are fresh, and due reviews precede new cards', () => {
-  const deck = loadDeck({ cards: starterCards, reviews: [] });
+test('Japanese and English starter cards follow due reviews', () => {
+  const fresh = starterCards.map(item => ({ ...item, revision: 0, dueAtMs: null }));
+  const deck = loadDeck({ cards: [...fresh, saved] });
   expect(deck.some(c => c.language === 'ja')).toBe(true);
   expect(deck.some(c => c.language === 'en')).toBe(true);
-  expect(deck.every(c => c.revision === 0)).toBe(true);
-  const event = rate(deck[1]!, 'AGAIN', now);
-  const restored = loadDeck({ cards: starterCards, reviews: [event] });
-  expect(queueAt(restored, now + 86400000).due[0]?.id).toBe(event.cardId);
+  expect(queueAt(deck, next).due[0]?.id).toBe(saved.id);
 });
