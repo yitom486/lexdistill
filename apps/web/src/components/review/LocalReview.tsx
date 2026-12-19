@@ -3,6 +3,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { CardReviewRating, Flashcard } from '@lexdistill/protocol';
 import { normalizeTrackLanguage, type TrackLanguage } from '../../learning/learning-shell.js';
 import { localCards, localGrade, usesLocalReview } from '../../platform/local-review.js';
+import { findStudyGoalOption } from '../../config/learner-profile-options.js';
+import { useDesktopProgress } from '../../queries/language-profile.js';
 import { studyCardFromRow } from '../../queries/cards-mistakes-questions.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DesktopWindowControls } from '../DesktopWindowControls.js';
@@ -10,13 +12,20 @@ import { FsrsCardStage } from '../FsrsCardStage.js';
 import { Button } from '../ui/button.js';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs.js';
 
-function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?: (() => void) | undefined }) {
+type Navigation = { onReturn?: (() => void) | undefined };
+type ProgressQuery = ReturnType<typeof useDesktopProgress>;
+
+function LocalQueue({ language, onReturn, progress }: Navigation & {
+  language: TrackLanguage;
+  progress: ProgressQuery;
+}) {
   const [revealed, setRevealed] = useState<Flashcard>();
   const queue = useQuery({
     queryKey: ['desktop', 'local-review', language],
     queryFn: () => localCards(language, true),
     networkMode: 'always',
     staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
     refetchInterval: query => {
       const page = query.state.data;
@@ -24,6 +33,7 @@ function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?
       return Math.max(1000, Math.min(2_147_483_647, page.nextDueAtMs - Date.now()));
     },
   });
+  const refresh = () => Promise.all([queue.refetch(), progress.refetch()]);
   const current = queue.data?.cards[0];
   // A refresh can advance the queue when another window submits a rating.
   const flipped = !!current && revealed === current;
@@ -37,11 +47,12 @@ function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?
     retry: false,
     onSuccess: async () => {
       setRevealed(undefined);
-      await queue.refetch();
+      await refresh();
     },
   });
   const busy = grade.isPending || queue.isFetching;
   const failure = grade.error ?? queue.error;
+  const { profile, dailyTask } = progress.data!;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -58,9 +69,21 @@ function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?
           待复习 {queue.data.dueCount} / 共 {queue.data.total} 张
         </span>}
       </div>
+      <section aria-label="今日学习进度" className="space-y-1 rounded-2xl border border-line px-5 py-3 text-sm">
+        <div className="flex flex-wrap justify-between gap-x-4">
+          <span className="font-medium">{profile.displayName} · {findStudyGoalOption(profile.studyGoal, language)?.label ?? profile.studyGoal}</span>
+          <span className="text-ink-muted">{dailyTask.activityDate} UTC</span>
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+          <span>今日复习 {dailyTask.cardsReviewedCount} / {dailyTask.dailyGoalCards}</span>
+          <span>今日答题 {dailyTask.quizzesCount} / {dailyTask.dailyGoalQuizzes}</span>
+          <span>连续打卡 {dailyTask.streakDays} 天</span>
+          {dailyTask.isGoalCompleted && <span className="text-accent-ink">今日已打卡</span>}
+        </div>
+      </section>
       {failure ? <div className="space-y-4 rounded-2xl border border-line p-6 text-center">
         <p role="alert">{failure.message}</p>
-        <Button disabled={busy} onClick={() => { grade.reset(); setRevealed(undefined); void queue.refetch(); }}>重新读取</Button>
+        <Button disabled={busy} onClick={() => { grade.reset(); setRevealed(undefined); void refresh(); }}>重新读取</Button>
       </div> : current ? <FsrsCardStage
         key={current.id} card={studyCardFromRow(current)} cardFlipped={flipped} reviewPending={busy}
         onFlip={() => { if (!busy) setRevealed(flipped ? undefined : current); }}
@@ -69,7 +92,7 @@ function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?
         <div className="space-y-3 rounded-2xl border border-line p-8 text-center">
           <h2 className="text-lg font-semibold">{queue.data?.total ? '当前没有到期卡片' : '这个语种还没有卡片'}</h2>
           {queue.data?.nextDueAtMs && <p>下次复习 · {new Date(queue.data.nextDueAtMs).toLocaleString('zh-CN')}</p>}
-          <Button variant="outline" onClick={() => void queue.refetch()}>刷新队列</Button>
+          <Button variant="outline" onClick={() => void refresh()}>刷新队列</Button>
         </div>
       )}
       <p className="text-center text-sm text-ink-muted">评分保存在本机学习库。AI 导师、发音和导入需连接学习服务。</p>
@@ -77,23 +100,31 @@ function LocalQueue({ language, onReturn }: { language: TrackLanguage; onReturn?
   );
 }
 
-export function LocalReview({ onReturn }: { onReturn?: (() => void) | undefined }) {
-  const profile = useUserProfileStore(s => s.profile);
-  const [language, setLanguage] = useState(() => normalizeTrackLanguage(profile.targetLanguage));
+export function LocalReview({ onReturn }: Navigation) {
+  const userId = useUserProfileStore(s => s.profile.userId);
+  // An explicit local selection is temporary. Before that, follow SQLite, not the WebView cache.
+  const [selected, setSelected] = useState<TrackLanguage>();
+  const progress = useDesktopProgress(userId, 'review', selected);
+  const language = progress.data?.profile.targetLanguage;
+  const failure = usesLocalReview(userId)
+    ? progress.error?.message
+    : '当前档案需要连接学习服务，无法使用本地复习。';
   return (
     <main className="min-h-dvh bg-surface text-ink">
       <header data-tauri-drag-region className="flex items-center justify-between border-b border-line pl-5">
         LexDistill
         <DesktopWindowControls showDivider={false} />
       </header>
-      {usesLocalReview(profile.userId) ? (
-        <Tabs value={language} onValueChange={value => setLanguage(normalizeTrackLanguage(value))}
-          className="mx-auto flex max-w-3xl flex-col gap-5 px-6 py-8">
-          <LocalQueue key={language} language={language} onReturn={onReturn} />
+      {!failure && language ? (
+        <Tabs value={language} onValueChange={value => setSelected(normalizeTrackLanguage(value))}
+          className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-5">
+          <LocalQueue key={language} language={language} onReturn={onReturn} progress={progress} />
         </Tabs>
       ) : <div className="m-auto max-w-md space-y-4 p-6">
-        <p role="alert">当前档案需要连接学习服务，无法使用本地复习。</p>
-        {onReturn && <Button onClick={onReturn}>返回连接页</Button>}
+        {failure ? <p role="alert">{failure}</p> : <p role="status">正在读取学习进度…</p>}
+        {progress.isError && <Button disabled={progress.isFetching} onClick={() => void progress.refetch()}>重新读取</Button>}
+        {selected && failure && <Button variant="outline" onClick={() => setSelected(undefined)}>返回当前语种</Button>}
+        {onReturn && <Button variant="outline" onClick={onReturn}>返回连接页</Button>}
       </div>}
     </main>
   );

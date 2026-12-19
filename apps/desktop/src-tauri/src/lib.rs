@@ -549,6 +549,7 @@ pub fn run() {
             platform_save_text_file,
             backup::platform_backup_database,
             gateway_connection,
+            local_review::local_learning_progress,
             local_review::local_review_page,
             local_review::local_review_grade,
             platform_pick_file,

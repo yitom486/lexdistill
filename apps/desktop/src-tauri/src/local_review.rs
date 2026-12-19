@@ -2,8 +2,9 @@
 use super::gateway_db_path;
 use lexdistill_storage::desktop::{
     self,
-    cards::{self, Page, PageRequest},
+    cards::{self, Language, Page, PageRequest},
     catalog::{Catalog, PrepareError},
+    progress::{self, Snapshot},
     Review, Schedule,
 };
 use std::{
@@ -35,6 +36,24 @@ fn setup_error(error: PrepareError) -> String {
         _ => "无法打开本地学习库，请检查文件权限和可用空间。",
     }
     .into()
+}
+
+#[tauri::command]
+pub async fn local_learning_progress(
+    app: AppHandle,
+    language: Option<Language>,
+) -> Result<Snapshot, String> {
+    let path = gateway_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let ms = now()?;
+        catalog()?
+            .ensure_store(&path, OWNER, ms)
+            .map_err(setup_error)?;
+        progress::snapshot(&path, OWNER, language, ms)
+            .map_err(|_| "无法读取学习档案或今日进度，请检查学习库后重试。".to_string())
+    })
+    .await
+    .map_err(|_| "读取学习进度的任务异常结束。")?
 }
 
 #[tauri::command]

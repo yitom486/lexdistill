@@ -1,0 +1,236 @@
+//! Profile and daily counters are read from one SQLite snapshot. The host owns the clock.
+use super::{
+    Error,
+    activity::ensure_profiles,
+    cards::{Language, reader},
+    timestamp,
+};
+use chrono::DateTime;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use serde::Serialize;
+use std::{path::Path, time::Duration};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub profile: Profile,
+    pub daily_task: DailyTask,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    user_id: String,
+    display_name: String,
+    target_language: Language,
+    study_goal: String,
+    conversation_goal: bool,
+    exam_target_score: Option<f64>,
+    exam_date: Option<String>,
+    learner_level: String,
+    overall_level: String,
+    overall_proficiency: f64,
+    streak_days: u32,
+    max_streak_days: u32,
+    last_active_date: Option<String>,
+    retention_rate: f64,
+    daily_goal_quizzes: u32,
+    daily_goal_cards: u32,
+    daily_goal_new_words: u32,
+    word_level_filter: Option<Vec<String>>,
+    total_study_minutes: u32,
+    total_cards_reviewed: u32,
+    total_quizzes_answered: u32,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTask {
+    user_id: String,
+    activity_date: String,
+    language: Language,
+    daily_goal_quizzes: u32,
+    daily_goal_cards: u32,
+    streak_days: u32,
+    #[serde(flatten)]
+    activity: Activity,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Activity {
+    quizzes_count: u32,
+    cards_reviewed_count: u32,
+    listening_minutes: u32,
+    mistakes_resolved_count: u32,
+    reading_count: u32,
+    is_goal_completed: bool,
+    intensity_level: u8,
+    is_overtime_burst: bool,
+    completed_at: Option<String>,
+}
+
+// Match the Gateway's automatic placement for an absent or malformed JLPT filter.
+fn levels(json: Option<String>) -> Option<Vec<String>> {
+    let values: Vec<String> = serde_json::from_str(&json?).ok()?;
+    if values.len() > 5 {
+        return None;
+    }
+    let mut distinct = Vec::new();
+    for level in values {
+        if !matches!(level.as_str(), "N1" | "N2" | "N3" | "N4" | "N5") {
+            return None;
+        }
+        if !distinct.contains(&level) {
+            distinct.push(level);
+        }
+    }
+    Some(distinct)
+}
+
+fn active(tx: &Transaction<'_>, user: &str) -> Result<Option<Language>, Error> {
+    let code: Option<String> = tx
+        .query_row(
+            "SELECT target_language FROM learner_profiles WHERE user_id=?1",
+            [user],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match code.as_deref() {
+        None => Ok(None),
+        Some("en") => Ok(Some(Language::En)),
+        Some("ja") => Ok(Some(Language::Ja)),
+        Some("ko") => Ok(Some(Language::Ko)),
+        _ => Err(Error::Invalid),
+    }
+}
+
+fn profile(tx: &Transaction<'_>, user: &str, lang: Language) -> Result<Option<Profile>, Error> {
+    Ok(tx
+        .query_row(
+            "SELECT l.*, COALESCE(NULLIF(p.display_name,''),'学习者') AS display_name,
+                COALESCE(NULLIF(l.updated_at,''),p.updated_at) AS modified
+         FROM learner_language_profiles l JOIN learner_profiles p USING(user_id)
+         WHERE l.user_id=?1 AND l.language=?2",
+            params![user, lang.code()],
+            |r| {
+                let goal: String = r.get("study_goal")?;
+                let level: String = r.get("learner_level")?;
+                Ok(Profile {
+                    user_id: user.into(),
+                    display_name: r.get("display_name")?,
+                    target_language: lang,
+                    conversation_goal: goal == "DAILY_CONVERSATION"
+                        || r.get("conversation_goal")?,
+                    study_goal: goal,
+                    exam_target_score: r.get("exam_target_score")?,
+                    exam_date: r.get("exam_date")?,
+                    learner_level: if level.is_empty() {
+                        "BEGINNER".into()
+                    } else {
+                        level
+                    },
+                    overall_level: r.get("overall_level")?,
+                    overall_proficiency: r.get("overall_proficiency")?,
+                    streak_days: r.get("streak_days")?,
+                    max_streak_days: r.get("max_streak_days")?,
+                    last_active_date: r.get("last_active_date")?,
+                    retention_rate: r.get("retention_rate")?,
+                    daily_goal_quizzes: r.get("daily_goal_quizzes")?,
+                    daily_goal_cards: r.get("daily_goal_cards")?,
+                    daily_goal_new_words: r.get("daily_goal_new_words")?,
+                    word_level_filter: levels(r.get("word_level_filter_json")?),
+                    total_study_minutes: r.get("total_study_minutes")?,
+                    total_cards_reviewed: r.get("total_cards_reviewed")?,
+                    total_quizzes_answered: r.get("total_quizzes_answered")?,
+                    updated_at: r.get("modified")?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn with_activity(tx: &Transaction<'_>, profile: Profile, date: String) -> Result<Snapshot, Error> {
+    let mut stmt = tx.prepare(
+        "SELECT * FROM study_activity_logs WHERE user_id=?1 AND language=?2 AND activity_date=?3 LIMIT 2",
+    )?;
+    let mut rows = stmt.query(params![
+        profile.user_id,
+        profile.target_language.code(),
+        date
+    ])?;
+    let activity = if let Some(r) = rows.next()? {
+        let quizzes: u32 = r.get("quizzes_count")?;
+        let cards: u32 = r.get("cards_reviewed_count")?;
+        Activity {
+            quizzes_count: quizzes,
+            cards_reviewed_count: cards,
+            listening_minutes: r.get("listening_minutes")?,
+            mistakes_resolved_count: r.get("mistakes_resolved_count")?,
+            reading_count: r.get("reading_count")?,
+            is_goal_completed: r.get("is_goal_completed")?,
+            intensity_level: r.get("intensity_level")?,
+            is_overtime_burst: r.get::<_, bool>("is_overtime_burst")?
+                || u64::from(quizzes) * 2 >= u64::from(profile.daily_goal_quizzes) * 3
+                || (quizzes > profile.daily_goal_quizzes && cards > profile.daily_goal_cards),
+            completed_at: r.get("completed_at")?,
+        }
+    } else {
+        Activity::default()
+    };
+    if rows.next()?.is_some() {
+        return Err(Error::Invalid);
+    }
+    let daily_task = DailyTask {
+        user_id: profile.user_id.clone(),
+        language: profile.target_language,
+        daily_goal_cards: profile.daily_goal_cards,
+        daily_goal_quizzes: profile.daily_goal_quizzes,
+        streak_days: profile.streak_days,
+        activity_date: date,
+        activity,
+    };
+    Ok(Snapshot {
+        profile,
+        daily_task,
+    })
+}
+
+/// Viewing another language does not switch the active profile. Only a missing
+/// profile requires a write, using the same first-run defaults as a rating.
+pub fn snapshot(
+    path: &Path,
+    user: &str,
+    requested: Option<Language>,
+    now_ms: i64,
+) -> Result<Snapshot, Error> {
+    if user.trim().is_empty() {
+        return Err(Error::Invalid);
+    }
+    let date = DateTime::from_timestamp_millis(now_ms)
+        .ok_or(Error::Invalid)?
+        .date_naive()
+        .to_string();
+    {
+        let mut db = reader(path)?;
+        let tx = db.transaction()?;
+        if let Some(current) = active(&tx, user)?
+            && let Some(p) = profile(&tx, user, requested.unwrap_or(current))?
+        {
+            return with_activity(&tx, p, date);
+        }
+    }
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.busy_timeout(Duration::from_millis(1500))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Recheck after acquiring the writer lock in case another window switched tracks.
+    let language = requested.or(active(&tx, user)?).unwrap_or(Language::En);
+    ensure_profiles(&tx, user, language.code(), &timestamp(now_ms)?)?;
+    let p = profile(&tx, user, language)?.ok_or(Error::Invalid)?;
+    let result = with_activity(&tx, p, date)?;
+    tx.commit()?;
+    Ok(result)
+}

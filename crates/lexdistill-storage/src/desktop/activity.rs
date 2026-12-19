@@ -12,7 +12,12 @@ struct Progress {
 
 // An inactive language starts from its own defaults. Only the active language
 // may inherit or update the main profile's totals and goals.
-fn ensure_profiles(tx: &Transaction<'_>, user: &str, lang: &str, iso: &str) -> Result<bool, Error> {
+pub(super) fn ensure_profiles(
+    tx: &Transaction<'_>,
+    user: &str,
+    lang: &str,
+    iso: &str,
+) -> Result<bool, Error> {
     let goal = match lang {
         "ja" => "JLPT_N2",
         "en" => "CET6",

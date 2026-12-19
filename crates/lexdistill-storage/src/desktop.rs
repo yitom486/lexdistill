@@ -3,6 +3,7 @@
 mod activity;
 pub mod cards;
 pub mod catalog;
+pub mod progress;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lexdistill_core::fsrs::{self, Card, Rating, State};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};

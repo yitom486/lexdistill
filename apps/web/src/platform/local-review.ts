@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FlashcardSchema, type CardReviewRating } from '@lexdistill/protocol';
+import { DailyTaskProgressSchema, FlashcardSchema, LearnerProfileSchema, TargetLanguageSchema, type CardReviewRating } from '@lexdistill/protocol';
 import type { TrackLanguage } from '../learning/learning-shell.js';
 import { DEFAULT_USER_ID } from '../queries/query-keys.js';
 import { detectTauri } from './capabilities.js';
@@ -22,6 +22,25 @@ async function invoke(cmd: string, args: Record<string, unknown>) {
     if (cause instanceof Error) throw cause;
     throw new Error(typeof cause === 'string' ? cause : '本地复习暂时不可用。');
   }
+}
+
+const snapshotSchema = z.object({
+  profile: LearnerProfileSchema,
+  dailyTask: DailyTaskProgressSchema.extend({ language: TargetLanguageSchema }),
+});
+
+export async function localProgress(language?: TrackLanguage) {
+  const result = snapshotSchema.safeParse(await invoke('local_learning_progress', { language: language ?? null }));
+  if (result.success) {
+    const { profile, dailyTask } = result.data;
+    if (profile.userId === DEFAULT_USER_ID && dailyTask.userId === profile.userId &&
+        (!language || language === profile.targetLanguage) && dailyTask.language === profile.targetLanguage &&
+        dailyTask.dailyGoalCards === profile.dailyGoalCards && dailyTask.dailyGoalQuizzes === profile.dailyGoalQuizzes &&
+        dailyTask.streakDays === profile.streakDays && dailyTask.activityDate === new Date().toISOString().slice(0, 10)) {
+      return result.data;
+    }
+  }
+  throw new Error('学习档案与今日进度不匹配，请重新读取。');
 }
 
 export async function localCards(language: TrackLanguage, dueOnly: boolean) {

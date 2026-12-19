@@ -475,6 +475,12 @@
 .fsrs-card-face {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  /* Software WebKit may paint both faces. Swap visibility as the eased turn passes 90°. */
+  transition: visibility 0s linear calc(var(--motion-card-flip-duration) * 0.25);
+}
+
+.fsrs-card-face[aria-hidden="true"] {
+  visibility: hidden;
 }
 
 .fsrs-card-back {

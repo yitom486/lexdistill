@@ -163,11 +163,28 @@ impl Catalog {
         }
     }
 
-    pub fn verify(&self, path: &Path) -> Result<(), PrepareError> {
+    fn checked_reader(&self, path: &Path) -> Result<Connection, PrepareError> {
         if !fs::symlink_metadata(path)?.is_file() {
             return Err(PrepareError::Version);
         }
-        self.check(&reader(path)?)
+        let db = reader(path)?;
+        self.check(&db)?;
+        Ok(db)
+    }
+
+    pub fn verify(&self, path: &Path) -> Result<(), PrepareError> {
+        self.checked_reader(path).map(drop)
+    }
+
+    fn open_store(&self, path: &Path, user: &str, now: i64) -> Result<Connection, PrepareError> {
+        if !path.try_exists()? {
+            self.create(path, user, now)?;
+        }
+        self.checked_reader(path)
+    }
+
+    pub fn ensure_store(&self, path: &Path, user: &str, now: i64) -> Result<(), PrepareError> {
+        self.open_store(path, user, now).map(drop)
     }
 
     pub fn prepare(
@@ -177,14 +194,7 @@ impl Catalog {
         lang: Language,
         now: i64,
     ) -> Result<(), PrepareError> {
-        if !path.try_exists()? {
-            self.create(path, user, now)?;
-        }
-        if !fs::symlink_metadata(path)?.is_file() {
-            return Err(PrepareError::Version);
-        }
-        let db = reader(path)?;
-        self.check(&db)?;
+        let db = self.open_store(path, user, now)?;
         if lang == Language::Ko
             || !matches!(user, "student_web_01" | "default_user")
             || !empty(&db, user, lang)?

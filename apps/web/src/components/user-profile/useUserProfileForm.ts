@@ -41,11 +41,13 @@ export function useUserProfileForm() {
     setWordLevels(saved.wordLevelFilter);
   };
 
+  // Refreshing today's counters must not reset edits to a different language.
   useEffect(() => {
     if (!isOpen) return;
-    setDisplayName(profile.displayName);
-    loadTrack(profile);
-  }, [isOpen, profile]);
+    const saved = useUserProfileStore.getState().profile;
+    setDisplayName(saved.displayName);
+    loadTrack(saved);
+  }, [isOpen, profile.userId]);
 
   const trackGoals = findTrackGroup(goalTrack).goals;
   const setStudyGoal = (goal: StudyGoal) => {

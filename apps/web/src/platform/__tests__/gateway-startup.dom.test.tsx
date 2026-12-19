@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import React from 'react';
+import { progressFixture } from './progress-fixture.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, setupDom } from '../../components/toc/__tests__/dom-setup.js';
 
@@ -29,6 +30,7 @@ it('桌面端拒绝开发端口和异常健康响应，重试成功才挂载学�
     let release!: () => void;
     const delayed = new Promise<void>(resolve => { release = resolve; });
     const invoke = async (name: string) => {
+      if (name === 'local_learning_progress') return progressFixture('en');
       if (name === 'local_review_page') return { cards: [], total: 0, dueCount: 0, nextDueAtMs: null };
       if (name !== 'gateway_connection') return false;
       if (hold) await delayed;

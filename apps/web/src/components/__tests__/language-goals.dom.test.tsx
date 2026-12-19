@@ -67,6 +67,11 @@ it('edits a saved language track without copying levels, goals or counters from 
     await act(async () => {
       Array.from(jlptGroup()!.querySelectorAll('button')).find(b => b.textContent === 'N5')!.click();
     });
+    // A progress refresh can arrive while a different language is being edited.
+    await act(async () => {
+      store.setState({ profile: { ...store.getState().profile, totalCardsReviewed: 4 } });
+    });
+    expect(jlptGroup()?.querySelectorAll('[aria-pressed=true]')).toHaveLength(2);
     await act(async () => { document.querySelector<HTMLElement>('[role=switch]')!.click(); });
     await click('保存学情配置');
     await waitFor(() => !!payload);

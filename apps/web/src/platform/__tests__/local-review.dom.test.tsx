@@ -1,4 +1,5 @@
 import React from 'react';
+import { progressFixture } from './progress-fixture.js';
 import { expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, setupDom } from '../../components/toc/__tests__/dom-setup.js';
@@ -18,14 +19,22 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
   const online = onlineManager.isOnline();
   const doc = dom.dom.window.document;
   const calls: string[] = [];
+  let japaneseReviews = 4;
+  let mismatch = false;
   let grades = 0;
   let saved = false;
   let replaced = false;
   const now = Date.now();
   const fsrs = { state: 'NEW', stability: 0, difficulty: 0, reps: 0, lapses: 0, dueAt: new Date(now).toISOString() };
   const card = { id: 'first', type: 'VOCABULARY', userId: 'student_web_01', language: 'en', front: 'water', back: '水', tags: [], fsrs };
-  const invoke = async (name: string, args: { request?: { language: string }; review?: unknown } = {}) => {
+  const invoke = async (name: string, args: { language?: 'ja' | 'en' | 'ko' | null; request?: { language: string }; review?: unknown } = {}) => {
     if (name === 'gateway_connection') return null;
+    if (name === 'local_learning_progress') {
+      const language = args.language ?? 'ja';
+      const result = progressFixture(language, language === 'ja' ? japaneseReviews : Number(saved));
+      if (mismatch) result.dailyTask.userId = 'another';
+      return result;
+    }
     if (name === 'local_review_page') {
       if (args.request?.language === 'ja') return { total: 0, dueCount: 0, nextDueAtMs: null, cards: [] };
       const show = args.request?.language === 'en' && !saved;
@@ -58,6 +67,13 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await act(async () => dom.root.render(<QueryClientProvider client={client}>
       <GatewayStartup><p>完整应用</p></GatewayStartup>
     </QueryClientProvider>));
+    await wait('今日复习 4 / 8');
+    await wait('这个语种还没有卡片');
+    expect(doc.body.textContent).toContain('JLPT N3');
+    expect(doc.body.textContent).not.toContain('rain');
+    const english = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '英语');
+    await act(async () => english!.click());
+    await wait('今日复习 0 / 10');
     await wait('rain');
     await act(async () => (doc.querySelector('.fsrs-card-stage') as HTMLElement).click());
     replaced = true;
@@ -69,9 +85,39 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await act(async () => Array.from(doc.querySelectorAll('button')).find(b => b.textContent === '重新读取')!.click());
     await flipAndRate();
     await wait('当前没有到期卡片');
+    await wait('今日复习 1 / 10');
     const japanese = Array.from(doc.querySelectorAll<HTMLElement>('[role="tab"]')).find(b => b.textContent === '日语');
     await act(async () => japanese!.click());
     await wait('这个语种还没有卡片');
+    await wait('今日复习 4 / 8');
+    const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
+    const { fetchLanguageProfile, useDesktopProgress } = await import('../../queries/language-profile.js');
+    expect(users.getState().profile.targetLanguage).toBe('en');
+    await act(async () => users.getState().fetchProfile());
+    expect(users.getState().profile.targetLanguage).toBe('ja');
+    expect(users.getState().dailyTask.cardsReviewedCount).toBe(4);
+    expect((await fetchLanguageProfile(client, card.userId, 'en')).studyGoal).toBe('CET6');
+    expect(users.getState().profile.targetLanguage).toBe('ja');
+    function FullAppSummary() {
+      const progress = useDesktopProgress(card.userId, 'app');
+      const count = users(state => state.dailyTask.cardsReviewedCount);
+      return <output>{progress.error?.message ?? '已复习 ' + count}</output>;
+    }
+    japaneseReviews = 5;
+    await act(async () => dom.root.render(<QueryClientProvider client={client}>
+      <FullAppSummary />
+    </QueryClientProvider>));
+    await wait('已复习 5');
+    japaneseReviews = 6;
+    const { QUERY_KEYS } = await import('../../queries/query-keys.js');
+    await act(async () => client.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK }));
+    await wait('已复习 6');
+    mismatch = true;
+    await act(async () => client.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK }));
+    await wait('学习档案与今日进度不匹配');
+    expect(users.getState().dailyTask.cardsReviewedCount).toBe(6);
+    expect(users.getState().dailyTask.userId).toBe(card.userId);
+    await expect(fetchLanguageProfile(client, card.userId, 'ko')).rejects.toThrow('不匹配');
     expect(grades).toBe(2);
     expect(doc.body.textContent).not.toContain('完整应用');
     expect(calls).toEqual([]);

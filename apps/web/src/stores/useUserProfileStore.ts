@@ -5,8 +5,8 @@ import type { LearnerProfile, DailyTaskProgress } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { LearnerProfileSchema, studyGoalLanguage } from '@lexdistill/protocol';
-
-const DEFAULT_USER_ID = 'student_web_01';
+import { DEFAULT_USER_ID } from '../queries/query-keys.js';
+import { localProgress, usesLocalReview } from '../platform/local-review.js';
 
 const getTodayDateString = () => new Date().toISOString().slice(0, 10);
 
@@ -77,6 +77,10 @@ export const useUserProfileStore = create<UserProfileState>()(
       fetchProfile: async (userId = DEFAULT_USER_ID) => {
         set({ isLoading: true });
         try {
+          if (usesLocalReview(userId)) {
+            await refreshDesktopProgress();
+            return;
+          }
           const before = get().profile;
           const res = await fetch(`${GATEWAY_BASE_URL}/api/profile/${encodeURIComponent(userId)}`);
           if (!res.ok) return;
@@ -87,8 +91,8 @@ export const useUserProfileStore = create<UserProfileState>()(
           set({ profileLoaded: true, profile, dailyTask: data.dailyTask?.language === profile.targetLanguage && data.dailyTask.userId === userId
             ? data.dailyTask : { ...defaultDailyTask, userId, language: profile.targetLanguage,
                 dailyGoalCards: profile.dailyGoalCards, dailyGoalQuizzes: profile.dailyGoalQuizzes } });
-        } catch {
-          // 网关未启动或网络异常时优雅使用缓存的 local persisted state
+        } catch (error) {
+          logger.debug('[UserProfileStore] 学习档案读取失败', error);
         } finally {
           set({ isLoading: false });
         }
@@ -134,3 +138,16 @@ export const useUserProfileStore = create<UserProfileState>()(
     }
   )
 );
+
+// An older IPC response must not overwrite a saved track or a newer refresh.
+let latestRead = 0;
+export async function refreshDesktopProgress(signal?: AbortSignal) {
+  const before = useUserProfileStore.getState().profile;
+  const request = ++latestRead;
+  const data = await localProgress();
+  if (!signal?.aborted && request === latestRead && before.userId === DEFAULT_USER_ID &&
+      useUserProfileStore.getState().profile === before) {
+    useUserProfileStore.setState({ ...data, profileLoaded: true });
+  }
+  return data;
+}
