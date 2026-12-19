@@ -1,0 +1,29 @@
+[package]
+name = "lexdistill-mobile"
+version = "0.3.1"
+description = "LexDistill mobile"
+edition = "2021"
+
+[lib]
+name = "lexdistill_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+
+[dev-dependencies]
+tempfile = "3"

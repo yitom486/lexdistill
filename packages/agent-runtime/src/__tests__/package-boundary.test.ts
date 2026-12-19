@@ -293,7 +293,12 @@ describe('M1-1 package 依赖方向', () => {
     expect(hits).toEqual([]);
   });
 
-  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；仅允许浏览器安全的 render 子入口）', async () => {
+  it('flashcards/starter 仅包含入门卡数据，不得导入运行时依赖', async () => {
+    const entry = join(repoRoot(), 'packages', 'flashcards', 'src', 'starter-cards.ts');
+    expect(await readFile(entry, 'utf-8')).not.toMatch(/\b(?:import|require)\b|\bfrom\s+['"]/);
+  });
+
+  it('apps/web 禁直引 flashcards 根入口（含 Node-only APKG 链；使用浏览器安全的 render 与 starter 子入口）', async () => {
     const hits = await filesWith(
       join(repoRoot(), 'apps', 'web', 'src'),
       /from\s+['"]@lexdistill\/flashcards['"]/
