@@ -1,3 +1,4 @@
+import { localCards, localGrade, usesLocalReview } from '../platform/local-review.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
 import type { FsrsState } from '@lexdistill/learner-core';
@@ -32,9 +33,46 @@ function nthStr(value: unknown, index: number, fallback = ''): string {
   return typeof item === 'string' && item ? item : fallback;
 }
 
-/**
- * FSRS 卡片库查询 (依托 Gateway，带语种作用域隔离)
- */
+export function studyCardFromRow(c: Record<string, unknown>): StudyCardItem {
+  const fsrs = (c.fsrs ?? {}) as Record<string, unknown>;
+  const fsrsState = rowStr(fsrs, 'state');
+  return {
+    id: rowStr(c, 'id'),
+    type: (c.type === 'GRAMMAR'
+      ? 'GRAMMAR'
+      : c.type === 'CONFUSION_PAIR'
+        ? 'CONFUSION'
+        : c.type === 'SENTENCE'
+          ? 'SENTENCE'
+          : 'VOCAB') as StudyCardItem['type'],
+    frontWord: rowStr(c, 'front'),
+    reading: rowStr(c, 'phonetic'),
+    tag: nthStr(c.tags, 0, '核心词汇'),
+    pos: rowStr(c, 'partOfSpeech', '词汇'),
+    backMeaning: rowStr(c, 'back'),
+    exampleJp: Array.isArray(c.examples) && typeof c.examples[0]?.text === 'string' ? c.examples[0].text : '',
+    exampleHighlight: rowStr(c, 'exampleHighlight') || rowStr(c, 'front'),
+    exampleZh: Array.isArray(c.examples) && typeof c.examples[0]?.translation === 'string' ? c.examples[0].translation : '',
+    stability: rowNum(fsrs, 'stability', 1.0),
+    reps: rowNum(fsrs, 'reps', 0),
+    difficulty: rowNum(fsrs, 'difficulty', 5.0),
+    lapses: rowNum(fsrs, 'lapses', 0),
+    state:
+      fsrsState === 'LEARNING' ||
+      fsrsState === 'REVIEW' ||
+      fsrsState === 'RELEARNING'
+        ? fsrsState
+        : 'NEW',
+    ...(rowStr(fsrs, 'lastReviewedAt')
+      ? { lastReviewedAt: rowStr(fsrs, 'lastReviewedAt') }
+      : {}),
+    ...(rowStr(fsrs, 'dueAt') ? { dueAt: rowStr(fsrs, 'dueAt') } : {}),
+    ...(rowStr(c, 'studiedAt') ? { studiedAt: rowStr(c, 'studiedAt') } : {}),
+    ...(rowStr(c, 'sourceEntryId') ? { sourceEntryId: rowStr(c, 'sourceEntryId') } : {}),
+    ...(rowStr(c, 'vocabularyId') ? { vocabularyId: rowStr(c, 'vocabularyId') } : {}),
+  };
+}
+
 export function useCardsQuery(userIdOverride?: string, langOverride?: string) {
   const profileUserId = useUserProfileStore(state => state.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
@@ -43,8 +81,11 @@ export function useCardsQuery(userIdOverride?: string, langOverride?: string) {
 
   return useQuery<StudyCardItem[]>({
     queryKey: [...QUERY_KEYS.CARDS, userId, targetLanguage],
+    networkMode: usesLocalReview(userId) ? 'always' : 'online',
     queryFn: async () => {
-      // R06：失败直接抛出（调用方区分成功空与读取失败）；key/重试/staleTime 不变
+      if (usesLocalReview(userId)) {
+        return (await localCards(targetLanguage, false)).cards.map(studyCardFromRow);
+      }
       const url = `${GATEWAY_BASE_URL}/api/cards/${userId}?lang=${targetLanguage}`;
       let res: Response;
       try {
@@ -59,51 +100,13 @@ export function useCardsQuery(userIdOverride?: string, langOverride?: string) {
       }
       const list = (await res.json()) as unknown;
       if (Array.isArray(list)) {
-        return (list as Array<Record<string, unknown>>).map((c) => {
-              const fsrs = (c.fsrs ?? {}) as Record<string, unknown>;
-              const fsrsState = rowStr(fsrs, 'state');
-              return {
-                id: rowStr(c, 'id'),
-                type: (c.type === 'GRAMMAR'
-                  ? 'GRAMMAR'
-                  : c.type === 'CONFUSION_PAIR'
-                    ? 'CONFUSION'
-                    : c.type === 'SENTENCE'
-                      ? 'SENTENCE'
-                      : 'VOCAB') as StudyCardItem['type'],
-                frontWord: rowStr(c, 'front'),
-                reading: rowStr(c, 'phonetic'),
-                tag: nthStr(c.tags, 0, '核心词汇'),
-                pos: rowStr(c, 'partOfSpeech', '词汇'),
-                backMeaning: rowStr(c, 'back'),
-                exampleJp: Array.isArray(c.examples) && typeof c.examples[0]?.text === 'string' ? c.examples[0].text : '',
-                exampleHighlight: rowStr(c, 'exampleHighlight') || rowStr(c, 'front'),
-                exampleZh: Array.isArray(c.examples) && typeof c.examples[0]?.translation === 'string' ? c.examples[0].translation : '',
-                stability: rowNum(fsrs, 'stability', 1.0),
-                reps: rowNum(fsrs, 'reps', 0),
-                difficulty: rowNum(fsrs, 'difficulty', 5.0),
-                lapses: rowNum(fsrs, 'lapses', 0),
-                state:
-                  fsrsState === 'LEARNING' ||
-                  fsrsState === 'REVIEW' ||
-                  fsrsState === 'RELEARNING'
-                    ? fsrsState
-                    : 'NEW',
-                ...(rowStr(fsrs, 'lastReviewedAt')
-                  ? { lastReviewedAt: rowStr(fsrs, 'lastReviewedAt') }
-                  : {}),
-                ...(rowStr(fsrs, 'dueAt') ? { dueAt: rowStr(fsrs, 'dueAt') } : {}),
-                ...(rowStr(c, 'studiedAt') ? { studiedAt: rowStr(c, 'studiedAt') } : {}),
-                ...(rowStr(c, 'sourceEntryId') ? { sourceEntryId: rowStr(c, 'sourceEntryId') } : {}),
-                ...(rowStr(c, 'vocabularyId') ? { vocabularyId: rowStr(c, 'vocabularyId') } : {}),
-              };
-            });
-          }
-          logger.debug('[useCardsQuery] unexpected cards payload');
-          throw new Error('生词闪卡读取失败，请重试。');
-        },
-        staleTime: 1000 * 60 * 5,
-      });
+        return (list as Array<Record<string, unknown>>).map(studyCardFromRow);
+      }
+      logger.debug('[useCardsQuery] unexpected cards payload');
+      throw new Error('生词闪卡读取失败，请重试。');
+    },
+    staleTime: 1000 * 60 * 5,
+  });
 }
 
 /** 追加 / 批量追加闪卡并经由 Hono RPC 持久化到 Gateway */
@@ -153,8 +156,13 @@ export function useUpdateCardMutation(userIdOverride?: string) {
   const targetLanguage = normalizeTrackLanguage(profileLang);
 
   return useMutation({
-    mutationFn: async (patch: { id: string; rating: CardReviewRating; expectedDueAt: string | undefined }) => {
+    networkMode: usesLocalReview(userId) ? 'always' : 'online',
+    mutationFn: async (patch: { id: string; rating: CardReviewRating; expectedDueAt: string | undefined; expectedReps: number }) => {
       if (!patch.expectedDueAt) throw new Error('卡片缺少到期时间，请刷新后重试。');
+      if (usesLocalReview(userId)) {
+        const nextFsrs = await localGrade(patch.id, patch.rating, patch.expectedDueAt, patch.expectedReps);
+        return { id: patch.id, rating: patch.rating, nextFsrs };
+      }
       const res = await fetch(
         `${GATEWAY_BASE_URL}/api/cards/${encodeURIComponent(userId)}/${encodeURIComponent(patch.id)}/review`,
         {
@@ -236,7 +244,6 @@ export function useMistakesQuery(userId = DEFAULT_USER_ID, langOverride?: string
   return useQuery<MistakeNotebookItem[]>({
     queryKey: [...QUERY_KEYS.MISTAKES, userId, targetLanguage],
     queryFn: async () => {
-      // R06：失败直接抛出（调用方区分成功空与读取失败）；key/重试/staleTime 不变
       const url = `${GATEWAY_BASE_URL}/api/mistakes/${userId}?lang=${targetLanguage}`;
       let res: Response;
       try {

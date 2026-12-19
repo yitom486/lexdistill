@@ -81,8 +81,9 @@ export interface DesktopGatewayConnection {
 }
 
 /** 读取桌面壳为本次进程选择的 Gateway 端口。 */
-export async function getDesktopGatewayConnection(): Promise<DesktopGatewayConnection> {
+export async function getDesktopGatewayConnection(): Promise<DesktopGatewayConnection | null> {
   const raw = await tauriInvoke('gateway_connection');
+  if (raw === null) return null; // Explicit --review-only launch.
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('桌面壳未返回有效的 Gateway 配置');
   }

@@ -29,6 +29,7 @@ it('桌面端拒绝开发端口和异常健康响应，重试成功才挂载学�
     let release!: () => void;
     const delayed = new Promise<void>(resolve => { release = resolve; });
     const invoke = async (name: string) => {
+      if (name === 'local_review_page') return { cards: [], total: 0, dueCount: 0, nextDueAtMs: null };
       if (name !== 'gateway_connection') return false;
       if (hold) await delayed;
       return { port, http_url: 'http://localhost:' + port, ws_url: 'ws://localhost:' + port + '/ws' };
@@ -69,6 +70,9 @@ it('桌面端拒绝开发端口和异常健康响应，重试成功才挂载学�
     await waitFor(() => !!doc.querySelector('[role="alert"]'));
     expect(doc.body.textContent).not.toContain('学习已挂载');
     expect(api.GATEWAY_BASE_URL).not.toContain('39452');
+    await act(async () => Array.from(doc.querySelectorAll('button')).find(b => b.textContent === '本地复习')!.click());
+    await waitFor(() => doc.body.textContent!.includes('这个语种还没有卡片'));
+    await act(async () => Array.from(doc.querySelectorAll('button')).find(b => b.textContent === '返回连接页')!.click());
     wrongService = false;
     await retry();
     await waitFor(() => doc.body.textContent!.includes('学习已挂载'));

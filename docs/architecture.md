@@ -10,7 +10,8 @@
 
 - 桌面端通过 Rust 导出[单文件备份](db-backup-recovery.md)。只读回放按学习者检查每条事件的版本、输入和排程结果，供验收使用。[桌面复习命令](../crates/lexdistill-storage/src/desktop.rs)使用 SQLite 写事务核对用户、词汇归属、原到期时间及复习次数，计算 FSRS 并保存排程、事件、按 UTC 日期和卡片语种统计的活动与连续天数。仅当前语种更新主档案镜像。
 - HTTP 与 MCP 通过[同一评分入口](../apps/gateway/src/modules/review/public.ts)提交 `rating` 和原始 `expectedDueAt`。桌面启动的 Gateway 通过[已有进程管道](../apps/desktop/src-tauri/src/review_pipe.rs)请求写入。每次启动有独立通道标识，Rust 宿主选择库路径和时钟。未收到回执时应刷新卡片核对结果，禁止切回 TS 重写。独立启动的 Gateway 仍使用 TS 事务，兼容仅带评分的旧请求。
-- 桌面仍依赖 Gateway 启动、提供 HTTP 和 MCP、读卡、维护迁移与处理其他领域。Rust 库本身不启动服务。
+- 默认桌面档案 `student_web_01` 的卡片列表和评分经[宿主命令](../apps/desktop/src-tauri/src/local_review.rs)直接访问 Rust。完整模式每次最多取 500 张。[本地复习](../apps/web/src/components/review/LocalReview.tsx)每次只取一张到期卡，评分后重读。[卡片查询](../crates/lexdistill-storage/src/desktop/cards.rs)在同一 SQLite 快照中按用户和语种读取总数、到期数、下次到期时间与分页结果，到期卡优先，同组按 ID 排序。
+- `--review-only` 跳过 Gateway 端口选择和进程启动。正常启动连接失败时可手动进入本地复习。桌面构建时用 Bun [导出既有建库 SQL 和入门卡](../apps/desktop/scripts/review-catalog.ts)，运行时由 Rust [创建新库并检查迁移记录](../crates/lexdistill-storage/src/desktop/catalog.rs)。已有库升级由完整模式处理。其他档案、浏览器、HTTP 和 MCP 的读卡仍走 Gateway。Rust 库本身不启动服务。
 - [手机预览](../apps/mobile/README.md)独立使用本机 SQLite 和 Rust 排程。卡片与复习记录不与桌面同步。Bun 用于前端构建和跨语言测试，手机运行时无需网关。
 
 ### 学习目标和今日活动

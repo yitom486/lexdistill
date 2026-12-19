@@ -1,0 +1,74 @@
+//! Desktop glue only. All database paths, the local owner and clock are host-owned.
+use super::gateway_db_path;
+use lexdistill_storage::desktop::{
+    self,
+    cards::{self, Page, PageRequest},
+    catalog::{Catalog, PrepareError},
+    Review, Schedule,
+};
+use std::{
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tauri::AppHandle;
+
+const OWNER: &str = "student_web_01";
+const CATALOG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/review-catalog.json"));
+
+fn catalog() -> Result<&'static Catalog, String> {
+    static DATA: OnceLock<Result<Catalog, PrepareError>> = OnceLock::new();
+    DATA.get_or_init(|| Catalog::decode(CATALOG))
+        .as_ref()
+        .map_err(|_| "本地复习资源异常，请重新安装应用。".into())
+}
+
+fn now() -> Result<i64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|t| t.as_millis() as i64)
+        .map_err(|_| "请检查系统时间。".into())
+}
+
+fn setup_error(error: PrepareError) -> String {
+    match error {
+        PrepareError::Version => "学习库版本不匹配，请先以完整模式打开，原库已保留。",
+        _ => "无法打开本地学习库，请检查文件权限和可用空间。",
+    }
+    .into()
+}
+
+#[tauri::command]
+pub async fn local_review_page(app: AppHandle, request: PageRequest) -> Result<Page, String> {
+    let path = gateway_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let ms = now()?;
+        catalog()?
+            .prepare(&path, OWNER, request.language, ms)
+            .map_err(setup_error)?;
+        cards::page(&path, OWNER, request, ms)
+            .map_err(|_| "无法读取本地卡片，请检查学习库后重试。".to_string())
+    })
+    .await
+    .map_err(|_| "读取任务异常结束。")?
+}
+
+#[tauri::command]
+pub async fn local_review_grade(app: AppHandle, review: Review) -> Result<Schedule, String> {
+    if review.user_id != OWNER {
+        return Err("当前档案无法使用本地复习。".into());
+    }
+    let path = gateway_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        catalog()?.verify(&path).map_err(setup_error)?;
+        desktop::commit(&path, &review, now()?).map_err(|error| {
+            match error {
+                desktop::Error::Stale | desktop::Error::NotFound => "卡片已变化，请刷新后再评分。",
+                desktop::Error::Invalid => "卡片状态异常，请检查学习库。",
+                desktop::Error::Database(_) => "无法确认评分，请重新读取复习队列。",
+            }
+            .to_string()
+        })
+    })
+    .await
+    .map_err(|_| "评分任务异常结束。")?
+}

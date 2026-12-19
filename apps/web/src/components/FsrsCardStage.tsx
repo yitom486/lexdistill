@@ -14,7 +14,7 @@ import { FsrsCardBack } from './FsrsCardBack.js';
 
 interface FsrsCardStageProps {
   card: StudyCardItem;
-  cardSpeechLang: SupportedLanguage;
+  cardSpeechLang?: SupportedLanguage | undefined;
   reviewFormat?: AnkiCardFormatInfo | undefined;
   cardFlipped: boolean;
   onFlip: () => void;
@@ -194,14 +194,14 @@ export function FsrsCardStage({
                     </div>
                   </>
                 )}
-                <div className="mt-4" onClick={(e) => e.stopPropagation()}>
+                {cardSpeechLang && <div className="mt-4" onClick={(e) => e.stopPropagation()}>
                   <UnifiedTtsPlayer
                     variant="button"
                     text={card.frontWord}
                     lang={cardSpeechLang}
                     label="听发音"
                   />
-                </div>
+                </div>}
               </div>
 
               <div className="text-center text-xs text-ink-stone-400">

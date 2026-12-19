@@ -9,7 +9,7 @@ import type { CardReviewRating } from '@lexdistill/protocol';
 
 interface FsrsCardBackProps {
   card: StudyCardItem;
-  cardSpeechLang: SupportedLanguage;
+  cardSpeechLang?: SupportedLanguage | undefined;
   renderedReview: { frontDoc: string; backDoc: string } | null;
   cardFlipped: boolean;
   onReview: (rating: CardReviewRating) => void;
@@ -123,9 +123,9 @@ export function FsrsCardBack({
                 <div className="p-3 rounded-xl bg-wash-amber-500o10-stone-900o60 border border-line-hairline text-xs space-y-1">
                   <div className="font-medium text-ink flex items-center justify-between">
                     <span>{card.exampleJp}</span>
-                    <span onClick={(e) => e.stopPropagation()}>
+                    {cardSpeechLang && <span onClick={(e) => e.stopPropagation()}>
                       <UnifiedTtsPlayer variant="inline" text={card.exampleJp} lang={cardSpeechLang} />
-                    </span>
+                    </span>}
                   </div>
                   {card.exampleZh && <p className="text-ink-ghost font-serif">{card.exampleZh}</p>}
                 </div>

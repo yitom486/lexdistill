@@ -8,8 +8,7 @@ export { SCHEMA_MIGRATIONS };
  * All tables, constraints, virtual FTS5 tables, triggers, and indexes match `schema.ts`
  * and post-cleanup runtime tables 1-to-1 with zero historical ALTER chains.
  */
-export function initSchema(sqlite: Database): void {
-  sqlite.run(`
+export const BASELINE_SQL = `
     CREATE TABLE IF NOT EXISTS learner_profiles (
       user_id TEXT PRIMARY KEY,
       display_name TEXT NOT NULL DEFAULT '',
@@ -1015,8 +1014,10 @@ export function initSchema(sqlite: Database): void {
       ON bank_submissions(attempt_id);
     CREATE INDEX IF NOT EXISTS bank_submissions_question
       ON bank_submissions(user_id, question_id, created_at);
-  `);
+  `;
 
+export function initSchema(sqlite: Database): void {
+  sqlite.run(BASELINE_SQL);
   ensureDictionaryFts(sqlite);
   runMigrations(sqlite);
 }
@@ -1024,14 +1025,16 @@ export function initSchema(sqlite: Database): void {
 /**
  * Forward-only versioned migrations starting cleanly from `v1-clean-baseline`.
  */
-export function runMigrations(sqlite: Database): { applied: number[] } {
-  sqlite.run(`
+export const LEDGER_SQL = `
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
       applied_at TEXT NOT NULL
     );
-  `);
+  `;
+
+export function runMigrations(sqlite: Database): { applied: number[] } {
+  sqlite.run(LEDGER_SQL);
   const existing = sqlite.query('SELECT version, name FROM schema_migrations').all() as Array<{
     version: number;
     name: string;

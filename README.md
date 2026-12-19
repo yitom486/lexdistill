@@ -7,8 +7,7 @@
 仓库：<https://github.com/yitom486/lexdistill>
 
 LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FSRS 闪卡、靶向自适应出题、主观题多维批改、
-错题本攻克流转、学情画像雷达。客户端只连接自研 Agent Gateway（HTTP + WebSocket），
-学习资产由 Gateway 通过 SQLite 保存，迁移与存储实现见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
+错题本攻克流转、学情画像雷达。桌面默认档案通过 Rust 读卡和保存评分，其他学习功能通过 Agent Gateway（HTTP + WebSocket）访问同一份 SQLite 学习库。数据库迁移见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
 
 **产品策略：桌面端是完整产品形态，提供本地学习数据与 Agent 辅导。**浏览器运行态用于共享界面的开发、预览和调试，不是必须独立发行的产品。Android 是后续轻量伴随端方向，首期不要求手机本地运行 Agent / ACP；远程 AI、离线与跨设备同步方案留待 Android 排期前决策。
 
@@ -16,13 +15,18 @@ LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FS
 
 [用户指南](./docs/user-guide/README.md) · [做第一张闪卡](./docs/user-guide/start.md) · [复习和订正错题](./docs/user-guide/review.md)
 
+学习服务启动失败时，默认档案可以点「本地复习」。也可给桌面可执行文件加上 `--review-only` 参数，直接复习到期卡片，启动时不运行 Gateway。详见[本地复习说明](./docs/user-guide/review.md#学习服务连不上时如何复习)。
+
 ## 仓库结构
 
 ```text
 apps/
   web/        React 19 + Vite + Tailwind 共享学习界面（浏览器开发/预览端口 3000，供桌面端复用）
-  gateway/    Agent Gateway：唯一后端屏障 + 领域调度中枢（默认端口 8080）
-  desktop/    Tauri v2 桌面壳（frontendDist 复用 web/dist，Gateway 以 sidecar 拉起）
+  gateway/    Agent Gateway：HTTP、WebSocket、MCP 和领域调度（默认端口 8080）
+  desktop/    Tauri v2 桌面壳（frontendDist 复用 web/dist，完整模式以 sidecar 拉起 Gateway）
+crates/
+  lexdistill-core/     独立 Rust FSRS 排程
+  lexdistill-storage/  SQLite 复习队列、评分事务、快照与回放
 packages/
   shared/         Result/BusinessError、ID/时间、logger 门面
   protocol/       WS 信封/事件 + Zod 契约（题目、批改、计划、阅读、词典…）

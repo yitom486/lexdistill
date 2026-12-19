@@ -1,6 +1,8 @@
 //! Desktop review command. The host supplies the database path and UTC clock.
 //! The request cannot supply a new schedule, profile, language or activity totals.
 mod activity;
+pub mod cards;
+pub mod catalog;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lexdistill_core::fsrs::{self, Card, Rating, State};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -15,8 +17,11 @@ pub struct Schedule {
     difficulty: f64,
     reps: u32,
     lapses: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
     learning_steps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     scheduled_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     last_reviewed_at: Option<String>,
     due_at: String,
 }
@@ -28,6 +33,20 @@ pub(crate) fn millis(text: &str) -> Option<i64> {
 }
 
 impl Schedule {
+    fn from_card(next: Card) -> Result<Self, Error> {
+        Ok(Self {
+            state: next.state,
+            due_at: timestamp(next.due_at_ms)?,
+            last_reviewed_at: next.last_reviewed_at_ms.map(timestamp).transpose()?,
+            stability: next.stability,
+            difficulty: next.difficulty,
+            reps: next.reps,
+            lapses: next.lapses,
+            learning_steps: next.learning_steps,
+            scheduled_days: next.scheduled_days,
+        })
+    }
+
     pub(crate) fn as_card(&self) -> Option<Card> {
         Some(Card {
             state: self.state,
@@ -119,17 +138,7 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
     let trace = fsrs::schedule(fsrs::ID, fsrs::VERSION, input, *rating, now_ms)
         .map_err(|_| Error::Invalid)?;
     let next = trace.output_state;
-    let output = Schedule {
-        state: next.state,
-        due_at: timestamp(next.due_at_ms)?,
-        last_reviewed_at: Some(iso.clone()),
-        stability: next.stability,
-        difficulty: next.difficulty,
-        reps: next.reps,
-        lapses: next.lapses,
-        learning_steps: next.learning_steps,
-        scheduled_days: next.scheduled_days,
-    };
+    let output = Schedule::from_card(next)?;
     let encoded = serde_json::to_string(&output).map_err(|_| Error::Invalid)?;
     let grade = serde_json::to_value(rating).map_err(|_| Error::Invalid)?;
     changed(tx.execute(

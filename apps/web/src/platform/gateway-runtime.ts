@@ -15,6 +15,7 @@ async function checkConnection(signal: AbortSignal) {
     throw new Error('无法取得桌面端的学习服务地址，请重新连接或重启 LexDistill。');
   });
   signal.throwIfAborted();
+  if (connection === null) return null;
   const res = await fetch(connection.httpUrl + '/api/health', {
     signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
   }).catch(() => { throw new GatewayNotReady(); });
@@ -48,6 +49,7 @@ export async function configureGatewayForRuntime(signal?: AbortSignal): Promise<
       aborted,
     ]);
     controller.signal.throwIfAborted();
+    if (connection === null) return false;
     configureGatewayBaseUrl(connection.httpUrl);
     gatewayClient.configure({ url: connection.wsUrl });
     return true;

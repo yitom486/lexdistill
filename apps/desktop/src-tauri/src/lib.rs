@@ -1,4 +1,5 @@
 mod gateway_port;
+mod local_review;
 mod review_pipe;
 #[cfg(target_os = "linux")]
 mod microphone_linux;
@@ -295,7 +296,7 @@ impl Drop for GatewaySidecar {
     }
 }
 
-struct GatewayPort(std::sync::Mutex<u16>);
+struct GatewayPort(Option<u16>);
 
 #[derive(Debug, Serialize)]
 struct GatewayConnection {
@@ -305,12 +306,9 @@ struct GatewayConnection {
 }
 
 #[tauri::command]
-fn gateway_connection(state: State<'_, GatewayPort>) -> Result<GatewayConnection, String> {
-    let port = *state
-        .0
-        .lock()
-        .map_err(|_| "网关端口状态暂时不可用，请重启应用后重试。".to_string())?;
-    Ok(GatewayConnection {
+fn gateway_connection(state: State<'_, GatewayPort>) -> Option<GatewayConnection> {
+    let port = state.0?;
+    Some(GatewayConnection {
         port,
         http_url: format!("http://localhost:{port}"),
         ws_url: format!("ws://localhost:{port}/ws"),
@@ -551,6 +549,8 @@ pub fn run() {
             platform_save_text_file,
             backup::platform_backup_database,
             gateway_connection,
+            local_review::local_review_page,
+            local_review::local_review_grade,
             platform_pick_file,
             platform_window_minimize,
             platform_window_toggle_maximize,
@@ -560,6 +560,10 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "linux")]
             microphone_linux::install(app)?;
+            if std::env::args_os().any(|arg| arg == "--review-only") {
+                app.manage(GatewayPort(None));
+                return Ok(());
+            }
             let port = match pick_gateway_port() {
                 Ok(port) => port,
                 Err(message) => {
@@ -567,7 +571,7 @@ pub fn run() {
                     return Ok(());
                 }
             };
-            app.manage(GatewayPort(std::sync::Mutex::new(port)));
+            app.manage(GatewayPort(Some(port)));
             spawn_gateway_sidecar(app.handle(), port);
             Ok(())
         })
