@@ -21,6 +21,13 @@ export async function reviewCard(repo: ReviewRepository, userId: string, cardId:
     const card = await repo.getFlashcard(userId, cardId);
     if (!card.ok) return card;
     if (expectedDueAt !== undefined && expectedDueAt !== card.value.fsrs.dueAt) return stale();
+    if (repo.nativeReview) {
+      if (!expectedDueAt) return stale();
+      const saved = await repo.nativeReview({
+        userId, cardId, rating: parsed.data, expectedDueAt, expectedReps: card.value.fsrs.reps,
+      });
+      return saved.ok ? ok({ success: true, cardId, nextFsrs: saved.value }) : saved;
+    }
     const scheduled = scheduleFsrsReview({ state: card.value.fsrs, rating: parsed.data, now: new Date() });
     if (!scheduled.ok) return scheduled;
     const nextFsrs = scheduled.value.state;

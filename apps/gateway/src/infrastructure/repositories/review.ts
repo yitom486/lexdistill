@@ -1,3 +1,5 @@
+import type { BusinessError, Result } from '@lexdistill/shared';
+import type { CardReviewRating, Flashcard } from '@lexdistill/protocol';
 import {
   countDueCards,
   getDueCards,
@@ -19,4 +21,8 @@ export function createReviewRepository(deps: RepoDeps) {
   };
 }
 
-export type ReviewRepository = ReturnType<typeof createReviewRepository>;
+export type NativeReview = (input: {
+  userId: string; cardId: string; rating: CardReviewRating; expectedDueAt: string; expectedReps: number;
+}) => Promise<Result<Flashcard['fsrs'], BusinessError>>;
+
+export type ReviewRepository = ReturnType<typeof createReviewRepository> & { nativeReview?: NativeReview };

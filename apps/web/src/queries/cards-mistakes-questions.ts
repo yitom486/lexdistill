@@ -144,7 +144,7 @@ export function useAddCardsMutation(userIdOverride?: string) {
   });
 }
 
-/** 复习单张卡片：只提交 rating，FSRS 计算与持久化由 Gateway 完成 (SSOT) */
+/** 复习单张卡片：提交评分与卡片原到期时间，排程以服务端回执为准 */
 export function useUpdateCardMutation(userIdOverride?: string) {
   const profileUserId = useUserProfileStore(state => state.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
@@ -153,14 +153,14 @@ export function useUpdateCardMutation(userIdOverride?: string) {
   const targetLanguage = normalizeTrackLanguage(profileLang);
 
   return useMutation({
-    mutationFn: async (patch: { id: string; rating: CardReviewRating }) => {
-      // 网关是卡片状态唯一写入者：前端只传评分，不在本地计算 FSRS。
+    mutationFn: async (patch: { id: string; rating: CardReviewRating; expectedDueAt: string | undefined }) => {
+      if (!patch.expectedDueAt) throw new Error('卡片缺少到期时间，请刷新后重试。');
       const res = await fetch(
         `${GATEWAY_BASE_URL}/api/cards/${encodeURIComponent(userId)}/${encodeURIComponent(patch.id)}/review`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rating: patch.rating }),
+          body: JSON.stringify({ rating: patch.rating, expectedDueAt: patch.expectedDueAt }),
         }
       );
       const body = (await res.json().catch(() => null)) as {

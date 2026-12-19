@@ -40,6 +40,23 @@ describe('教材词汇 → 词汇库 → 复习：真实数据库与 HTTP', () =
     return VocabularyCollectionSchema.parse(await response.json());
   }
 
+  it('HTTP 拒绝重复提交旧到期时间', async () => {
+    const { card } = await collect(await vocabularyId());
+    const url = `/api/cards/${userId}/${card.id}/review`;
+    const body = { rating: 'GOOD', expectedDueAt: card.fsrs.dueAt };
+    expect((await request(url, body)).ok).toBe(true);
+    expect((await request(url, body)).ok).toBe(false);
+    expect(repo.getRawDb().query('SELECT count(*) AS n FROM review_schedule_events WHERE user_id=?').get(userId)).toEqual({ n: 1 });
+  });
+
+  it('复习非当前语种只增加卡片所属语种的活动', async () => {
+    await repo.updateLearnerProfile(userId, { targetLanguage: 'en' });
+    const { card } = await collect(await vocabularyId());
+    expect((await request(`/api/cards/${userId}/${card.id}/review`, { rating: 'GOOD' })).ok).toBe(true);
+    expect(repo.getRawDb().query('SELECT language, cards_reviewed_count FROM study_activity_logs WHERE user_id=?').all(userId))
+      .toEqual([{ language: 'ja', cards_reviewed_count: 1 }]);
+  });
+
   it('导入立即可查、按章节收藏、复习落库；再次收藏不重建也不覆盖用户修改', async () => {
     const id = await vocabularyId();
     const before = await repo.listVocabulary(userId, 'ja');

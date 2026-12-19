@@ -46,16 +46,19 @@ export function createReviewRoutes(deps: GatewayDeps<ReviewRepository>) {
       }
     }
   )
-  // 3a. 卡片复习评分：Gateway 为唯一 FSRS 计算与持久化者，前端只传 rating
+  // 3a. 卡片复习评分：HTTP 和 MCP 共用评分入口，前端传原到期时间用于并发校验
   .post(
     '/api/cards/:userId/:cardId/review',
-    validator('json', (value) => value as { rating?: unknown }),
+    validator('json', (value) => value as { rating?: unknown; expectedDueAt?: unknown }),
     async (c) => {
       try {
         const userId = c.req.param('userId');
         const cardId = c.req.param('cardId');
-        const { rating } = c.req.valid('json');
-        const result = await reviewCard(deps.repo, userId, cardId, rating);
+        const { rating, expectedDueAt } = c.req.valid('json');
+        if (expectedDueAt !== undefined && (typeof expectedDueAt !== 'string' || !expectedDueAt)) {
+          return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '卡片到期时间无效。', 'VALIDATION'));
+        }
+        const result = await reviewCard(deps.repo, userId, cardId, rating, expectedDueAt);
         if (!result.ok) return formatBusinessErrorResponse(c, result.error, 'reviewCard');
         return c.json(result.value);
       } catch (e: unknown) {

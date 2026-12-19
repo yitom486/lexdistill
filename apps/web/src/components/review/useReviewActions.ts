@@ -84,7 +84,7 @@ export function useReviewActions(input: ReviewActionsInput) {
     submitting.current = true;
 
     updateCard.mutate(
-      { id: activeCard.id, rating },
+      { id: activeCard.id, rating, expectedDueAt: activeCard.dueAt },
       {
         onSuccess: (data) => {
           if (!mounted.current || latestCard.current !== `${track}:${activeCard.id}`) return;

@@ -1,7 +1,7 @@
 //! Read-only verification of desktop scheduling events, scoped to a single learner.
-use lexdistill_core::fsrs::{self, Card, State};
+use crate::desktop::{Schedule, millis};
+use lexdistill_core::fsrs::{self, Card};
 use rusqlite::{Connection, OpenFlags};
-use serde::Deserialize;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -14,42 +14,8 @@ pub enum Error {
     Mismatch(String),
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Stored {
-    state: State,
-    stability: f64,
-    difficulty: f64,
-    reps: u32,
-    lapses: u32,
-    learning_steps: Option<u32>,
-    scheduled_days: Option<u32>,
-    last_reviewed_at: Option<String>,
-    due_at: String,
-}
-
-fn millis(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.timestamp_millis())
-}
-
 fn parse(text: &str) -> Option<Card> {
-    let s: Stored = serde_json::from_str(text).ok()?;
-    Some(Card {
-        state: s.state,
-        stability: s.stability,
-        difficulty: s.difficulty,
-        reps: s.reps,
-        lapses: s.lapses,
-        learning_steps: s.learning_steps,
-        scheduled_days: s.scheduled_days,
-        last_reviewed_at_ms: match s.last_reviewed_at {
-            Some(t) => Some(millis(&t)?),
-            None => None,
-        },
-        due_at_ms: millis(&s.due_at)?,
-    })
+    serde_json::from_str::<Schedule>(text).ok()?.as_card()
 }
 
 /// Recompute each stored trace independently. Never repair or migrate the database.

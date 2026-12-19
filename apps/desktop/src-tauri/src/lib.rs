@@ -1,4 +1,5 @@
 mod gateway_port;
+mod review_pipe;
 #[cfg(target_os = "linux")]
 mod microphone_linux;
 mod updates;
@@ -146,7 +147,7 @@ fn gateway_db_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// sidecar 子进程句柄：保活至应用退出（Tauri 退出时自动回收）。
 /// Windows 下同时持有 Job Object，直到 Child 完成关闭流程后再释放。
 struct GatewaySidecar {
-    child: std::sync::Mutex<Option<Child>>,
+    child: std::sync::Arc<std::sync::Mutex<Option<Child>>>,
     #[cfg(windows)]
     job: std::sync::Mutex<Option<JobObject>>,
 }
@@ -160,7 +161,7 @@ impl GatewaySidecar {
     #[cfg(any(not(windows), test))]
     fn new(child: Child) -> Self {
         Self {
-            child: std::sync::Mutex::new(Some(child)),
+            child: std::sync::Arc::new(std::sync::Mutex::new(Some(child))),
             #[cfg(windows)]
             job: std::sync::Mutex::new(None),
         }
@@ -169,7 +170,7 @@ impl GatewaySidecar {
     #[cfg(windows)]
     fn new_with_job(child: Child, job: JobObject) -> Self {
         Self {
-            child: std::sync::Mutex::new(Some(child)),
+            child: std::sync::Arc::new(std::sync::Mutex::new(Some(child))),
             job: std::sync::Mutex::new(Some(job)),
         }
     }
@@ -454,6 +455,7 @@ fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW); // 后台 sidecar 不创建控制台窗口
+    let review_key = review_pipe::configure(&mut command);
     match command.spawn() {
         Ok(mut child) => {
             println!(
@@ -478,13 +480,7 @@ fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
                     return;
                 }
             };
-            if let Some(stdout) = child.stdout.take() {
-                std::thread::spawn(move || {
-                    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                        println!("[gateway] {line}");
-                    }
-                });
-            }
+            let stdout = child.stdout.take();
             if let Some(stderr) = child.stderr.take() {
                 std::thread::spawn(move || {
                     for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -493,9 +489,13 @@ fn spawn_gateway_sidecar(app: &AppHandle, port: u16) {
                 });
             }
             #[cfg(windows)]
-            app.manage(GatewaySidecar::new_with_job(child, job));
+            let sidecar = GatewaySidecar::new_with_job(child, job);
             #[cfg(not(windows))]
-            app.manage(GatewaySidecar::new(child));
+            let sidecar = GatewaySidecar::new(child);
+            if let Some(stdout) = stdout {
+                review_pipe::listen(stdout, &sidecar.child, db_path, review_key);
+            }
+            app.manage(sidecar);
         }
         Err(e) => {
             eprintln!(

@@ -11,6 +11,7 @@ if (process.argv[2] === '--backup-database') {
   process.exit(await backupExistingDatabase(process.argv.slice(3)));
 }
 
+import { desktopReviewPipe } from './bootstrap/desktop-review.js';
 import {
   attachShutdownSignals,
   attachShutdownStdin,
@@ -22,7 +23,14 @@ import {
 if (process.argv[2] === '--acp-engine') {
   require('@yitom/acp-client/sidecar');
 } else {
-  const { startGatewayServer, gatewayServer } = await import('./index.js');
+  const key = process.env.LEXDISTILL_REVIEW_PIPE;
+  delete process.env.LEXDISTILL_REVIEW_PIPE;
+  const pipe = key === undefined ? undefined : desktopReviewPipe(key, line => process.stdout.write(line));
+  const { startGatewayServer, gatewayServer, drizzleRepo } = await import('./index.js');
+  if (pipe) {
+    drizzleRepo.nativeReview = pipe.grade;
+    process.stdin.once('end', pipe.close);
+  }
   const listener = startGatewayServer();
   const shutdown = createShutdownController({
     stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
@@ -35,7 +43,7 @@ if (process.argv[2] === '--acp-engine') {
   attachShutdownStdin(process.stdin, () => {
     console.log('[gateway] 收到 sidecar shutdown 命令，正在关闭监听并退出…');
     shutdown.request('stdin');
-  });
+  }, pipe?.receive);
   attachShutdownSignals(process, (signal) => {
     console.log(`[gateway] 收到 ${signal}，正在关闭监听并退出…`);
     shutdown.request(signal);

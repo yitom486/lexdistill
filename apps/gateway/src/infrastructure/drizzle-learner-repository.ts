@@ -1,6 +1,6 @@
 import { createTextbookRepository } from './repositories/textbook.js';
 import { createVocabularyRepository } from './repositories/vocabulary.js';
-import { createReviewRepository } from './repositories/review.js';
+import { createReviewRepository, type NativeReview } from './repositories/review.js';
 import { createDictionaryRepository } from './repositories/dictionary.js';
 import { createFlashcardsRepository } from './repositories/flashcards.js';
 import { createProgressRepository } from './repositories/progress.js';
@@ -83,6 +83,7 @@ export class DrizzleLearnerRepository
     FlashcardsRepository,
     TextbookPracticeRepository
 {
+  nativeReview?: NativeReview;
   private readonly sqlite: Database;
   private readonly dbPath: string;
   private readonly deps: RepoDeps;

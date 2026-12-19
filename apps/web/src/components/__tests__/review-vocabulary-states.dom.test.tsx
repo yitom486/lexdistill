@@ -482,9 +482,9 @@ it('rapid rating submits once and old completion does not advance a different ca
   const { useReviewActions } = await import('../review/useReviewActions.js');
   let actions!: ReturnType<typeof useReviewActions>; let submissions = 0; let moved = 0;
   let callbacks: { onSuccess: (data: unknown) => void; onSettled: () => void };
-  const mutation = { isPending: false, mutate: (_body: unknown, options: typeof callbacks) => { submissions++; callbacks = options; } };
+  const mutation = { isPending: false, mutate: (body: unknown, options: typeof callbacks) => { expect(body).toMatchObject({ expectedDueAt: '2026-12-18T00:00:00Z' }); submissions++; callbacks = options; } };
   function Probe({ id }: { id: string }) {
-    const card = { id } as import('../../models/learning.js').StudyCardItem;
+    const card = { id, dueAt: '2026-12-18T00:00:00Z' } as import('../../models/learning.js').StudyCardItem;
     actions = useReviewActions({ track: 'en', activeCard: card, filteredCards: [card], currentCardIndex: 0,
       setCurrentCardIndex: () => moved++, setCardFlipped: () => moved++, setDeepStudyOpen: () => moved++, planIsCards: false,
       updateCard: mutation as unknown as ReturnType<typeof import('../../queries/cards-mistakes-questions.js').useUpdateCardMutation>,

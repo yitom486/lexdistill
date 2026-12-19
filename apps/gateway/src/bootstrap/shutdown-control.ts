@@ -75,41 +75,33 @@ export interface ShutdownInput {
   on(event: 'data', listener: (chunk: unknown) => void): unknown;
 }
 
-/**
- * Parses only the exact `shutdown` line. It is intentionally not a general
- * command channel: unknown input is ignored and a bounded buffer prevents a
- * malformed stream without newlines from growing forever.
- */
-export function createShutdownCommandParser(onShutdown: () => void) {
-  const MAX_BUFFER_LENGTH = 256;
+// ASCII control frames share stdin. Discard oversized lines in full, without
+// dropping the following shutdown or acknowledgement in the same chunk.
+export function createShutdownCommandParser(onShutdown: () => void, onReview?: (line: string) => void) {
   let buffer = '';
-
+  let discard = false;
+  const decoder = new TextDecoder();
   return {
     push(chunk: unknown): void {
-      const text =
-        typeof chunk === 'string'
-          ? chunk
-          : chunk instanceof Uint8Array
-            ? new TextDecoder().decode(chunk)
-            : '';
-      buffer += text;
-      if (buffer.length > MAX_BUFFER_LENGTH) {
-        buffer = buffer.slice(-MAX_BUFFER_LENGTH);
-      }
-
-      let newlineIndex = buffer.indexOf('\n');
-      while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
-        buffer = buffer.slice(newlineIndex + 1);
-        if (line === 'shutdown') onShutdown();
-        newlineIndex = buffer.indexOf('\n');
+      const text = typeof chunk === 'string' ? chunk
+        : chunk instanceof Uint8Array ? decoder.decode(chunk, { stream: true }) : '';
+      const pieces = text.split('\n');
+      for (const [index, piece] of pieces.entries()) {
+        if (buffer.length + piece.length > 2048) discard = true;
+        if (!discard) buffer += piece;
+        if (index === pieces.length - 1) break;
+        const line = buffer.replace(/\r$/, '');
+        if (!discard && line === 'shutdown') onShutdown();
+        if (!discard && line.startsWith('@review ')) onReview?.(line);
+        discard = false;
+        buffer = '';
       }
     },
   };
 }
 
-export function attachShutdownStdin(input: ShutdownInput, onShutdown: () => void): void {
-  const parser = createShutdownCommandParser(onShutdown);
+export function attachShutdownStdin(input: ShutdownInput, onShutdown: () => void, onReview?: (line: string) => void): void {
+  const parser = createShutdownCommandParser(onShutdown, onReview);
   input.on('data', (chunk) => parser.push(chunk));
 }
 

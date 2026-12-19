@@ -74,7 +74,7 @@ export async function commitReviewOutcome(
     if (check.length !== 1) {
       throw new BusinessError('E_REVIEW_COMMIT', '排程事件追加未生效', 'DATABASE', false);
     }
-    const activity = await deps.repo.recordDailyActivity(input.userId, { cards: 1 });
+    const activity = await deps.repo.recordDailyActivity(input.userId, { cards: 1, language });
     if (!isOk(activity)) throw activity.error;
     try {
       deps.sqlite.run(`RELEASE ${savepoint};`);

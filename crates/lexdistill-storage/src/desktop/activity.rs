@@ -1,0 +1,126 @@
+use super::{Error, changed};
+use chrono::NaiveDate;
+use rusqlite::{OptionalExtension, Transaction, params};
+
+struct Progress {
+    quizzes: i64,
+    cards: i64,
+    streak: i64,
+    max: i64,
+    last: Option<String>,
+}
+
+// An inactive language starts from its own defaults. Only the active language
+// may inherit or update the main profile's totals and goals.
+fn ensure_profiles(tx: &Transaction<'_>, user: &str, lang: &str, iso: &str) -> Result<bool, Error> {
+    let goal = match lang {
+        "ja" => "JLPT_N2",
+        "en" => "CET6",
+        "ko" => "TOPIK_I",
+        _ => return Err(Error::Invalid),
+    };
+    let suffix = &user[user.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..];
+    tx.execute("INSERT INTO learner_profiles(user_id,display_name,target_language,study_goal,learner_level,overall_level,retention_rate,updated_at)
+      VALUES (?1,?2,'en','CET6','NOVICE','待评测',1,?3) ON CONFLICT(user_id) DO NOTHING",
+      params![user,format!("学员 {suffix}"),iso])?;
+    let active: String = tx.query_row(
+        "SELECT target_language FROM learner_profiles WHERE user_id=?1",
+        [user],
+        |r| r.get(0),
+    )?;
+    tx.execute("INSERT INTO learner_language_profiles (user_id,language,study_goal,learner_level,overall_level,
+        overall_proficiency,streak_days,max_streak_days,last_active_date,retention_rate,daily_goal_quizzes,daily_goal_cards,
+        daily_goal_new_words,word_level_filter_json,total_study_minutes,total_cards_reviewed,total_quizzes_answered,updated_at,conversation_goal)
+      SELECT user_id,target_language,study_goal,learner_level,overall_level,overall_proficiency,streak_days,max_streak_days,
+        last_active_date,retention_rate,daily_goal_quizzes,daily_goal_cards,daily_goal_new_words,word_level_filter_json,
+        total_study_minutes,total_cards_reviewed,total_quizzes_answered,?2,study_goal='DAILY_CONVERSATION'
+      FROM learner_profiles WHERE user_id=?1 ON CONFLICT(user_id,language) DO NOTHING",params![user,iso])?;
+    if active != lang {
+        tx.execute("INSERT INTO learner_language_profiles(user_id,language,study_goal,learner_level,overall_level,updated_at)
+            VALUES(?1,?2,?3,'NOVICE','待评测',?4) ON CONFLICT(user_id,language) DO NOTHING",params![user,lang,goal,iso])?;
+    }
+    Ok(active == lang)
+}
+
+pub(super) fn record(
+    tx: &Transaction<'_>,
+    user: &str,
+    lang: &str,
+    date: NaiveDate,
+    iso: &str,
+) -> Result<(), Error> {
+    let active = ensure_profiles(tx, user, lang, iso)?;
+    let today = date.to_string();
+    let yesterday = date.pred_opt().ok_or(Error::Invalid)?.to_string();
+    let mut profile = tx.query_row(
+        "SELECT daily_goal_quizzes,daily_goal_cards,streak_days,max_streak_days,last_active_date
+        FROM learner_language_profiles WHERE user_id=?1 AND language=?2",
+        params![user, lang],
+        |r| {
+            Ok(Progress {
+                quizzes: r.get(0)?,
+                cards: r.get(1)?,
+                streak: r.get(2)?,
+                max: r.get(3)?,
+                last: r.get(4)?,
+            })
+        },
+    )?;
+    let (quizzes, cards, was_complete): (i64, i64, bool) = tx
+        .query_row(
+            "SELECT quizzes_count,cards_reviewed_count,is_goal_completed FROM study_activity_logs
+        WHERE user_id=?1 AND language=?2 AND activity_date=?3",
+            params![user, lang, today],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let cards = cards.checked_add(1).ok_or(Error::Invalid)?;
+    let complete = quizzes >= profile.quizzes && cards >= profile.cards;
+    let first = complete && !was_complete;
+    let ratio = (quizzes as f64 / profile.quizzes.max(1) as f64
+        + cards as f64 / profile.cards.max(1) as f64)
+        / 2.;
+    let intensity = if ratio >= 1.5 {
+        4
+    } else if ratio >= 1. {
+        3
+    } else if ratio >= 0.5 {
+        2
+    } else {
+        1
+    };
+    if first {
+        if profile.last.as_ref() == Some(&yesterday) {
+            profile.streak = profile.streak.checked_add(1).ok_or(Error::Invalid)?;
+        } else if profile.last.as_ref() != Some(&today) {
+            profile.streak = 1;
+        }
+        profile.max = profile.max.max(profile.streak);
+        profile.last = Some(today.clone());
+    }
+    changed(tx.execute("UPDATE learner_language_profiles SET total_cards_reviewed=total_cards_reviewed+1,
+        streak_days=?3,max_streak_days=?4,last_active_date=?5,updated_at=?6 WHERE user_id=?1 AND language=?2",
+        params![user,lang,profile.streak,profile.max,profile.last,iso])?)?;
+    if active {
+        changed(tx.execute("UPDATE learner_profiles AS p SET
+          study_goal=l.study_goal,learner_level=l.learner_level,overall_level=l.overall_level,overall_proficiency=l.overall_proficiency,
+          streak_days=l.streak_days,max_streak_days=l.max_streak_days,last_active_date=l.last_active_date,retention_rate=l.retention_rate,
+          daily_goal_quizzes=l.daily_goal_quizzes,daily_goal_cards=l.daily_goal_cards,daily_goal_new_words=l.daily_goal_new_words,
+          word_level_filter_json=l.word_level_filter_json,total_study_minutes=l.total_study_minutes,
+          total_cards_reviewed=l.total_cards_reviewed,total_quizzes_answered=l.total_quizzes_answered,updated_at=l.updated_at
+          FROM learner_language_profiles AS l WHERE p.user_id=?1 AND p.target_language=?2 AND l.user_id=p.user_id AND l.language=p.target_language",
+          params![user,lang])?)?;
+    }
+    // The published schema has a non-unique lookup index. Fail closed on duplicate logs.
+    tx.execute(
+        "INSERT INTO study_activity_logs(id,user_id,language,activity_date)
+        SELECT 'act_'||lower(hex(randomblob(16))),?1,?2,?3 WHERE NOT EXISTS
+        (SELECT 1 FROM study_activity_logs WHERE user_id=?1 AND language=?2 AND activity_date=?3)",
+        params![user, lang, today],
+    )?;
+    changed(tx.execute("UPDATE study_activity_logs SET cards_reviewed_count=?4,is_goal_completed=?5,
+        intensity_level=?6,is_overtime_burst=?7,completed_at=CASE WHEN ?8 THEN ?9 ELSE completed_at END
+        WHERE user_id=?1 AND language=?2 AND activity_date=?3",
+        params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso])?)
+}
