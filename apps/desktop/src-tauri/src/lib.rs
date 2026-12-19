@@ -1,9 +1,10 @@
+mod gateway_port;
 #[cfg(target_os = "linux")]
 mod microphone_linux;
 mod updates;
 
+use gateway_port::pick_gateway_port;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -300,21 +301,6 @@ struct GatewayConnection {
     port: u16,
     http_url: String,
     ws_url: String,
-}
-
-/// 选择一个本机临时端口：由操作系统分配，并明确避开 15000 及以下端口。
-/// 端口只绑定到本机，Gateway 不对外网卡暴露。
-fn pick_gateway_port() -> Result<u16, String> {
-    for _ in 0..32 {
-        if let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) {
-            if let Ok(address) = listener.local_addr() {
-                if address.port() > 15_000 {
-                    return Ok(address.port());
-                }
-            }
-        }
-    }
-    Err("无法分配大于 15000 的本机临时端口，请关闭冲突应用后重试。".to_string())
 }
 
 #[tauri::command]

@@ -2023,6 +2023,7 @@ dependencies = [
 name = "lexdistill-desktop"
 version = "0.3.2"
 dependencies = [
+ "fastrand",
  "gtk",
  "reqwest",
  "serde",
