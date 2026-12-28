@@ -1,6 +1,6 @@
 {
   "name": "@lexdistill/mobile",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "scripts": {
     "android:init": "tauri android init --ci --skip-targets-install && bun run android:icons",

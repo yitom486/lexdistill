@@ -86,28 +86,22 @@ async function syncVersion(version: string): Promise<string[]> {
     touched.push(relative(ROOT, path));
   }
 
-  const tauriConfigPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'tauri.conf.json');
-  const tauriConfig = readJson(tauriConfigPath);
-  tauriConfig.version = version;
-  writeJson(tauriConfigPath, tauriConfig);
-  touched.push(relative(ROOT, tauriConfigPath));
-
-  const cargoPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'Cargo.toml');
-  const cargo = await Bun.file(cargoPath).text();
-  if (!/^version\s*=\s*"[^"]+"/m.test(cargo)) throw new Error('Cargo.toml 未找到顶层 package version');
-  const cargoNext = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
-  if (cargo !== cargoNext) await Bun.write(cargoPath, cargoNext);
-  touched.push(relative(ROOT, cargoPath));
-
-  const lockPath = join(ROOT, 'apps', 'desktop', 'src-tauri', 'Cargo.lock');
-  if (existsSync(lockPath)) {
+  for (const app of ['desktop', 'mobile']) {
+    const dir = join(ROOT, 'apps', app, 'src-tauri');
+    const configPath = join(dir, 'tauri.conf.json');
+    const cargoPath = join(dir, 'Cargo.toml');
+    const lockPath = join(dir, 'Cargo.lock');
+    const cargo = await Bun.file(cargoPath).text();
     const lock = await Bun.file(lockPath).text();
-    const lockNext = lock.replace(
-      /(name\s*=\s*"lexdistill-desktop"\r?\nversion\s*=\s*")[^"]+("\s*\r?\n)/,
-      `$1${version}$2`
-    );
-    if (lock !== lockNext) await Bun.write(lockPath, lockNext);
-    touched.push(relative(ROOT, lockPath));
+    const packageVersion = /^version\s*=\s*"[^"]+"/m;
+    const lockedVersion = new RegExp(String.raw`(name\s*=\s*"lexdistill-${app}"\r?\nversion\s*=\s*")[^"]+"`);
+    if (!packageVersion.test(cargo) || !lockedVersion.test(lock)) {
+      throw new Error(`找不到 lexdistill-${app} 的 Cargo 版本记录`);
+    }
+    writeJson(configPath, { ...readJson(configPath), version });
+    await Bun.write(cargoPath, cargo.replace(packageVersion, `version = "${version}"`));
+    await Bun.write(lockPath, lock.replace(lockedVersion, `$1${version}"`));
+    for (const file of [configPath, cargoPath, lockPath]) touched.push(relative(ROOT, file));
   }
 
   run(process.execPath, ['install', '--lockfile-only', '--ignore-scripts']);
