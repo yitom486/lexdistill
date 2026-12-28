@@ -175,7 +175,7 @@ describe('智能导入核对 PDF 原文', () => {
       expect((await post('textbook-pipeline-jobs', job)).status).toBe(400);
       expect((await post('extract-toc-llm?smart=1', {})).status).toBe(400);
       expect(h.closed).toBe(1);
-      const stats = await h.repo.getTextbookAssetStats(documentId);
+      const stats = await h.repo.getTextbookAssetStats(documentId, 'owner');
       expect(stats.ok && stats.value.readyLessons).toBe(2);
       expect(h.seen).toHaveLength(2);
     } finally {

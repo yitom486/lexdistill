@@ -1,7 +1,8 @@
 import { ok, err, type Result, BusinessError, generateId } from '@lexdistill/shared';
-import type { PracticeBlockSpec } from '@lexdistill/protocol';
-import type { AnalysisSnapshot } from '../../learning-progress/public.js';
-import { proposeTemplateFromSnapshot } from '@lexdistill/learning';
+import { buildAnalysisSnapshot, type StudyCoachRepository } from '../../learning-progress/public.js';
+import type { LearnerRepository, TargetLanguage } from '@lexdistill/learner-core';
+import type { PracticeBlockSpec, PracticeSuggestion } from '@lexdistill/protocol';
+import { proposeTemplateFromSnapshot, type ProposalInputs } from '@lexdistill/learning';
 
 /**
  * P5-PhaseD：AI 计划建议（propose）+ 用户确认式 apply。
@@ -37,13 +38,33 @@ const proposalStore = new Map<string, StoredProposal>();
 /** 从学习者快照确定性生成练习计划建议草案（M7-20：实现已迁入 learning，此处兼容重出）。 */
 export { proposeTemplateFromSnapshot } from '@lexdistill/learning';
 
+/** HTTP and the coach must bind the same track before issuing an approval token. */
+export async function proposeForTrack(
+  repo: LearnerRepository & Partial<Pick<StudyCoachRepository, 'studyBridge'>>,
+  userId: string, language?: TargetLanguage
+): Promise<Result<PracticeProposal, BusinessError>> {
+  const reader = repo.studyBridge?.(userId);
+  if (reader) {
+    const result = await reader.proposal(userId, language);
+    if (!result.ok) return result;
+    return ok(issueProposal(userId, result.value.language, result.value));
+  }
+  const result = await buildAnalysisSnapshot(repo, userId, language);
+  if (!result.ok) return result;
+  const track = result.value.targetLanguage;
+  return ok(createProposal(userId, language ?? (track === 'en' || track === 'ko' ? track : 'ja'), result.value));
+}
+
 /** 创建建议草案并签发一次性令牌。 */
 export function createProposal(
   userId: string,
   language: 'en' | 'ja' | 'ko',
-  snapshot: AnalysisSnapshot
+  snapshot: ProposalInputs
 ): PracticeProposal {
-  const { suggestedName, blocks } = proposeTemplateFromSnapshot(snapshot, language);
+  return issueProposal(userId, language, proposeTemplateFromSnapshot(snapshot, language));
+}
+
+function issueProposal(userId: string, language: TargetLanguage, {suggestedName, blocks}: PracticeSuggestion): PracticeProposal {
   const proposalId = generateId('prop');
   const now = Date.now();
   const proposal: StoredProposal = {

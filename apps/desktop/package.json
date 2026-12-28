@@ -9,6 +9,7 @@
     "build": "cd ../.. && tauri build --config apps/desktop/src-tauri/tauri.conf.json"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.13.1"
+    "@tauri-apps/cli": "2.13.1",
+    "zod-to-json-schema": "3.25.2"
   }
 }

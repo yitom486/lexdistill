@@ -12,7 +12,8 @@ import { SubmitExerciseGradeTool } from '../tools/submit-exercise-grade.js';
 
 const repos: DrizzleLearnerRepository[] = [];
 afterEach(() => { repos.splice(0).forEach(repo => repo.getRawDb().close()); });
-async function setup(handle: (options: CreateSessionOptions, input: AgentInput) => AsyncIterable<AgentEvent>) {
+async function setup(handle: (options: CreateSessionOptions, input: AgentInput) => AsyncIterable<AgentEvent>,
+  close: AgentSession['close'] = async () => ok(undefined)) {
   const repo = new DrizzleLearnerRepository(':memory:'); repos.push(repo);
   await repo.seedTextbookTocSkeleton({ userId: 'owner', documentId: 'book', title: 'Book', language: 'ja', entries: [{ id: 'chapter', title: 'Introductions', level: 'lesson', startPage: 1 }] });
   expect((await repo.writeTextbookContent({ userId: 'owner', documentId: 'book', chapterId: 'chapter' }, 'exercises', { items: [
@@ -21,14 +22,14 @@ async function setup(handle: (options: CreateSessionOptions, input: AgentInput) 
   ] })).ok).toBe(true);
   await repo.writeTextbookContent({ userId: 'owner', documentId: 'book', chapterId: 'chapter' }, 'grammar', { items: [{ title: 'です', explanation: 'Polite identification' }] });
   const created: CreateSessionOptions[] = [];
-  // 受控会话桩（按次克隆分支：会话挂载唯一名工具，门面合成归属，无 turn 校验）。
+  // 受控会话桩（按次克隆分支：会话挂载唯一名工具，桥传入注册时的账号和会话）。
   const adapter = {
     id: 'mock-grader',
     name: 'MockGrader',
     createSession: async (options: CreateSessionOptions) => {
       created.push(options);
       const session: AgentSession = { sessionId: options.sessionId, send: input => handle(options, input),
-        submitToolResult: async () => ok(undefined), submitApproval: async () => ok(undefined), steer: async () => ok(undefined), interrupt: async () => ok(undefined), close: async () => ok(undefined) };
+        submitToolResult: async () => ok(undefined), submitApproval: async () => ok(undefined), steer: async () => ok(undefined), interrupt: async () => ok(undefined), close };
       return ok(session);
     },
     resumeSession: async () => err(new BusinessError('E_X', 'x', 'VALIDATION')),
@@ -134,6 +135,23 @@ it('AI failure keeps frozen answer unscored; retry reuses attempt; temporary cas
   expect(env.repo.getRawDb().query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 2 });
 });
 
+it('keeps the committed grade on close failure and rejects the expired tool', async () => {
+  let closes=0;
+  const payload={ score: 85, feedback: 'Specific feedback', suggestions: [] };
+  const env=await setup(async function* (options) {
+    await options.tools![0]!.execute(payload,{userId:options.userId,sessionId:options.sessionId});
+    yield {type:'COMPLETED'};
+  },async () => { closes++; return err(new BusinessError('E_BROKEN','lost peer','AGENT_RUNTIME')); });
+  const service=new TextbookGrading({repo:env.repo, adapter:env.adapter, tool:new SubmitExerciseGradeTool(),toolRegistry:env.server.toolRegistry});
+  expect(await service.submit('owner',env.input)).toMatchObject({ok:false,error:{code:'E_ACP_CLOSE'}});
+  const opts=env.created[0]!;
+  expect(await opts.tools![0]!.execute(payload,{userId:opts.userId,sessionId:opts.sessionId})).toMatchObject({ok:false,error:{code:'E_GRADING_SCOPE_INVALID'}});
+  expect(await service.submit('owner',env.input)).toMatchObject({ok:true,value:{status:'GRADED',grading:{score:85}}});
+  expect(env.created.length).toBe(1);
+  expect(closes).toBe(1);
+  expect(env.repo.getRawDb().query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({n:1});
+});
+
 it('timeout rejects a late native grade and retry records one effective result', async () => {
   let release!: () => void; const wait = new Promise<void>(resolve => { release = resolve; });
   let late: boolean | undefined;
@@ -165,7 +183,7 @@ it('按次唯一名工具注册→桥按名执行→用完注销；身份前置�
   (adapter as { createSession: unknown }).createSession = async (options: CreateSessionOptions) => {
     mounted = (options.tools ?? []).map(tool => ({ name: tool.name }));
     // 真 AcpAgentSession（走身份前置分支），send 伪造为“模型经桥调按次工具”。
-    const handle = { sessionId: 'acp-grade-1', prompt: async () => ({ ok: true as const, value: '' }) };
+    const handle = { sessionId: 'acp-grade-1', close:async()=>ok(undefined), prompt: async () => ({ ok: true as const, value: '' }) };
     const session = new AcpAgentSession(String(options.sessionId), 'acp-grade-1', handle as never, [], undefined);
     const inner = {
       sessionId: session.sessionId,
@@ -173,9 +191,13 @@ it('按次唯一名工具注册→桥按名执行→用完注销；身份前置�
         sentMessage = input.message;
         // 模拟 MCP 桥：按名走注册表执行（与 SessionToolBridge 同语义）。
         const target = mounted[0]!.name;
+        const attempt={score:5,feedback:'must not be saved',suggestions:[]};
+        for(const context of [{userId:'other',sessionId:options.sessionId},{userId:'owner',sessionId:'other'}]){
+          expect(await registry.execute(target,attempt,context)).toMatchObject({ok:false,error:{code:'E_GRADING_SCOPE_INVALID'}});
+        }
         const called = await registry.execute(target,
           { score: 88, feedback: 'ACP 批改反馈', suggestions: [] },
-          { userId: 'owner', sessionId: 'gateway-session' });
+          { userId: 'owner', sessionId: options.sessionId });
         expect(called.ok).toBe(true);
         yield { type: 'COMPLETED' as const };
       }) as AgentSession['send'],

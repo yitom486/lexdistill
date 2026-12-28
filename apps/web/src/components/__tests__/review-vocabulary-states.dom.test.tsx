@@ -193,7 +193,7 @@ it('词典查询：加载/失败/空/外链/结果分离，词表状态独立', 
     const gate = new Promise<void>((r) => { release = r; });
     const entry = { id: 'e1', headword: '水', reading: 'みず', partOfSpeech: '名詞', meanings: ['水'], sourceLabel: 'JMdict' };
     const { fetchFn } = makeFetch(async (url, init) => {
-      if (url.includes('/api/dictionary/history')) return Response.json([{ query: '火', hitCount: 2, createdAt: 't' }]);
+      if (url.includes('/api/dictionary/history')) return Response.json([{ query: '火', hitCount: 2, createdAt: '2026-01-01T00:00:00.000Z' }]);
       if (url.includes('/api/dictionary/ja?') || url.includes('/api/dictionary/ja&') || /\/api\/dictionary\/ja(\?|$)/.test(url)) {
         if (lookupMode === 'hold') await gate;
         if (lookupMode === 'error') return new Response('boom', { status: 500 });
@@ -239,6 +239,8 @@ it('词典查询：加载/失败/空/外链/结果分离，词表状态独立', 
     await waitFor(() => toasts.some((t) => t.includes('已加入生词本')));
     // 历史 chips 可达且可点
     expect(doc.body.textContent).toContain('火');
+    await act(async () => doc.querySelector<HTMLButtonElement>('button[title="最近查过（2 条结果）"]')!.click());
+    await waitFor(() => doc.querySelector<HTMLInputElement>('#dictionary-ja')?.value === '火');
     client.clear();
   } finally {
     globalThis.fetch = originalFetch;

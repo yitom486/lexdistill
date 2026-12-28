@@ -30,10 +30,13 @@ async function bounded(work: () => Promise<Receipt>, ms: number, timeout: Busine
 }
 
 export class ActiveTurn {
+  readonly setup = new AbortController();
+  readonly finished = Promise.withResolvers<void>();
   readonly requested = Promise.withResolvers<void>();
   readonly receipt = Promise.withResolvers<Receipt>();
   session?: AgentSession;
   sending = false;
+  committingControl = false;
   stopping = false;
   sealed = false;
   timedOut = false;
@@ -45,6 +48,7 @@ export class ActiveTurn {
       this.stopping = true;
       this.timedOut = timeout;
       this.requested.resolve();
+      this.setup.abort();
     }
     return this.receipt.promise;
   }
@@ -66,6 +70,13 @@ export class ActiveTurns {
     return coach === learning ? undefined : coach ? 'coach' : 'learning';
   }
 
+  approvalTarget(id: string, lane: AgentLane, turnId: string | undefined) {
+    const turn = this.turns.get(id + ':' + lane);
+    if (!turn?.sending || turn.stopping || turn.sealed || (turnId !== undefined && turn.id !== turnId)) return;
+    const session = this.sessions.getAgentSession(id, lane);
+    return session === turn.session ? session : undefined;
+  }
+
   steerTarget(id: string, lane: AgentLane, turnId: unknown) {
     const turn = this.turns.get(id + ':' + lane);
     return turn?.sending && turn.id === turnId && !turn.sealed && !turn.stopping ? turn.session : undefined;
@@ -74,7 +85,7 @@ export class ActiveTurns {
   async interrupt(id: string, lane: unknown, turnId?: unknown): Promise<Receipt> {
     const target = lane === undefined ? this.lane(id) : lane;
     const turn = target === 'coach' || target === 'learning' ? this.turns.get(id + ':' + target) : undefined;
-    if (!turn || turn.sealed || (turnId !== undefined && turn.id !== turnId)) {
+    if (!turn || turn.sealed || turn.committingControl || (turnId !== undefined && turn.id !== turnId)) {
       return err(failure('E_TURN_NOT_ACTIVE', '没有匹配的活动回合，请确认会话和通道。'));
     }
     return turn.stop();
@@ -97,7 +108,10 @@ export class ActiveTurns {
   private async close(id: string) {
     await Promise.all((['coach', 'learning'] as const).map(lane => {
       const turn = this.turns.get(id + ':' + lane);
-      return turn && !turn.sealed ? turn.stop() : undefined;
+      // An accepted control may already have persisted changes. Do not invent
+      // a cancellation receipt or close the engine under that operation.
+      if (turn?.committingControl || turn?.sealed) return turn.finished.promise;
+      return turn?.stop();
     }));
     const closed = await bounded(async () => {
       await this.sessions.closeSession(id);
@@ -173,6 +187,7 @@ export class ActiveTurns {
     } finally {
       clearTimeout(deadline);
       this.turns.delete(key);
+      turn.finished.resolve();
     }
   }
 

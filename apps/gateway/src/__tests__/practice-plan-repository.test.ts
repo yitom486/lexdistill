@@ -26,6 +26,20 @@ describe('DrizzleLearnerRepository P5 practice plan', () => {
       translationDirection: { sourceLanguage: 'zh', targetLanguage: 'en' },
     };
   }
+  it('checks run ownership before reading attempt content', async () => {
+    const { createPracticeRoutes } = await import('../modules/practice/http/practice-routes.js');
+    const started = await repo.startPracticePlanRun(userId, { language: 'en', blocks: [quizBlock()] });
+    if (!started.ok) throw started.error;
+    const id = started.value.id;
+    expect((await repo.submitPracticeItem(userId, id, 'item', 'answer')).ok).toBe(true);
+    const { GatewayServer } = await import('../runtime/gateway-runtime.js');
+    const app = createPracticeRoutes({ repo, server: new GatewayServer(repo), port: 0 });
+    const response = await app.request('/api/practice/runs/other/' + id);
+    expect(await response.json()).toEqual({ run: null, attempts: [] });
+    const owned = await app.request('/api/practice/runs/' + userId + '/' + id);
+    expect(await owned.json()).toMatchObject({ run: { id }, attempts: [{ userAnswer: 'answer' }] });
+  });
+
   function template(
     overrides: Partial<PracticePlanTemplate> & { blocks: PracticeBlockSpec[] }
   ): PracticePlanTemplate {

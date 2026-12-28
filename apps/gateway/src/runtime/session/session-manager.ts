@@ -42,6 +42,11 @@ export class SessionManager {
     return ok(session);
   }
 
+  /** Passive notifications must not count as learner activity. */
+  public belongsTo(sessionId: string, userId: string): boolean {
+    return this.sessions.get(sessionId)?.userId === userId;
+  }
+
   public getSession(sessionId: string): Result<ActiveSession, BusinessError> {
     const session = this.sessions.get(sessionId);
     if (!session) {

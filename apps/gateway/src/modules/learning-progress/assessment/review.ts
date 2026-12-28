@@ -9,7 +9,7 @@ import { ownedPaper } from './papers.js';
 import { paperSnapshot } from './paper-snapshot.js';
 import { answerSignature, invalid, type Scope, type StoredItem } from './item-versions.js';
 import { blindStates } from './blind-check.js';
-import { draftConflict } from './draft-quality.js';
+import { draftConflict } from '@lexdistill/learning';
 import { libraryRows } from './library.js';
 
 export function pendingQuestions(deps: RepoDeps, scope: Scope) {

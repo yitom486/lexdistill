@@ -17,10 +17,11 @@ interface Props {
   total: number;
   onRecorded: (correct: boolean) => void;
   onNext: () => void;
-  onOpenTutor: (context: AiTutorContext) => void;
+  onOpenTutor?: ((context: AiTutorContext) => void) | undefined;
+  offline?: boolean;
 }
 
-export function ObjectiveQuizQuestion({ question: q, language, position, total, onRecorded, onNext, onOpenTutor }: Props) {
+export function ObjectiveQuizQuestion({ question: q, language, position, total, onRecorded, onNext, onOpenTutor, offline }: Props) {
   useTutorQuestionBoundary(q.id);
   const flow = useObjectiveAnswer(q.id, language, onRecorded);
   const [picked, setPicked] = useState<number[]>([]);
@@ -34,7 +35,7 @@ export function ObjectiveQuizQuestion({ question: q, language, position, total, 
       <p className="text-sm text-ink-ghost">{q.prompt}</p>
       {q.reading && <ReadingPassagePanel reading={q.reading} />}
       <p className="whitespace-pre-wrap text-lg leading-relaxed text-ink">{q.content}</p>
-      <UnifiedTtsPlayer variant="button" text={q.content} lang={trackToSpeechLang(language)} label="朗读题干" />
+      {!offline && <UnifiedTtsPlayer variant="button" text={q.content} lang={trackToSpeechLang(language)} label="朗读题干" />}
       {q.type === 'CHOICE' && <div className="grid gap-3 sm:grid-cols-2">
         {q.options?.map(option => <Button key={option.key} variant="outline" disabled={disabled} aria-pressed={flow.answer === option.key}
           onClick={() => flow.setAnswer(option.key)} className={`h-auto min-h-14 justify-start whitespace-normal p-3 text-left ${flow.answer === option.key ? 'border-tone-amber-500 bg-wash-amber-500o15' : ''}`}>
@@ -53,6 +54,7 @@ export function ObjectiveQuizQuestion({ question: q, language, position, total, 
             setPicked(next); flow.setAnswer(next.map(value => q.chunks?.[value]).join(' '));
           }}>{chunk}</Button>)}</div>
       </div>}
+      {flow.error && <p role="alert" className="text-sm text-destructive">{flow.error}</p>}
       {flow.result ? <>
         <div role="status" className="space-y-2 rounded-md border border-line-soft p-4">
           <p className="flex items-center gap-2 font-medium">{flow.result.isCorrect ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
@@ -61,11 +63,11 @@ export function ObjectiveQuizQuestion({ question: q, language, position, total, 
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={onNext}>{position === total ? '完成本轮' : '下一题'}<ArrowRight className="h-4 w-4" /></Button>
-          <Button variant="outline" onClick={() => onOpenTutor({
+          {onOpenTutor && <Button variant="outline" onClick={() => onOpenTutor({
             id: q.id, questionType: q.reading ? 'READING' : q.type, prompt: q.prompt,
             options: q.options, chunks: q.chunks, passage: q.reading && [q.reading.title, q.reading.body].join('\n'),
             questionText: q.content, userAnswer: flow.answer,
-            correctAnswer: flow.result!.correctAnswer, skillTag: q.category, explanation: flow.result!.explanation })}><Bot className="h-4 w-4" />询问导师</Button>
+            correctAnswer: flow.result!.correctAnswer, skillTag: q.category, explanation: flow.result!.explanation })}><Bot className="h-4 w-4" />询问导师</Button>}
         </div>
       </> : <Button disabled={!flow.answer.trim() || flow.isPending} onClick={() => void flow.submit()}>{flow.isPending ? '正在保存…' : '提交答案'}</Button>}
     </section>

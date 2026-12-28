@@ -4,6 +4,7 @@ import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { toast } from 'sonner';
 import { readingScope } from '../../stores/reading-session.js';
+import { useCardAttempt } from '../../hooks/useCardAttempt.js';
 import { useReadingPosition } from './useReadingPosition.js';
 import { sound, speechStudio } from '../../utils/audio.js';
 import { openLookupPopup } from '../../lib/lookup-popup-bus.js';
@@ -35,8 +36,9 @@ export function useReadingSession({ readingLanguage, passageRef }: ReadingSessio
   const { origin, setOrigin, setsQuery, combinedSets, activeSet, setActiveSetId, positionError } =
     useReadingPosition(userId, readingLanguage);
   const generateMutation = useGenerateReadingSetMutation(userId);
-  const addAnnotationMutation = useAddAnnotationMutation();
-  const addCardsMutation = useAddCardsMutation();
+  const addAnnotationMutation = useAddAnnotationMutation(userId);
+  const addCardsMutation = useAddCardsMutation(userId);
+  const cardAttempt = useCardAttempt();
 
   const mounted = useRef(false);
   const liveSetKey = useRef('');
@@ -186,17 +188,19 @@ export function useReadingSession({ readingLanguage, passageRef }: ReadingSessio
 
   // 划词转记忆卡：以服务端回执为准
   const handleConvertToFlashcard = () => {
-    if (!activeSet || !selectionRange?.text || cardLocked.current) return;
+    if (!activeSet || activeSet.language !== readingLanguage || !selectionRange?.text || cardLocked.current) return;
     cardLocked.current = true;
     const key = liveSetKey.current;
     sound.playClick();
     const quote = selectionRange.text;
     const title = activeSet.title;
     const excerpt = plainBody.slice(0, 80) || activeSet.body.slice(0, 80);
+    const attempt = cardAttempt(key, quote);
     addCardsMutation.mutate(
       [
         {
-          id: `card_${Date.now()}`,
+          id: attempt.id,
+          language: readingLanguage === 'JA' ? 'ja' : readingLanguage === 'KO' ? 'ko' : 'en',
           type: 'VOCAB',
           frontWord: quote,
           reading: '',
@@ -212,6 +216,7 @@ export function useReadingSession({ readingLanguage, passageRef }: ReadingSessio
       ],
       {
         onSuccess: () => {
+          attempt.finish();
           if (!mounted.current || key !== liveSetKey.current) return;
           toast.success('记忆卡已保存，可在复习页面查看。');
           if (liveSelection.current === quote) clearSelection();

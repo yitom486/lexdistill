@@ -1,8 +1,8 @@
+import type { TrackLanguage } from '../../learning/learning-shell.js';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-queries.js';
+import { useDictionaryStudy } from '../../hooks/useDictionaryStudy.js';
 import { usePushToAnkiMutation, type AnkiPushTts } from '../../queries/anki-queries.js';
-import { useMarkCardStudiedMutation } from '../../queries/cards-mistakes-questions.js';
 import { useTtsStore } from '../../stores/useTtsStore.js';
 import { sound } from '../../utils/audio.js';
 
@@ -10,9 +10,8 @@ import { sound } from '../../utils/audio.js';
  * 词典条目三动作（收藏/学透入库/推送 Anki）：查词面板与讲透卡共用同一实现，
  * 不复制收藏/推送逻辑。保存结果以 mutation 回执为准，不用文案伪造。
  */
-export function useDictionaryEntryActions() {
-  const collect = useCollectDictionaryEntryMutation();
-  const markStudied = useMarkCardStudiedMutation();
+export function useDictionaryEntryActions(language: TrackLanguage) {
+  const { collect, markStudied, collectedCardId } = useDictionaryStudy(language);
   const pushToAnki = usePushToAnkiMutation();
   // TTS 凭证只存浏览器本地：推送时随请求携带、网关不落盘；未配置则音频留空。
   const preferredService = useTtsStore((s) => s.preferredService);
@@ -42,22 +41,25 @@ export function useDictionaryEntryActions() {
 
   // 学透了，入库开练（M2 学习门）：先收（已收则直接返回旧卡），再标讲透；
   // 讲透的卡才进练习池 NEW 块，裸收的不进。
-  const studyCompleteEntry = (entryId: string) => {
+  const studyCompleteEntry = (entryId: string, cardId?: string) => {
     if (collect.isPending || markStudied.isPending) return;
     sound.playClick();
+    const mark = (cardId: string) => markStudied.mutate(cardId, {
+      onSuccess: () => {
+        sound.playCorrect();
+        toast.success('已记录讲透，可以继续复习或开练。');
+      },
+      onError: (e) => {
+        sound.playMistake();
+        toast.error(e instanceof Error ? e.message : '标记讲透失败');
+      },
+    });
+    const saved = cardId ?? collectedCardId(entryId);
+    if (saved) return mark(saved);
     collect.mutate(entryId, {
       onSuccess: (result) => {
         markCollected(entryId);
-        markStudied.mutate(result.card.id, {
-          onSuccess: () => {
-            sound.playCorrect();
-            toast.success('已学透入库：这张卡可以进练习池了，去复习或开练吧');
-          },
-          onError: (e) => {
-            sound.playMistake();
-            toast.error(e instanceof Error ? e.message : '标记讲透失败');
-          },
-        });
+        mark(result.card.id);
       },
       onError: (error) => {
         sound.playMistake();

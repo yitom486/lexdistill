@@ -70,7 +70,7 @@ describe('learning.encounters（相遇词信号 Tool）', () => {
 
   it('空信号返回零值不报错', async () => {
     const tool = new LearningEncountersTool(repo);
-    const res = await tool.execute({ userId: 'nobody', language: 'ja' }, CTX);
+    const res = await tool.execute({ userId: 'nobody', language: 'ja' }, { ...CTX, userId: 'nobody' });
     expect(isOk(res)).toBe(true);
     if (!isOk(res)) return;
     expect(res.value).toEqual({ seen: 0, collected: 0, uncollectedHot: 0, hot: [] });

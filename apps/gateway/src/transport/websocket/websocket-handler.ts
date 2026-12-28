@@ -7,6 +7,7 @@ export interface GatewayWsData {
   sessionId?: string | undefined;
   initializing?: boolean;
   closed?: boolean;
+  unsubscribeQueue?: () => void;
 }
 
 /**
@@ -28,17 +29,32 @@ export function createWebsocketHandlers(server: GatewayServer) {
           envelope.type === WsEventTypes.CLIENT_QUEUE_START;
         const owner = ws.data.sessionId && server.sessionManager.getSession(ws.data.sessionId);
         const payload = envelope.payload as { userId?: string };
-        if (init ? ws.data.sessionId || ws.data.initializing || !payload?.userId
-          : !owner || !owner.ok || ws.data.sessionId !== envelope.sessionId ||
-            (payload?.userId !== undefined && owner.value.userId !== payload.userId)) {
-          ws.send(JSON.stringify({
-            version: '1.0', id: generateId('err'), sessionId: ws.data.sessionId ?? 'unbound',
-            turnId: envelope.id, type: WsEventTypes.AGENT_ERROR, timestamp: Date.now(),
-            payload: { error: { code: 'E_SESSION_OWNER', userMessage: '连接与会话不匹配，请重新连接。' } },
-          }));
+        if (
+          init
+            ? ws.data.sessionId ||
+              ws.data.initializing ||
+              typeof payload?.userId !== 'string' ||
+              !payload.userId.trim()
+            : !owner ||
+              !owner.ok ||
+              ws.data.sessionId !== envelope.sessionId ||
+              (payload?.userId !== undefined && owner.value.userId !== payload.userId)
+        ) {
+          ws.send(
+            JSON.stringify({
+              version: '1.0',
+              id: generateId('err'),
+              sessionId: ws.data.sessionId ?? 'unbound',
+              turnId: envelope.id,
+              type: WsEventTypes.AGENT_ERROR,
+              timestamp: Date.now(),
+              payload: { error: { code: 'E_SESSION_OWNER', userMessage: '连接与会话不匹配，请重新连接。' } },
+            })
+          );
           return;
         }
-        if (isStreamingTurn && owner && owner.ok) envelope.payload = { ...payload, userId: owner.value.userId };
+        if (isStreamingTurn && owner && owner.ok)
+          envelope.payload = { ...payload, userId: owner.value.userId };
         if (init) ws.data.initializing = true;
         const res = await server.handleClientMessage(envelope, (outEnv) => {
           if (!ws.data.closed) ws.send(JSON.stringify(outEnv));
@@ -47,6 +63,20 @@ export function createWebsocketHandlers(server: GatewayServer) {
           if (init) {
             ws.data.sessionId = res.value.sessionId;
             if (ws.data.closed) return server.activeTurns.disconnect(res.value.sessionId);
+            const sessionId = res.value.sessionId;
+            ws.data.unsubscribeQueue = server.acpLedger.onQueueChanged((threadId, userId) => {
+              if (ws.data.closed || !server.sessionManager.belongsTo(sessionId, userId)) return;
+              ws.send(
+                JSON.stringify({
+                  version: '1.0',
+                  id: generateId('queue'),
+                  sessionId,
+                  type: WsEventTypes.AGENT_QUEUE_CHANGED,
+                  timestamp: Date.now(),
+                  payload: { sessionId: threadId },
+                })
+              );
+            });
           }
           if (!isStreamingTurn) {
             ws.send(JSON.stringify(res.value));
@@ -68,7 +98,11 @@ export function createWebsocketHandlers(server: GatewayServer) {
             },
             timestamp: Date.now(),
           };
-          ws.send(JSON.stringify(errorEnvelope));
+          if (!ws.data.closed) {
+            ws.send(JSON.stringify(errorEnvelope));
+            // No session is bound. A reconnect will retry with a fresh host snapshot.
+            if (init) ws.close(1011, 'Session initialization failed');
+          }
         }
       } catch {
         console.error('[Gateway WS] Failed to process message');
@@ -92,6 +126,8 @@ export function createWebsocketHandlers(server: GatewayServer) {
     },
     async close(ws: ServerWebSocket<GatewayWsData>) {
       ws.data.closed = true;
+      ws.data.unsubscribeQueue?.();
+      delete ws.data.unsubscribeQueue;
       if (ws.data.sessionId) await server.activeTurns.disconnect(ws.data.sessionId);
       console.log(`[Gateway WS] Client disconnected`);
     },

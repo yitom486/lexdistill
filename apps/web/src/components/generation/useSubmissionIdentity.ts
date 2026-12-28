@@ -30,7 +30,8 @@ export class SubmissionLedger {
     for (const seed of seeds) {
       if (seed.questionId !== this.questionId || seed.paperId !== this.paperId) continue;
       const key = this.keyOf(seed.userAnswer);
-      if (!this.entries.has(key)) {
+      const prior = this.entries.get(key);
+      if (!prior || (seed.attemptId && prior.submissionId === seed.submissionId)) {
         this.entries.set(key, { submissionId: seed.submissionId, timeSpentMs: seed.timeSpentMs });
       }
     }
@@ -49,7 +50,7 @@ export class SubmissionLedger {
   }
 
   private keyOf(userAnswer: string): string {
-    return `${this.paperId}\n${this.questionId}\n${userAnswer}`;
+    return `${this.paperId}\n${this.questionId}\n${userAnswer.trim()}`;
   }
 }
 

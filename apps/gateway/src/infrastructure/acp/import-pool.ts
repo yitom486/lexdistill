@@ -1,3 +1,5 @@
+import { resolveAgentFirstMessage } from '@lexdistill/agent-runtime';
+import { fitsNativeInput } from './input-size.js';
 import { importTiming } from './import-timing.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -80,7 +82,11 @@ function session(
           if (event.kind === 'cancelled') confirmed = true;
           // ACP activity details are the update kind followed by an optional title.
           const kind = event.detail?.split(':', 1)[0];
-          if (!refused && event.kind === 'activity' && (kind === 'tool_call' || kind === 'tool_call_update')) {
+          if (
+            !refused &&
+            event.kind === 'activity' &&
+            (kind === 'tool_call' || kind === 'tool_call_update')
+          ) {
             refused = failure('E_TEXT_TOOLS', '识别请求不允许调用工具。');
           }
         }
@@ -99,7 +105,10 @@ function session(
       try {
         const result = await lease.ask({
           content: [
-            { type: 'text', text: [options.systemPrompt?.trim(), input.message].filter(Boolean).join('\n\n') },
+            {
+              type: 'text',
+              text: [options.systemPrompt?.trim(), input.message].filter(Boolean).join('\n\n'),
+            },
             ...input.attachments.map(({ png }) => ({
               type: 'image',
               mimeType: 'image/png',
@@ -117,7 +126,11 @@ function session(
           yield { type: 'ERROR', error: failure('E_TEXT_INCOMPLETE', '试卷识别未完整结束。') };
         } else yield { type: 'COMPLETED', finalOutput: result.text };
       } catch {
-        try { observe(); } catch { confirmed = false; }
+        try {
+          observe();
+        } catch {
+          confirmed = false;
+        }
         terminal.resolve(confirmed);
         yield {
           type: 'ERROR',
@@ -142,7 +155,54 @@ function session(
   };
 }
 
-export function pdfImportAdapter(engine: Engine): AgentAdapter {
+type ImportOwner = Pick<import('./acp-adapter-pool.js').AcpAdapterPool, 'createImageAdapter'>;
+async function releaseNative(scope: { close(): Promise<void> }, cwd: string) {
+  let clean = true;
+  try {
+    await scope.close();
+  } catch {
+    clean = false;
+  }
+  const released = await release(cwd);
+  return clean ? released : err(cleanup());
+}
+
+function singleImageSession(
+  session: AgentSession,
+  options: CreateSessionOptions,
+  release: () => ReturnType<typeof releaseNative>,
+): AgentSession {
+  let sent = false;
+  let closing: ReturnType<typeof releaseNative> | undefined;
+  return {
+    sessionId: session.sessionId,
+    submitApproval: unsupported,
+    submitToolResult: unsupported,
+    steer: unsupported,
+    async *send(input) {
+      if (
+        sent ||
+        closing ||
+        !input.attachments?.length ||
+        input.attachments.some((page) => !page.png.byteLength) ||
+        input.audioAttachments?.length ||
+        input.attachments.length !== options.imageInput?.images
+      ) {
+        yield { type: 'ERROR', error: failure('E_IMPORT_INPUT', '试卷请求无效，请重新预览。') };
+        return;
+      }
+      sent = true;
+      const message = resolveAgentFirstMessage(session, options.systemPrompt ?? '', input.message);
+      yield* session.send({ ...input, message });
+    },
+    interrupt: () => session.interrupt(),
+    close() {
+      return (closing ??= release());
+    },
+  };
+}
+
+export function pdfImportAdapter(engine: Engine, desktop?: ImportOwner): AgentAdapter {
   return {
     id: DEFAULT_RUNTIME_ID,
     name: 'PDF Import',
@@ -161,7 +221,22 @@ export function pdfImportAdapter(engine: Engine): AgentAdapter {
       const start = performance.now();
       const cwd = await mkdtemp(join(tmpdir(), 'lex-exam-engine-'));
       let pool: AgentPool | undefined;
+      let native;
       try {
+        native =
+          options.imageInput && fitsNativeInput(options.imageInput)
+            ? desktop?.createImageAdapter(cwd)
+            : undefined;
+        if (native) {
+          const scope = native;
+          const ready = await scope.adapter.createSession(options);
+          if (!ready.ok) {
+            const clean = await releaseNative(scope, cwd);
+            return clean.ok ? ready : clean;
+          }
+          return ok(singleImageSession(ready.value, options, () => releaseNative(scope, cwd)));
+        }
+
         const { AgentPool } = await import('agentpools');
         pool = new AgentPool({
           apiVersion: 2,
@@ -193,7 +268,7 @@ export function pdfImportAdapter(engine: Engine): AgentAdapter {
         importTiming('open', start);
         return ok(session(options, cwd, pool, lease));
       } catch {
-        const closed = await release(cwd, pool);
+        const closed = native ? await releaseNative(native, cwd) : await release(cwd, pool);
         return err(
           closed.ok ? failure('E_IMPORT_ENGINE', '试卷引擎无法启动或未确认所选模型和思考深度。') : cleanup(),
         );

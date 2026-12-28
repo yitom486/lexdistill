@@ -1,166 +1,120 @@
-import React, { useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import React, { useState } from 'react';
 import { Inbox, Layers } from 'lucide-react';
+import { normalizeTrackLanguage, type TrackLanguage } from '../learning/learning-shell.js';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
+import { DEFAULT_USER_ID } from '../queries/query-keys.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
 import { usePracticeCollectionsQuery, usePracticeItemsQuery, usePracticeItemsToCardsMutation } from '../queries/practice-collect.js';
-import { sound } from '../utils/audio.js';
 import { humanizeCollectionTitle } from '../utils/collection-titles.js';
 
-/**
- * 练习队列 → 勾选转入 FSRS（collect 入库 ≠ 自动建卡）
- */
-export function PracticeQueueToCardsPanel({ hideWhenEmpty = false }: { hideWhenEmpty?: boolean } = {}) {
-  const { data: collections = [], isLoading } = usePracticeCollectionsQuery();
-  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
-  const { data: items = [], isLoading: itemsLoading } = usePracticeItemsQuery(activeCollectionId);
-  const toCards = usePracticeItemsToCardsMutation();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+type Scope = { userId: string; language: TrackLanguage };
 
-  if (hideWhenEmpty && !isLoading && collections.length === 0) {
-    return null;
-  }
+export function PracticeQueueToCardsPanel({ hideWhenEmpty = false, language }: {
+  hideWhenEmpty?: boolean; language?: TrackLanguage;
+} = {}) {
+  const profile = useUserProfileStore(s => s.profile);
+  const userId = profile.userId || DEFAULT_USER_ID;
+  const track = language ?? normalizeTrackLanguage(profile.targetLanguage);
+  return <Queue key={JSON.stringify([userId, track])} userId={userId} language={track} hideWhenEmpty={hideWhenEmpty} />;
+}
 
-  useEffect(() => {
-    if (!activeCollectionId && collections[0]?.id) {
-      setActiveCollectionId(collections[0].id);
-    }
-  }, [collections, activeCollectionId]);
+function Queue({ userId, language, hideWhenEmpty }: Scope & { hideWhenEmpty: boolean }) {
+  const query = usePracticeCollectionsQuery(userId, language);
+  const collections = query.data ?? [];
+  const [chosen, setChosen] = useState<string>();
+  const active = collections.find(row => row.id === chosen) ?? collections[0];
 
-  useEffect(() => {
-    setSelected(new Set());
-  }, [activeCollectionId]);
-
-  const toggle = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleAll = () => {
-    if (selected.size === items.length) {
-      setSelected(new Set());
-      return;
-    }
-    setSelected(new Set(items.map((i) => i.id)));
-  };
-
-  const handleConvert = async () => {
-    if (selected.size === 0) {
-      toast.message('请先勾选要转入复习的条目');
-      return;
-    }
-    sound.playClick();
-    try {
-      const result = await toCards.mutateAsync([...selected]);
-      sound.playSuccess();
-      toast.success(`已转入 ${result.createdCount} 张 FSRS 闪卡`);
-      setSelected(new Set());
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '转入复习失败');
-    }
-  };
-
+  if (hideWhenEmpty && query.isSuccess && !active) return null;
   return (
-    <section className="rounded-xl border border-line-amber-900o15-amber-500o20 bg-wash-amber-500o4 p-4 space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2">
-            <Inbox className="w-4 h-4 text-accent-ink-warm" />
-            <h4 className="text-sm font-semibold text-ink">练习队列</h4>
-            <Badge variant="outline" className="text-[10px]">
-              ≠ 自动进 FSRS
-            </Badge>
-          </div>
-          <p className="text-[11px] text-ink-stone-500 leading-relaxed">
-            Agent / 出题入库只进练习队列。勾选条目后点「转入复习」才会生成闪卡。
-          </p>
-        </div>
-        <Button
-          size="sm"
-          className="shrink-0 gap-1 text-xs"
-          disabled={selected.size === 0 || toCards.isPending}
-          onClick={() => void handleConvert()}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          转入复习{selected.size > 0 ? ` (${selected.size})` : ''}
-        </Button>
+    <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+      <div className="flex items-center gap-2">
+        <Inbox className="size-4 text-accent-ink-warm" />
+        <h4 className="text-sm font-semibold text-ink">练习队列</h4>
+        <Badge variant="outline">手动转卡</Badge>
       </div>
-
-      {isLoading ? (
-        <p className="text-xs text-ink-stone-400">加载练习集合…</p>
-      ) : collections.length === 0 ? (
-        <p className="text-xs text-ink-stone-400">
-          暂无练习队列。做题时若开启 collect，生成结果会出现在这里。
-        </p>
+      <p className="text-xs text-ink-muted">勾选练习条目后，点击「转入复习」生成闪卡。每次最多 50 张。</p>
+      {query.isError ? (
+        <div role="alert">
+          练习集合读取失败。{query.error.message}
+          <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新读取</Button>
+        </div>
+      ) : query.isPending ? (
+        <p role="status">加载练习集合…</p>
+      ) : !active ? (
+        <p className="text-sm text-ink-muted">暂无练习队列。保存的练习会出现在这里。</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-1.5">
-            {collections.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  sound.playClick();
-                  setActiveCollectionId(c.id);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${
-                  activeCollectionId === c.id
-                    ? 'border-line-amber-600o50 bg-wash-amber-500o15 text-ink-amber-900-amber-100'
-                    : 'border-line text-ink-faint hover:bg-veil-stone-100o80 dark:hover:bg-veil-stone-800o60'
-                }`}
-              >
-                {humanizeCollectionTitle(c.title)}
-              </button>
+            {collections.map(row => (
+              <Button key={row.id} size="sm" className="max-w-full" aria-pressed={active.id === row.id}
+                variant={active.id === row.id ? 'default' : 'outline'} onClick={() => setChosen(row.id)}>
+                <span className="truncate">{humanizeCollectionTitle(row.title)}</span>
+              </Button>
             ))}
           </div>
-
-          {itemsLoading ? (
-            <p className="text-xs text-ink-stone-400">加载条目…</p>
-          ) : items.length === 0 ? (
-            <p className="text-xs text-ink-stone-400">该集合暂无条目。</p>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  className="text-[11px] text-ink-amber-800-amber-300 hover:underline"
-                  onClick={toggleAll}
-                >
-                  {selected.size === items.length ? '取消全选' : '全选本集合'}
-                </button>
-                <span className="text-[10px] text-ink-stone-400">{items.length} 条</span>
-              </div>
-              <ul className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {items.map((item) => {
-                  const label =
-                    item.question.content?.trim() ||
-                    item.question.prompt?.trim() ||
-                    item.id;
-                  return (
-                    <li key={item.id}>
-                      <label className="flex items-start gap-2 rounded-lg border border-line-stone-200o80-stone-700o80 px-2.5 py-2 cursor-pointer hover:bg-veil-stone-50o80 dark:hover:bg-veil-stone-900o40 transition-colors">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 accent-tone-amber-700"
-                          checked={selected.has(item.id)}
-                          onChange={() => toggle(item.id)}
-                        />
-                        <span className="min-w-0 text-[12px] text-ink-soft leading-snug line-clamp-2">
-                          {label}
-                        </span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+          <PracticeSelection key={active.id} collectionId={active.id} userId={userId} language={language} />
         </>
       )}
     </section>
+  );
+}
+
+function PracticeSelection({ collectionId, userId, language }: Scope & { collectionId: string }) {
+  const query = usePracticeItemsQuery(collectionId, userId, language);
+  const toCards = usePracticeItemsToCardsMutation(userId, language);
+  const [selected, setSelected] = useState<string[]>([]);
+  const items = query.data ?? [];
+  const ids = items.map(row => row.id);
+  const current = ids.filter(id => selected.includes(id));
+  const result = toCards.data;
+  const busy = toCards.isPending;
+  const select = (next: string[]) => {
+    toCards.reset();
+    setSelected(next);
+  };
+
+  if (query.isError) return (
+    <div role="alert">
+      练习条目读取失败。{query.error.message}
+      <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新读取</Button>
+    </div>
+  );
+  if (query.isPending) return <p role="status">加载条目…</p>;
+  if (!items.length) return <p className="text-sm text-ink-muted">该集合暂无条目。</p>;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <Button size="sm" variant="ghost" disabled={busy}
+          onClick={() => select(current.length === ids.length ? [] : ids)}>
+          {current.length === ids.length ? '取消全选' : '全选本集合'}
+        </Button>
+        <span className="text-xs text-ink-muted">{items.length} 条</span>
+        <Button size="sm" disabled={!current.length || busy || query.isFetching}
+          onClick={() => toCards.mutate({ collectionId, itemIds: current }, { onSuccess: () => setSelected([]) })}>
+          <Layers className="size-4" />
+          {busy ? '转入中…' : '转入复习'}{current.length > 0 && ` (${current.length})`}
+        </Button>
+      </div>
+      {toCards.error && <p role="alert">{toCards.error.message}</p>}
+      {result && <p role="status" className="text-sm text-ink">
+        已转入 {result.createdCount} 张 FSRS 闪卡
+        {result.skippedItemIds.length > 0 && `，跳过 ${result.skippedItemIds.length} 条已转入或不可用的练习。`}
+      </p>}
+      <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+        {items.map(({ id, question }) => (
+          <li key={id}>
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-line px-2.5 py-2 hover:bg-surface-dim">
+              <input type="checkbox" disabled={busy} checked={current.includes(id)}
+                onChange={event => select(event.target.checked ? [...current, id] : current.filter(key => key !== id))} />
+              <span className="line-clamp-2 min-w-0 text-xs leading-snug text-ink-soft">
+                {question.content?.trim() || question.prompt?.trim() || id}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

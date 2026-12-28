@@ -9,11 +9,11 @@ interface Props {
   pending: boolean;
   error: Error | null;
   onRecheck: () => void;
-  onContinue: () => void;
+  onContinue?: () => void;
   onUse: ((documentId: string) => void) | undefined;
 }
 
-/** 所有数量和逐课状态均来自 Gateway 的实际数据库查询。 */
+/** 只展示本次文件检查返回的已保存内容。 */
 export function TextbookImportInspection({ result, document: doc, pending, error, onRecheck, onContinue, onUse }: Props) {
   return (
     <section className="space-y-3 rounded-2xl border border-line-soft bg-paper-soft p-5 text-sm text-ink" aria-label="教材导入检测">
@@ -24,11 +24,11 @@ export function TextbookImportInspection({ result, document: doc, pending, error
         </Button>
       </div>
       {error && <p role="alert" className="text-ink-rose-700-rose-400">{error.message}</p>}
-      {!error && result && (!doc || doc.documentId === result.matchedDocument?.documentId) && <p className="text-ink-muted">{result.summary}</p>}
-      {doc && (
-        <div className="space-y-3">
+      {!error && !pending && result && !doc && <p className="text-ink-muted">{result.summary}</p>}
+      {!error && doc && (
+        <div className="space-y-3" hidden={pending}>
           <p className="font-semibold text-ink">
-            {doc.outlineConfirmed && !doc.hasShreddedAssets ? `《${doc.title}》的目录已保存，正文尚未提取` : `已导入《${doc.title}》：${doc.readyLessonCount}/${doc.lessonCount} 个部分就绪`}
+            {doc.outlineConfirmed && !doc.hasShreddedAssets ? `《${doc.title}》的目录已保存，正文尚未提取（共 ${doc.lessonCount} 个部分）` : `已导入《${doc.title}》：${doc.readyLessonCount}/${doc.lessonCount} 个部分就绪`}
           </p>
           <div className="flex flex-wrap gap-2">
             <Badge variant="secondary">正文 {doc.passageLessonCount} 个部分 / {doc.lineCount} 行</Badge>
@@ -62,7 +62,7 @@ export function TextbookImportInspection({ result, document: doc, pending, error
           </ImportOptions>
           <p className="text-ink-muted">数量为 0 表示当前未保存该类内容；是否原书没有该项，请按课核对。</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button size="sm" variant="outline" onClick={onContinue}>继续检查目录</Button>
+            {onContinue && <Button size="sm" variant="outline" onClick={onContinue}>继续检查目录</Button>}
             <Button size="sm" disabled={!onUse || !doc.hasShreddedAssets} onClick={() => onUse?.(doc.documentId)}>打开已导入内容</Button>
           </div>
         </div>

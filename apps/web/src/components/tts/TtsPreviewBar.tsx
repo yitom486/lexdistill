@@ -7,11 +7,11 @@ import type { SupportedLanguage } from '../../utils/audio.js';
 
 interface Props {
   lang: SupportedLanguage;
-  /** 网关下发的轨道试音文案；为空表示配置未就绪。 */
+  /** 当前语种的默认试音文案；为空表示配置未就绪。 */
   serverText: string;
   /** 输入框占位：父级按试音配置三态（同步中/失败/未下发）给出，失败时绝不显示“正在同步”。 */
   previewPlaceholder?: string;
-  /** 用户覆盖输入（空即使用服务端文案）。 */
+  /** 用户覆盖输入（空即使用默认文案）。 */
   userText: string;
   onUserTextChange: (next: string) => void;
 }
@@ -78,8 +78,8 @@ export function TtsPreviewBar({ lang, serverText, previewPlaceholder, userText, 
             type="button"
             variant="ghost"
             size="sm"
-            title="恢复服务端试音文案"
-            aria-label="恢复服务端试音文案"
+            title="恢复默认试音文案"
+            aria-label="恢复默认试音文案"
             onClick={() => onUserTextChange('')}
           >
             <RotateCcw className="h-4 w-4" />
@@ -97,7 +97,7 @@ export function TtsPreviewBar({ lang, serverText, previewPlaceholder, userText, 
         </div>
       </div>
       {serverText && !userText.trim() && (
-        <p className="mt-2 text-xs text-ink-mute">已使用服务端试音文案，可直接试听或输入自己的句子覆盖。</p>
+        <p className="mt-2 text-xs text-ink-mute">已使用默认试音文案，可直接试听或输入自己的句子覆盖。</p>
       )}
       {replayable && (
         <p className="mt-2 text-xs text-ink-mute">本地已有本次组合的音频，重播不计费；改动文本/音色/模型/语速后会自动重新合成。</p>

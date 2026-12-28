@@ -1,7 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
+import { detectTauri } from '../platform/capabilities.js';
+import { localTtsDefaults } from '../platform/tts-defaults.js';
 
-/** 网关下发的 TTS 前端配置（默认服务 + 试音文案，领域包 SSOT）。 */
+/** The desktop settings and provider picker share one immutable, offline query. */
+export const desktopTtsQuery = {
+  queryKey: ['tts-studio', 'defaults', 'desktop'],
+  queryFn: localTtsDefaults,
+  networkMode: 'always',
+  staleTime: Infinity,
+  retry: false,
+} as const;
+
 export interface TtsDefaults {
   defaultProvider: string;
   previewTexts: Record<string, string>;
@@ -25,11 +35,10 @@ function readDefaults(value: unknown): TtsDefaults {
   return { defaultProvider: defaultProvider.toLowerCase(), previewTexts: texts };
 }
 
-/** TTS 默认配置：运行时从网关拉取，前端不持有任何服务/文案字面量。 */
 export function useTtsDefaultsQuery() {
-  return useQuery({
+  return useQuery<TtsDefaults>(detectTauri() ? desktopTtsQuery : {
     queryKey: ['tts-studio', 'defaults', GATEWAY_BASE_URL],
-    queryFn: async (): Promise<TtsDefaults> => {
+    queryFn: async () => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/tts-studio/defaults`);
       if (!res.ok) throw new Error(`TTS 配置同步失败 (${res.status})`);
       return readDefaults(await res.json());

@@ -13,9 +13,15 @@ import {
   listPracticeItems,
   convertPracticeItemsToCards,
 } from '../../modules/practice/persistence/practice.js';
+import type { BankGradeSubmit } from '@lexdistill/protocol';
+import { BusinessError, err } from '@lexdistill/shared';
+import type { DesktopStudy } from '../desktop-study-plan.js';
 import type { RepoDeps } from '../persistence/repo-context.js';
 
-export function createPracticeRepository(deps: RepoDeps) {
+export function createPracticeRepository(
+  deps: RepoDeps,
+  grading: (userId: string) => DesktopStudy['grading'] | undefined
+) {
   const bankDeps = { ...deps, bank: new SqliteQuestionGenerationRepository(deps.sqlite) };
   return {
     getQuestions: getQuestions.bind(undefined, deps),
@@ -24,8 +30,23 @@ export function createPracticeRepository(deps: RepoDeps) {
     submitObjectiveAnswer: submitObjectiveAnswer.bind(undefined, deps),
     submitBankObjectiveAnswer: submitBankObjectiveAnswer.bind(undefined, bankDeps),
     submitBankSubjectiveAnswer: submitBankSubjectiveAnswer.bind(undefined, bankDeps),
-    readBankGradingContext: readBankGradingContext.bind(undefined, bankDeps),
-    settleBankSubjectiveGrade: settleBankSubjectiveGrade.bind(undefined, bankDeps),
+    async readBankGradingContext(userId: string, input: BankGradeSubmit) {
+      const bridge = grading(userId);
+      if (bridge) return bridge.read(input);
+      return { ...readBankGradingContext(bankDeps, userId, input), revision: null };
+    },
+    async settleBankSubjectiveGrade(
+      userId: string,
+      input: BankGradeSubmit,
+      outcome: Parameters<typeof settleBankSubjectiveGrade>[3],
+      revision: string | null = null
+    ) {
+      const bridge = grading(userId);
+      if (bridge && revision) return bridge.settle(input, outcome, revision);
+      if (bridge || revision !== null)
+        return err(new BusinessError('E_SETTLE_BANK_GRADE', '批改环境已变化，请重新核对。', 'DATABASE'));
+      return settleBankSubjectiveGrade(bankDeps, userId, input, outcome);
+    },
     collectPracticeQuestions: collectPracticeQuestions.bind(undefined, deps),
     listPracticeCollections: listPracticeCollections.bind(undefined, deps),
     listPracticeItems: listPracticeItems.bind(undefined, deps),

@@ -1,3 +1,5 @@
+import type { StudyCoachRepository } from '../application/next-study.js';
+import { toolRequestId } from '../../../infrastructure/tool-request.js';
 import { z } from 'zod';
 import {
   type ToolDefinition,
@@ -48,19 +50,25 @@ export class LearningProgressTool
   public readonly permission = ToolPermissions.WRITE;
   public readonly schema = LearningProgressInputSchema;
 
-  constructor(private readonly learnerRepo: LearnerRepository) {}
+  constructor(private readonly learnerRepo: LearnerRepository & Partial<StudyCoachRepository>) {}
 
   public async execute(
     input: LearningProgressInput,
     context: ToolExecutionContext
   ): Promise<Result<{ ok: true; action: string }, BusinessError>> {
     try {
+      if (context.signal?.aborted) return err(new BusinessError('E_TOOL_REVOKED', '当前学习回合已结束。', 'VALIDATION', false));
+      const bridge = this.learnerRepo.studyBridge?.(context.userId);
       switch (input.action) {
         case 'record_quiz_attempt': {
           if (!input.questionId?.trim() || !input.testedSkillId?.trim() || input.score === undefined ||
               input.userAnswer === undefined || input.isCorrect === undefined) {
             return err(new BusinessError('E_INVALID_INPUT', '需要真实题号、作答、分数、正误及技能。', 'VALIDATION'));
           }
+          if (bridge) return bridge.record(context.userId, toolRequestId(context), {
+            action: input.action, questionId: input.questionId, testedSkillId: input.testedSkillId,
+            userAnswer: input.userAnswer, score: input.score, isCorrect: input.isCorrect,
+          });
           const written = await this.learnerRepo.recordQuizAttempt({
             id: `att_${crypto.randomUUID()}`,
             userId: context.userId,
@@ -81,6 +89,9 @@ export class LearningProgressTool
           if (!question.success || !grading.success || input.userAnswer === undefined) {
             return err(new BusinessError('E_INVALID_INPUT', '录入错题需要完整题目、作答与评分。', 'VALIDATION'));
           }
+          if (bridge) return bridge.record(context.userId, toolRequestId(context), {
+            action: input.action, question: question.data, grading: grading.data, userAnswer: input.userAnswer,
+          });
           const mistake = createMistakeEntry(context.userId, question.data, input.userAnswer, grading.data);
           const res = await this.learnerRepo.saveMistake(mistake);
           if (!isOk(res)) return res;
@@ -91,6 +102,9 @@ export class LearningProgressTool
           if (!skillId?.trim() || isCorrect === undefined) {
             return err(new BusinessError('E_INVALID_INPUT', '需要 skillId 和 isCorrect', 'VALIDATION'));
           }
+          if (bridge) return bridge.record(context.userId, toolRequestId(context), {
+            action: input.action, skillId, skillName: input.skillName, isCorrect,
+          });
           const profile = await this.learnerRepo.getProfileSnapshot(context.userId, inferLanguageFromSkillId(skillId));
           if (!profile.ok) return profile;
           const previous = profile.value.allMetrics.find(metric => metric.id === skillId);

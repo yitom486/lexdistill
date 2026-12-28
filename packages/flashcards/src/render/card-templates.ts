@@ -427,7 +427,7 @@ export function getBuiltinCardFormat(id: string): AnkiCardFormat | undefined {
 }
 
 /** 网上模板字段名 → 我方标记的推测（归一化比对；猜不出返回 null，由导入 UI 请用户确认）。 */
-const FIELD_GUESS_TABLE: Array<{ marker: FieldMarker; names: string[] }> = [
+export const FIELD_GUESS_TABLE: Array<{ marker: FieldMarker; names: string[] }> = [
   { marker: 'expression', names: ['expression', 'word', 'front', 'vocab', 'vocabulary', 'term', 'question', 'kanji', 'hanzi', 'korean'] },
   { marker: 'reading', names: ['reading', 'yomi', 'kana', 'pronunciation', 'pinyin', 'romaja', 'romaji'] },
   { marker: 'glossary', names: ['meaning', 'meanings', 'definition', 'definitions', 'back', 'gloss', 'glossary', 'answer', 'explanation', 'translation', 'chinese', 'chinesemeaning'] },

@@ -30,6 +30,7 @@ export interface SessionToolCallContext {
   userId: string;
   sessionId: string;
   referenceOnly?: boolean;
+  callId?: string;
   signal?: AbortSignal;
 }
 
@@ -86,7 +87,7 @@ export interface SessionMcpServerSpec {
 interface BridgeEntry {
   pending: Set<Promise<unknown>>;
   revoked: AbortController;
-  scoped?: Map<string, ToolDefinition> | undefined;
+  scoped: Map<string, ToolDefinition>;
   modern: McpHttpHandler;
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
@@ -168,12 +169,12 @@ export class SessionToolBridge {
     if (!input.success || (Object.hasOwn(input.data, 'userId') && input.data['userId'] !== context.userId)) {
       return err(new BusinessError('E_TOOL_INPUT', '工具参数或用户身份无效。', 'VALIDATION'));
     }
-    const tool = entry.scoped?.get(toolName);
-    if (entry.scoped && (!tool || 'tts' in input.data)) {
+    const tool = entry.scoped.get(toolName);
+    if (!tool || (context.referenceOnly && 'tts' in input.data)) {
       return err(new BusinessError('E_TOOL_SCOPE', '工具或参数不在会话范围内。', 'VALIDATION'));
     }
-    if (tool && 'userId' in toolObject(tool.schema).shape) input.data['userId'] = context.userId;
-    if (tool && !tool.schema.safeParse(input.data).success) {
+    if ('userId' in toolObject(tool.schema).shape) input.data['userId'] = context.userId;
+    if (!tool.schema.safeParse(input.data).success) {
       return err(new BusinessError('E_TOOL_INPUT', '参数无效，请用 tools.describe 核对。', 'VALIDATION'));
     }
     const pending = this.executeTool(token, toolName, input.data, context, action ? tool : undefined, entry.revoked.signal);
@@ -236,8 +237,12 @@ export class SessionToolBridge {
       (tool.permission === 'READ' || tool.permission === 'WRITE'));
     const codemodeEnabled = shouldEnableSessionCodemode(tools.length, effectiveMode, minTools);
 
+    // JSON-RPC ids are local to one tool session. Never derive a receipt from model arguments.
+    const scope = randomUUID();
+    const forCall = (rpcId: string | number | null | undefined) =>
+      rpcId == null ? context : { ...context, callId: JSON.stringify([scope, rpcId]) };
     const discover = actions && createDiscovery(tools, actions, codemodeEnabled,
-      (name, args, action) => this.invokeTool(token, name, args, context, action));
+      (name, args, action, id) => this.invokeTool(token, name, args, action ? forCall(id) : context, action));
 
     let disposeCodemode: (() => Promise<void>) | undefined;
     if (codemodeEnabled) {
@@ -285,15 +290,17 @@ export class SessionToolBridge {
       register = server => {
         if (discover) return;
         for (const tool of tools) {
+          const schema = toolObject(tool.schema);
           server.registerTool(
             tool.name,
             {
               description: tool.description,
-              inputSchema: toolInput(tool.schema),
+              // The live session supplies identity after MCP validates the public arguments.
+              inputSchema: toolInput('userId' in schema.shape ? schema.omit({ userId: true }).strict() : schema),
               annotations: { readOnlyHint: tool.permission === 'READ' },
             },
-            async (args: Record<string, unknown>) => {
-              const res = await this.invokeTool(token, tool.name, args, context);
+            async (args: Record<string, unknown>, { mcpReq }) => {
+              const res = await this.invokeTool(token, tool.name, args, tool.permission === 'WRITE' ? forCall(mcpReq.id) : context);
               if (!res.ok) {
                 const message = res.error instanceof BusinessError ? res.error.userMessage : String(res.error);
                 return { content: [{ type: 'text' as const, text: message }], isError: true };
@@ -325,7 +332,7 @@ export class SessionToolBridge {
       createdAt: Date.now(),
       pending: new Set(),
       revoked: new AbortController(),
-      scoped: actions ? new Map([...tools, ...actions].map(tool => [tool.name, tool])) : undefined,
+      scoped: new Map([...tools, ...(actions ?? [])].map(tool => [tool.name, tool])),
       approvalTools: discover ? new Set([...discoveryNames, ...(codemodeEnabled ? ['codemode'] : [])]) : new Set(codemodeEnabled
         ? (eligible.length === tools.length ? ['codemode'] : [])
         : eligible.map(tool => tool.name)),

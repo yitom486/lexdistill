@@ -6,6 +6,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | 'approval';
   text: string;
+  createdAt?: number;
   reasoning?: string;
   streaming?: boolean;
   source?: string;

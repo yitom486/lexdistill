@@ -15,7 +15,7 @@ it('章节清单和内容独立存储，复核目录保留已保存内容；显�
  expect((await writeTextbookContent({db},scope,'vocabulary',{items:[{word:'本',reading:'ほん',meaning:'书',level:'N5'}]})).ok).toBe(true);
  expect((await completeTextbookChapter({db},scope)).ok).toBe(true);
  expect((await seedTextbookTocSkeleton({db},input)).ok).toBe(true);
- const slots=await listTextbookLessonSlots({db},'book');expect(slots.ok&&slots.value.map(row=>[row.lessonId,row.status])).toEqual([['root','ready']]);
+ const slots=await listTextbookLessonSlots({db},'book', 'owner');expect(slots.ok&&slots.value.map(row=>[row.lessonId,row.status])).toEqual([['root','ready']]);
  expect((await seedTextbookTocSkeleton({db},{...input,sourceFingerprint:'other'})).ok).toBe(false);
  expect((await seedTextbookTocSkeleton({db},{...input,userId:'other'})).ok).toBe(false);
  expect((await seedTextbookTocSkeleton({db},{...input,forceOverwrite:true})).ok).toBe(true);

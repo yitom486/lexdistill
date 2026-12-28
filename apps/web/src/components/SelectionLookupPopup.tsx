@@ -45,7 +45,7 @@ function clampPopup(x: number, y: number): { x: number; y: number } {
  */
 export function SelectionLookupPopup() {
   const [popup, setPopup] = useState<PopupState | null>(null);
-  const collect = useCollectDictionaryEntryMutation();
+  const collect = useCollectDictionaryEntryMutation(popup?.language ?? 'ja');
   const lookup = useDictionaryLookupQuery(
     popup?.language ?? 'ja',
     popup?.text ?? '',

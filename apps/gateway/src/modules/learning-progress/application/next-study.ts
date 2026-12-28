@@ -1,9 +1,31 @@
-import type { LearnerRepository } from '@lexdistill/learner-core';
-import { PracticeSetSize, TargetLanguageSchema, type TodayPractice, type PracticeGroup, type TutorTopic, type TargetLanguageCode } from '@lexdistill/protocol';
-import { BusinessError, err, ok } from '@lexdistill/shared';
+import { practiceEvidenceLimitation, type DailyStudyPlan, type LearnerRepository } from '@lexdistill/learner-core';
+import type { AnalysisSnapshot } from '@lexdistill/learning';
+import { type PracticeSuggestion, PracticeSetSize, TargetLanguageSchema, type PracticePlanRun, type PracticePlanTemplate, type TodayPractice, type PracticeGroup, type TutorTopic, type TargetLanguageCode } from '@lexdistill/protocol';
+import { BusinessError, err, ok, type Result } from '@lexdistill/shared';
+import type { CoachRecords } from './coach-records.js';
 import { buildAnalysisSnapshot } from './learning-analysis.js';
 
+type PlanInputs = Pick<AnalysisSnapshot, 'dailyTask' | 'studyGoal' | 'dueCardsCount' | 'unresolvedMistakesCount'> & {
+  language: TargetLanguageCode;
+  today: TodayPractice;
+  observed: NonNullable<AnalysisSnapshot['practiceEvidence']>['skills'];
+  attempts: number;
+};
+
+export interface StudyBridge extends CoachRecords {
+  analysis(userId: string, language?: TargetLanguageCode): Promise<Result<AnalysisSnapshot, BusinessError>>;
+  preview(userId: string, date?: string, language?: TargetLanguageCode): Promise<Result<DailyStudyPlan, BusinessError>>;
+  complete(userId: string, stepId: string, date?: string, language?: TargetLanguageCode): Promise<Result<DailyStudyPlan, BusinessError>>;
+  runs(userId: string, language?: TargetLanguageCode): Promise<Result<PracticePlanRun[], BusinessError>>;
+  templates(userId: string, language?: TargetLanguageCode, includeDisabled?: boolean): Promise<Result<PracticePlanTemplate[], BusinessError>>;
+  template(userId: string, templateId: string): Promise<Result<PracticePlanTemplate | null, BusinessError>>;
+  plan(userId: string, language?: TargetLanguageCode): Promise<Result<PlanInputs, BusinessError>>;
+  proposal(userId: string, language?: TargetLanguageCode): Promise<Result<PracticeSuggestion & { language: TargetLanguageCode }, BusinessError>>;
+  topics(userId: string, language: TargetLanguageCode): Promise<Result<Map<TutorTopic, PracticeGroup[]>, BusinessError>>;
+}
+
 export interface StudyCoachRepository {
+  studyBridge(userId: string): StudyBridge | undefined;
   topicGroups(userId: string, language: TargetLanguageCode): Map<TutorTopic, PracticeGroup[]>;
   assessment(userId: string, language: TargetLanguageCode): { todayPractice(): TodayPractice };
 }
@@ -29,7 +51,7 @@ function dailyAdvice({ result }: TodayPractice) {
   }
 }
 
-export async function nextStudy(repo: LearnerRepository & Partial<StudyCoachRepository>, userId: string, requested?: TargetLanguageCode) {
+async function localPlan(repo: LearnerRepository & Partial<StudyCoachRepository>, userId: string, requested?: TargetLanguageCode) {
   if (!repo.assessment) return err(new BusinessError('E_TOOL_UNSUPPORTED', '当前仓储不支持今日练习。', 'LEARNER_STATE'));
   const snapshot = await buildAnalysisSnapshot(repo, userId);
   if (!snapshot.ok) return snapshot;
@@ -46,8 +68,18 @@ export async function nextStudy(repo: LearnerRepository & Partial<StudyCoachRepo
   const observed = (practiceEvidence?.skills ?? []).filter(skill => focus.has(skill.skillId))
     .sort((a, b) => a.accuracy - b.accuracy || b.attempts - a.attempts || a.skillId.localeCompare(b.skillId))
     .slice(0, 3);
-  const evidence = { language, studyGoal, day: today.day, dailyTask, dueCardsCount, unresolvedMistakesCount,
-    observed, attempts: practiceEvidence?.attempts, limitation: practiceEvidence?.limitation };
+  if (!practiceEvidence) return err(new BusinessError('E_ANALYSIS_SCOPE', '缺少练习证据。', 'LEARNER_STATE'));
+  return ok({ language, studyGoal, today, dailyTask, dueCardsCount, unresolvedMistakesCount,
+    observed, attempts: practiceEvidence.attempts });
+}
+
+export async function nextStudy(repo: LearnerRepository & Partial<StudyCoachRepository>, userId: string, requested?: TargetLanguageCode) {
+  const reader = repo.studyBridge?.(userId);
+  const result = await (reader ? reader.plan(userId, requested) : localPlan(repo, userId, requested));
+  if (!result.ok) return result;
+  const { today, ...facts } = result.value;
+  const { unresolvedMistakesCount, dueCardsCount, observed } = facts;
+  const evidence = { ...facts, day: today.day, limitation: practiceEvidenceLimitation };
   const daily = dailyAdvice(today);
   if (daily) return ok({ ...evidence, ...daily });
   if (unresolvedMistakesCount) return ok({ ...evidence, next: 'review_mistakes', guidance: '先用 mistakes.list 核对未解决的错题。' });

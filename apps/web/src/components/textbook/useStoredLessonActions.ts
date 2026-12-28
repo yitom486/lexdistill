@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { normalizeTrackLanguage } from '../../learning/learning-shell.js';
 import { sound } from '../../utils/audio.js';
 import { useTextbookLessonQuizMutation } from '../../queries/textbook-library.js';
 import { usePrependQuestionMutation } from '../../queries/cards-mistakes-questions.js';
 import { useCollectVocabularyMutation } from '../../queries/vocabulary.js';
+import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
-import { toUiQuizType } from '@lexdistill/protocol';
-import type { QuizQuestionItem } from '../../models/learning.js';
+import { lessonQuiz as prepareLessonQuiz } from '../../lib/quiz-question.js';
 import type {
   FuriganaWord,
   TextbookBook,
@@ -22,27 +23,6 @@ interface LessonActionsInput {
   onStartLessonQuiz: (lessonId: string, lessonTitle: string) => void;
 }
 
-function toQuizItem(raw: Record<string, unknown>, category: string): QuizQuestionItem {
-  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-  const rawOptions = Array.isArray(raw.options)
-    ? raw.options.map((text: unknown, i: number) => ({
-        key: String.fromCharCode(65 + i),
-        text: str(text),
-      }))
-    : undefined;
-  return {
-    id: str(raw.id),
-    type: toUiQuizType(str(raw.type) || 'MULTIPLE_CHOICE'),
-    category,
-    prompt: str(raw.prompt),
-    content: str(raw.content),
-    ...(rawOptions ? { options: rawOptions } : {}),
-    correctAnswer: str(raw.correctAnswer),
-    explanation: str(raw.explanation),
-    testedSkill: str(raw.testedSkillId),
-  };
-}
-
 /**
  * 课次动作编排：本课出题、教材词加卡。
  * 只做交互编排；出题与收集持久化归 mutation。生成与提交用同步
@@ -50,21 +30,22 @@ function toQuizItem(raw: Record<string, unknown>, category: string): QuizQuestio
  */
 export function useStoredLessonActions(input: LessonActionsInput) {
   const { currentBook, currentLesson, vocabularyEntries, onStartLessonQuiz } = input;
-  const lessonQuiz = useTextbookLessonQuizMutation();
-  const prependQuestion = usePrependQuestionMutation();
-  const collectVocabulary = useCollectVocabularyMutation();
-  const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
-  const setQuestionIndex = useStudySessionStore((s) => s.setQuestionIndex);
+  const userId = useUserProfileStore(s => s.profile.userId);
+  const language = useUserProfileStore(s => s.profile.targetLanguage);
+  const lessonQuiz = useTextbookLessonQuizMutation(userId);
+  const prependQuestion = usePrependQuestionMutation(userId, currentBook?.language);
+  const collectVocabulary = useCollectVocabularyMutation(currentBook?.language?.toLowerCase());
+  const presentQuiz = useStudySessionStore((s) => s.presentQuiz);
   const [quizzing, setQuizzing] = useState(false);
   // 同步出题/收藏锁：与 disabled 双重保护同 tick 连击
   const quizzingRef = useRef(false);
   const collectingRef = useRef(false);
   const mounted = useRef(false);
   const liveKey = useRef('');
-  liveKey.current = `${currentBook?.id}:${currentLesson?.id}`;
+  liveKey.current = `${userId}:${language}:${currentBook?.id}:${currentLesson?.id}`;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  // 本课真出题（mutation + 题库前插 + 切 QUIZ；无 documentId 时走旧跳转回退）。
+  // 本课真出题（按课批量保存后进入 QUIZ；无 documentId 时走旧跳转回退）。
   const startRealLessonQuiz = async (
     documentId: string | undefined,
     lessonId: string,
@@ -80,22 +61,27 @@ export function useStoredLessonActions(input: LessonActionsInput) {
     sound.playClick();
     setQuizzing(true);
     try {
-      const r = await lessonQuiz.mutateAsync({ documentId, lessonId, count: 5 });
+      const track = normalizeTrackLanguage(currentBook?.language?.toLowerCase() ?? language);
+      const r = await lessonQuiz.mutateAsync({ documentId, lessonId, language: track, count: 5 });
       if (!mounted.current || requestKey !== liveKey.current) return;
       if (r.questions.length === 0) {
         toast.error('本课暂无可用语料出题');
         return;
       }
       const category = `教材专属 · 《${r.bookTitle}》${r.lessonTitle}`;
-      // 逐题前插：倒序插回后正序（首题即第 0 题）。
-      for (let i = r.questions.length - 1; i >= 0; i--) {
-        await prependQuestion.mutateAsync(toQuizItem(r.questions[i] ?? {}, category));
+      let questions = r.localQuestions;
+      if (!questions) {
+        const prepared = prepareLessonQuiz(r.questions, category);
+        await prependQuestion.mutateAsync(prepared.items);
+        questions = prepared.questions;
+      } else if (!questions.length) {
+        toast.info('翻译题已收进练习队列，本课没有可直接判分的客观题。');
+        return;
       }
       if (!mounted.current || requestKey !== liveKey.current) return;
-      setQuestionIndex(0);
-      setActiveTab('QUIZ');
+      presentQuiz({ surface: 'quiz', collectionId: r.collectionId, questions, stepIndex: 0 });
       sound.playSuccess();
-      toast.success(`已按本课出 ${r.questions.length} 道题（已同步收进练习队列）`);
+      toast.success(`已打开 ${questions.length} 道客观题（本课共 ${r.questions.length} 道题已收进练习队列）`);
     } catch (e) {
       if (!mounted.current || requestKey !== liveKey.current) return;
       sound.playMistake();

@@ -8,6 +8,13 @@ const entry = (id: string, word: string): VocabularyEntry => ({
 
 describe('selectVocabularyForCard', () => {
   const list = [entry('v1', '学校'), entry('v2', '先生')];
+  it('同词按读音区分，歧义或关联失效时不借用其他词条', () => {
+    const words = [{ ...entry('v1', '生'), reading: 'せい' }, { ...entry('v2', '生'), reading: 'なま' }];
+    expect(selectVocabularyForCard(words, { entryId: 'dict', surface: '生', reading: 'なま' })?.id).toBe('v2');
+    expect(selectVocabularyForCard(words, { surface: '生' })).toBeUndefined();
+    expect(selectVocabularyForCard(words, { surface: '生', reading: 'き' })).toBeUndefined();
+    expect(selectVocabularyForCard(words, { vocabularyId: 'deleted', surface: '生', reading: 'せい' })).toBeUndefined();
+  });
   it('id 精确命中优先于同词', () => {
     expect(selectVocabularyForCard(list, { vocabularyId: 'v2', surface: '学校' })?.id).toBe('v2');
     expect(selectVocabularyForCard(list, { entryId: 'v1', surface: '先生' })?.id).toBe('v1');

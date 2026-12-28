@@ -17,6 +17,8 @@ describe('searchLocalDictionary 韩语回退', () => {
         id, 'ko', headword, null, null, JSON.stringify(meanings), null, partOfSpeech ?? null, 'test', 'test', 'test', now
       );
     };
+    seed('w_go', '가다', ['去'], '动词');
+    seed('w_enter', '들어가다', ['进入'], '动词');
     seed('w_muk', '먹다', ['吃'], '动词');
     seed('w_chup', '춥다', ['冷'], '形容词');
     seed('w_bae_n', '배', ['梨/肚子'], '名词');
@@ -36,6 +38,13 @@ describe('searchLocalDictionary 韩语回退', () => {
     if (!isOk(r2)) return;
     expect(r2.value[0]?.headword).toBe('춥다');
     expect(r2.value[0]?.inflectionNote).toContain('不规则');
+  });
+
+  it.each([['들어갔다', '들어가다'], ['갔어요', '가다']])('%s 查到 %s，保留完整词干和双词性', async (surface, base) => {
+    const result = await repo.searchLocalDictionary('ko', surface);
+    if (!result.ok) throw result.error;
+    expect(result.value.map(entry => entry.headword)).toContain(base);
+    expect(result.value.find(entry => entry.headword === base)?.inflectionNote).toContain('过去时');
   });
 
   it('缩约链：일해요→일하다', async () => {

@@ -2,10 +2,14 @@ import { createTextbookRepository } from './repositories/textbook.js';
 import { createVocabularyRepository } from './repositories/vocabulary.js';
 import { createReviewRepository, type NativeReview } from './repositories/review.js';
 import { createDictionaryRepository } from './repositories/dictionary.js';
+import { desktopOwner } from './desktop-owner.js';
+import type { NativeDictionary } from './desktop-dictionary.js';
+import { cardRoutes, type NativeCards } from './desktop-cards.js';
 import { createFlashcardsRepository } from './repositories/flashcards.js';
+import type { DesktopStudy } from './desktop-study-plan.js';
 import { createProgressRepository } from './repositories/progress.js';
 import { createCurriculumRepository } from './repositories/curriculum.js';
-import { createLibraryRepository } from './repositories/library.js';
+import { createLibraryRepository, type NativeChapter, type NativeCheckpoints, type NativeLesson, type NativeTextbooks } from './repositories/library.js';
 import { createPlacementRepository } from './repositories/placement.js';
 import { createPracticeRepository } from './repositories/practice.js';
 import { createPlansRepository } from './repositories/plans.js';
@@ -51,24 +55,26 @@ export {
   defaultLanguageProfileSeed,
 };
 
-function repositories(deps: RepoDeps, content: () => ContentRepository) {
-  return {
-    ...createTextbookRepository(deps),
-    ...createVocabularyRepository(deps),
+function repositories(deps: RepoDeps, content: () => ContentRepository, cards: () => NativeCards | undefined, dictionary: () => NativeDictionary | undefined, study: () => DesktopStudy | undefined) {
+  const grading = (userId: string) => userId === desktopOwner ? study()?.grading : undefined;
+  const legacy = {
+    ...createTextbookRepository(deps, userId => userId === desktopOwner ? study()?.printed : undefined),
+    ...createVocabularyRepository(deps, dictionary),
     ...createReviewRepository(deps),
-    ...createDictionaryRepository(deps),
+    ...createDictionaryRepository(deps, dictionary),
     ...createFlashcardsRepository(deps),
-    ...createProgressRepository(deps),
-    ...createCurriculumRepository(deps),
+    ...createProgressRepository(deps, () => study()?.previewEvidence),
+    ...createCurriculumRepository(deps, () => study()?.curriculum),
     ...createLibraryRepository(deps, content),
     ...createPlacementRepository(deps),
-    ...createPracticeRepository(deps),
+    ...createPracticeRepository(deps, grading),
     ...createPlansRepository(deps),
     ...createGenerationRepository(deps),
     writingReceipts: new WritingReceipts(deps.sqlite, (mistake, language) =>
-      insertMistake(deps, mistake, language)
+      insertMistake(deps, mistake, language), grading
     ),
   };
+  return { ...legacy, ...cardRoutes(legacy, cards) };
 }
 
 export interface DrizzleLearnerRepository extends ReturnType<typeof repositories> {}
@@ -83,7 +89,14 @@ export class DrizzleLearnerRepository
     FlashcardsRepository,
     TextbookPracticeRepository
 {
+  nativeCards?: NativeCards;
+  nativeDictionary?: NativeDictionary;
+  nativeStudy?: DesktopStudy;
   nativeReview?: NativeReview;
+  nativeChapter?: NativeChapter;
+  nativeLesson?: NativeLesson;
+  nativeTextbooks?: NativeTextbooks;
+  nativeCheckpoints?: NativeCheckpoints;
   private readonly sqlite: Database;
   private readonly dbPath: string;
   private readonly deps: RepoDeps;
@@ -95,8 +108,12 @@ export class DrizzleLearnerRepository
     this.deps = { db, sqlite, repo: this };
     Object.assign(
       this,
-      repositories(this.deps, () => this)
+      repositories(this.deps, () => this, () => this.nativeCards, () => this.nativeDictionary, () => this.nativeStudy)
     );
+  }
+
+  public studyBridge(userId: string) {
+    return userId === desktopOwner ? this.nativeStudy : undefined;
   }
 
   public getRawDb(): Database {

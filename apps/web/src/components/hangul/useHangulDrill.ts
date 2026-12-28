@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { toast } from 'sonner';
 import { sound, speechStudio } from '../../utils/audio.js';
 import { fireSuccessConfetti } from '../magicui/index.js';
@@ -24,7 +25,8 @@ interface HangulDrillInput {
  * 伪装成功，计入 writeFailed 并在战报中如实说明。
  */
 export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
-  const practiceMutation = useHangulPracticeMutation();
+  const userId = useUserProfileStore(s => s.profile.userId);
+  const practiceMutation = useHangulPracticeMutation(userId);
 
   const [drillMode, setDrillMode] = useState<DrillMode>('AUDIO_TO_JAMO');
   const [drillCount, setDrillCount] = useState<number>(10);
@@ -47,7 +49,7 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
   const [savePending, setSavePending] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const saveState = useRef<'idle' | 'pending' | 'error'>('idle');
-  const lastPractice = useRef<{ hangulId: string; isCorrect: boolean; scriptType: 'CONSONANT' | 'VOWEL' | 'COMPOUND' } | null>(null);
+  const lastPractice = useRef<{ requestId: string; hangulId: string; isCorrect: boolean; scriptType: 'CONSONANT' | 'VOWEL' | 'COMPOUND' } | null>(null);
   const wordsLoading = useRef(false);
   const [wordsLoaded, setWordsLoaded] = useState(false);
   useEffect(() => {
@@ -56,7 +58,7 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
   }, []);
 
   // 单词巩固（听写选词 / 词义回想）：词表来自 Gateway 本地韩语词典包，未安装走显式引导
-  const generateWords = useGenerateHangulWordsMutation();
+  const generateWords = useGenerateHangulWordsMutation(userId);
   const [wordList, setWordList] = useState<HangulWordItem[]>([]);
   const [wordIndex, setWordIndex] = useState(0);
   const [wordFailed, setWordFailed] = useState(false);
@@ -94,7 +96,7 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
 
   // 单词模式：激活后词表为空即拉取（未安装词典包走 wordFailed 显式引导；题量跟随字母自测档，0=全部按 20 取）
   const loadWords = async () => {
-    if (wordsLoading.current && isWordMode) return;
+    if (wordsLoading.current) return;
     wordsLoading.current = true;
     const epoch = roundEpoch.current;
     setWordFailed(false);
@@ -122,7 +124,9 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
     if (saveState.current === 'pending') return;
     const wasFailed = saveState.current === 'error';
     const epoch = roundEpoch.current;
-    const payload = { hangulId, isCorrect, scriptType };
+    const payload = wasFailed && lastPractice.current
+      ? lastPractice.current
+      : { hangulId, isCorrect, scriptType, requestId: crypto.randomUUID() };
     lastPractice.current = payload;
     saveState.current = 'pending';
     setSavePending(true);
@@ -142,8 +146,10 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
     });
   };
 
-  const startDrill = () => {
-    if (wordsLoading.current && isWordMode) return;
+  const startMode = (mode: DrillMode) => {
+    const words = mode === 'WORD_DICTATION' || mode === 'WORD_MEANING';
+    if (wordsLoading.current && words) return;
+    setDrillMode(mode);
     roundEpoch.current += 1;
     saveState.current = 'idle';
     setSavePending(false);
@@ -158,7 +164,7 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
     setDrillCorrect(0);
     setRoundDone(false);
     setWriteFailed(0);
-    if (isWordMode) {
+    if (words) {
       // 单词模式：清空旧表，由 effect 拉取新一批（未安装词典包走显式引导）
       setWordList([]);
       setWordFailed(false);
@@ -339,7 +345,8 @@ export function useHangulDrill({ pool, allHangul }: HangulDrillInput) {
     currentWord,
     wordOptions,
     wordCorrectAnswer,
-    startDrill,
+    startDrill: () => startMode(drillMode),
+    startMode,
     stopDrill,
     switchDrillMode,
     answer,

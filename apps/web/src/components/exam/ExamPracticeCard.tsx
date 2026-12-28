@@ -5,13 +5,15 @@ import { Button } from '../ui/button.js';
 import { ExamAnswer } from './ExamAnswer.js';
 import { ExamReview } from './ExamReview.js';
 
-export function ExamPracticeCard({ userId, goal }: { userId: string; goal: string }) {
+interface PracticeProps { userId: string; goal: ExamGoal; offline: boolean }
+
+export function ExamPracticeCard({ userId, goal, offline = false }: { userId: string; goal: string; offline?: boolean }) {
   const exam = ExamGoalSchema.safeParse(goal);
   if (!exam.success || !userId) return null;
-  return <Practice key={JSON.stringify([userId, goal])} userId={userId} goal={exam.data} />;
+  return <Practice key={JSON.stringify([userId, goal])} userId={userId} goal={exam.data} offline={offline} />;
 }
 
-function Practice({ userId, goal }: { userId: string; goal: ExamGoal }) {
+function Practice({ userId, goal, offline }: PracticeProps) {
   const [open, setOpen] = useState(false);
   return <section aria-label="考试专项" className="surface-card space-y-3 rounded-xl p-4 text-sm text-ink">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -21,11 +23,11 @@ function Practice({ userId, goal }: { userId: string; goal: ExamGoal }) {
       </Button>
     </div>
     <p className="text-xs text-ink-muted">本地原创模拟题。只记录单题结果和自评，不折算考试分数，也不改变今日短练习进度。</p>
-    {open && <PracticeSession userId={userId} goal={goal} />}
+    {open && <PracticeSession userId={userId} goal={goal} offline={offline} />}
   </section>;
 }
 
-function PracticeSession({ userId, goal }: { userId: string; goal: ExamGoal }) {
+function PracticeSession({ userId, goal, offline }: PracticeProps) {
   const { board, submit } = useExamPractice(userId, goal);
   const [selected, setSelected] = useState('');
   const [again, setAgain] = useState(false);
@@ -34,6 +36,7 @@ function PracticeSession({ userId, goal }: { userId: string; goal: ExamGoal }) {
   if (!board.data) return <p role="status">正在读取专项练习…</p>;
   const { items, latest, target } = board.data;
   const item = items.find(q => q.id === selected);
+  const needsAudio = offline && item?.skill === 'listening';
   const receipt = latest.find(r => r.item.id === selected);
   const past = latest.filter(r => !items.some(q => q.id === r.item.id));
   const count = latest.reduce((n, r) => n + r.round, 0);
@@ -55,8 +58,12 @@ function PracticeSession({ userId, goal }: { userId: string; goal: ExamGoal }) {
       })}
     </div>
     {receipt && !again ? <ExamReview key={selected + receipt.round} userId={userId} latest={receipt}
-      {...(item ? { retry: () => setAgain(true) } : {})} /> :
-      item && <ExamAnswer key={selected} item={item} pending={submit.isPending}
+      {...(item && !needsAudio ? { retry: () => setAgain(true) } : {})} /> :
+      item && needsAudio ? <div className="space-y-2 rounded-lg bg-surface p-3">
+        <p>{item.skillFocus}</p>
+        <p className="whitespace-pre-wrap">{item.prompt}</p>
+        <p className="text-xs text-ink-muted">听力播放需要完整模式，请在完整模式中参加听力练习。</p>
+      </div> : item && <ExamAnswer key={selected} item={item} pending={submit.isPending}
         submit={response => submit.mutate({ itemId: item.id, response, round }, { onSuccess: () => setAgain(false) })} />}
     {submit.isError && <p role="alert">{submit.error.message}
       <Button variant="ghost" onClick={() => { submit.reset(); setAgain(false); void board.refetch(); }}>重新读取</Button>

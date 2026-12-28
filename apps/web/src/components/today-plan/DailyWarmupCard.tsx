@@ -1,14 +1,14 @@
 import type { DailyStudyPlan } from '@lexdistill/learner-core';
-import { isExamGoal } from '@lexdistill/protocol';
+import { isExamGoal, type LearnerProfile } from '@lexdistill/protocol';
 import { findStudyGoalOption } from '../../config/learner-profile-options.js';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useWarmupAction } from '../../queries/daily-warmup.js';
 import { Zap, Pause, Shuffle } from 'lucide-react';
 import { Button } from '../ui/button.js';
 
-export function DailyWarmupCard({ plan }: { plan: DailyStudyPlan }) {
+export function DailyWarmupCard({ plan, localProfile }: { plan: DailyStudyPlan; localProfile?: LearnerProfile }) {
   const action = useWarmupAction(plan);
-  const profile = useUserProfileStore(s => s.profileLoaded ? s.profile : null);
+  const profile = useUserProfileStore(s => localProfile ?? (s.profileLoaded ? s.profile : null));
   const session = plan.warmup;
   if (!session) return null;
   const { current, paused, minutes, history, goal } = session;

@@ -1,6 +1,7 @@
+import { desktopOwner } from '../../../infrastructure/desktop-owner.js';
 import type { ContentRepository } from '../ports.js';
 import { Hono } from 'hono';
-import { streamSSE } from 'hono/streaming';
+import { createPipelineJobRoutes } from './pipeline-job-routes.js';
 import { BusinessError, generateId, isOk, logger } from '@lexdistill/shared';
 import type { Span } from '@opentelemetry/api';
 import { PDFDocument } from 'pdf-lib';
@@ -52,8 +53,10 @@ export function createPdfImportRoutes(
   const mcpRegistry = new TextbookMcpRegistry({ repo: deps.repo });
   const telemetryStore: TelemetryTimelineStore =
     deps.server?.telemetry?.store ?? pdfOverrides?.telemetryStore ?? new SqliteTelemetryStore(':memory:');
+  const pool=deps.server?.acpAdapterPool;
   const pipelineHost = {
     mcpRegistry,
+    ...(pool?{openChapterDriver:pool.openChapterDriver.bind(pool)}:{}),
     telemetryStore,
     gatewayBaseUrl: `http://127.0.0.1:${deps.port}`,
     ...(pdfOverrides?.poolDriver ? { poolDriver: pdfOverrides.poolDriver } : {}),
@@ -141,7 +144,9 @@ export function createPdfImportRoutes(
           if (!created.ok) return reject(created.error);
           workspace = created.value;
           const bookmarkPage = workspace.findDirectoryPage();
-          const pages = input.value.pages ?? (bookmarkPage === null
+          const native = userId === desktopOwner ? deps.server.nativeDirectory : undefined;
+          const pageCount = workspace.pageCount;
+          const pages = native ? await native.pages(pageCount,bookmarkPage,input.value.pages) : input.value.pages ?? (bookmarkPage === null
             ? Array.from({ length: Math.min(30, workspace.pageCount) }, (_, i) => i + 1)
             : directoryWindow(workspace.pageCount, bookmarkPage));
           const file = await workspace.slice('0.pdf', pages, c.req.raw.signal);
@@ -167,7 +172,7 @@ export function createPdfImportRoutes(
           let attachments: AgentImageAttachment[] | undefined;
           if (batch.batchLane) {
             const checked = await deps.server.checkBatchModelEffort(
-              input.value.runtimeId!, input.value.model, input.value.effort);
+              input.value.runtimeId!, input.value.model, input.value.effort,c.req.raw.signal);
             if (checked.dropModel || checked.dropEffort) {
               const message = checked.warnings.join('；');
               finishSpan('failed', { code: 'E_TOC_MODEL_MISMATCH' });
@@ -196,6 +201,7 @@ export function createPdfImportRoutes(
             embeddedText = paired;
           }
           const res = await extractTocWithLlm({ userId, title: input.value.filename.replace(/\.[^/.]+$/, ''), language: input.value.language ?? 'ja',
+            ...(native ? { verify: proposal => native.draft(proposal, pages, pageCount, !!smartSource) } : {}),
             timeouts: input.value.timeouts, pdfFile: materialized.value, adapter: pdfOverrides?.adapter ?? batch.adapter, proposalTool, traceId,
             onDiagnostic: (stage, details) => span?.addEvent(`toc.${stage}`, details),
             signal: c.req.raw.signal,
@@ -205,12 +211,12 @@ export function createPdfImportRoutes(
             ...(input.value.model ? { model: input.value.model } : {}), ...(input.value.effort ? { effort: input.value.effort } : {}),
           });
           if (!res.ok) { finishSpan('failed', { code: res.error.code }); return formatBusinessErrorResponse(c, res.error); }
-          finishSpan('completed', { entryCount: res.value.entries.length });
-          if (smartSource) {
-            const smart = assessSmartOutline(userId, smartSource.value, workspace, pages, res.value, c.req.raw.signal);
-            return c.json({ ...res.value, smart });
-          }
-          return c.json(res.value);
+          const { mapping, ...draft } = res.value;
+          const smart = smartSource
+            ? assessSmartOutline(userId, smartSource.value, workspace, pages, draft, c.req.raw.signal, mapping)
+            : undefined;
+          finishSpan('completed', { entryCount: draft.entries.length });
+          return c.json(smart ? { ...draft, smart } : draft);
         } catch (cause) {
           finishSpan('failed', { code: cause instanceof BusinessError ? cause.code : 'E_UNEXPECTED' });
           return formatBusinessErrorResponse(c, cause, '目录识别');
@@ -235,7 +241,8 @@ export function createPdfImportRoutes(
       try {
         const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost);
         if (!input.ok) return formatBusinessErrorResponse(c, input.error);
-        const res = await deps.repo.executeTextbookPipeline(input.value);
+        const prepared = await deps.server?.pipelineJobs?.prepare(input.value) ?? input.value;
+        const res = await deps.repo.executeTextbookPipeline(prepared);
         if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'executeTextbookPipeline');
         return c.json(res.value);
       } catch (e) {
@@ -246,7 +253,8 @@ export function createPdfImportRoutes(
       try {
         const input = await parsePipelineInput(c.req.param('userId'), await c.req.json().catch(() => null), pipelineHost, deps.repo);
         if (!input.ok) return formatBusinessErrorResponse(c, input.error);
-        const res = deps.server.pipelineJobs.start(deps.repo, input.value);
+        const jobs = deps.server.pipelineJobs;
+        const res = jobs.start(deps.repo, await jobs.prepare(input.value));
 
         if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'startTextbookPipelineJob');
         return c.json(res.value, 202);
@@ -254,76 +262,7 @@ export function createPdfImportRoutes(
         return formatBusinessErrorResponse(c, e, 'startTextbookPipelineJob');
       }
     })
-    .get('/api/documents/:userId/textbook-pipeline-jobs/active', (c) => {
-      const userId = c.req.param('userId');
-      const activeJob = deps.server.pipelineJobs.getActive(userId);
-      return c.json({ activeJob });
-    })
-    .get('/api/documents/:userId/textbook-pipeline-jobs/:jobId', (c) => {
-      const jobId = c.req.param('jobId');
-      const job = deps.server.pipelineJobs.get(jobId);
-      if (!job || job.userId !== c.req.param('userId')) {
-        return formatBusinessErrorResponse(
-          c,
-          new BusinessError('E_NOT_FOUND', '未找到指定的提炼任务', 'LEARNER_STATE')
-        );
-      }
-      return c.json(job);
-    })
-    .get('/api/documents/:userId/textbook-pipeline-jobs/:jobId/events', (c) => {
-      const jobId = c.req.param('jobId');
-      const job = deps.server.pipelineJobs.get(jobId);
-      if (!job || job.userId !== c.req.param('userId')) {
-        return formatBusinessErrorResponse(
-          c,
-          new BusinessError('E_NOT_FOUND', '未找到指定的提炼任务', 'LEARNER_STATE')
-        );
-      }
-
-      return streamSSE(c, async (stream) => {
-        // 挂载时立即推送当前内存快照
-        await stream.writeSSE({
-          event: 'pipeline.snapshot',
-          data: JSON.stringify(job),
-        });
-
-        if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
-          return;
-        }
-
-        const unsubscribe = deps.server.pipelineJobs.subscribe(jobId, async (snapshot) => {
-          try {
-            await stream.writeSSE({
-              event: snapshot.status === 'running' ? 'pipeline.progress' : 'pipeline.snapshot',
-              data: JSON.stringify(snapshot),
-            });
-            if (snapshot.status !== 'running') {
-              unsubscribe();
-            }
-          } catch {
-            unsubscribe();
-          }
-        });
-
-        stream.onAbort(() => {
-          unsubscribe();
-        });
-
-        // 维持连接直至任务结束或客户端断开
-        while (true) {
-          const current = deps.server.pipelineJobs.get(jobId);
-          if (!current || current.status !== 'running') break;
-          await stream.sleep(2000);
-        }
-      });
-    })
-    .post('/api/documents/:userId/textbook-pipeline-jobs/:jobId/cancel', (c) => {
-      const jobId = c.req.param('jobId');
-      if (deps.server.pipelineJobs.get(jobId)?.userId !== c.req.param('userId')) return formatBusinessErrorResponse(c, new BusinessError('E_NOT_FOUND', '未找到指定的提炼任务', 'LEARNER_STATE'));
-      const res = deps.server.pipelineJobs.cancel(jobId);
-      if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'cancelPipelineJob');
-      return c.json(res.value);
-    })
+    .route('/', createPipelineJobRoutes(() => deps.server.pipelineJobs))
     .get('/api/documents/:userId/textbook-lessons/:documentId', async (c) => {
       try {
         const documentId = c.req.param('documentId');
@@ -333,7 +272,7 @@ export function createPdfImportRoutes(
             new BusinessError('E_INVALID_INPUT', '缺少文档标识 documentId', 'VALIDATION')
           );
         }
-        const res = await deps.repo.listTextbookLessonSlots(documentId);
+        const res = await deps.repo.listTextbookLessonSlots(documentId, c.req.param('userId'));
         if (!isOk(res)) return formatBusinessErrorResponse(c, res.error, 'listTextbookLessonSlots');
         return c.json({ slots: res.value });
       } catch (e) {

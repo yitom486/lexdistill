@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { QuizQuestionTypeSchema } from './quiz.js';
+import { GeneratedQuestionSchema, QuizQuestionTypeSchema } from './quiz.js';
 
 /**
  * P5：可配置多语种练习计划协议。
@@ -82,6 +82,23 @@ export const PracticeBlockSpecSchema = z.object({
 });
 export type PracticeBlockSpec = z.infer<typeof PracticeBlockSpecSchema>;
 
+export const PracticeSuggestionSchema = z.object({
+  suggestedName:z.string().trim().min(1),
+  blocks:PracticeBlockSpecSchema.array().min(1).max(8)
+    .refine(rows=>new Set(rows.map(r=>r.id)).size===rows.length),
+});
+export type PracticeSuggestion = z.infer<typeof PracticeSuggestionSchema>;
+
+export const DesktopPracticeProposalSchema = PracticeSuggestionSchema.extend({
+  operation:z.literal('studyProposal'),userId:z.string().min(1),language:z.enum(['ja','en','ko']),
+}).strict().refine(({language,blocks})=>{
+  const prefix=language==='ja'?'jp.':language+'.';
+  return blocks.every(block=>
+    (!block.translationDirection || block.translationDirection.targetLanguage===language) &&
+    (!block.skillIds || block.skillIds.every(id=>id.trim() && (!/^(en|jp|ko)\./.test(id) || id.startsWith(prefix)))));
+});
+
+
 /**
  * P6-1：模板排程。
  * - daily：每日适用（缺省行为；模板无 schedule 字段时等价）；
@@ -153,3 +170,12 @@ export const PracticeItemAttemptSchema = z.object({
   gradedAt: z.string().optional(),
 });
 export type PracticeItemAttempt = z.infer<typeof PracticeItemAttemptSchema>;
+
+export const PracticeRunHeaderSchema = PracticePlanRunSchema.pick({
+  id: true, status: true, startedAt: true, templateId: true, templateRevision: true,
+});
+// Both draft and submit may store a blank block ID on existing rows.
+export const StoredPracticeAttemptSchema = PracticeItemAttemptSchema.extend({ blockId: z.string() });
+export const PracticeRunItemSchema = z.object({
+  itemId: z.string().min(1), blockId: z.string(), gradingMode: GradingModeSchema, question: GeneratedQuestionSchema,
+});

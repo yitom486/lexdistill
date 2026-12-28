@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test';
 import type { AgentAdapter, AgentSession, CreateSessionOptions, AgentEvent } from '@lexdistill/agent-runtime';
 import { BusinessError, err, ok } from '@lexdistill/shared';
-import { runIsolatedText } from '../modules/learning-progress/application/isolated-text.js';
+import { runIsolatedText } from '../infrastructure/acp/isolated-text.js';
 
 function mock(send: AgentSession['send'], options: { failStop?: boolean; failClose?: boolean; openDelay?: number } = {}) {
   const events: string[] = [];
@@ -27,6 +27,41 @@ function mock(send: AgentSession['send'], options: { failStop?: boolean; failClo
     timeoutMs: 200, cleanupMs: 150,
   } };
 }
+
+it('interrupts model discovery and waits for the last probe to release before acknowledging a timeout',async()=>{
+  const m=mock(async function*(){yield {type:'COMPLETED',finalOutput:'never'};});
+  let released=false;
+  await expect(runIsolatedText({...m.input,timeoutMs:10,
+    select:async(signal:AbortSignal)=>{
+      await new Promise<void>(resolve=>signal?.addEventListener('abort',()=>resolve(),{once:true}));
+      await Bun.sleep(15);
+      released=true;
+      return m.input.select();
+    }
+  })).rejects.toMatchObject({code:'E_TEXT_TIMEOUT'});
+  expect(released).toBeTrue();
+  expect(m.events).toEqual([]);
+});
+
+for (const where of ['probe','open'] as const) it('preserves cleanup failure during a cancelled '+where,async()=>{
+  const state=mock(async function*(){throw new Error('must not send');});
+  const controller=new AbortController();
+  const failure=new BusinessError('E_ACP_CLOSE','release failed','AGENT_RUNTIME');
+  const select=async()=>{
+    const adapter=await state.input.select();
+    if(where==='probe'){
+      controller.abort();
+      throw failure;
+    }
+    adapter.createSession=async()=>{
+      controller.abort();
+      return err(failure);
+    };
+    return adapter;
+  };
+  await expect(runIsolatedText({...state.input,select,signal:controller.signal})).rejects.toMatchObject({code:'E_TEXT_CLEANUP'});
+  expect(state.events).toEqual([]);
+});
 
 it('creates separate temporary sessions, rejects tools, partial streams, and failed close', async () => {
   const a = mock(async function* () { yield { type: 'TEXT_DELTA', delta: 'draft' }; yield { type: 'COMPLETED', finalOutput: 'final' }; });

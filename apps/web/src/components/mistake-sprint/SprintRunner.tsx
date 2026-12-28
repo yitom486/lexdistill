@@ -7,7 +7,7 @@ import type { MistakeSprint } from './useMistakeSprint.js';
 
 interface SprintRunnerProps {
   sprint: MistakeSprint;
-  onOpenTutor: (context: AiTutorContext) => void;
+  onOpenTutor?: ((context: AiTutorContext) => void) | undefined;
 }
 
 /** 冲刺专注训练视图（纯展示）：快照队列内推进，提交期禁用重复提交。 */
@@ -118,7 +118,7 @@ export function SprintRunner({ sprint, onOpenTutor }: SprintRunnerProps) {
               )}
             </div>
 
-            <Button
+            {onOpenTutor && <Button
               variant="ghost"
               size="sm"
               onClick={() =>
@@ -134,7 +134,7 @@ export function SprintRunner({ sprint, onOpenTutor }: SprintRunnerProps) {
             >
               <Bot className="w-4 h-4" />
               <span>向 AI 导师追问</span>
-            </Button>
+            </Button>}
           </div>
 
           <p className="text-ink-mute font-sans leading-relaxed flex items-start gap-1.5">

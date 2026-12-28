@@ -34,6 +34,7 @@ export interface StreamTurnOptions {
     effort?: string;
     approvalPolicy?: string;
     threadId?: string;
+    fresh?: boolean;
     ephemeral?: boolean;
     /** 普通会话可显式收窄只读工具，固定任务由网关决定 */
     tools?: string[];
@@ -78,6 +79,7 @@ export interface StreamTurnOptions {
 }
 
 export interface StreamQueueStartOptions {
+  threadId: string;
   queuedSubmissionId?: string;
   approvalPolicy?: string;
   lane?: 'coach' | 'learning';
@@ -410,6 +412,7 @@ export class GatewayClient {
       sessionId: this.sessionId ?? 'active_session',
       type: WsEventTypes.CLIENT_QUEUE_START,
       payload: {
+        threadId: options.threadId,
         lane: options.lane ?? 'coach',
         ...(options.queuedSubmissionId
           ? { queuedSubmissionId: options.queuedSubmissionId }
@@ -458,8 +461,10 @@ export class GatewayClient {
   ): boolean {
     const normalized =
       typeof decision === 'boolean' ? (decision ? 'accept' : 'decline') : decision;
+    const stream = [...this.streams.values()].find(s => s.lane === lane);
+    if (!stream || stream.stopping) return false;
     return this.sendEnvelope(WsEventTypes.CLIENT_APPROVAL_RESPOND, {
-      approvalId,
+      approvalId, turnId: stream.id,
       lane,
       decision: normalized,
       approved: normalized === 'accept' || normalized === 'acceptForSession',

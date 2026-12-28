@@ -49,21 +49,26 @@ interface Dependencies {
   firstResponseTimeoutMs?: number; stallTimeoutMs?: number;
 }
 
-const GRADING_SYSTEM_PROMPT = '你是外语练习批改员。仅批改本次提供的作答，遵守本题评分要求，不调用其他工具。通过 learning_submit_grade 保存批改内容。';
+const GRADING_SYSTEM_PROMPT = '你是外语练习批改员。仅批改本次提供的作答，遵守本题评分要求，不调用其他工具。仅通过下方指定的本轮工具保存批改内容。';
 
 /**
  * 按次批改工具门面：MCP 桥按名走注册表执行，无视传入实例，
  * 故每轮克隆唯一名工具并注册，用完注销；闭包独占本轮 binding，
  * 并发轮次互不串扰。共享实例永不直接接调用（其 execute 大声拒绝）。
  */
-function gradeToolForRun(base: SubmitExerciseGradeTool, binding: GradeBinding, runToolName: string): ToolDefinition {
+function gradeToolForRun(base: SubmitExerciseGradeTool, binding: GradeBinding, runToolName: string, sessionId: string): ToolDefinition {
   return {
     name: runToolName,
     description: base.description,
     location: base.location,
     permission: base.permission,
     schema: base.schema,
-    execute: (raw: unknown) => submitGradeAttempt(base, binding, raw),
+    async execute(raw, context) {
+      if (!binding.active || context.userId !== binding.userId || context.sessionId !== sessionId) {
+        return err(new BusinessError('E_GRADING_SCOPE_INVALID', '本次调用不属于当前批改会话。', 'SECURITY'));
+      }
+      return submitGradeAttempt(base, binding, raw);
+    },
   };
 }
 /** One frozen submission per native session; same request/retry never creates new evidence. */
@@ -141,16 +146,13 @@ export class TextbookGrading {
           return saved;
         } };
       if (!this.deps.toolRegistry) throw new BusinessError('E_GRADING_TOOL_REGISTRY', '批改工具注册表未就绪', 'TOOL_EXECUTION');
-      runTool = gradeToolForRun(this.deps.tool, binding, submitToolName);
+      runTool = gradeToolForRun(this.deps.tool, binding, submitToolName, sessionId);
       this.deps.toolRegistry.register(runTool);
       const created = await this.deps.adapter.createSession({ sessionId, userId, model: input.model,
         ...(input.effort ? { effort: input.effort } : {}),
-        ephemeral: true, approvalPolicy: 'never', tools: [runTool],
+        ephemeral: true, taskToolsOnly: true, codeMode: 'off', approvalPolicy: 'on-request', tools: [runTool],
         systemPrompt: GRADING_SYSTEM_PROMPT });
-      if (!created.ok) {
-        if (runTool) this.deps.toolRegistry.unregister(runTool.name);
-        throw created.error;
-      }
+      if (!created.ok) throw created.error;
       session = created.value;
       // ACP 无 systemPrompt 通道：身份随首消息前置（非 ACP 会话原样返回，不加料）。
       const iterator = session.send({
@@ -173,7 +175,16 @@ export class TextbookGrading {
     } finally {
       if (binding) binding.active = false;
       if (runTool) this.deps.toolRegistry.unregister(runTool.name);
-      if (session) { await session.interrupt(); await session.close(); }
+      if (session) {
+        // ACP close interrupts any active prompt and waits for the MCP tools to drain.
+        const closed = await session.close().catch(() => undefined);
+        if (!closed?.ok) {
+          const saved = binding?.result && !attempt?.temporary;
+          return err(new BusinessError('E_ACP_CLOSE', saved
+            ? '批改已保存，模型会话释放未确认，请先查看批改记录，避免重复提交。'
+            : '批改会话停止或释放未确认，请先核对作答状态。', 'AGENT_RUNTIME'));
+        }
+      }
     }
   }
 
@@ -187,7 +198,8 @@ export class TextbookGrading {
       const delay = received ? (this.deps.stallTimeoutMs ?? DEFAULT_TEXTBOOK_PIPELINE_SETTINGS.stallTimeoutMs) : (this.deps.firstResponseTimeoutMs ?? DEFAULT_TEXTBOOK_PIPELINE_SETTINGS.firstResponseTimeoutMs);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const event = await Promise.race([iterator.next(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new BusinessError(received ? 'E_GRADING_STALL_TIMEOUT' : 'E_GRADING_FIRST_RESPONSE_TIMEOUT', '模型批改等待超时，答案已保留，可以重试批改', 'AGENT_RUNTIME', true)), delay); })]).finally(() => { if (timer) clearTimeout(timer); });
-      if (binding.result) return;
+      // A tool receipt can precede the final text delta. Drain the turn so normal completion
+      // does not race an interrupt triggered by close().
       if (event.done) break;
       received = true;
       if (binding.repairs > binding.repairLimit) throw new BusinessError('E_GRADING_REPAIR_LIMIT', '本次模型修正次数已用尽，答案已保留', 'VALIDATION', true);

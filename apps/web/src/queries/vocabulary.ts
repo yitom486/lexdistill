@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { DailyPickResponseSchema, type DailyPickResponse, VocabularyEntrySchema, VocabularyCollectionSchema, type VocabularyEntry, type VocabularyScope } from '@lexdistill/protocol';
+import { desktopDailyPickSchema } from '@lexdistill/learner-core';
+import { localCollectVocabulary, localDailyPick, localVocabulary, usesLocalReview } from '../platform/local-review.js';
+import { DailyPickRequestSchema, desktopVocabularySchema, DailyPickResponseSchema, type DailyPickRequest, type DailyPickResponse, VocabularyEntrySchema, VocabularyScopeSchema, VocabularyCollectionSchema, type VocabularyEntry, type VocabularyScope } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { normalizeTrackLanguage } from '../learning/learning-shell.js';
+import { normalizeTrackLanguage, type TrackLanguage } from '../learning/learning-shell.js';
 
 const ErrorSchema = z.object({ error: z.object({ userMessage: z.string() }) });
 export async function readVocabularyResponse(response: { ok: boolean; json(): Promise<unknown> }): Promise<unknown> {
@@ -15,12 +17,28 @@ export async function readVocabularyResponse(response: { ok: boolean; json(): Pr
   }
   return raw;
 }
+
+async function readLocalVocabulary(language: TrackLanguage, scope: VocabularyScope): Promise<VocabularyEntry[]> {
+  const request = VocabularyScopeSchema.safeParse(scope);
+  if (!request.success) throw new Error('请选择有效的教材和章节。');
+  const report = desktopVocabularySchema(DEFAULT_USER_ID, language, scope)
+    .safeParse(await localVocabulary(language, request.data));
+  if (!report.success) throw new Error('本机词汇与当前档案、语种或教材范围不符，或返回数据不完整。');
+  return report.data;
+}
+
 export function useVocabularyQuery(language?: string, scope: VocabularyScope = {}, enabled = true) {
   const profile = useUserProfileStore(state => state.profile);
   const userId = profile.userId || DEFAULT_USER_ID;
   const lang = normalizeTrackLanguage(language || profile.targetLanguage);
-  return useQuery({ queryKey: [...QUERY_KEYS.VOCABULARY, userId, lang, scope.documentId ?? '', scope.chapterId ?? ''], enabled,
+  const local = usesLocalReview(userId);
+  return useQuery({
+    queryKey: [...QUERY_KEYS.VOCABULARY, userId, lang, scope.documentId, scope.chapterId, local ? 'local' : 'gateway'],
+    enabled,
+    networkMode: local ? 'always' : 'online',
+    ...(local ? { retry: false, staleTime: 0 } : {}),
     queryFn: async () => {
+      if (local) return readLocalVocabulary(lang, scope);
       const query = new URLSearchParams({ lang });
       if (scope.documentId) query.set('documentId', scope.documentId);
       if (scope.chapterId) query.set('chapterId', scope.chapterId);
@@ -31,11 +49,17 @@ export function useVocabularyQuery(language?: string, scope: VocabularyScope = {
     },
   });
 }
-export function useCollectVocabularyMutation() {
+export function useCollectVocabularyMutation(language?: string) {
   const client = useQueryClient();
-  const userId = useUserProfileStore(state => state.profile.userId) || DEFAULT_USER_ID;
+  const profile = useUserProfileStore(state => state.profile);
+  const userId = profile.userId || DEFAULT_USER_ID;
+  const lang = normalizeTrackLanguage(language || profile.targetLanguage);
+  const local = usesLocalReview(userId);
   return useMutation({
+    networkMode: local ? 'always' : 'online',
+    retry: false,
     mutationFn: async ({ vocabularyId, ...scope }: VocabularyScope & { vocabularyId: string }) => {
+      if (local) return localCollectVocabulary(lang, vocabularyId, scope);
       const raw = await readVocabularyResponse(await fetch(`${GATEWAY_BASE_URL}/api/vocabulary/${encodeURIComponent(userId)}/${encodeURIComponent(vocabularyId)}/collect`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope),
       }));
@@ -43,9 +67,10 @@ export function useCollectVocabularyMutation() {
       if (!parsed.success) throw new Error('收藏回执不完整，请重新加载确认');
       return parsed.data;
     },
-    onSuccess: async () => {
-      await Promise.all([QUERY_KEYS.VOCABULARY, QUERY_KEYS.CARDS, QUERY_KEYS.WORDLISTS, QUERY_KEYS.DAILY_PLAN]
-        .map(queryKey => client.invalidateQueries({ queryKey })));
+    onSuccess: async ({ card }) => {
+      const keys = [QUERY_KEYS.VOCABULARY, QUERY_KEYS.CARDS, QUERY_KEYS.WORDLISTS, QUERY_KEYS.DAILY_PLAN,
+        ...(local ? [['desktop', 'local-review', card.language]] : [])];
+      await Promise.all(keys.map(queryKey => client.invalidateQueries({ queryKey })));
     },
   });
 }
@@ -65,12 +90,20 @@ export class BankLockedError extends Error {
   }
 }
 
-export interface DailyPickParams {
-  lang: 'ja' | 'en' | 'ko';
-  count: number;
-  order: 'random' | 'sequential';
-  bankId?: string | undefined;
-  courseUnitId?: string | undefined;
+export type DailyPickParams = DailyPickRequest;
+
+async function readLocalPick(params: DailyPickRequest): Promise<DailyPickResponse> {
+  const result = desktopDailyPickSchema(DEFAULT_USER_ID, params).safeParse(await localDailyPick(params));
+  if (!result.success) throw new Error('抽词结果与本次请求不一致，请重新加载。');
+  const { words, pick, locked } = result.data;
+  if (locked) {
+    const percent = (n: number) => Math.round(n * 100) + '%';
+    throw new BankLockedError(
+      `该词库需 ${locked.requiredJlpt} 掌握率 ${percent(locked.requiredMastery)} 解锁，当前 ${percent(locked.currentMastery)}`,
+      locked,
+    );
+  }
+  return { words, pick };
 }
 
 export type DailyPickResult = DailyPickResponse;
@@ -79,6 +112,11 @@ export async function postDailyPick(
   userId: string,
   params: DailyPickParams
 ): Promise<DailyPickResult> {
+  if (usesLocalReview(userId)) {
+    const parsed = DailyPickRequestSchema.safeParse(params);
+    if (!parsed.success) throw new Error('请选择有效的词库、数量与出词方式。');
+    return readLocalPick(parsed.data);
+  }
   const res = await fetch(`${GATEWAY_BASE_URL}/api/vocabulary/${encodeURIComponent(userId)}/daily-pick`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -121,6 +159,8 @@ export function useDailyPickMutation(userIdOverride?: string) {
   const profileUserId = useUserProfileStore((state) => state.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
   return useMutation({
+    networkMode: usesLocalReview(userId) ? 'always' : 'online',
+    retry: false,
     mutationFn: (params: DailyPickParams) => postDailyPick(userId, params),
   });
 }
@@ -136,20 +176,21 @@ export interface CardVocabularyMatch {
   vocabularyId?: string | undefined;
   entryId?: string | undefined;
   surface: string;
+  reading?: string | undefined;
 }
 
 /**
- * 卡片→词汇库单一选择器：id 精确命中优先，同词兜底。
+ * 已关联卡只按词汇 ID 查找。词典 ID 可能与词汇 ID 不同，回退时只接受唯一匹配。
  * 调用方传 surface 兜底合成时 collected 保持透传（需调用方自定），本函数只做查找。
  */
 export function selectVocabularyForCard(
   list: readonly VocabularyEntry[],
   match: CardVocabularyMatch,
 ): VocabularyEntry | undefined {
-  const id = match.vocabularyId || match.entryId;
-  if (id) {
-    const exact = list.find((v) => v.id === id);
-    if (exact) return exact;
-  }
-  return list.find((v) => v.word === match.surface);
+  if (match.vocabularyId) return list.find(v => v.id === match.vocabularyId);
+  const exact = match.entryId && list.find(v => v.id === match.entryId);
+  if (exact) return exact;
+  const candidates = list.filter(v => v.word === match.surface &&
+    (match.reading === undefined || v.reading === match.reading));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }

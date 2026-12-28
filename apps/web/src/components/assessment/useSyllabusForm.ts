@@ -36,11 +36,14 @@ function syllabusStore({ userId, language }: AssessmentScope) {
   ));
 }
 
-export function useSyllabusForm(scope: AssessmentScope) {
+export function useSyllabusForm(scope: AssessmentScope, onOpen?: (id: string) => void) {
   const store = useMemo(() => syllabusStore(scope), [scope.userId, scope.language]);
   const draft = useStore(store);
-  const { coverage, review, pending } = useSyllabus(scope);
-  const nav = useAssessmentNavigation(scope);
+  const { coverage, review, pending } = useSyllabus(scope, !onOpen);
+  const nav = useAssessmentNavigation(scope, onOpen && (id => {
+    coverage.reset();
+    onOpen(id);
+  }));
   const parsed = AssessmentSyllabusSchema.safeParse(draft);
   const generating = useIsMutating({ mutationKey: [...assessmentKey(scope), 'generate'] }) > 0;
   const busy = generating || coverage.isPending || review.isPending || nav.open.isPending;

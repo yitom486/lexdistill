@@ -1,41 +1,33 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { SettledBankGradeSchema, GenerationTaskSnapshotSchema, GenerationRunStateSchema, GenerationStartReceiptSchema, GenerationTaskCreatedSchema, type GenerationRunState } from '@lexdistill/protocol';
 import type { BankSubmissionRecord, GenerationTaskSnapshot, GenerationTaskSummary } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import type { z } from 'zod';
+import type {
+  GenerationReviewPaperSchema, GenerationStudentPaperSchema, TargetLanguageCode, GenerationPresetBudget, GenerationSuggestion,
+} from '@lexdistill/protocol';
+import { localGenerationSuggestion, localResolvePreset } from '../platform/generation-presets.js';
+import { localGeneration, localGenerationAudio, localGenerationObjective, localGenerationSubjective } from '../platform/generation.js';
+import { curriculumOptions } from '../platform/curriculum.js';
+import { localPresets } from '../platform/catalog.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { audioChunksToBlob, parsePcmRate } from '../lib/pcm-audio.js';
 
-export interface GenerationStudentPaper {
-  paperId: string;
-  title: string;
-  items: GenerationStudentItem[];
-}
+export type GenerationStudentPaper = z.infer<typeof GenerationStudentPaperSchema>;
+export type GenerationReviewPaper = z.infer<typeof GenerationReviewPaperSchema>;
+export type GenerationStudentItem = GenerationStudentPaper['items'][number];
+export type ReleasedQuestion = Extract<GenerationReviewPaper['items'][number], { reviewed: true }>['question'];
 
-export interface GenerationStudentItem {
-  id: string;
-  language: string;
-  category: string;
-  targetLevel: string;
-  difficultyTier: number;
-  prompt: string;
-  skillIds: string[];
-  materialId: string | null;
-  answer: { type: string; options?: Array<{ key: string; text: string }>; chunks?: string[]; targetLanguage?: string; minWords?: number; maxWords?: number };
-  material: null | { type: 'READING'; title: string; text: string }
-    | { type: 'LISTENING'; title: string; mode: 'DIALOGUE' | 'PASSAGE' | 'NEWS'; withTranscript: boolean; turns?: Array<{ speaker: string; text: string }> };
-}
+export type { GenerationRunState } from '@lexdistill/protocol';
 
-export interface GenerationReviewPaper {
-  paperId: string;
-  title: string;
-  items: Array<{ id: string; reviewed: boolean; question: unknown }>;
-}
-
-export interface GenerationRunState {
-  taskId: string;
-  status: string;
-  running: boolean;
-  last: unknown;
+function taskReceipt(data: unknown, userId: string, taskId: string) {
+  const parsed = GenerationTaskSnapshotSchema.safeParse(data);
+  if (!parsed.success || parsed.data.binding.userId !== userId || parsed.data.binding.taskId !== taskId) {
+    throw new Error('任务详情与当前学员或任务不匹配，请刷新。');
+  }
+  return parsed.data;
 }
 
 export interface GenerationPreset {
@@ -59,22 +51,16 @@ export interface ResolvedPreset {
   budgetNote: { newQuestionsMax: number; finalPaperItems: number };
 }
 
-export interface PresetSuggestion {
-  language: string;
-  languageBasis: string;
-  targetLevel: string;
-  targetLevelBasis: string;
-  presetId: string;
-  presetBasis: string;
-  textbookCount: number;
-  reasons: string[];
-}
+export type PresetSuggestion = GenerationSuggestion;
 
 /** 版本化预设族（后端单一事实源）。 */
-export function useGenerationPresetsQuery() {
+export function useGenerationPresetsQuery(userId = DEFAULT_USER_ID) {
+  const local = usesLocalReview(userId);
   return useQuery<GenerationPreset[]>({
-    queryKey: [...QUERY_KEYS.GENERATION_TASKS, 'presets'],
+    ...(local && { networkMode: 'always', retry: false }),
+    queryKey: [...QUERY_KEYS.GENERATION_TASKS, 'presets', local ? 'desktop' : 'gateway'],
     queryFn: async () => {
+      if (local) return localPresets();
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/presets`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载预设失败'));
       return (await res.json()) as GenerationPreset[];
@@ -83,10 +69,13 @@ export function useGenerationPresetsQuery() {
 }
 
 /** 智能建议：只读画像、错题与授权教材，无数据用可见默认值。 */
-export function useGenerationSuggestionQuery(userId = DEFAULT_USER_ID, language?: string) {
+export function useGenerationSuggestionQuery(userId = DEFAULT_USER_ID, language?: TargetLanguageCode) {
+  const local = usesLocalReview(userId);
   return useQuery<PresetSuggestion>({
-    queryKey: [...QUERY_KEYS.GENERATION_TASKS, 'suggest', userId, language ?? ''],
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    queryKey: [...QUERY_KEYS.GENERATION_TASKS, 'suggest', userId, language ?? '', local ? 'desktop' : 'gateway'],
     queryFn: async () => {
+      if (local) return localGenerationSuggestion(language);
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/suggest/${encodeURIComponent(userId)}${language ? `?language=${encodeURIComponent(language)}` : ''}`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载出题建议失败'));
       return (await res.json()) as PresetSuggestion;
@@ -96,7 +85,7 @@ export function useGenerationSuggestionQuery(userId = DEFAULT_USER_ID, language?
 
 export interface ResolvePresetInput {
   presetId: string;
-  language: string;
+  language: TargetLanguageCode;
   targetLevel: string;
   modelId: string;
   audio?: {
@@ -108,9 +97,14 @@ export interface ResolvePresetInput {
 }
 
 /** 后端计算并验证预算（预设基线＋用户微调），不创建任务。 */
-export function useResolvePresetMutation() {
+export function useResolvePresetMutation(
+  userId = DEFAULT_USER_ID, preset?: GenerationPreset, preview?: GenerationPresetBudget,
+) {
+  const local = usesLocalReview(userId);
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (input: ResolvePresetInput) => {
+      if (local) return localResolvePreset(input, preset, preview);
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/presets/resolve`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
       });
@@ -135,10 +129,13 @@ async function postJson<T>(url: string, payload: unknown, fallback: string): Pro
 }
 
 /** 任务列表（重开/断开恢复用） */
-export function useGenerationTasksQuery(userId: string, language: GenerationTaskSummary['language']) {
+export function useGenerationTasksQuery(userId: string, language: TargetLanguageCode) {
+  const local = usesLocalReview(userId);
   return useQuery<GenerationTaskSummary[]>({
-    queryKey: [...QUERY_KEYS.GENERATION_TASKS, userId, language],
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    queryKey: [...QUERY_KEYS.GENERATION_TASKS, userId, language, local ? 'desktop' : 'gateway'],
     queryFn: async () => {
+      if (local) return localGeneration(language, { kind: 'list' });
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}?lang=${language}`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载出题任务失败'));
       const rows: GenerationTaskSummary[] = await res.json();
@@ -151,15 +148,19 @@ export function useGenerationTasksQuery(userId: string, language: GenerationTask
 }
 
 /** 任务快照；ACTIVE 时轮询直到关闭 */
-export function useGenerationTaskQuery(userId = DEFAULT_USER_ID, taskId: string | null) {
+export function useGenerationTaskQuery(userId: string, taskId: string | null, language: TargetLanguageCode, poll = true) {
+  const local = usesLocalReview(userId);
   return useQuery<GenerationTaskSnapshot>({
-    queryKey: [...QUERY_KEYS.GENERATION_TASK, userId, taskId],
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    queryKey: [...QUERY_KEYS.GENERATION_TASK, userId, taskId, language, local ? 'desktop' : 'gateway'],
     enabled: Boolean(taskId),
-    refetchInterval: (query) => (query.state.data?.status === 'ACTIVE' ? 1500 : false),
+    refetchInterval: (query) => (poll && !query.state.error && query.state.data?.status === 'ACTIVE' ? 1500 : false),
     queryFn: async () => {
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId!)}`);
+      if (!taskId) throw new Error('请选择出题任务。');
+      if (local) return localGeneration(language, { kind: 'task', taskId });
+      const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载任务状态失败'));
-      return (await res.json()) as GenerationTaskSnapshot;
+      return taskReceipt(await res.json(), userId, taskId);
     },
   });
 }
@@ -173,7 +174,9 @@ export function useGenerationRunStateQuery(userId = DEFAULT_USER_ID, taskId: str
     queryFn: async () => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId!)}/run-state`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载运行状态失败'));
-      return (await res.json()) as GenerationRunState;
+      const row = GenerationRunStateSchema.safeParse(await res.json());
+      if (!row.success || row.data.taskId !== taskId) throw new Error('运行状态与当前任务不匹配，请刷新。');
+      return row.data;
     },
   });
 }
@@ -190,10 +193,15 @@ export interface CreateGenerationTaskInput {
 export function useCreateGenerationTaskMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: CreateGenerationTaskInput) => postJson<{ taskId: string }>(
-      `${GATEWAY_BASE_URL}/api/generation/tasks`,
-      { userId, sessionId: input.sessionId, turnId: input.turnId, config: input.config, blueprint: input.blueprint, objective: input.objective },
-      '创建出题任务失败'),
+    mutationFn: async (input: CreateGenerationTaskInput) => {
+      const result = await postJson<unknown>(`${GATEWAY_BASE_URL}/api/generation/tasks`,
+        { userId, sessionId: input.sessionId, turnId: input.turnId, config: input.config, blueprint: input.blueprint ?? undefined, objective: input.objective },
+        '创建出题任务失败');
+      const row = GenerationTaskCreatedSchema.safeParse(result);
+      if (!row.success || row.data.binding.userId !== userId || row.data.binding.sessionId !== input.sessionId ||
+          row.data.binding.turnId !== input.turnId) throw new Error('出题任务归属无法确认，请先核对任务列表。');
+      return row.data;
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_TASKS, userId] });
     },
@@ -206,7 +214,11 @@ export function useStartGenerationRunMutation(userId = DEFAULT_USER_ID) {
   return useMutation({
     mutationFn: async (taskId: string) => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/run`, { method: 'POST' });
-      if (res.status === 202) return (await res.json()) as { accepted: boolean; taskId: string };
+      if (res.status === 202) {
+        const row = GenerationStartReceiptSchema.safeParse(await res.json());
+        if (!row.success || row.data.taskId !== taskId) throw new Error('未能确认当前任务已启动，请刷新。');
+        return row.data;
+      }
       throw new Error(readErrorMessage(await res.json().catch(() => null), '启动出题失败'));
     },
     onSuccess: (_data, taskId) => {
@@ -220,8 +232,13 @@ export function useStartGenerationRunMutation(userId = DEFAULT_USER_ID) {
 export function useCancelGenerationTaskMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (taskId: string) => postJson<GenerationTaskSnapshot>(
-      `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/cancel`, {}, '取消任务失败'),
+    mutationFn: async (taskId: string) => {
+      const raw = await postJson<unknown>(
+        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/cancel`, {}, '取消任务失败');
+      const task = taskReceipt(raw, userId, taskId);
+      if (task.status === 'ACTIVE') throw new Error('任务仍在运行，请稍后刷新进度。');
+      return task;
+    },
     onSuccess: (_data, taskId) => {
       void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_TASK, userId, taskId] });
       void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_RUN, userId, taskId] });
@@ -231,22 +248,38 @@ export function useCancelGenerationTaskMutation(userId = DEFAULT_USER_ID) {
 }
 
 /** 作答/批改后失效同一试卷、复盘、错题与进度的所有读口。 */
-export function invalidateBankAnswerQueries(queryClient: QueryClient, userId: string, taskId: string, paperId: string): void {
+export function invalidateBankAnswerQueries(
+  queryClient: QueryClient, userId: string, taskId: string, paperId: string, localLanguage?: TargetLanguageCode,
+): void {
   void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_SUBMISSIONS, userId, taskId, paperId] });
-  void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_PAPER, userId, taskId, paperId] });
+  // 同一题可以用于多份卷子，已判分后这些卷子的复盘资格会同时变化。
+  const scope = localLanguage ? [userId] : [userId, taskId, paperId];
+  void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_PAPER, ...scope] });
+  if (localLanguage) {
+    for (const queryKey of [
+      QUERY_KEYS.PROFILE, QUERY_KEYS.ACTIVITY_HISTORY, QUERY_KEYS.LEARNING_ANALYSIS,
+      [...QUERY_KEYS.DAILY_PLAN, userId], [...QUERY_KEYS.QUESTIONS, userId, localLanguage],
+      [...QUERY_KEYS.ASSESSMENT, userId, localLanguage, 'history'],
+      [...QUERY_KEYS.GENERATION_TASKS, 'suggest', userId, localLanguage],
+    ]) void queryClient.invalidateQueries({ queryKey });
+  }
   void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.GENERATION_TASK, userId, taskId] });
   void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
   void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
 }
 
 /** 试卷下用户自己的作答保留（重开恢复用，不含参考答案）。 */
-export function useBankSubmissionsQuery(userId = DEFAULT_USER_ID, taskId: string | null, paperId: string | null) {
+export function useBankSubmissionsQuery(userId: string, taskId: string | null, paperId: string | null, language: TargetLanguageCode) {
+  const local = usesLocalReview(userId);
   return useQuery<BankSubmissionRecord[]>({
-    queryKey: [...QUERY_KEYS.GENERATION_SUBMISSIONS, userId, taskId, paperId],
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    queryKey: [...QUERY_KEYS.GENERATION_SUBMISSIONS, userId, taskId, paperId, language, local ? 'desktop' : 'gateway'],
     enabled: Boolean(taskId && paperId),
     queryFn: async () => {
+      if (!taskId || !paperId) throw new Error('请选择出题任务和试卷。');
+      if (local) return localGeneration(language, { kind: 'submissions', taskId, paperId });
       const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId!)}/papers/${encodeURIComponent(paperId!)}/submissions`);
+        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/papers/${encodeURIComponent(paperId)}/submissions`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载作答记录失败'));
       return (await res.json()) as BankSubmissionRecord[];
     },
@@ -254,7 +287,7 @@ export function useBankSubmissionsQuery(userId = DEFAULT_USER_ID, taskId: string
 }
 
 /** 显式批改：只传模型偏好（可空，用任务冻结模型），不接受客户端分数。 */
-export function useGradeBankSubjectiveMutation(userId = DEFAULT_USER_ID) {
+export function useGradeBankSubjectiveMutation(userId: string, language: TargetLanguageCode) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: { taskId: string; paperId: string; submissionId: string; model?: string }) => {
@@ -266,25 +299,32 @@ export function useGradeBankSubjectiveMutation(userId = DEFAULT_USER_ID) {
           body: JSON.stringify({ ...(input.model ? { model: input.model } : {}), ...(runtimeId ? { runtimeId } : {}) }) });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(readErrorMessage(body, '批改失败'));
-      return body as { status: string; isCorrect?: boolean; score?: number; gradingError?: string;
-        grading?: { score: number; maxScore: number; feedback: string } };
+      const parsed = SettledBankGradeSchema.safeParse(body);
+      if (!parsed.success || parsed.data.submissionId !== input.submissionId) {
+        throw new Error('无法核对本次批改结果，请刷新作答记录。');
+      }
+      return parsed.data;
     },
-    onSuccess: (_data, input) => {
-      invalidateBankAnswerQueries(queryClient, userId, input.taskId, input.paperId);
+    onSettled: (_data, _error, input) => {
+      invalidateBankAnswerQueries(queryClient, userId, input.taskId, input.paperId, usesLocalReview(userId) ? language : undefined);
     },
   });
 }
 
 /** 试卷：作答态学生视图 / 复盘态按已作答逐题释放 */
-export function useGenerationPaperQuery(userId = DEFAULT_USER_ID, taskId: string | null, paperId: string | null, review = false) {
+export function useGenerationPaperQuery(userId: string, taskId: string | null, paperId: string | null, language: TargetLanguageCode, review = false) {
+  const local = usesLocalReview(userId);
   return useQuery<GenerationStudentPaper | GenerationReviewPaper>({
-    queryKey: [...QUERY_KEYS.GENERATION_PAPER, userId, taskId, paperId, review ? 'review' : 'attempt'],
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    queryKey: [...QUERY_KEYS.GENERATION_PAPER, userId, taskId, paperId, review ? 'review' : 'attempt', language, local ? 'desktop' : 'gateway'],
     enabled: Boolean(taskId && paperId),
     queryFn: async () => {
+      if (!taskId || !paperId) throw new Error('请选择出题任务和试卷。');
+      if (local) return localGeneration(language, { kind: 'paper', taskId, paperId, view: review ? 'review' : 'attempt' });
       const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId!)}/papers/${encodeURIComponent(paperId!)}${review ? '?view=review' : ''}`);
+        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/papers/${encodeURIComponent(paperId)}${review ? '?view=review' : ''}`);
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载试卷失败'));
-      return (await res.json()) as GenerationStudentPaper;
+      return (await res.json()) as GenerationStudentPaper | GenerationReviewPaper;
     },
   });
 }
@@ -298,47 +338,62 @@ export interface BankAnswerInput {
   timeSpentMs?: number;
 }
 
-/** 客观作答：后端权威判分并落同一记录表 */
-export function useSubmitBankObjectiveMutation(userId = DEFAULT_USER_ID) {
+function useBankAnswerMutation<T>(userId: string, language: TargetLanguageCode, kind: 'objective' | 'subjective',
+  save: (language: TargetLanguageCode, input: BankAnswerInput) => Promise<T>) {
   const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
   return useMutation({
-    mutationFn: async (input: BankAnswerInput) => postJson<{ isCorrect: boolean; score: number; correctAnswer: string; explanation: string }>(
-      `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(input.taskId)}/papers/${encodeURIComponent(input.paperId)}/answers/objective`,
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
+    mutationFn: async (input: BankAnswerInput) => local ? save(language, input) : postJson<T>(
+      `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(input.taskId)}/papers/${encodeURIComponent(input.paperId)}/answers/${kind}`,
       { submissionId: input.submissionId, questionId: input.questionId, userAnswer: input.userAnswer, timeSpentMs: input.timeSpentMs ?? 0 },
       '提交答案失败'),
-    onSuccess: (_data, input) => {
-      invalidateBankAnswerQueries(queryClient, userId, input.taskId, input.paperId);
+    onSettled: (_data, error, input) => {
+      // 本地事务可能已提交，但回执丢失。重新读取持久记录，重试仍沿用原编号。
+      if (local || !error) invalidateBankAnswerQueries(queryClient, userId, input.taskId, input.paperId, local ? language : undefined);
     },
   });
 }
 
-/** 主观作答：短答可精确判对；翻译与写作保存后走显式批改。 */
-export function useSubmitBankSubjectiveMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: BankAnswerInput) => postJson<{ status: string; isCorrect?: boolean; score?: number }>(
-      `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(input.taskId)}/papers/${encodeURIComponent(input.paperId)}/answers/subjective`,
-      { submissionId: input.submissionId, questionId: input.questionId, userAnswer: input.userAnswer, timeSpentMs: input.timeSpentMs ?? 0 },
-      '提交答案失败'),
-    onSuccess: (_data, input) => {
-      invalidateBankAnswerQueries(queryClient, userId, input.taskId, input.paperId);
-    },
-  });
+export function useSubmitBankObjectiveMutation(userId: string, language: TargetLanguageCode) {
+  return useBankAnswerMutation(userId, language, 'objective', localGenerationObjective);
 }
 
-export interface GenerationAudioAsset { url: string; mimeType: string; byteLength: number }
+/** 保存和显式批改独立。只有短答精确匹配可由本地规则直接判对。 */
+export function useSubmitBankSubjectiveMutation(userId: string, language: TargetLanguageCode) {
+  return useBankAnswerMutation(userId, language, 'subjective', localGenerationSubjective);
+}
 
-/** 听力音频：取字节→按 MIME 拼可播放 Blob（PCM 包 WAV 头，原样复用播放链路） */
-export function useGenerationAudioMutation() {
+export interface GenerationAudioScope {
+  userId: string;
+  taskId: string;
+  paperId: string;
+  language: TargetLanguageCode;
+  audio: GenerationTaskSnapshot['audio'];
+  reviewOnly: boolean;
+}
+
+export function useGenerationAudioMutation(scope: GenerationAudioScope) {
+  const { userId, taskId, paperId, language } = scope;
   return useMutation({
-    mutationFn: async (input: { userId: string; taskId: string; materialId: string }): Promise<GenerationAudioAsset> => {
+    ...curriculumOptions, gcTime: 0,
+    mutationFn: async ({ materialId, signal }: { materialId: string; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      if (usesLocalReview(userId)) {
+        const summary = scope.audio.find(a => a.materialId === materialId);
+        if (!summary) throw new Error('本卷未保存这段听力音频。');
+        const { bytes, mimeType } = await localGenerationAudio(language, taskId, paperId, summary);
+        signal.throwIfAborted();
+        return audioChunksToBlob([bytes], mimeType, parsePcmRate(mimeType));
+      }
+      if (scope.reviewOnly) throw new Error('当前档案无法读取本地听力音频。');
       const res = await fetch(
-        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(input.userId)}/${encodeURIComponent(input.taskId)}/audio/${encodeURIComponent(input.materialId)}`);
+        `${GATEWAY_BASE_URL}/api/generation/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/audio/${encodeURIComponent(materialId)}`,
+        { signal });
       if (!res.ok) throw new Error(readErrorMessage(await res.json().catch(() => null), '加载听力音频失败'));
       const mimeType = res.headers.get('Content-Type') || 'audio/wav';
       const bytes = new Uint8Array(await res.arrayBuffer());
-      const blob = audioChunksToBlob([bytes], mimeType, parsePcmRate(mimeType));
-      return { url: URL.createObjectURL(blob), mimeType, byteLength: bytes.byteLength };
+      return audioChunksToBlob([bytes], mimeType, parsePcmRate(mimeType));
     },
   });
 }

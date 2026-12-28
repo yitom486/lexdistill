@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { VocabularyLearningTarget } from '@lexdistill/storage-sqlite';
+import type { SaveVocabularyLearningInput } from '@lexdistill/storage-sqlite';
 
 export interface VocabularyLearningTask {
   id: string;
   userId: string;
   sessionId: string;
   saving: boolean;
-  target: VocabularyLearningTarget;
-  vocabularyId: string;
+  target: SaveVocabularyLearningInput['target'];
+  language: SaveVocabularyLearningInput['language'];
   createdAt: number;
 }
 
@@ -22,10 +22,10 @@ function pruneExpired(now: number): void {
 }
 
 /** 建任务：绑定用户、全局词与目标行（全局词或某课词汇行），返回任务供 submit 校验。 */
-export function createLearningTask(userId: string, sessionId: string, target: VocabularyLearningTarget, vocabularyId: string): VocabularyLearningTask {
+export function createLearningTask(userId: string, sessionId: string, target: SaveVocabularyLearningInput['target'], language: SaveVocabularyLearningInput['language']): VocabularyLearningTask {
   const now = Date.now();
   pruneExpired(now);
-  const task: VocabularyLearningTask = { id: `vl-${randomUUID()}`, userId, sessionId, saving: false, target, vocabularyId, createdAt: now };
+  const task: VocabularyLearningTask = { id: `vl-${randomUUID()}`, userId, sessionId, saving: false, target: { ...target }, language, createdAt: now };
   tasks.set(task.id, task);
   return task;
 }

@@ -105,18 +105,20 @@ export async function getDesktopGatewayConnection(): Promise<DesktopGatewayConne
 }
 
 /** 调用 Tauri 全局 invoke；未注入时抛错以触发回退。 */
-export function tauriInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
+type InvokeArgs = Record<string, unknown> | Uint8Array;
+type InvokeOptions = { headers: Record<string, string> };
+export function tauriInvoke(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<unknown> {
   if (typeof window === 'undefined') {
     return Promise.reject(new Error('Tauri invoke 不可用：无 window'));
   }
   const w = window as unknown as {
-    __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+    __TAURI__?: { core?: { invoke?: (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => Promise<unknown> } };
   };
   const invoke = w.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') {
     return Promise.reject(new Error('Tauri invoke 不可用：未注入 __TAURI__.core.invoke'));
   }
-  return invoke(cmd, args);
+  return options ? invoke(cmd, args, options) : invoke(cmd, args);
 }
 
 /** 最小化桌面窗口 */

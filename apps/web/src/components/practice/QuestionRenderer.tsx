@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../ui/button.js';
+import { Textarea } from '../ui/textarea.js';
 import { ReadingPassagePanel } from './ReadingPassagePanel.js';
 import { DictationAnswer } from './DictationAnswer.js';
 import type { GeneratedQuestion } from '@lexdistill/protocol';
@@ -7,6 +8,7 @@ import type { GeneratedQuestion } from '@lexdistill/protocol';
 type GradingMode = 'AUTO_IMMEDIATE' | 'AI_IMMEDIATE' | 'AI_BATCH';
 interface Props {
   question: GeneratedQuestion;
+  offline?: boolean | undefined;
   userAnswer: string;
   language?: 'en' | 'ja' | 'ko' | undefined;
   gradingMode?: GradingMode | undefined;
@@ -19,7 +21,7 @@ interface Props {
   submittingSubjective?: boolean | undefined;
 }
 
-export function QuestionRenderer({ question: q, userAnswer: answer, language = 'en', gradingMode = 'AUTO_IMMEDIATE',
+export function QuestionRenderer({ question: q, userAnswer: answer, offline, language = 'en', gradingMode = 'AUTO_IMMEDIATE',
   onAnswerChange: update, onSubmitObjective, onSubmitSubjective, onSaveDraft, disabled, busy, submittingSubjective }: Props) {
   const [picked, setPicked] = useState<number[]>([]);
   const locked = disabled || busy;
@@ -27,7 +29,7 @@ export function QuestionRenderer({ question: q, userAnswer: answer, language = '
   const chunks = q.content.split(/\s+/).filter(Boolean);
   return <div className="flex flex-col gap-3">
     {q.reading && <ReadingPassagePanel reading={q.reading} />}
-    {q.type === 'LISTENING_DICTATION' ? <DictationAnswer question={q} language={language} answer={answer}
+    {q.type === 'LISTENING_DICTATION' ? <DictationAnswer offline={offline} question={q} language={language} answer={answer}
       gradingMode={gradingMode} disabled={disabled} busy={busy || Boolean(submittingSubjective)} onChange={update}
       onSubmitObjective={onSubmitObjective} onSubmitSubjective={onSubmitSubjective} onSaveDraft={onSaveDraft} />
     : q.type === 'MULTIPLE_CHOICE' ? q.options?.map((option, index) => {
@@ -46,14 +48,14 @@ export function QuestionRenderer({ question: q, userAnswer: answer, language = '
           setPicked(next); update(next.map(value => chunks[value]).join(' '));
         }}>{chunk}</Button>)}</div>
     </> : <label className="flex flex-col gap-2 text-sm">{q.type === 'TRANSLATION' ? '你的译文' : '你的作文'}
-      <textarea value={answer} onChange={event => update(event.target.value)} disabled={locked || submittingSubjective}
+      <Textarea value={answer} onChange={event => update(event.target.value)} disabled={locked || submittingSubjective}
         onBlur={() => answer.trim() && onSaveDraft(answer)} rows={4}
         className="rounded-md border border-line-soft bg-paper-soft px-3 py-2" />
     </label>}
     {objective && <Button size="sm" className="w-fit" disabled={!answer.trim() || locked} onClick={() => onSubmitObjective(answer)}>
       {busy ? '正在提交…' : '提交答案'}</Button>}
     {!objective && q.type !== 'LISTENING_DICTATION' && gradingMode === 'AI_IMMEDIATE' && onSubmitSubjective &&
-      <Button size="sm" className="w-fit" disabled={!answer.trim() || locked || submittingSubjective} onClick={() => onSubmitSubjective(answer)}>
+      <Button size="sm" className="w-fit" disabled={!answer.trim() || locked || submittingSubjective} onMouseDown={event => event.preventDefault()} onClick={() => onSubmitSubjective(answer)}>
         {submittingSubjective ? '批改中…' : '提交并批改'}</Button>}
   </div>;
 }

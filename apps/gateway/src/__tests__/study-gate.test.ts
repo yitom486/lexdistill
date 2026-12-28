@@ -81,6 +81,17 @@ describe('studied 标记管道（M2 学习门）', () => {
     expect(isOk(other)).toBe(false);
   });
 
+  it('重复标记返回原时间，不再写卡片', async () => {
+    seedCard(repo, { id: 'first', front: '記録', studied: false });
+    const db = repo.getRawDb();
+    const first = '2025-01-02T03:04:05.000Z';
+    db.run("UPDATE flashcards SET studied_at=? WHERE id='first'", [first]);
+    const expected = { cardId: 'first', studiedAt: first };
+    expect(await repo.markCardStudied(UID, 'first')).toEqual({ ok: true, value: expected });
+    db.run("CREATE TRIGGER locked BEFORE UPDATE ON flashcards BEGIN SELECT RAISE(ABORT,'unexpected update'); END");
+    expect(await repo.markCardStudied(UID, 'first')).toEqual({ ok: true, value: expected });
+  });
+
   it('v1-clean-baseline 含 flashcards.studied_at 列', () => {
     const rows = repo
       .getRawDb()

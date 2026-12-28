@@ -1,15 +1,14 @@
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { isOk, BusinessError, generateId, normalizeTrackLanguage } from '@lexdistill/shared';
-import type { PracticeBlockSpec } from '@lexdistill/protocol';
+import { TargetLanguageSchema, type PracticeBlockSpec } from '@lexdistill/protocol';
 import { isQuestionAllowed, resolveStudyGate } from '@lexdistill/learner-core';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { assemblePracticeRun } from '../application/practice-assembly.js';
 import { submitObjectiveItem } from '../application/submit-objective-item.js';
-import { createProposal, consumeProposal } from '../application/practice-proposal.js';
+import { proposeForTrack, consumeProposal } from '../application/practice-proposal.js';
 import { summarizePracticeRun } from '../application/practice-summary.js';
 import { generatePracticeQuiz } from '../application/generate-practice-quiz.js';
-import { buildAnalysisSnapshot } from '../../learning-progress/public.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
 type Dependencies = GatewayDeps<Parameters<typeof assemblePracticeRun>[0]>;
@@ -117,6 +116,7 @@ export function createPracticeRoutes(deps: Dependencies) {
     try {
       const runRes = await deps.repo.getPracticePlanRun(c.req.param('userId'), c.req.param('runId'));
       if (!isOk(runRes)) return formatBusinessErrorResponse(c, runRes.error);
+      if (!runRes.value) return c.json({ run: null, attempts: [] });
       const attemptsRes = await deps.repo.listPracticeItemAttempts(c.req.param('runId'));
       if (!isOk(attemptsRes)) return formatBusinessErrorResponse(c, attemptsRes.error);
       return c.json({ run: runRes.value, attempts: attemptsRes.value });
@@ -291,10 +291,11 @@ export function createPracticeRoutes(deps: Dependencies) {
     async (c) => {
       try {
         const body = c.req.valid('json');
-        const snapRes = await buildAnalysisSnapshot(deps.repo, body.userId);
-        if (!isOk(snapRes)) return formatBusinessErrorResponse(c, snapRes.error);
-        const proposal = createProposal(body.userId, body.language, snapRes.value);
-        return c.json(proposal);
+        const lang = TargetLanguageSchema.safeParse(body?.language);
+        if (!lang.success || typeof body.userId !== 'string' || !body.userId.trim())
+          return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '请核对练习档案和语种。', 'VALIDATION'));
+        const proposal = await proposeForTrack(deps.repo, body.userId, lang.data);
+        return proposal.ok ? c.json(proposal.value) : formatBusinessErrorResponse(c, proposal.error);
       } catch (e: unknown) {
         return formatBusinessErrorResponse(c, e, 'proposeTemplate');
       }

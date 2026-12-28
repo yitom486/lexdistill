@@ -1,4 +1,5 @@
-import { resolveAgentFirstMessage, type AgentAdapter } from '@lexdistill/agent-runtime';
+import {runIsolatedText} from '../../../infrastructure/acp/isolated-text.js';
+import type { AgentAdapter } from '@lexdistill/agent-runtime';
 import {
   BusinessError,
   err,
@@ -72,7 +73,8 @@ function normalizeExamples(raw: unknown, headword: string): TermExample[] {
 
 export async function generateTermExamples(
   adapter: AgentAdapter | undefined,
-  input: { language: string; headword: string; reading?: string; meanings: string[] }
+  input: { language: string; headword: string; reading?: string; meanings: string[] },
+  signal?: AbortSignal
 ): Promise<Result<TermExample[], BusinessError>> {
   const language = input.language;
   if (language !== 'ja' && language !== 'en' && language !== 'ko') {
@@ -87,37 +89,14 @@ export async function generateTermExamples(
       new BusinessError('E_EXAMPLES_NO_ADAPTER', '例句生成需要连接模型，请确认网关已连接后重试', 'AGENT_RUNTIME')
     );
   }
-  const sessionRes = await adapter.createSession({
-    sessionId: `examples-${language}-${Date.now()}`,
-    userId: 'term-examples',
-    systemPrompt: EXAMPLE_SYSTEM_PROMPT,
-    tools: [],
-  });
-  if (!isOk(sessionRes)) return err(sessionRes.error);
-  const session = sessionRes.value;
   try {
-    let text = '';
-    // ACP 无 systemPrompt 通道：身份随首消息前置；其他通路走原生通道，不加料。
-    const sendMessage = resolveAgentFirstMessage(
-      session,
-      EXAMPLE_SYSTEM_PROMPT,
-      `目标词：${headword}` +
+    const text = await runIsolatedText({
+      select:()=>adapter,signal,userId:'term-examples',systemPrompt:EXAMPLE_SYSTEM_PROMPT,
+      message:`目标词：${headword}` +
         (input.reading ? `（读音 ${input.reading}）` : '') +
         `\n释义：${input.meanings.slice(0, 4).join('；')}\n` +
-        `请给 2 个${LANG_NAME[language]}入门例句，只返回 JSON。`
-    );
-    for await (const ev of session.send({
-      message: sendMessage,
-    })) {
-      if (ev.type === 'TEXT_DELTA') {
-        text += ev.delta;
-      } else if (ev.type === 'ERROR') {
-        return err(ev.error);
-      } else if (ev.type === 'COMPLETED') {
-        if (ev.finalOutput) text = ev.finalOutput;
-        break;
-      }
-    }
+        `请给 2 个${LANG_NAME[language]}入门例句，只返回 JSON。`,
+    });
     let parsed: unknown = null;
     try {
       const start = text.indexOf('{');
@@ -128,8 +107,7 @@ export async function generateTermExamples(
     }
     const kept = normalizeExamples(parsed, headword);
     if (kept.length === 0) {
-      // 取证：不同运行时 JSON 形状各异，记原文头便于补别名。
-      logger.warn('[term-examples] unparsable model output', { language, headword, head: text.slice(0, 300) });
+      logger.warn('[term-examples] unparsable model output', { language });
       return err(
         new BusinessError('E_EXAMPLES_PARSE', '模型返回无法解析出可用例句', 'AGENT_RUNTIME')
       );
@@ -140,9 +118,12 @@ export async function generateTermExamples(
     return err(
       translateToBusinessError(error, { category: 'AGENT_RUNTIME', action: 'generateTermExamples' })
     );
-  } finally {
-    void session.close().catch(() => {});
   }
+}
+
+export type ExampleTerm = { language: 'en' | 'ja' | 'ko'; headword: string; reading: string };
+export interface ExampleCache {
+  examples(term: ExampleTerm, generated?: TermExample[]): Promise<Result<TermExampleItem[], BusinessError>>;
 }
 
 interface CachedExampleRow {
@@ -154,7 +135,9 @@ interface CachedExampleRow {
 export async function getTermExamples(
   deps: RepoDeps,
   adapter: AgentAdapter | undefined,
-  input: { language: string; headword: string; reading?: string; meanings: string[] }
+  input: { language: string; headword: string; reading?: string; meanings: string[] },
+  cache?: ExampleCache,
+  signal?: AbortSignal
 ): Promise<Result<TermExampleItem[], BusinessError>> {
   const language = input.language;
   if (language !== 'ja' && language !== 'en' && language !== 'ko') {
@@ -164,24 +147,30 @@ export async function getTermExamples(
   if (!headword) {
     return err(new BusinessError('E_INVALID_INPUT', 'headword 为空', 'VALIDATION'));
   }
-  const termKey = buildTermKey(headword, (input.reading ?? '').trim().slice(0, 64));
+  const term: ExampleTerm = { language, headword, reading: (input.reading ?? '').trim().slice(0, 64) };
+  const termKey = buildTermKey(headword, term.reading);
   try {
-    const cached = deps.sqlite
-      .query(
-        `SELECT sentence AS sentence, translation AS translation FROM term_examples
-         WHERE language = ? AND term_key = ? ORDER BY rowid LIMIT 2`
-      )
-      .all(language, termKey) as CachedExampleRow[];
-    if (cached.length > 0) {
-      return ok(cached.map((r) => ({ sentence: r.sentence, translation: r.translation, cached: true })));
+    if (cache) {
+      const cached = await cache.examples(term);
+      if (!cached.ok || cached.value.length) return cached;
+    } else {
+      const cached = deps.sqlite
+        .query<CachedExampleRow, [string, string]>(
+          `SELECT sentence, translation FROM term_examples
+           WHERE language = ? AND term_key = ? ORDER BY rowid LIMIT 2`
+        )
+        .all(language, termKey);
+      if (cached.length) return ok(cached.map((row) => ({ ...row, cached: true })));
     }
     const genRes = await generateTermExamples(adapter, {
       language,
       headword,
       ...(input.reading ? { reading: input.reading } : {}),
       meanings: input.meanings,
-    });
+    }, signal);
     if (!isOk(genRes)) return err(genRes.error);
+    if(signal?.aborted)return err(new BusinessError('E_TEXT_CANCELLED','例句生成已取消。','AGENT_RUNTIME'));
+    if (cache) return cache.examples(term, genRes.value);
     const now = nowIso();
     const tx = deps.sqlite.transaction(() => {
       for (const e of genRes.value) {

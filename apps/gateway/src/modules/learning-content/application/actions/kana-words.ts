@@ -1,8 +1,11 @@
 import { err, generateId, isOk, ok, type Result, BusinessError } from '@lexdistill/shared';
 import type { LearningContentLexiconRepository } from '../../ports.js';
-import type { LearningContentContext, LearningContentInput, LearningContentOutput, KanaWord } from '../../contracts.js';
-
-
+import type {
+  LearningContentContext,
+  LearningContentInput,
+  LearningContentOutput,
+  KanaWord,
+} from '../../contracts.js';
 
 /** 假名读音（含 ー・长音与中点；汉字/拉丁混入一律排除）。 */
 const KANA_READING_RE = /^[\u3040-\u30FFー・\s]+$/;
@@ -18,16 +21,24 @@ export async function handleKanaWordsAction(
   context: LearningContentContext,
   input: LearningContentInput
 ): Promise<Result<LearningContentOutput, BusinessError>> {
-  void context;
   const language = input.language ?? 'ja';
   if (language !== 'ja') {
-    return err(
-      new BusinessError('E_INVALID_INPUT', '假名单词听写暂仅支持日语。', 'VALIDATION', false)
-    );
+    return err(new BusinessError('E_INVALID_INPUT', '假名单词听写暂仅支持日语。', 'VALIDATION', false));
   }
   const count = Math.min(Math.max(input.count ?? 5, 1), 20);
   const script = input.script ?? 'HIRAGANA';
 
+  const native = repo.courseFor?.(context.userId);
+  if (native) {
+    const result = await native.kanaWords(count, script);
+    if (!isOk(result)) return result;
+    return ok({
+      action: input.action,
+      language,
+      summary: `已从本地词典抽出 ${result.value.length} 个假名词语。`,
+      kanaWords: result.value,
+    });
+  }
   const sampledRes = await repo.sampleLocalDictionaryEntries('ja', count * 4 + 5);
   if (!isOk(sampledRes)) return sampledRes;
   const entries = sampledRes.value.filter(

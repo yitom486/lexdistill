@@ -1,4 +1,8 @@
 //! Profile and daily counters are read from one SQLite snapshot. The host owns the clock.
+mod analysis;
+mod study_plan;
+pub use analysis::{Report, analysis};
+pub use study_plan::StudyRequest;
 pub mod manual;
 pub mod settings;
 use super::{
@@ -12,6 +16,30 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use settings::Settings;
 use std::path::Path;
+
+// SQLite stores whole minutes as INTEGER and shorter sessions as REAL.
+#[derive(Default)]
+struct Minutes(f64);
+
+impl rusqlite::types::FromSql for Minutes {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        let minutes = f64::column_result(value)?;
+        if !(0.0..=f64::from(u32::MAX)).contains(&minutes) {
+            return Err(rusqlite::types::FromSqlError::InvalidType);
+        }
+        Ok(Self(minutes))
+    }
+}
+
+impl Serialize for Minutes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.fract() == 0.0 {
+            serializer.serialize_u32(self.0 as u32)
+        } else {
+            serializer.serialize_f64(self.0)
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +58,7 @@ pub struct Profile {
     max_streak_days: u32,
     last_active_date: Option<String>,
     retention_rate: f64,
-    total_study_minutes: u32,
+    total_study_minutes: Minutes,
     total_cards_reviewed: u32,
     total_quizzes_answered: u32,
     updated_at: String,
@@ -56,7 +84,7 @@ pub struct DailyTask {
 struct Activity {
     quizzes_count: u32,
     cards_reviewed_count: u32,
-    listening_minutes: u32,
+    listening_minutes: Minutes,
     mistakes_resolved_count: u32,
     reading_count: u32,
     is_goal_completed: bool,
@@ -66,7 +94,7 @@ struct Activity {
 }
 
 // Match the Gateway's automatic placement for an absent or malformed JLPT filter.
-fn levels(json: Option<String>) -> Option<Vec<String>> {
+pub(super) fn levels(json: Option<String>) -> Option<Vec<String>> {
     let values: Vec<String> = serde_json::from_str(&json?).ok()?;
     checked_levels(values)
 }
@@ -87,7 +115,7 @@ fn checked_levels(values: Vec<String>) -> Option<Vec<String>> {
     Some(distinct)
 }
 
-fn active(tx: &Transaction<'_>, user: &str) -> Result<Option<Language>, Error> {
+pub(super) fn active(tx: &Transaction<'_>, user: &str) -> Result<Option<Language>, Error> {
     let code: Option<String> = tx
         .query_row(
             "SELECT target_language FROM learner_profiles WHERE user_id=?1",
@@ -95,13 +123,7 @@ fn active(tx: &Transaction<'_>, user: &str) -> Result<Option<Language>, Error> {
             |r| r.get(0),
         )
         .optional()?;
-    match code.as_deref() {
-        None => Ok(None),
-        Some("en") => Ok(Some(Language::En)),
-        Some("ja") => Ok(Some(Language::Ja)),
-        Some("ko") => Ok(Some(Language::Ko)),
-        _ => Err(Error::Invalid),
-    }
+    code.as_deref().map(Language::parse).transpose()
 }
 
 fn profile(tx: &Transaction<'_>, user: &str, lang: Language) -> Result<Option<Profile>, Error> {

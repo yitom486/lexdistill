@@ -4,7 +4,7 @@ import { PrintedKeySchema } from '@lexdistill/document-model';
 import { PrintedDraftSchema, PrintedPreviewSchema, PrintedTargetSchema, type PrintedRef } from '@lexdistill/protocol';
 import { DEFAULT_AGENT_RUNTIME_ID } from '../config/agent-runtimes.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
-import { readGatewayUserMessage } from '../lib/gateway-error.js';
+import { GatewayRequestError,readGatewayErrorCode,readGatewayUserMessage } from '../lib/gateway-error.js';
 import { getPlatform } from '../platform/capabilities.js';
 import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { QUERY_KEYS } from './query-keys.js';
@@ -30,7 +30,7 @@ export function usePrintedAnswer(userId:string, ref:PrintedRef) {
         body:JSON.stringify({ ...ref,...fields }),
       });
       const data:unknown = await response.json();
-      if (!response.ok) throw new Error(readGatewayUserMessage(data,'核对失败，请重新预览。'));
+      if (!response.ok) throw new GatewayRequestError(readGatewayUserMessage(data,'核对失败。'), {code:readGatewayErrorCode(data)});
       return data;
     } catch (error) {
       if (request.signal.aborted) throw new Error('已停止等待，本次不采用识别结果。');
@@ -57,6 +57,7 @@ export function usePrintedAnswer(userId:string, ref:PrintedRef) {
   const steps = [locate,pick,preview,read,confirm];
   return {
     locate,pick,preview,read,confirm,model,page,filePath,
+    retrySave: confirm.error instanceof GatewayRequestError && confirm.error.code === 'E_PRINTED_STORAGE',
     includeNext,groupHint,
     toggleNext:(value:boolean) => { reset(); setIncludeNext(value); },
     updateHint:(value:string) => { setGroupHint(value); },

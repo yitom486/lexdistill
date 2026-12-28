@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import type { TrackLanguage } from '../learning/learning-shell.js';
 import { useMotionPreference } from '../hooks/useMotionPreference.js';
 import { readCssDurationSeconds } from '../lib/css-tokens.js';
 import { toast } from 'sonner';
@@ -27,13 +28,15 @@ const KIND_ICON: Record<LearningSuggestion['kind'], React.ReactNode> = {
  * 模型不可用时展示上次可信分析或本地规则建议（source 徽标区分来源）；
  * AI 结论只给建议，不直接改学习状态。
  */
-export function LearningAnalysisPanel({ userId }: { userId?: string }) {
-  const { data, isLoading, isError } = useLearningAnalysisQuery(userId);
-  const refresh = useRefreshLearningAnalysisMutation(userId);
+export function LearningAnalysisPanel({ userId, language, offline = false }: {
+  userId?: string; language?: TrackLanguage; offline?: boolean;
+}) {
+  const { data, isLoading, isError, isFetching, refetch } = useLearningAnalysisQuery(userId, language, offline);
+  const refresh = useRefreshLearningAnalysisMutation(userId, language);
   // R10：减少动态效果时级联延迟归零，列表直接呈现终态
   const reduceMotion = useMotionPreference();
 
-  const report = isError ? null : data ?? null;
+  const report = data;
   const source = report?.source ?? 'local-rules';
 
   const handleRefresh = () => {
@@ -47,8 +50,8 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-      <header className="flex items-center justify-between gap-2">
+    <section aria-label="学习分析" className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Brain className="h-5 w-5 text-primary" />
           <h3 className="text-base font-semibold">学习分析</h3>
@@ -58,7 +61,7 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
             </Badge>
           )}
         </div>
-        <Button
+        {!offline && <Button
           variant="ghost"
           size="sm"
           onClick={handleRefresh}
@@ -67,16 +70,19 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
         >
           <RefreshCw className={`h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} />
           <span className="ml-1">发送学习统计给 AI 分析</span>
-        </Button>
+        </Button>}
       </header>
 
-      {isLoading && <p className="text-sm text-muted-foreground">正在生成学习分析…</p>}
-      {isError && <p className="text-sm text-destructive">分析加载失败，请稍后重试。</p>}
+      {isLoading && <p className="text-sm text-muted-foreground">正在读取学习分析…</p>}
+      {isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+        <span>{report ? '分析可能不是最新，当前显示上次读取的报告。' : '学习分析读取失败，请重试。'}</span>
+        <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>重新读取分析</Button>
+      </div>}
 
       {report && (
         <>
-          <p className="text-sm text-foreground/80">{report.summary}</p>
-          <ul className="flex flex-col gap-2">
+          {report.summary !== report.suggestions[0]?.title && <p className="text-sm text-foreground/80">{report.summary}</p>}
+          {report.suggestions.length > 0 && <ul className="flex flex-col gap-2">
             {report.suggestions.map((s, idx) => (
               <motion.li
                 key={`${s.kind}-${idx}`}
@@ -92,10 +98,7 @@ export function LearningAnalysisPanel({ userId }: { userId?: string }) {
                 </div>
               </motion.li>
             ))}
-            {report.suggestions.length === 0 && (
-              <li className="text-sm text-muted-foreground">暂无紧急任务，可探索新内容或查词学新词。</li>
-            )}
-          </ul>
+          </ul>}
         </>
       )}
     </section>

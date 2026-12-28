@@ -79,9 +79,9 @@ describe('sidecar shutdown control', () => {
       activeTurns: { shutdown: async () => { await Promise.resolve(); calls.push('turns'); } },
       acpAdapterPool: { closeAll: async () => { calls.push('acp'); } },
       telemetry: { shutdown: async () => { calls.push('telemetry'); } },
-    });
+    }, { shutdown: async () => { await Promise.resolve(); calls.push('generation'); } });
     await expect(result).rejects.toThrow('未全部释放');
-    expect(calls).toEqual(['stop', 'turns', 'acp', 'telemetry']);
+    expect(calls).toEqual(['stop', 'turns', 'generation', 'acp', 'telemetry']);
   });
 
   test('reports unsuccessful cleanup with a nonzero exit code', async () => {

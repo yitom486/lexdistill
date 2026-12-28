@@ -39,6 +39,10 @@ function narrowProposeBody(body: Record<string, unknown> | null): ProposeCardDra
   };
   if (typeof body?.reading === 'string') input.reading = body.reading;
   if (typeof body?.partOfSpeech === 'string') input.partOfSpeech = body.partOfSpeech;
+  if (body.selectionContextId !== undefined) {
+    if (typeof body.selectionContextId !== 'string' || !body.selectionContextId.trim() || body.selectionContextId.length > 64) return null;
+    input.selectionContextId = body.selectionContextId;
+  }
   if (typeof body?.sourceRef === 'string') input.sourceRef = body.sourceRef;
   if (body?.kind === 'word' || body?.kind === 'sentence') input.kind = body.kind;
   if (

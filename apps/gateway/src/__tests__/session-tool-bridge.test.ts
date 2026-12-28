@@ -6,6 +6,7 @@ import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repo
 import { GatewayServer } from '../runtime/gateway-runtime.js';
 import { createAgentRoutes } from '../transport/http/agent-routes.js';
 import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
+import { MistakesListTool } from '../modules/learning-progress/tools/mistakes-list-tool.js';
 import { DictionaryLookupTool } from '../modules/dictionary/tools/dictionary-lookup-tool.js';
 
 /** 前端目录 id 契约（apps/web/src/config/agent-runtimes.ts）：后端 id 必须与之一致，改一处必改另一处。 */
@@ -270,6 +271,32 @@ it('rediscovers tools on a new transport after DELETE without reviving a stale s
   }
   expect((await init()).res.status).toBe(404);
   expect(health.activeClients).toBe(0);
+});
+
+
+it('scoped direct MCP reads never ask the model to supply a learner identity', async () => {
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const calls:unknown[] = [];
+  const bridge = new SessionToolBridge({
+    resolveBaseUrl: () => 'http://127.0.0.1',
+    execute: async (_,args) => { calls.push(args); return ok([]); },
+  });
+  const { token } = bridge.create('owner','session',[new MistakesListTool(repo)]);
+  const server = Bun.serve({ hostname:'127.0.0.1', port:0, fetch:req=>bridge.handleRequest(token,req) });
+  const client = new Client({ name:'direct-probe', version:'1' },{ versionNegotiation:{mode:{pin:'2026-07-28'}} });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(server.url));
+    expect((await client.listTools()).tools[0]?.inputSchema.properties).not.toHaveProperty('userId');
+    const call = (args:object) => client.callTool({name:'mistakes.list',arguments:{...args}});
+    expect((await call({ userId:'other' })).isError).toBeTrue();
+    expect((await call({ limit:2 })).isError).not.toBeTrue();
+    expect(calls).toEqual([{limit:2,userId:'owner'}]);
+  } finally {
+    await client.close();
+    await bridge.revokeAndDrain(token);
+    await server.stop(true);
+    repo.getRawDb().close();
+  }
 });
 
 it('MCP 2026 clients discover and call scoped tools without a session header, then lose access on revoke', async () => {

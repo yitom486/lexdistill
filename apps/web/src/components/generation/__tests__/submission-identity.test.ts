@@ -31,6 +31,15 @@ describe('SubmissionLedger', () => {
     expect(ledger.identify('answer-89279').submissionId).not.toBe(ledger.identify('answer-410886').submissionId);
   });
 
+  it('reuses trimmed answers and follows repaired attempt durations', () => {
+    const ledger = new SubmissionLedger('paper-1', 'q1');
+    ledger.seed([seed('is', 'saved', 0)]);
+    expect(ledger.identify(' is ')).toEqual({ submissionId: 'saved', timeSpentMs: 0 });
+    ledger.seed([{ ...seed('is', 'saved', 500), attemptId: 'att' }]);
+    expect(ledger.identify('is')).toEqual({ submissionId: 'saved', timeSpentMs: 500 });
+    expect(ledger.size).toBe(1);
+  });
+
   it('isolates papers and questions and reuses backend seeds on reopen', () => {
     let counter = 0;
     const fresh = () => `ui-test-${counter++}`;

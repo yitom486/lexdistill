@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { BusinessError, err, nowIso, ok, translateToBusinessError, type Result } from '@lexdistill/shared';
 import { canonicalizeTocEntries, planTextbookTasks, validateTocPageOrder, type TocEntry } from '@lexdistill/document-model';
 import { chapterRequests, documents, textbookVocabulary, textbookKnowledge, textbookArticles, textbookSentences, textbookExerciseItems, textbookMaterials } from '../../schema.js';
@@ -59,11 +59,14 @@ export function seedTocInTx(tx: Tx, input: SeedTocSkeletonInput): SavedTocSkelet
     totalEntries: manifest.length, minPage: Math.min(...manifest.map(chapter => chapter.startPage ?? 0)), maxPage: Math.max(...manifest.map(chapter => chapter.endPage ?? chapter.startPage ?? 0)) };
 }
 
-export async function listTextbookLessonSlots(deps: { db: DrizzleDb }, documentId: string): Promise<Result<TextbookLessonSlotItem[], BusinessError>> {
+export async function listTextbookLessonSlots(deps: { db: DrizzleDb }, documentId: string, userId: string): Promise<Result<TextbookLessonSlotItem[], BusinessError>> {
   try {
     return ok(deps.db.transaction(tx => {
-      const doc = tx.select().from(documents).where(eq(documents.id, documentId)).get();
-      const manifest = doc?.chaptersJson ? ChapterManifestSchema.parse(JSON.parse(doc.chaptersJson)) : [];
+      const doc = tx.select({ chaptersJson: documents.chaptersJson }).from(documents).where(and(
+        eq(documents.id, documentId), or(eq(documents.userId, userId), eq(documents.sourceKind, 'curriculum_textbook')),
+      )).get();
+      if (!doc?.chaptersJson) return [];
+      const manifest = ChapterManifestSchema.parse(JSON.parse(doc.chaptersJson));
       const stats = textbookStatsInTx(tx, documentId);
       return manifest.map(chapter => ({ documentId, lessonId: chapter.id, lessonNumber: chapter.order, title: chapter.title, sortOrder: chapter.order,
         kind: chapter.kind, parentId: null, startPage: chapter.startPage, endPage: chapter.endPage, status: chapter.status,

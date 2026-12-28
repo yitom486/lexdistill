@@ -115,7 +115,7 @@ export async function searchLocalDictionary(
     const direct = rows.map(toLocalDictionaryEntry);
     if (direct.length > 0) return ok(await rankDictionaryEntries(deps, direct));
 
-    // 词形还原回退（日语活用 / 英语屈折）：收集全部候选的命中，按“词性一致→跳数→词频”排，
+    // 词形还原回退（三语）：收集全部候选的命中，按“词性一致→跳数→词频”排，
     // 首个命中即返回的旧逻辑会漏掉更优候选。注记保留完整分析路径（表层→原形·链条·词性）。
     const morphHits = await collectMorphHits(deps, language, normalized, limit);
     if (morphHits) return ok(await rankDictionaryEntries(deps, morphHits.entries, morphHits.signals));
@@ -136,7 +136,7 @@ export async function searchLocalDictionary(
 }
 
 /**
- * 词形还原候选收集（日语活用 / 英语屈折共用评分管线）。
+ * 词形还原候选收集（三语共用评分管线）。
  * 返回命中条目（附注记）与评分信号；无命中返回 null，调用方继续 FTS。
  */
 async function collectMorphHits(
@@ -145,15 +145,18 @@ async function collectMorphHits(
   normalized: string,
   limit: number
 ): Promise<{ entries: LocalDictionaryEntry[]; signals: Map<string, { posRank: number; depth: number }> } | null> {
-  type MorphHit = MorphCandidate & { verb: string };
-  let candidates: MorphHit[] = [];
   const analyzer = getMorphAnalyzer(language);
-  if (analyzer && analyzer.supports(normalized)) {
-    candidates = analyzer.analyze(normalized).map((c) => ({ ...c, verb: analyzer.verb }));
+  if (!analyzer?.supports(normalized)) return null;
+  // Bound SQLite lookups by distinct forms. Korean emits both verb and adjective
+  // for each form, and English can suggest both a noun and a verb.
+  const forms = new Map<string, MorphCandidate[]>();
+  for (const candidate of analyzer.analyze(normalized)) {
+    const group = forms.get(candidate.base);
+    if (group) group.push(candidate);
+    else if (forms.size < 8) forms.set(candidate.base, [candidate]);
   }
-  if (candidates.length === 0) return null;
-  const best = new Map<string, { entry: LocalDictionaryEntry; note: string; posRank: number; depth: number }>();
-  for (const candidate of candidates.slice(0, 8)) {
+  const best = new Map<string, { entry: LocalDictionaryEntry; posRank: number; depth: number }>();
+  for (const [base, candidates] of forms) {
     const hitRows = await deps.db
       .select()
       .from(localDictionaryEntries)
@@ -161,8 +164,8 @@ async function collectMorphHits(
         and(
           eq(localDictionaryEntries.language, language),
           or(
-            eq(localDictionaryEntries.headword, candidate.base),
-            eq(localDictionaryEntries.reading, candidate.base)
+            eq(localDictionaryEntries.headword, base),
+            eq(localDictionaryEntries.reading, base)
           )
         )
       )
@@ -170,16 +173,18 @@ async function collectMorphHits(
     for (const row of hitRows) {
       const entry = toLocalDictionaryEntry(row);
       const hasPos = !!entry.partOfSpeech?.trim();
-      const posRank = !hasPos ? 1 : coarsePosOfLabel(entry.partOfSpeech) === candidate.pos ? 0 : 2;
-      const prev = best.get(entry.id);
-      if (prev && (prev.posRank < posRank || (prev.posRank === posRank && prev.depth <= candidate.depth))) {
-        continue;
+      for (const candidate of candidates) {
+        const posRank = !hasPos ? 1 : coarsePosOfLabel(entry.partOfSpeech) === candidate.pos ? 0 : 2;
+        const prev = best.get(entry.id);
+        if (prev && (prev.posRank < posRank || (prev.posRank === posRank && prev.depth <= candidate.depth))) {
+          continue;
+        }
+        let note = `「${normalized}」${analyzer.verb}「${candidate.base}」（${candidate.note}·${coarsePosName(candidate.pos)}）`;
+        if (posRank === 2 && entry.partOfSpeech) {
+          note += `（词条词性：${entry.partOfSpeech}，仅供参考）`;
+        }
+        best.set(entry.id, { entry: { ...entry, inflectionNote: note }, posRank, depth: candidate.depth });
       }
-      let note = `「${normalized}」${candidate.verb}「${candidate.base}」（${candidate.note}·${coarsePosName(candidate.pos)}）`;
-      if (posRank === 2 && entry.partOfSpeech) {
-        note += `（词条词性：${entry.partOfSpeech}，仅供参考）`;
-      }
-      best.set(entry.id, { entry: { ...entry, inflectionNote: note }, note, posRank, depth: candidate.depth });
     }
   }
   if (best.size === 0) return null;
@@ -230,44 +235,39 @@ export async function rankDictionaryEntries(
     const conf = config.get(sourceId);
     return !conf || conf.enabled !== 0;
   });
-  // 词频：按（词面，读音）取最小值；同时收集按来源的频率行（供面板多来源展示）
-  let freqByKey = new Map<string, number>();
-  let freqRowsByKey = new Map<string, Array<{ source: string; value: number }>>();
+  // 同形同读的不同语种各自排名。精确读音优先，缺失时只取同语种的通用词频。
+  const freqKey = (language: string, term: string, reading = '') => JSON.stringify([language, term, reading]);
+  const freqRowsByKey = new Map<string, Array<{ source: string; value: number }>>();
   try {
     const terms = [...new Set(filtered.map(({ entry }) => entry.headword))];
     if (terms.length > 0) {
       const placeholders = terms.map(() => '?').join(',');
       const rows = deps.sqlite
-        .query(`SELECT term, reading, source_id, freq_value FROM dictionary_term_meta WHERE term IN (${placeholders}) AND freq_value IS NOT NULL`)
-        .all(...terms) as Array<{ term: string; reading: string; source_id: string; freq_value: number }>;
-      const byKey = new Map<string, Array<{ source: string; value: number }>>();
+        .query(`SELECT language, term, reading, source_id, freq_value FROM dictionary_term_meta
+                WHERE term IN (${placeholders}) AND freq_value IS NOT NULL`)
+        .all(...terms) as Array<{ language: string; term: string; reading: string; source_id: string; freq_value: number }>;
       for (const r of rows) {
-        if (typeof r.freq_value !== 'number') continue;
-        const key = `${r.term}\n${r.reading ?? ''}`;
-        const list = byKey.get(key) ?? [];
+        if (!Number.isFinite(r.freq_value)) continue;
+        const key = freqKey(r.language, r.term, r.reading);
+        const list = freqRowsByKey.get(key) ?? [];
         list.push({ source: r.source_id, value: r.freq_value });
-        byKey.set(key, list);
+        freqRowsByKey.set(key, list);
       }
-      for (const [key, list] of byKey) {
+      for (const list of freqRowsByKey.values()) {
         list.sort((a, b) => a.value - b.value);
-        if (list[0]) freqByKey.set(key, list[0].value);
-        freqRowsByKey.set(key, list.slice(0, 4));
+        if (list.length > 4) list.length = 4;
       }
     }
   } catch {
-    freqByKey = new Map();
-    freqRowsByKey = new Map();
+    freqRowsByKey.clear();
   }
-  const freqOf = (e: LocalDictionaryEntry): number | null => {
-    const reading = e.reading ?? '';
-    return freqByKey.get(`${e.headword}\n${reading}`) ?? freqByKey.get(`${e.headword}\n`) ?? null;
-  };
   const decorated = filtered.map(({ entry, index, sourceId }) => {
     const conf = sourceId ? config.get(sourceId) : undefined;
-    const frequency = freqOf(entry);
+    const { language, headword, reading } = entry;
+    const rawRows = freqRowsByKey.get(freqKey(language, headword, reading))
+      ?? freqRowsByKey.get(freqKey(language, headword)) ?? [];
+    const frequency = rawRows[0]?.value ?? null;
     // 按来源频率行：来源名用短 provider（过长回退 source_id，保证可读）
-    const freqKey = `${entry.headword}\n${entry.reading ?? ''}`;
-    const rawRows = freqRowsByKey.get(freqKey) ?? freqRowsByKey.get(`${entry.headword}\n`) ?? [];
     const frequencies = rawRows.map((r) => {
       const provider = config.get(r.source)?.provider;
       const source = provider && provider.length <= 16 ? provider : r.source;
@@ -291,12 +291,10 @@ export async function rankDictionaryEntries(
     const aDepth = aSignal?.depth ?? 0;
     const bDepth = bSignal?.depth ?? 0;
     if (aDepth !== bDepth) return aDepth - bDepth;
-    if (a.frequency !== null && b.frequency !== null && a.frequency !== b.frequency) {
-      return a.frequency - b.frequency;
-    }
-    if (a.frequency !== null) return -1;
-    if (b.frequency !== null) return 1;
-    return a.index - b.index;
+    if (a.frequency === b.frequency) return a.index - b.index;
+    if (a.frequency === null) return 1;
+    if (b.frequency === null) return -1;
+    return a.frequency - b.frequency;
   });
   return decorated.map((d) => d.entry);
 }

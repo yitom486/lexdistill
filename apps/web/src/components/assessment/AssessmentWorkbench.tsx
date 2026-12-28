@@ -6,7 +6,8 @@ import { Button } from '../ui/button.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs.js';
 import { useAssessmentNavigation } from './useAssessmentNavigation.js';
 import { AssessmentLibraryView } from './AssessmentLibraryView.js';
-import { AssessmentPaperView, modeName } from './AssessmentPaperView.js';
+import { modeName } from './assessment-labels.js';
+import { AssessmentPaperView } from './AssessmentPaperView.js';
 import { SyllabusPanel } from './SyllabusPanel.js';
 import { ImportQuestions } from './ImportQuestions.js';
 

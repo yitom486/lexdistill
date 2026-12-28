@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { planTextbookTasks, type SaveTextbookOutlineRequest, type TocEntry } from '@lexdistill/document-model';
+import { canonicalizeTocEntries, planTextbookTasks, type SaveTextbookOutlineRequest, type TocEntry } from '@lexdistill/document-model';
 import type { TextbookInspectionResult, TextbookInspectionDocSummary } from '@lexdistill/protocol';
 import { useTextbookImportFlow } from '../useTextbookImportFlow.js';
 import { TextbookImportInspection } from '../TextbookImportInspection.js';
@@ -21,11 +21,43 @@ const selectedPath = 'D:\\教材\\测试教材.pdf';
 let currentFlow: ReturnType<typeof useTextbookImportFlow> | undefined;
 let ready = false;
 let failSlots = false;
+let fullReads = 0;
+let progressReads = 0;
+let fileReplaced = false;
+let pendingRequests: import('@lexdistill/document-model').PendingChapter[] = [];
+let customDirectory: TocEntry[] | undefined;
+
+function localSlots() {
+  if (failSlots) throw new Error('目录暂时无法读取');
+  if (customDirectory) return customDirectory.map((entry, index) => ({
+    documentId: 'stored-book', lessonId: entry.id, lessonNumber: index + 1, sortOrder: index + 1,
+    title: entry.title, kind: entry.level, parentId: entry.parentId ?? null, startPage: entry.startPage,
+    endPage: null, status: 'pending', hasPassage: false, hasPreview: false, hasSummary: false,
+  }));
+  if (savedOutline) {
+    const tasks = planTextbookTasks(savedOutline.tocEntries);
+    if (!tasks.ok) throw tasks.error;
+    return tasks.value.map(({ root: entry, entries, ancestors }, index) => ({
+      documentId: 'stored-book', lessonId: entry.id, lessonNumber: index + 1, title: entry.title,
+      sortOrder: index + 1, tocEntries: [...ancestors, ...entries],
+      kind: entry.level === 'lesson' ? 'lesson' : 'section', parentId: null,
+      startPage: entry.startPage, endPage: entry.endPage ?? null,
+      status: 'pending', hasPassage: false, hasPreview: false, hasSummary: false,
+    }));
+  }
+  return storedDocument().lessonDetails.map((lesson, index) => ({
+    documentId: 'stored-book', lessonId: lesson.lessonId, lessonNumber: index + 1, title: lesson.title, sortOrder: index + 1,
+    kind: 'lesson', parentId: null, startPage: index === 0 ? 8 : 10, endPage: null, status: lesson.status,
+    hasPassage: lesson.hasPassage, hasPreview: lesson.hasPreview, hasSummary: lesson.hasSummary,
+  }));
+}
 let picked = 0;
 let opened = '';
 let submitted: Record<string, unknown> | undefined;
 let savedOutline: SaveTextbookOutlineRequest | undefined;
 let failSave = false;
+let lastInspection = '';
+let corrupt = '';
 let mapCalls = 0;
 let llmCalls = 0;
 
@@ -88,10 +120,81 @@ async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[], smar
   // Base UI 的 DOM 能力检测必须发生在 jsdom 环境就绪之后。
   ({ TocRecognitionPanel } = await import('../../toc/TocRecognitionPanel.js'));
   ({ TextbookPipelineImporterTab } = await import('../TextbookPipelineImporterTab.js'));
-  ready = false; failSlots = false; picked = 0; opened = ''; submitted = undefined;
+  customDirectory = undefined;
+  fullReads = 0; progressReads = 0;
+  pendingRequests = [];
+  ready = false; failSlots = false; fileReplaced = false; picked = 0; opened = ''; submitted = undefined;
+  corrupt = ''; lastInspection = '';
   savedOutline = undefined; failSave = false; mapCalls = 0; llmCalls = 0;
   __resetPlatformForTest();
-  Object.assign(window, { __TAURI__: { core: { invoke: async (command: string) => {
+  Object.assign(window, { __TAURI__: { core: { invoke: async (command: string, args: unknown) => {
+    if (command === 'local_import_epub_file') {
+      const { requestId } = args as { requestId: string };
+      expect(args).toEqual({ requestId });
+      return { userId: 'student_web_01', data: {
+        requestId, title: 'Stories', lessons: 2, language: 'ja', filename: 'Stories.epub',
+        documentId: 'doc_epub_' + 'a'.repeat(64), taskId: 'import_epub_' + requestId,
+      } };
+    }
+    if (command === 'local_cancel_textbook_inspection') return;
+    if (command === 'local_inspect_textbook') {
+      const { filePath, requestId } = args as { filePath: string; requestId: string };
+      expect(requestId).toBeString();
+      lastInspection = requestId;
+      const doc = storedDocument();
+      if (savedOutline) {
+        doc.hasShreddedAssets = false; doc.readyLessonCount = 0; doc.passageLessonCount = 0;
+        doc.lineCount = 0; doc.vocabCount = 0; doc.grammarCount = 0; doc.exerciseCount = 0;
+        doc.lessonDetails = savedOutline.tocEntries.map(entry => ({ lessonId: entry.id, title: entry.title, status: 'pending',
+          hasPassage: false, lineCount: 0, vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPreview: false, hasSummary: false }));
+        doc.lessonCount = doc.lessonDetails.length;
+      }
+      const data: TextbookInspectionResult = !fileReplaced && filePath === selectedPath && (tocEndPage === undefined || savedOutline)
+        ? { status: ready && !savedOutline ? 'ready' : 'partial', canDirectlyUse: doc.hasShreddedAssets,
+            summary: `已导入：${doc.readyLessonCount}/${doc.lessonCount} 课就绪`, matchedDocument: doc }
+        : { status: 'not_imported', canDirectlyUse: false, summary: '尚未导入' };
+      return { userId: 'student_web_01', requestId, data };
+    }
+    if (command === 'local_save_textbook_outline') {
+      const { request, requestId, inspectionId } = args as { request: SaveTextbookOutlineRequest; requestId: string; inspectionId: string };
+      expect(inspectionId).toBe(lastInspection);
+      expect(request.filePath).toBe(selectedPath);
+      expect(requestId).toBeString();
+      if (failSave) throw new Error('目录保存失败，请重试');
+      const canonical = canonicalizeTocEntries(request.tocEntries);
+      const tasks = planTextbookTasks(canonical);
+      if (!tasks.ok) throw tasks.error;
+      const roots = tasks.value.map(task => task.root);
+      const lessons = roots.filter(e => e.level === 'lesson' || e.level === 'session');
+      const entries: TocEntry[] = canonical.map(e => ({ ...e }));
+      if (corrupt === 'page') entries[0]!.startPage++;
+      if (corrupt === 'parent') entries[1]!.parentId = 'missing';
+      if (corrupt === 'duplicate') entries[1]!.id = entries[0]!.id;
+      if (!corrupt) savedOutline = request;
+      return {
+        userId: corrupt === 'owner' ? 'wrong' : 'student_web_01', inspectionId: corrupt === 'inspection' ? 'stale' : inspectionId,
+        requestId: corrupt === 'request' ? 'stale' : requestId, warning: null,
+        data: { documentId: corrupt === 'document' ? 'wrong' : 'stored-book', title: request.title,
+          lessonCount: lessons.length || roots.length, totalEntries: corrupt === 'total' ? 50 : roots.length,
+          minPage: Math.min(...roots.map(e => e.startPage)), maxPage: Math.max(...roots.map(e => e.endPage ?? e.startPage)), entries },
+      };
+    }
+    if (command === 'local_textbooks') {
+      if ((args as {request: {kind:string}}).request.kind === 'pending') {
+        expect(args).toEqual({ request: { kind: 'pending', documentId: 'stored-book' } });
+        return { userId:'student_web_01', data:{documentId:'stored-book',requests:pendingRequests} };
+      }
+      if ((args as {request: {kind:string}}).request.kind === 'importProgress') {
+        progressReads++;
+        expect(args).toEqual({ request: { kind: 'importProgress', documentId: 'stored-book' } });
+        const first = { lessonId:'one',title:'节选任务',startPage:3,endPage:5,status:'ready' };
+        const tasks = corrupt === 'duplicate' ? [first,first] : [first];
+        return { userId:'student_web_01', data:{documentId:corrupt==='document'?'wrong':'stored-book', tasks} };
+      }
+      fullReads++;
+      expect(args).toEqual({ request: { kind: 'slots', documentId: 'stored-book' } });
+      return { userId: 'student_web_01', data: { documentId: 'stored-book', slots: localSlots() } };
+    }
     expect(command).toBe('platform_pick_file'); picked++; return selectedPath;
   } } } });
   usePipelineJobStore.getState().clearActiveJob();
@@ -122,48 +225,12 @@ async function prepare(tocEndPage?: number, recognizedEntries?: TocEntry[], smar
         { id: 'recognized-2', title: '第2课', level: 'lesson', startPage: 9 },
       ] });
     }
-    if (url.endsWith('/inspect-import')) {
-      // 请求由真实 Hook 序列化；仅测试的 HTTP 边界替身。
-      const body = JSON.parse(String(init?.body)) as { filePath: string };
-      const doc = storedDocument();
-      if (tocEndPage !== undefined && !savedOutline) return Response.json({ status: 'not_imported', canDirectlyUse: false, summary: '尚未导入' });
-      if (savedOutline) {
-        doc.hasShreddedAssets = false; doc.readyLessonCount = 0; doc.passageLessonCount = 0;
-        doc.lineCount = 0; doc.vocabCount = 0; doc.grammarCount = 0; doc.exerciseCount = 0;
-        doc.lessonDetails = savedOutline.tocEntries.map(entry => ({ lessonId: entry.id, title: entry.title, status: 'pending',
-          hasPassage: false, lineCount: 0, vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPreview: false, hasSummary: false }));
-      }
-      const result: TextbookInspectionResult = body.filePath === selectedPath
-        ? { status: ready ? 'ready' : 'partial', canDirectlyUse: true, summary: `已导入：${doc.readyLessonCount}/2 课就绪`, matchedDocument: doc }
-        : { status: 'not_imported', canDirectlyUse: false, summary: '尚未导入' };
-      return Response.json(result);
-    }
-    if (url.includes('/textbook-pending/')) return Response.json({ active: false, requests: [] });
-    if (url.includes('/textbook-lessons/')) {
-      if (failSlots) return Response.json({ error: { userMessage: '目录暂时无法读取' } }, { status: 503 });
-      if (savedOutline) {
-        const tasks = planTextbookTasks(savedOutline.tocEntries); if (!tasks.ok) throw tasks.error;
-        return Response.json({ slots: tasks.value.map(({ root: entry, entries, ancestors }, index) => ({
-        documentId: 'stored-book', lessonId: entry.id, lessonNumber: index + 1, title: entry.title, sortOrder: index + 1, tocEntries: [...ancestors, ...entries],
-        kind: entry.level === 'lesson' ? 'lesson' : 'section', parentId: null, startPage: entry.startPage, endPage: entry.endPage ?? null,
-        status: 'pending', hasPassage: false, hasPreview: false, hasSummary: false,
-      })) }); }
-      return Response.json({ slots: storedDocument().lessonDetails.map((lesson, index) => ({
-        documentId: 'stored-book', lessonId: lesson.lessonId, lessonNumber: index + 1, title: lesson.title, sortOrder: index + 1,
-        kind: 'lesson', parentId: null, startPage: index === 0 ? 8 : 10, endPage: null, status: lesson.status,
-        hasPassage: lesson.hasPassage, hasPreview: lesson.hasPreview, hasSummary: lesson.hasSummary,
-      })) });
-    }
-    if (url.endsWith('/textbook-outline')) {
-      if (failSave) return Response.json({ error: { userMessage: '目录保存失败，请重试' } }, { status: 503 });
-      savedOutline = JSON.parse(String(init?.body)) as SaveTextbookOutlineRequest;
-      const pages = savedOutline.tocEntries.map(entry => entry.startPage);
-      return Response.json({ documentId: 'stored-book', title: savedOutline.title, lessonCount: 2, totalEntries: 2,
-        minPage: Math.min(...pages), maxPage: Math.max(...pages), entries: savedOutline.tocEntries });
-    }
+    if (url.endsWith('/inspect-import')) throw new Error('桌面教材预检不应调用 HTTP');
+    if (url.endsWith('/textbook-pending/stored-book/active')) return Response.json({ active: false });
+    if (url.endsWith('/textbook-outline')) throw new Error('桌面目录保存不应发出 HTTP 请求');
     if (url.endsWith('/textbook-pipeline-jobs')) {
       submitted = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return Response.json({ jobId: 'test-job', documentId: 'stored-book', userId: 'test-user', title: '测试教材', status: 'running', totalLessons: 2, doneLessons: 0, successfulLessons: 0, failedLessons: [], startedAt: '2026-09-30T00:00:00Z' }, { status: 202 });
+      return Response.json({ jobId: 'test-job', documentId: 'stored-book', userId: 'student_web_01', title: '测试教材', status: 'running', totalLessons: 2, doneLessons: 0, successfulLessons: 0, failedLessons: [], startedAt: '2026-09-30T00:00:00Z' }, { status: 202 });
     }
     throw new Error(`未预期的请求：${url}`);
   }, { preconnect: originalFetch.preconnect });
@@ -193,6 +260,93 @@ async function isolatedDialogTest(pattern: string) {
 }
 
 describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码组件', () => {
+  it('导入订阅只在章节落库时刷新，忽略其他任务和其他档案的推送', async () => {
+    await prepare();
+    const { usePipelineJobSubscription } = await import('../../../queries/pipeline-jobs.js');
+    const { useTextbookProgressQuery } = await import('../../../queries/textbook-slots.js');
+    const job = {
+      jobId: 'test-job', documentId: 'stored-book', userId: 'student_web_01', title: '测试教材',
+      status: 'running' as const, totalLessons: 2, doneLessons: 0, successfulLessons: 0,
+      failedLessons: [], startedAt: '2026-09-30T00:00:00Z', currentStage: 'preparing' as const,
+    };
+    function Subscription() {
+      usePipelineJobSubscription(job.userId);
+      useTextbookProgressQuery(job.documentId, job.userId, job.jobId);
+      return null;
+    }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'EventSource');
+    let closed = false;
+    const events = new Map<string, (value: { data: string }) => void>();
+    class Stream {
+      addEventListener(event: string, receive: (value: { data: string }) => void) { events.set(event, receive); }
+      close() { closed = true; }
+    }
+    const send = async (changes: object) => {
+      await act(async () => {
+        events.get('pipeline.progress')!({ data: JSON.stringify({ ...job, ...changes }) });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      });
+    };
+    Object.defineProperty(globalThis, 'EventSource', { configurable: true, value: Stream });
+    globalThis.fetch = Object.assign(async () => Response.json(job), { preconnect: originalFetch.preconnect });
+    try {
+      await act(async () => {
+        usePipelineJobStore.getState().setActiveJob(job);
+        dom!.root.render(<QueryClientProvider client={client!}><Subscription /></QueryClientProvider>);
+      });
+      await tickUntil(() => events.has('pipeline.progress') && progressReads > 0);
+      const before = progressReads;
+      await send({ currentStage: 'extracting' });
+      expect(usePipelineJobStore.getState().activeJob?.currentStage).toBe('extracting');
+      expect(progressReads).toBe(before);
+      for (const bad of [{ userId: 'other' }, { jobId: 'different' }, { documentId: 'foreign' }, { doneLessons: '1' },
+        { totalLessons: 3 }, { successfulLessons: 1 }, { doneLessons: 3 },
+        { status: 'done', doneLessons: 1, successfulLessons: 1 }, { status: 'idle' }]) {
+        await send(bad);
+        expect(usePipelineJobStore.getState().activeJob?.currentStage).toBe('extracting');
+      }
+      await send({ currentStage: 'saved', doneLessons: 1, successfulLessons: 1 });
+      await tickUntil(() => progressReads === before + 1);
+      await send({ currentStage: 'queued', doneLessons: 1, successfulLessons: 1 });
+      expect(progressReads).toBe(before + 1);
+      await send({ currentStage: 'extracting', doneLessons: 1, successfulLessons: 0 });
+      expect(usePipelineJobStore.getState().activeJob?.successfulLessons).toBe(1);
+      await send({ status: 'cancelled', doneLessons: 1, successfulLessons: 1, finishedAt: '2026-09-30T00:01:00Z' });
+      expect(closed).toBe(true);
+      await send({ currentStage: 'saving' });
+      expect(usePipelineJobStore.getState().activeJob?.status).toBe('cancelled');
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'EventSource', previous);
+      else Reflect.deleteProperty(globalThis, 'EventSource');
+    }
+  });
+
+  it('进度页仅读取当前教材的任务摘要，拒绝错书和重复课次并可重试', async () => {
+    await prepare();
+    const { TextbookPipelineProgress } = await import('../TextbookPipelineProgress.js');
+    const job = { jobId:'test-job',documentId:'stored-book',userId:'student_web_01',title:'测试教材',
+      status:'running' as const,totalLessons:1,doneLessons:1,successfulLessons:1,failedLessons:[],startedAt:'2026-09-30T00:00:00Z' };
+    corrupt = 'document';
+    await act(async () => {
+      usePipelineJobStore.getState().setActiveJob(job);
+      dom!.root.render(<QueryClientProvider client={client!}><Harness />
+        <TextbookPipelineProgress job={job} onClose={()=>{}} onRecheck={()=>{}} onReset={()=>{}} />
+      </QueryClientProvider>);
+    });
+    await click('章节总表');
+    await tickUntil(() => !!document.body.textContent?.includes('重新读取章节'));
+    expect(document.body.textContent).not.toContain('节选任务');
+    corrupt = 'duplicate';
+    await click('重新读取章节');
+    await tickUntil(() => progressReads === 2 && !!document.body.textContent?.includes('重新读取章节'));
+    expect(document.body.textContent).not.toContain('节选任务');
+    corrupt = '';
+    await click('重新读取章节');
+    await tickUntil(() => !!document.body.textContent?.includes('节选任务'));
+    expect(document.body.textContent).toContain('P3–P5');
+    expect(fullReads).toBe(0);
+  });
+
   it('教材导入弹窗直接呈现文件流水线步骤（不含已退役 JSON 标签页）', async () => {
     if (await isolatedDialogTest('教材导入弹窗直接呈现文件流水线步骤')) return;
     await prepare();
@@ -203,6 +357,14 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     expect(document.querySelector('input[aria-label="本地 PDF 路径"]')).toBeNull();
     expect(document.body.textContent).not.toContain('JSON 内容');
     expect([...document.querySelectorAll('button')].find(button => button.textContent?.includes('确认导入并激活'))).toBeUndefined();
+    expect(document.body.textContent).toContain('选择并导入文本文件');
+    expect(document.body.textContent).toContain('选择并导入 EPUB');
+    expect(document.body.textContent).toContain('选择并导入 MOBI');
+    await click('选择并导入 EPUB');
+    await tickUntil(() => Boolean(document.body.textContent?.includes('已导入《Stories》，共 2 课')));
+    expect(picked).toBe(0);
+    await click('粘贴课文');
+    expect(document.querySelector('textarea[aria-label="课文正文"]')).not.toBeNull();
     await click('使用文件路径或网址');
     expect(document.querySelector('input[aria-label="本地 PDF 路径"]')).not.toBeNull();
     await click('Close');
@@ -351,6 +513,35 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
     expect(document.querySelectorAll('tbody tr')[1]?.textContent).toContain('已就绪已保存');
   });
 
+  it('拒绝过期的目录回执和被改写的章节，不启动正文提取', async () => {
+    await prepare();
+    await click('选择本地文件');
+    await tickUntil(() => currentFlow?.entries?.length === 2);
+    for (corrupt of ['owner', 'inspection', 'request', 'document', 'page', 'parent', 'duplicate', 'total']) {
+      await act(async () => {
+        await expect(currentFlow!.confirmOutline(currentFlow!.entries!)).rejects.toThrow('目录保存回执');
+      });
+      expect(currentFlow?.step).not.toBe(3);
+      expect(submitted).toBeUndefined();
+    }
+    expect(savedOutline).toBeUndefined();
+    expect([mapCalls, llmCalls]).toEqual([0, 0]);
+  });
+
+  it('同一路径换成未导入的 PDF 后不复用原书目录或覆盖设置', async () => {
+    await prepare();
+    await click('选择本地文件');
+    await tickUntil(() => currentFlow?.entries?.length === 2);
+    await act(async () => currentFlow?.setForceOverwrite(true));
+    fileReplaced = true;
+    await click('重新检测');
+    await tickUntil(() => currentFlow?.inspection.data?.status === 'not_imported');
+    expect(currentFlow?.targetDocument).toBeUndefined();
+    expect(currentFlow?.entries).toBeNull();
+    expect(currentFlow?.forceOverwrite).toBe(false);
+    await click('启动提取');
+    expect(submitted).toBeUndefined();
+  });
   it('用户确认印刷页映射后只提交物理页，保留原课 ID，并传递真实用户模型配置', async () => {
     await prepare();
     await click('选择本地文件');
@@ -390,30 +581,20 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
 
   it('重用已保存目录保留单元、章、独立部分和父节点，不按上一课猜关联', async () => {
     await prepare();
-    const baseFetch = globalThis.fetch;
-    const directory: TocEntry[] = [
+    customDirectory = [
       { id: 'u', title: '单元', level: 'unit', startPage: 1 },
       { id: 'c', title: '章', level: 'chapter', parentId: 'u', startPage: 1 },
       { id: 'i', title: '导入部分', level: 'section', parentId: 'c', startPage: 1 },
       { id: 'l', title: '课次', level: 'lesson', parentId: 'c', startPage: 4 },
       { id: 's', title: '课内小节', level: 'section', parentId: 'l', startPage: 5 },
     ];
-    globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('/textbook-lessons/')) return Response.json({ slots: directory.map((entry, index) => ({
-        documentId: 'stored-book', lessonId: entry.id, lessonNumber: index + 1, sortOrder: index + 1,
-        title: entry.title, kind: entry.level, parentId: entry.parentId ?? null, startPage: entry.startPage,
-        endPage: null, status: 'pending', hasPassage: false, hasPreview: false, hasSummary: false,
-      })) });
-      return baseFetch(input, init);
-    }, { preconnect: originalFetch.preconnect });
     await click('选择本地文件');
     await tickUntil(() => currentFlow?.slots.data?.length === 5);
     await click('复用目录');
-    expect(currentFlow?.entries?.map(entry => entry.directoryLevel)).toEqual(directory.map(entry => entry.level));
+    expect(currentFlow?.entries?.map(entry => entry.directoryLevel)).toEqual(customDirectory.map(entry => entry.level));
     await click('启动提取');
     await tickUntil(() => Boolean(submitted));
-    expect(submitted?.tocEntries).toEqual(directory.map((entry, index) => ({ ...entry, sortOrder: index + 1 })));
+    expect(submitted?.tocEntries).toEqual(customDirectory.map((entry, index) => ({ ...entry, sortOrder: index + 1 })));
   });
 
   it('目录读取失败不能假装空目录；换文件不会绑定另一份教材', async () => {
@@ -437,16 +618,16 @@ describe('Tauri 教材导入交互集成：真实 Hook、Query 与检测/页码�
 it('keeps an uncertain request until confirmed and never restarts extraction automatically', async () => {
   if (await isolatedDialogTest('keeps an uncertain request')) return;
   await prepare();
+  pendingRequests = [{ taskId: 'task', attemptId: 'attempt', chapterId: 'a', title: '第一课', updatedAt: '2026-12-16T00:00:00Z' }];
   let disposition: unknown;
   const baseFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.endsWith('/textbook-pending/stored-book/abandon')) {
       disposition = JSON.parse(String(init?.body));
+      pendingRequests = [];
       return Response.json({ abandoned: true });
     }
-    if (url.endsWith('/textbook-pending/stored-book')) return Response.json({ active: false,
-      requests: disposition ? [] : [{ taskId: 'task', attemptId: 'attempt', chapterId: 'a', title: '第一课', updatedAt: '2026-12-16T00:00:00Z' }] });
     return baseFetch(input, init);
   }, { preconnect: originalFetch.preconnect });
   act(() => dom!.root.render(<QueryClientProvider client={client!}><DesktopImporterHarness /></QueryClientProvider>));

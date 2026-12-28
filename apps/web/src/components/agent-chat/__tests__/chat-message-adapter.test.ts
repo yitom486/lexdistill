@@ -3,6 +3,14 @@ import { adaptLexMessagesToYitom } from '../chat-message-adapter.js';
 import type { ChatMessage as LexChatMessage } from '../chat-shared.js';
 
 describe('adaptLexMessagesToYitom', () => {
+  it('keeps saved times when messages are appended and omits the clock on undated history', () => {
+    const createdAt = Date.UTC(2026, 10, 2, 13, 47, 22, 307);
+    const saved: LexChatMessage = { id: 'original', role: 'user', text: '保留', createdAt };
+    expect(adaptLexMessagesToYitom([saved]).messages[0]?.createdAt).toBe(createdAt);
+    const result = adaptLexMessagesToYitom([saved, { id: 'old', role: 'user', text: '无日期' }]);
+    expect(result.messages.map(message => message.createdAt)).toEqual([createdAt, 0]);
+  });
+
   it('converts user and system messages properly', () => {
     const lexMessages: LexChatMessage[] = [
       { id: '1', role: 'user', text: '你好\n\n[StudyStudio Context]\n - track: ja' },

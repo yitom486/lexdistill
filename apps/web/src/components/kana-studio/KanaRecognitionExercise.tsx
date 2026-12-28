@@ -1,7 +1,8 @@
 import { Volume2, CheckCircle2, XCircle, Bot, BookOpen } from "lucide-react";
 import { Button } from "../ui/button.js";
 import type { KanaStudioState } from '../../hooks/useKanaStudio.js';
-export function KanaRecognitionExercise({ state }: {
+export function KanaRecognitionExercise({ state, offline }: {
+    offline?: boolean;
     state: KanaStudioState;
 }) {
     const { allKana, practiceMutation, scriptMode, selectedOption, isAnswered, handlePlayAudio, handleOpenKanaGuide, currentDrillKana, activeMode, drillOptions, drillCorrectAnswer, handleSelectDrillOption, handleNextDrill, handleAskTutor } = state;
@@ -80,9 +81,10 @@ export function KanaRecognitionExercise({ state }: {
                     正确读音：<span className="font-mono font-semibold text-accent-ink-strong">{currentDrillKana.romaji}</span>
                   </p>)}
 
+                {practiceMutation.isError && <p role="alert">{practiceMutation.error.message}</p>}
                 {/* 作答后操作区 */}
                 {isAnswered && (<div className="flex flex-wrap items-center justify-center gap-3 pt-4">
-                    <Button onClick={() => currentDrillKana &&
+                    {!offline && <><Button onClick={() => currentDrillKana &&
                 handleAskTutor(currentDrillKana, {
                     wasWrong: selectedOption !== drillCorrectAnswer,
                     ...(selectedOption ? { userPick: selectedOption } : {}),
@@ -93,7 +95,7 @@ export function KanaRecognitionExercise({ state }: {
                     <Button type="button" onClick={() => currentDrillKana && handleOpenKanaGuide(currentDrillKana)} variant="outline" size="sm" className="gap-1.5 text-xs text-accent-ink-strong">
                       <BookOpen className="w-3.5 h-3.5"/>
                       查看详情
-                    </Button>
+                    </Button></>}
                     <Button onClick={handleNextDrill} disabled={practiceMutation.isPending} size="sm" className="bg-tone-amber-600 hover:bg-tone-amber-700 text-tone-white text-xs px-6">
                       下一题 ➔
                     </Button>

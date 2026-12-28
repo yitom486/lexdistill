@@ -1,4 +1,4 @@
-import { planTextbookTasks, type TextbookAST } from '@lexdistill/document-model';
+import { planTextbookTasks, type TextbookAST, type ContentDirectoryNode } from '@lexdistill/document-model';
 import type { TextbookBook, FuriganaWord } from '../../models/textbook.js';
 
 export interface GeneratedCardItem {
@@ -14,8 +14,20 @@ export interface GeneratedCardItem {
 export function convertAstToTextbookBook(ast: TextbookAST): TextbookBook {
   const planned = planTextbookTasks(ast.lessons.map(lesson => ({ ...lesson, level: lesson.kind ?? 'lesson' })));
   if (!planned.ok) throw planned.error;
-  const tasks = planned.value;
-  const lessons = tasks.map(task => task.root);
+  return convertPlannedLessons(ast, planned.value.map(({ root, ancestors, entries }) => ({
+    root, directory: lessonDirectory([...ancestors, ...entries]),
+  })));
+}
+
+export function lessonDirectory(nodes: ContentDirectoryNode[]): ContentDirectoryNode[] {
+  return nodes.map(({ id, title, level, parentId, startPage, endPage }, index) =>
+    ({ id, title, level, parentId, startPage, endPage, sortOrder: index + 1 }));
+}
+
+// The reader may have only one lesson body. Its parent and child links come from the shelf.
+export function convertPlannedLessons(ast: TextbookAST, lessons: {
+  root: TextbookAST['lessons'][number]; directory: ContentDirectoryNode[];
+}[]): TextbookBook {
   return {
     id: ast.id,
     canonicalAst: ast,
@@ -25,10 +37,10 @@ export function convertAstToTextbookBook(ast: TextbookAST): TextbookBook {
     publisher: ast.publisher || '自定义导入',
     totalLessons: ast.lessons.filter(lesson => (lesson.kind ?? 'lesson') === 'lesson').length,
     level: ast.level,
-    lessons: lessons.map((l) => ({
+    lessons: lessons.map(({ root: l, directory }) => ({
       id: l.id,
-      kind: l.level === 'section' ? 'section' : 'lesson',
-      directory: [...tasks.find(task => task.root.id === l.id)!.ancestors, ...tasks.find(task => task.root.id === l.id)!.entries].map((entry, index) => ({ id: entry.id, title: entry.title, level: entry.level, parentId: entry.parentId, startPage: entry.startPage, endPage: entry.endPage, sortOrder: index + 1 })),
+      kind: l.kind === 'section' ? 'section' : 'lesson',
+      directory,
       ...(l.content ? { content: l.content } : {}),
       ...(l.learningContent ? { learningContent: l.learningContent } : {}),
       bookId: ast.id,

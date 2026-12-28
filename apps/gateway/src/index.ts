@@ -30,13 +30,17 @@ export const gatewayServer = gateway.server;
  */
 export const app = createApp({
   repo: drizzleRepo, server: gatewayServer, port: PORT, generation: gateway.generation,
-  pdfImportAdapter: pdfImportAdapter(importEngine()),
+  pdfImportAdapter: pdfImportAdapter(importEngine(),gatewayServer.acpAdapterPool),
 });
 
 export type GatewayAppType = typeof app;
 
 export function startGatewayServer(port = PORT) {
   return startGateway(app, gatewayServer, port);
+}
+
+export function stopGatewayServer(listener: ReturnType<typeof startGatewayServer>, close: boolean) {
+  return shutdownGateway(() => listener.stop(close), gatewayServer, gateway.generation.service);
 }
 
 // 如果作为主入口直接运行，则启动服务器
@@ -55,7 +59,7 @@ if (import.meta.main) {
   // 限制：Windows 直接关终端窗口不投递任何信号，仍会留孤儿——必须配合
   // `bun run dev:clean` 定期核对，禁止要求用户逐个杀进程。
   const shutdown = createShutdownController({
-    stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
+    stop: close => stopGatewayServer(listener, close),
     exit: (code) => process.exit(code),
     reportError: (error) => {
       console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);

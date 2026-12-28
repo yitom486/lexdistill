@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto';
 import { ok, err, isOk, type Result, BusinessError, translateToBusinessError } from '@lexdistill/shared';
 import { TextbookASTSchema } from '@lexdistill/document-model';
 import type { DocumentItem, TextbookInspectionDocSummary, TextbookInspectionResult } from '@lexdistill/protocol';
 import type { ContentRepository } from '../ports.js';
-import { readLocalPdfFile } from './pdf-import/local-file.js';
+import { fingerprintLocalPdf } from './pdf-import/local-file.js';
 
 export interface TextbookInspectionInput {
   userId: string;
@@ -30,16 +29,30 @@ export async function inspectTextbookImport(
     return err(new BusinessError('E_INVALID_INPUT', '请先选择本地 PDF 教材', 'VALIDATION'));
   }
   try {
-    const file = await readLocalPdfFile(input.filePath);
-    if (!file.ok) return file;
-    const fingerprint = createHash('sha256').update(file.value.bytes).digest('hex');
-    const docs = await repo.listDocuments(input.userId);
+    const fingerprint = await fingerprintLocalPdf(input.filePath);
+    if (!fingerprint.ok) return fingerprint;
+    return await repo.inspectTextbookFingerprint(input.userId, fingerprint.value);
+  } catch (cause) {
+    return err(translateToBusinessError(cause, { category: 'DATABASE', action: 'inspectTextbookImport' }));
+  }
+}
+
+export async function findTextbookIdByFingerprint(repo: ContentRepository, userId: string, fingerprint: string) {
+  const docs = await repo.listDocuments(userId);
+  return docs.ok ? ok(findTextbookByFingerprint(docs.value, fingerprint)?.id ?? null) : docs;
+}
+
+export async function inspectTextbookFingerprint(
+  repo: ContentRepository, userId: string, fingerprint: string,
+): Promise<Result<TextbookInspectionResult, BusinessError>> {
+  try {
+    const docs = await repo.listDocuments(userId);
     if (!docs.ok) return docs;
     const doc = findTextbookByFingerprint(docs.value, fingerprint);
     if (doc) {
       const ast = TextbookASTSchema.safeParse(JSON.parse(doc.astJson!));
       if (!ast.success) return err(new BusinessError('E_INSPECT_FAILED', '教材目录数据不完整，请重新检测', 'DATABASE'));
-      const stats = await repo.getTextbookAssetStats(doc.id);
+      const stats = await repo.getTextbookAssetStats(doc.id, userId);
       if (!isOk(stats)) return stats;
       const matched: TextbookInspectionDocSummary = {
         documentId: doc.id, title: doc.title, displayTitle: doc.title, sourceKind: doc.sourceKind,

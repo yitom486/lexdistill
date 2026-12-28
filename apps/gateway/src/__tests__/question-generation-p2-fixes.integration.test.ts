@@ -52,7 +52,7 @@ async function setup(path = ':memory:') {
         if (hold) await hold;
         if (mode === 'error') { yield { type: 'ERROR', error: new BusinessError('E_TEST_MODEL', 'Controlled failure', 'AGENT_RUNTIME') }; return; }
         if (mode === 'prose') { yield { type: 'COMPLETED', finalOutput: '{"score":100,"isCorrect":true}' }; return; }
-        // 按次克隆唯一名（共享名不在会话上）；归属由实例隔离保证，无 turn 校验。
+        // 按次克隆唯一名（共享名不在会话上）；校验账号和会话，终态后只关闭，不再发送中断。
         const mounted = (options.tools ?? []).map(tool => tool.name);
         expect(mounted).toHaveLength(1);
         expect(mounted[0]!.startsWith('learning.submit_grade.')).toBe(true);
@@ -147,7 +147,7 @@ it('explicit native grading accepts equivalent answers, records real scores and 
   expect(mistakes.find(item => item.questionId === f.short)?.lastGrading).toMatchObject({ score: 55, explanation: 'Controlled rubric feedback' });
   expect(f.service.readReviewPaper(binding.userId, f.taskId, f.paperId).items.filter(item => item.reviewed).map(item => item.id)).toEqual([f.short]);
   const replay = BankSubjectiveAnswerResultSchema.parse(await (await f.grade('equivalent')).json()); expect(replay).toEqual(result);
-  expect(f.counts()).toEqual({ calls: 1, closed: 1, interrupted: 1 });
+  expect(f.counts()).toEqual({ calls: 1, closed: 1, interrupted: 0 });
 });
 
 it('model failure and explicit retry use one saved answer and produce exactly one effective attempt', async () => {
@@ -160,7 +160,7 @@ it('model failure and explicit retry use one saved answer and produce exactly on
   expect(await (await f.grade('retry')).json()).toMatchObject({ status: 'GRADED', score: 0.9, isCorrect: true });
   expect(f.sqlite.query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 1 });
   expect(unwrap(await f.repo.getDailyTaskProgress(binding.userId)).quizzesCount).toBe(1);
-  expect(f.counts()).toEqual({ calls: 2, closed: 2, interrupted: 2 });
+  expect(f.counts()).toEqual({ calls: 2, closed: 2, interrupted: 0 });
 });
 
 it('failed grade commits roll back learning facts while retaining an independently saved answer for retry', async () => {
@@ -190,7 +190,7 @@ it('model prose and malformed native receipts cannot fabricate a grade', async (
     expect(await (await f.grade(mode)).json()).toMatchObject({ status: 'GRADING_FAILED', gradingError: 'E_GRADING_RESULT_MISSING' });
   }
   expect(f.sqlite.query('SELECT count(*) AS n FROM quiz_attempts').get()).toEqual({ n: 0 });
-  expect(f.counts()).toEqual({ calls: 2, closed: 2, interrupted: 2 });
+  expect(f.counts()).toEqual({ calls: 2, closed: 2, interrupted: 0 });
 });
 
 it('grading rejects cross-user access and injected grades before contacting a model', async () => {

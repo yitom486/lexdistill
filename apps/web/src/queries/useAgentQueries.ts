@@ -1,5 +1,13 @@
 import { audioSupport, type AudioPromptSupport } from '@lexdistill/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AgentProviderPublicSchema,
+  AgentModelOptionsSchema,
+  AgentQueueEntrySchema,
+  AgentQuotaPublicSchema,
+  AgentRuntimePublicSchema,
+  AgentSessionListSchema,
+} from '@lexdistill/protocol';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
@@ -15,18 +23,12 @@ export const AGENT_QUERY_KEYS = {
   PROVIDER: ['agent', 'provider'] as const,
 };
 
-type AgentInvalidateListener = (event: {
-  kind: 'queue';
-  sessionId?: string;
-}) => void;
+type AgentInvalidateListener = (event: { kind: 'queue'; sessionId?: string }) => void;
 
 const agentInvalidateListeners = new Set<AgentInvalidateListener>();
 
 /** GatewayClient 收到旁路通知时调用 */
-export function emitAgentInvalidate(event: {
-  kind: 'queue';
-  sessionId?: string;
-}): void {
+export function emitAgentInvalidate(event: { kind: 'queue'; sessionId?: string }): void {
   for (const listener of agentInvalidateListeners) {
     listener(event);
   }
@@ -70,11 +72,14 @@ export interface AgentSessionDto {
 }
 
 const transcriptSchema = z.object({
-  items: z.array(z.object({
-    turnId: z.string().min(1),
-    type: z.enum(['user_message', 'assistant_message']),
-    text: z.string(),
-  })),
+  items: z.array(
+    z.object({
+      turnId: z.string().min(1),
+      type: z.enum(['user_message', 'assistant_message']),
+      text: z.string(),
+      createdAt: z.number().int().positive().max(8_640_000_000_000_000).optional(),
+    })
+  ),
 });
 
 export interface AgentQueuedSubmissionDto {
@@ -103,7 +108,7 @@ export function useAgentStatusQuery(options: { refetchInterval?: number | false 
               : `Agent 状态查询失败：Gateway 返回 HTTP ${res.status}（${GATEWAY_BASE_URL}）。`,
         };
       }
-      return (await res.json()) as AgentStatusDto;
+      return z.object({ available: z.boolean(), message: z.string() }).parse(await res.json());
     },
     staleTime: 1000 * 30,
     refetchInterval: options.refetchInterval ?? false,
@@ -118,8 +123,8 @@ export function useAgentSessionsQuery(enabled = true) {
     enabled,
     queryFn: async () => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/sessions?limit=40`);
-      if (!res.ok) return { sessions: [], nextCursor: null };
-      return (await res.json()) as { sessions: AgentSessionDto[]; nextCursor: string | null };
+      if (!res.ok) throw new Error('无法读取会话列表，请重试。');
+      return AgentSessionListSchema.parse(await res.json());
     },
     staleTime: 1000 * 15,
     retry: 1,
@@ -158,7 +163,9 @@ export function useArchiveAgentSessionMutation() {
       if (!res.ok) throw new Error('归档会话失败');
       return sessionId;
     },
-    onSuccess: () => {
+    onSuccess: (id) => {
+      qc.removeQueries({ queryKey: [...AGENT_QUERY_KEYS.SESSION_ITEMS, id] });
+      qc.removeQueries({ queryKey: [...AGENT_QUERY_KEYS.QUEUE, id] });
       void qc.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.SESSIONS });
     },
   });
@@ -172,9 +179,8 @@ export function useAgentQueueQuery(sessionId: string | null, enabled = true) {
       const res = await fetch(
         `${GATEWAY_BASE_URL}/api/agent/sessions/${encodeURIComponent(sessionId!)}/queue`
       );
-      if (!res.ok) return [];
-      const data = (await res.json()) as { items?: AgentQueuedSubmissionDto[] };
-      return Array.isArray(data.items) ? data.items : [];
+      if (!res.ok) throw new Error('无法读取待发队列，请重试。');
+      return z.object({ items: AgentQueueEntrySchema.array().max(20) }).parse(await res.json()).items;
     },
     staleTime: 5_000,
     refetchInterval: enabled ? 30_000 : false,
@@ -195,7 +201,7 @@ export function useQueueAgentMessageMutation() {
         }
       );
       if (!res.ok) throw new Error('加入队列失败');
-      return (await res.json()) as AgentQueuedSubmissionDto;
+      return AgentQueueEntrySchema.parse(await res.json());
     },
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({
@@ -224,27 +230,19 @@ export function useDeleteAgentQueueItemMutation() {
   });
 }
 
-export interface AgentRuntimeStatusDto {
-  id: string;
-  label: string;
-  hint: string;
-  configured: boolean | null;
-  supportTier?: 'tier1-verified' | 'tier2-contract' | 'experimental' | undefined;
-  verifiedVersions?: string[] | undefined;
-  capabilities?: {
-    supportsHistory?: boolean;
-    supportsSessionTools?: boolean;
-  } | undefined;
-}
+const runtimeStatus = AgentRuntimePublicSchema.extend({
+  capabilities: AgentRuntimePublicSchema.shape.capabilities.partial().optional(),
+});
+export type AgentRuntimeStatusDto = z.infer<typeof runtimeStatus>;
 
-export function useAgentRuntimesQuery(enabled = true) {  return useQuery<AgentRuntimeStatusDto[]>({
+export function useAgentRuntimesQuery(enabled = true) {
+  return useQuery<AgentRuntimeStatusDto[]>({
     queryKey: [...AGENT_QUERY_KEYS.RUNTIMES] as const,
     enabled,
     queryFn: async () => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/runtimes`);
-      if (!res.ok) return [];
-      const data = (await res.json()) as { runtimes?: AgentRuntimeStatusDto[] };
-      return Array.isArray(data.runtimes) ? data.runtimes : [];
+      if (!res.ok) throw new Error('无法读取运行时列表，请重试。');
+      return z.object({ runtimes: runtimeStatus.array() }).parse(await res.json()).runtimes;
     },
     staleTime: 1000 * 60 * 5,
     retry: 1,
@@ -258,26 +256,8 @@ export interface AgentRuntimeOptionsDto {
   error?: string;
 }
 
-export interface AgentQuotaWindowDto {
-  label: string;
-  group?: string;
-  percentLeft: number;
-  usedPercent?: number;
-  used?: number | string;
-  total?: number | string;
-  windowDurationMins?: number;
-  resetsAt?: string | number;
-}
-
-export interface AgentRuntimeQuotaDto {
-  runtimeId: string;
-  status?: 'ok' | 'warning' | 'exhausted' | 'banned' | 'unauthorized' | 'unknown';
-  message?: string;
-  primaryWindow?: AgentQuotaWindowDto;
-  secondaryWindow?: AgentQuotaWindowDto;
-  credits?: { balance?: number | string; currency?: string; unlimited?: boolean };
-  updatedAt: number;
-}
+export type AgentRuntimeQuotaDto = z.infer<typeof AgentQuotaPublicSchema>;
+export type AgentQuotaWindowDto = NonNullable<AgentRuntimeQuotaDto['primaryWindow']>;
 
 /** 运行时配额查询（默认关闭，需面板显式开启后按需拉取）。 */
 export function useAgentRuntimeQuotaQuery(runtimeId: string, enabled = false) {
@@ -285,22 +265,21 @@ export function useAgentRuntimeQuotaQuery(runtimeId: string, enabled = false) {
     queryKey: [...AGENT_QUERY_KEYS.RUNTIME_QUOTA, runtimeId] as const,
     enabled: enabled && !!runtimeId,
     queryFn: async () => {
-      const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/runtimes/${encodeURIComponent(runtimeId)}/quota`);
-      if (!res.ok) return null;
-      const data = (await res.json()) as { quota?: AgentRuntimeQuotaDto | null };
-      return data.quota ?? null;
+      const res = await fetch(
+        `${GATEWAY_BASE_URL}/api/agent/runtimes/${encodeURIComponent(runtimeId)}/quota`
+      );
+      if (!res.ok) throw new Error('无法读取运行时额度。');
+      return z
+        .object({
+          runtimeId: z.literal(runtimeId),
+          quota: AgentQuotaPublicSchema.extend({ runtimeId: z.literal(runtimeId) }).nullable(),
+        })
+        .parse(await res.json()).quota;
     },
     staleTime: 30_000,
     retry: 0,
   });
 }
-
-const RuntimeOptionsSchema = z.object({
-  audioPromptSupport: z.unknown().optional(),
-  models: z.array(z.object({ value: z.string().min(1), label: z.string().min(1) })),
-  efforts: z.array(z.string().min(1)),
-  error: z.string().optional(),
-});
 
 /** 运行时真实选项（模型/思考深度；按模型级联：档位表随模型变，model 变化即重拉）。 */
 export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, model?: string) {
@@ -312,7 +291,7 @@ export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, m
       const url = `${GATEWAY_BASE_URL}/api/agent/runtimes/${encodeURIComponent(runtimeId)}/options${scopedModel ? `?model=${encodeURIComponent(scopedModel)}` : ''}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('无法读取运行时模型选项。');
-      const parsed = RuntimeOptionsSchema.safeParse(await res.json());
+      const parsed = AgentModelOptionsSchema.safeParse(await res.json());
       if (!parsed.success) throw new Error('运行时模型选项格式异常。');
       const data = parsed.data;
       return {
@@ -327,14 +306,7 @@ export function useAgentRuntimeOptionsQuery(runtimeId: string, enabled = true, m
   });
 }
 
-export interface AgentProviderStatusDto {
-  configured: boolean;
-  name?: string;
-  baseUrl?: string;
-  model?: string;
-  hasApiKey: boolean;
-  wireApi?: 'chat' | 'responses';
-}
+export type AgentProviderStatusDto = z.infer<typeof AgentProviderPublicSchema>;
 
 export interface AgentProviderSaveInput {
   name?: string;
@@ -345,11 +317,23 @@ export interface AgentProviderSaveInput {
 }
 
 async function readProviderResponse(res: Response): Promise<AgentProviderStatusDto> {
-  const data = (await res.json().catch(() => ({}))) as { provider?: AgentProviderStatusDto; error?: { userMessage?: string } };
+  const data = (await res.json().catch(() => ({}))) as {
+    provider?: AgentProviderStatusDto;
+    error?: { userMessage?: string };
+  };
   if (!res.ok || !data.provider) {
     throw new Error(data.error?.userMessage || '供应商保存失败，请检查地址/模型/Key');
   }
-  return data.provider;
+  return AgentProviderPublicSchema.parse(data.provider);
+}
+
+async function refreshProvider(client: QueryClient) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.PROVIDER }),
+    client.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.RUNTIMES }),
+    client.resetQueries({ queryKey: [...AGENT_QUERY_KEYS.RUNTIME_OPTIONS, 'custom'] }),
+    client.resetQueries({ queryKey: [...AGENT_QUERY_KEYS.RUNTIME_QUOTA, 'custom'] }),
+  ]);
 }
 
 export function useAgentProviderQuery(enabled = true) {
@@ -368,7 +352,7 @@ export function useAgentProviderQuery(enabled = true) {
         provider?: AgentProviderStatusDto;
       };
       if (!data.provider) throw new Error('供应商配置返回格式异常。');
-      return data.provider;
+      return AgentProviderPublicSchema.parse(data.provider);
     },
     staleTime: 1000 * 60 * 5,
     retry: 1,
@@ -378,15 +362,16 @@ export function useAgentProviderQuery(enabled = true) {
 export function useSaveAgentProviderMutation() {
   const client = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: async (input: AgentProviderSaveInput) => {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/provider`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
       });
       return readProviderResponse(res);
     },
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.PROVIDER });
-    },
+    onSuccess: () => refreshProvider(client),
   });
 }
 
@@ -397,8 +382,6 @@ export function useDeleteAgentProviderMutation() {
       const res = await fetch(`${GATEWAY_BASE_URL}/api/agent/provider`, { method: 'DELETE' });
       if (!res.ok) throw new Error('供应商删除失败，请重试');
     },
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.PROVIDER });
-    },
+    onSuccess: () => refreshProvider(client),
   });
 }

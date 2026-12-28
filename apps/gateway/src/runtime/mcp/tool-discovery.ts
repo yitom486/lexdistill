@@ -18,7 +18,7 @@ function failure(message: string) {
 // Per-session snapshot. Names outside the snapshot never reach the global registry.
 export function createDiscovery(
   reads: ToolDefinition[], actions: ToolDefinition[], codeMode: boolean,
-  invoke: (name: string, args: unknown, action: boolean) => Promise<Result<unknown, BusinessError>>,
+  invoke: (name: string, args: unknown, action: boolean, rpcId: string | number | null) => Promise<Result<unknown, BusinessError>>,
 ) {
   const catalog = new Map([...reads, ...actions].map(tool => [tool.name, tool]));
   if (catalog.size !== reads.length + actions.length ||
@@ -52,10 +52,10 @@ export function createDiscovery(
       description: 'Call one tool marked via tools.execute with its exact name and args. Only perform actions the user requested. The host supplies identity.',
       annotations: { readOnlyHint: false },
       inputSchema: toolInput(named.extend({ args: z.record(z.unknown()) })),
-    }, async ({ name, args }) => {
+    }, async ({ name, args }, { mcpReq }) => {
       const tool = catalog.get(String(name));
       if (!tool || route(tool.name) !== 'tools.execute') return failure('请按 tools.search 指定的入口调用。');
-      const res = await invoke(tool.name, args, actionNames.has(tool.name));
+      const res = await invoke(tool.name, args, actionNames.has(tool.name), mcpReq.id ?? null);
       return res.ok ? text(res.value) : failure(res.error.userMessage);
     });
   };

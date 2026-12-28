@@ -1,5 +1,7 @@
 import type { SkillMetric, TargetLanguage } from './types.js';
 
+export const practiceEvidenceLimitation = '仅为已练内容的累计正确率；未测能力未知，不能推断总体掌握度、字符覆盖率或 JLPT/CEFR 等级。';
+
 /** 仅描述记录到的练习表现，不估算整体语言能力或考试等级。 */
 export function summarizeLearningEvidence(metrics: SkillMetric[], language: TargetLanguage) {
   const prefix = language === 'ja' ? 'jp.' : language + '.';
@@ -14,5 +16,5 @@ export function summarizeLearningEvidence(metrics: SkillMetric[], language: Targ
   return { status: attempts > 0 ? 'observed' as const : 'unassessed' as const,
     attempts, correct, accuracy: attempts > 0 ? correct / attempts : null,
     observedSkillCount: skills.length, skills,
-    limitation: '仅为已练内容的累计正确率；未测能力未知，不能推断总体掌握度、字符覆盖率或 JLPT/CEFR 等级。' };
+    limitation: practiceEvidenceLimitation };
 }

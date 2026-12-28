@@ -5,10 +5,10 @@ import {
   ToolPermissions,
   ToolLocations,
 } from '@lexdistill/tool-core';
-import { ok, type Result, BusinessError, isOk } from '@lexdistill/shared';
+import { ok, err, type Result, BusinessError, isOk } from '@lexdistill/shared';
 import type { LexiconRepository } from '../ports.js';
 import type { LocalDictionaryEntry } from '../persistence/dictionary.js';
-import type { TargetLanguage } from '@lexdistill/learner-core';
+import { toolRequestId } from '../../../infrastructure/tool-request.js';
 import { buildOjadSearchUrl } from '../application/dictionary-external-links.js';
 
 export const DictionaryLookupInputSchema = z.object({
@@ -53,20 +53,23 @@ export class DictionaryLookupTool
     input: DictionaryLookupInput,
     context: ToolExecutionContext
   ): Promise<Result<DictionaryLookupOutput, BusinessError>> {
-    const result = await this.learnerRepo.searchLocalDictionary(
-      input.language as TargetLanguage,
-      input.query
-    );
+    if (context.signal?.aborted) {
+      return err(new BusinessError('E_TOOL_REVOKED', '当前学习回合已结束。', 'VALIDATION', false));
+    }
+    const record = !context.referenceOnly && context.userId && context.userId !== 'dictionary_http';
+    const native = record ? this.learnerRepo.dictionaryBridge?.(context.userId) : undefined;
+    const result = native
+      ? await native.lookup(input, toolRequestId(context))
+      : await this.learnerRepo.searchLocalDictionary(input.language, input.query);
     if (!isOk(result)) return result;
 
-    // 查词历史（画像信号；伪用户不记；失败静默不影响主路径）
-    // 相遇词弱信号（见过）与 history 同 provenance、同定级：只记真人发起的查词。
-    if (!context.referenceOnly && context.userId && context.userId !== 'dictionary_http') {
+    // Standalone repositories keep their existing signals. The desktop commits both in lookup.
+    if (record && !native) {
       const entries = result.value;
       void this.learnerRepo
         .recordDictionarySearch(
           context.userId,
-          input.language as TargetLanguage,
+          input.language,
           input.query,
           entries.length,
           entries[0]?.id

@@ -1,64 +1,37 @@
 import { type WsEnvelope, WsEventTypes } from '@lexdistill/protocol';
 import { ok, err, type Result, BusinessError, generateId, isOk } from '@lexdistill/shared';
 import type { GatewayServer } from '../gateway-runtime.js';
-import type { AgentLane } from '../session/session-manager.js';
+import { z } from 'zod';
+
+const approvalResponse = z.object({
+  approvalId: z.string().trim().min(1).max(255),
+  lane: z.enum(['learning','coach']).optional(),
+  turnId: z.string().min(1).max(255).optional(),
+  approved: z.boolean().optional(),
+  decision: z.enum(['accept','acceptForSession','decline','cancel']).optional(),
+});
+function approvalGranted(decision: boolean | string) {
+  return decision === true || decision === 'accept' || decision === 'acceptForSession';
+}
 
 export async function handleApprovalRespond(
   server: GatewayServer,
   envelope: WsEnvelope
 ): Promise<Result<WsEnvelope, BusinessError>> {
-  const payload = (envelope.payload ?? {}) as {
-    approvalId?: string;
-    approved?: boolean;
-    decision?: string;
-    lane?: string;
-  };
-  const approvalId = String(payload.approvalId || '');
-  if (!approvalId) {
-    return err(
-      new BusinessError('E_INVALID_INPUT', '缺少 approvalId', 'VALIDATION')
-    );
+  const parsed = approvalResponse.safeParse(envelope.payload);
+  if (!parsed.success) return err(new BusinessError('E_INVALID_INPUT', '审批请求缺少有效的决策或通道。', 'VALIDATION'));
+  const { approvalId, approved, lane: requested, turnId } = parsed.data;
+  const decision = parsed.data.decision ?? approved;
+  if (decision === undefined || (approved !== undefined && approvalGranted(decision) !== approved)
+    || (turnId !== undefined && envelope.turnId !== undefined && envelope.turnId !== turnId)) {
+    return err(new BusinessError('E_INVALID_INPUT', '审批决策或回合不一致。', 'VALIDATION'));
   }
-
-  const allowed = new Set([
-    'accept',
-    'acceptForSession',
-    'decline',
-    'cancel',
-  ]);
-  let decision: boolean | string;
-  if (typeof payload.decision === 'string' && allowed.has(payload.decision)) {
-    decision = payload.decision;
-  } else if (typeof payload.approved === 'boolean') {
-    decision = payload.approved;
-  } else {
-    return err(
-      new BusinessError(
-        'E_INVALID_INPUT',
-        '缺少有效的审批决策（accept / acceptForSession / decline）。',
-        'VALIDATION'
-      )
-    );
-  }
-
-  const lane: AgentLane =
-    payload.lane === 'learning' || payload.lane === 'coach'
-      ? payload.lane
-      : server.activeTurns.lane(envelope.sessionId) ?? 'coach';
-  const agentSession = server.sessionManager.getAgentSession(envelope.sessionId, lane);
+  const lane = requested ?? server.activeTurns.lane(envelope.sessionId);
+  const agentSession = lane && server.activeTurns.approvalTarget(envelope.sessionId, lane, turnId ?? envelope.turnId);
   if (!agentSession) {
-    return err(
-      new BusinessError(
-        'E_SESSION_NOT_FOUND',
-        '当前没有可响应的 Agent 会话。',
-        'VALIDATION'
-      )
-    );
+    return err(new BusinessError('E_SESSION_NOT_FOUND', '没有匹配的活动审批回合。', 'VALIDATION'));
   }
-  const res = await agentSession.submitApproval(
-    approvalId,
-    decision as boolean | 'accept' | 'acceptForSession' | 'decline' | 'cancel'
-  );
+  const res = await agentSession.submitApproval(approvalId, decision);
   if (!isOk(res)) return err(res.error);
   return ok({
     version: '1.0',
@@ -75,10 +48,7 @@ export async function handleApprovalRespond(
           : decision
             ? 'accept'
             : 'decline',
-      approved:
-        decision === true ||
-        decision === 'accept' ||
-        decision === 'acceptForSession',
+      approved: approvalGranted(decision),
     },
     timestamp: Date.now(),
   });
@@ -118,11 +88,9 @@ export async function handleTurnSteer(
       new BusinessError('E_INVALID_INPUT', '引导消息不能为空', 'VALIDATION')
     );
   }
-  const lane: AgentLane =
-    payload.lane === 'learning' || payload.lane === 'coach'
-      ? payload.lane
-      : server.activeTurns.lane(envelope.sessionId) ?? 'coach';
-  const agentSession = server.activeTurns.steerTarget(envelope.sessionId, lane, payload.turnId);
+  const lane = payload.lane === undefined ? server.activeTurns.lane(envelope.sessionId) : payload.lane;
+  const agentSession = lane === 'coach' || lane === 'learning'
+    ? server.activeTurns.steerTarget(envelope.sessionId, lane, payload.turnId) : undefined;
   if (!agentSession) {
     return err(
       new BusinessError(

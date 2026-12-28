@@ -25,6 +25,10 @@ db.run(`INSERT INTO study_activity_logs(id,user_id,language,activity_date,quizze
 db.run(`INSERT INTO study_activity_logs(id,user_id,language,activity_date,cards_reviewed_count,is_overtime_burst)
   VALUES ('start',?,'ja','2026-11-22',14,1),('past',?,'ja','2026-11-21',20,0),
          ('leap',?,'ko','2028-02-29',5,0)`, [user, user, user]);
+setSystemTime(new Date(day + 'T11:20:00Z'));
+const heard = await repo.recordDailyActivity(user, { date:day, language:'en', listeningMinutes:15000 / 60000 });
+if (!heard.ok) throw heard.error;
+assert.equal(heard.value.listeningMinutes, 0.25);
 db.run('VACUUM INTO ?', [native]);
 
 async function read(uid: string, date: string, lang?: string) {

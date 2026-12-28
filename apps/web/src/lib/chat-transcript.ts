@@ -61,6 +61,7 @@ export interface ThreadItemLike {
   turnId: string;
   type: string;
   text?: string;
+  createdAt?: number | undefined;
   id?: string;
   toolName?: string;
   arguments?: Record<string, unknown>;
@@ -70,6 +71,7 @@ export interface MappedChatBubble {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  createdAt?: number;
   reasoning?: string;
   source?: string;
   toolCalls?: ToolCallTrace[];
@@ -107,6 +109,7 @@ export function mapThreadItemsToBubbles(items: ThreadItemLike[]): MappedChatBubb
 
   for (const item of items) {
     const itemType = normalizeThreadItemType(item.type);
+    const clock = item.createdAt ? { createdAt: item.createdAt } : {};
 
     if (itemType === 'user_message') {
       flush();
@@ -116,6 +119,7 @@ export function mapThreadItemsToBubbles(items: ThreadItemLike[]): MappedChatBubb
           id: item.id || `u_${item.turnId}_${result.length}`,
           role: 'user',
           text,
+          ...clock,
         });
       }
       continue;
@@ -127,6 +131,7 @@ export function mapThreadItemsToBubbles(items: ThreadItemLike[]): MappedChatBubb
         id: `a_${item.turnId || item.id || result.length}`,
         role: 'assistant',
         text: '',
+        ...clock,
         source: 'agent',
         toolCalls: [],
       };

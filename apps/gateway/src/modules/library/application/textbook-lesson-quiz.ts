@@ -1,6 +1,7 @@
 import type { GeneratedQuestion } from '@lexdistill/protocol';
-import type { TextbookLesson } from '@lexdistill/document-model';
-import { type Result, type BusinessError } from '@lexdistill/shared';
+import { parseTextbookAST, type TextbookLesson } from '@lexdistill/document-model';
+import { BusinessError, err, normalizeTrackLanguage, ok, type Result } from '@lexdistill/shared';
+import type { ContentRepository } from '../ports.js';
 import { buildTextbookLessonQuestions as buildTextbookLessonQuestionsCore } from '@lexdistill/learning';
 
 /** 文档访问判定（自有文档或公共课程资产可出题；别人的私档不行）。 */
@@ -22,4 +23,33 @@ export function buildTextbookLessonQuestions(
   language: 'ja' | 'en' | 'ko'
 ): Result<GeneratedQuestion[], BusinessError> {
   return buildTextbookLessonQuestionsCore(lesson, count, language);
+}
+
+/** Standalone Gateway uses the same content contract as the desktop host. */
+export async function quizQuestions(
+  repo: Pick<ContentRepository, 'getDocumentById'>,
+  { userId, documentId, chapterId }: Parameters<ContentRepository['quizQuestions']>[0],
+  count: number
+): ReturnType<ContentRepository['quizQuestions']> {
+  const got = await repo.getDocumentById(documentId);
+  if (!got.ok) return got;
+  const doc = got.value;
+  if (!doc || !canQuizDocument(doc, userId)) {
+    return err(new BusinessError('E_NOT_FOUND', '未找到指定的教材或文档', 'LEARNER_STATE'));
+  }
+  if (!doc.astJson) {
+    return err(new BusinessError('E_INVALID_INPUT', '该文档没有结构化课文，无法出题', 'VALIDATION'));
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(doc.astJson);
+  } catch {
+    return err(new BusinessError('E_INVALID_INPUT', '该文档课文结构已损坏，无法出题', 'VALIDATION'));
+  }
+  const parsed = parseTextbookAST(raw);
+  if (!parsed.ok) return parsed;
+  const lesson = parsed.value.lessons.find(row => row.id === chapterId);
+  if (!lesson) return err(new BusinessError('E_NOT_FOUND', '该教材没有这一课', 'LEARNER_STATE'));
+  const built = buildTextbookLessonQuestions(lesson, count, normalizeTrackLanguage(doc.language));
+  return built.ok ? ok({ bookTitle: parsed.value.title, lessonTitle: lesson.title, questions: built.value }) : built;
 }

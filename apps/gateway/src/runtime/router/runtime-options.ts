@@ -32,42 +32,91 @@ export interface AgentRuntimeOptions {
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 type ProbeDeps = {
+  nativeOptions?: (
+    runtimeId: string,
+    model: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<AgentRuntimeOptions> | undefined;
   createClient: (runtimeId: string) => AcpClient | Promise<AcpClient>;
   disconnectClient?: ((client: AcpClient) => Promise<void>) | undefined;
 };
 
 const stale = (): AgentRuntimeOptions => ({
-  models: [], efforts: [], error: '运行时配置已改变或网关正在关闭，请重新获取模型列表。',
+  models: [],
+  efforts: [],
+  error: '运行时配置已改变或网关正在关闭，请重新获取模型列表。',
 });
+
+interface Probe {
+  result: Promise<AgentRuntimeOptions>;
+  expires: number;
+  readers: number;
+  controller: AbortController;
+}
 
 /** One gateway owns the probes, never a learner session. Invalidation also fences late completions. */
 export class RuntimeOptionsCache {
-  private readonly entries = new Map<string, { result: Promise<AgentRuntimeOptions>; expires: number }>();
-  private readonly pending = new Set<Promise<AgentRuntimeOptions>>();
+  private readonly entries = new Map<string, Probe>();
+  private readonly pending = new Map<
+    Promise<AgentRuntimeOptions>,
+    { runtimeId: string; controller: AbortController }
+  >();
   private closed = false;
 
   constructor(private readonly deps: ProbeDeps) {}
 
-  get(runtimeId: string, opts?: { model?: string }): Promise<AgentRuntimeOptions> {
-    if (this.closed) return Promise.resolve(stale());
+  private observe(key: string, entry: Probe, signal?: AbortSignal) {
+    if (entry.expires !== Infinity) return entry.result;
+    entry.readers++;
+    if (!signal) return entry.result;
+    return new Promise<AgentRuntimeOptions>((resolve, reject) => {
+      const cancel = () => {
+        if (--entry.readers > 0) {
+          resolve(stale());
+          return;
+        }
+        // The last waiter owns teardown. Fence stale results before allowing a fresh probe.
+        if (this.entries.get(key) === entry) this.entries.delete(key);
+        entry.controller.abort();
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      entry.result.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    });
+  }
+
+  get(runtimeId: string, opts?: { model?: string; signal?: AbortSignal }): Promise<AgentRuntimeOptions> {
+    if (this.closed || opts?.signal?.aborted) return Promise.resolve(stale());
     const key = runtimeId + '\n' + (opts?.model?.trim() ?? '');
     const now = Date.now();
     for (const [id, entry] of this.entries) if (entry.expires <= now) this.entries.delete(id);
     const cached = this.entries.get(key);
-    if (cached) return cached.result;
-    const result = getAgentRuntimeOptions(runtimeId, this.deps, opts).then(value => {
-      const current = this.entries.get(key);
-      if (current?.result !== result) return stale();
-      // Suppress bursts of failed launches without locking out a newly signed-in user for ten minutes.
-      current.expires = Date.now() + (value.error ? 5_000 : CACHE_TTL_MS);
-      return value;
-    }).catch(error => {
-      if (this.entries.get(key)?.result === result) this.entries.delete(key);
-      throw error;
-    }).finally(() => this.pending.delete(result));
-    this.entries.set(key, { result, expires: Infinity });
-    this.pending.add(result);
-    return result;
+    if (cached) return this.observe(key, cached, opts?.signal);
+    const controller = new AbortController();
+    const probe =
+      this.deps.nativeOptions?.(runtimeId, opts?.model, controller.signal) ??
+      getAgentRuntimeOptions(runtimeId, this.deps, opts);
+    const result = probe
+      .then((value) => {
+        const current = this.entries.get(key);
+        if (current?.result !== result) return stale();
+        // Suppress bursts of failed launches without locking out a newly signed-in user for ten minutes.
+        current.expires = Date.now() + (value.error ? 5_000 : CACHE_TTL_MS);
+        return value;
+      })
+      .catch((error) => {
+        if (this.entries.get(key)?.result === result) this.entries.delete(key);
+        throw error;
+      })
+      .finally(() => this.pending.delete(result));
+    const entry = { result, expires: Infinity, controller, readers: 0 };
+    this.entries.set(key, entry);
+    this.pending.set(result, { runtimeId, controller });
+    return this.observe(key, entry, opts?.signal);
+  }
+
+  get probingProvider() {
+    for (const item of this.pending.values()) if (item.runtimeId === 'custom') return true;
+    return false;
   }
 
   invalidateProvider() {
@@ -77,9 +126,45 @@ export class RuntimeOptionsCache {
   async close() {
     this.closed = true;
     this.entries.clear();
-    const results = await Promise.allSettled(this.pending);
-    if (results.some(r => r.status === 'rejected')) throw new Error('模型选项探测未确认释放。');
+    for (const { controller } of this.pending.values()) controller.abort();
+    const results = await Promise.allSettled(this.pending.keys());
+    if (results.some((r) => r.status === 'rejected')) throw new Error('模型选项探测未确认释放。');
   }
+}
+
+export async function modelOptions(
+  handle: Pick<
+    import('@lexdistill/agent-runtime').AcpSessionHandleLike,
+    'configOptions' | 'setConfigOption' | 'capabilities'
+  >,
+  wantedModel: string,
+): Promise<AgentRuntimeOptions> {
+  let liveConfigOptions: unknown = handle.configOptions;
+  const parsed0 = parseAcpConfigOptions(liveConfigOptions);
+  const modelEntry0 = findModelConfigOption(parsed0);
+  const models = (modelEntry0?.options ?? []).map((option) => ({
+    value: option.value,
+    label: option.name || option.value,
+  }));
+  if (wantedModel) {
+    if (models.length > 0 && !models.some((m) => m.value === wantedModel)) {
+      return { models, efforts: [], error: '所选模型在当前运行时不可用，请重新选择。' };
+    }
+    const setRes = await handle.setConfigOption(modelEntry0?.configId ?? 'model', wantedModel);
+    if (!setRes.ok) return { models, efforts: [], error: '运行时拒绝所选模型，无法确认思考深度。' };
+    const refreshed = (setRes.value as { configOptions?: unknown } | null)?.configOptions;
+    if (refreshed !== undefined) liveConfigOptions = refreshed;
+  }
+  const parsed = parseAcpConfigOptions(liveConfigOptions);
+  const modelEntry = findModelConfigOption(parsed);
+  const thinking = discoverThinking(parsed, modelEntry);
+  const efforts = thinking.efforts;
+  return {
+    models,
+    efforts,
+    audioPromptSupport: audioSupport(handle.capabilities?.audioPromptSupport),
+    ...(thinking.variant ? { effortsVariant: true } : {}),
+  };
 }
 
 export async function getAgentRuntimeOptions(
@@ -96,28 +181,7 @@ export async function getAgentRuntimeOptions(
     if (!connected.ok) throw new Error(connected.error.message);
     const opened = await client.createSession({ mcpServers: [] });
     if (!opened.ok) throw new Error(opened.error.message);
-    let liveConfigOptions: unknown = opened.value.configOptions;
-    const parsed0 = parseAcpConfigOptions(liveConfigOptions);
-    const modelEntry0 = findModelConfigOption(parsed0);
-    const models = (modelEntry0?.options ?? [])
-      .map(option => ({
-        value: option.value,
-        label: option.name || option.value,
-      }));
-    if (wantedModel) {
-      if (models.length > 0 && !models.some(m => m.value === wantedModel)) {
-        return { models, efforts: [], error: '所选模型在当前运行时不可用，请重新选择。' };
-      }
-      const setRes = await opened.value.setConfigOption(modelEntry0?.configId ?? 'model', wantedModel);
-      if (!setRes.ok) return { models, efforts: [], error: '运行时拒绝所选模型，无法确认思考深度。' };
-      const refreshed = (setRes.value as { configOptions?: unknown } | null)?.configOptions;
-      if (refreshed !== undefined) liveConfigOptions = refreshed;
-    }
-    const parsed = parseAcpConfigOptions(liveConfigOptions);
-    const modelEntry = findModelConfigOption(parsed);
-    const thinking = discoverThinking(parsed, modelEntry);
-    const efforts = thinking.efforts;
-    value = { models, efforts, audioPromptSupport: audioSupport(opened.value.capabilities?.audioPromptSupport), ...(thinking.variant ? { effortsVariant: true } : {}) };
+    value = await modelOptions(opened.value, wantedModel);
   } catch (error) {
     value = { models: [], efforts: [], error: error instanceof Error ? error.message : String(error) };
   } finally {

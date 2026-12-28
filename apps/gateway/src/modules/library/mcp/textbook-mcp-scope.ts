@@ -144,6 +144,31 @@ export class McpTextbookSubmission {
     };
   }
 
+  private async loadBuffer(): Promise<Result<LessonContentBuffer, BusinessError>> {
+    const blocked = this.guard();
+    if (blocked) return err(blocked);
+    if (this.buffer) return ok(this.buffer);
+    const existing = await this.repo.readTextbookChapter(this.scope);
+    const cancelled = this.guard();
+    if (cancelled) return err(cancelled);
+    if (!existing.ok) {
+      this.error = existing.error;
+      return existing;
+    }
+    this.buffer = new LessonContentBuffer(existing.value, this.assignment.replaceContent);
+    return ok(this.buffer);
+  }
+
+  // Join the same queue as MCP tools so an early call cannot replace a draft.
+  prepare() {
+    const run = this.queue.then(async () => {
+      const loaded = await this.loadBuffer();
+      return loaded.ok ? ok(undefined) : loaded;
+    });
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   async execute(
     kind: TextbookContentKind | 'inventory',
     input: unknown,
@@ -178,14 +203,9 @@ export class McpTextbookSubmission {
     let result: Result<BufferedContentReceipt, BusinessError>;
     this.assignment.monitor?.record('tool', 'requested', { name: kind, input }, this.binding(rpcId === null ? undefined : { callId: rpcId }));
     try {
-      if (!this.buffer) {
-        const existing = await this.repo.readTextbookChapter(this.scope);
-        if (!existing.ok) {
-          this.error = existing.error;
-          return existing;
-        }
-        this.buffer = new LessonContentBuffer(existing.value, this.assignment.replaceContent);
-      }
+      const loaded = await this.loadBuffer();
+      if (!loaded.ok) return loaded;
+      const buffer = loaded.value;
       const cancelled = this.guard();
       if (cancelled) return err(cancelled);
       // 字段校验（含 superRefine）在 LessonContentBuffer 内，与原生路径同一套。
@@ -193,15 +213,15 @@ export class McpTextbookSubmission {
       let value: BufferedContentReceipt;
       if (kind === 'inventory') {
         if (!inventory) throw new BusinessError('E_NO_PDF', '当前章节没有 PDF。', 'VALIDATION');
-        inventory.record(input, this.buffer);
-        const { expected, missing, extra, issues, matches } = inventory.report(this.buffer);
+        inventory.record(input, buffer);
+        const { expected, missing, extra, issues, matches } = inventory.report(buffer);
         value = { status: 'view', kind, items: [{ accepted: true,
           next: missing.length ? '清单已接收。missing 是尚待写入的项目，请用对应 write 工具提交，勿重报清单。' : '请核对实际内容及多余项和疑点。',
           expected, missing, extra, issues, matches }] };
       } else {
         inventory?.requirePlan();
-        value = this.buffer.apply(kind, input, this.assignment.allowAiExercises);
-        if (inventory) value.progress = inventory.progress(this.buffer);
+        value = buffer.apply(kind, input, this.assignment.allowAiExercises);
+        if (inventory) value.progress = inventory.progress(buffer);
       }
       result = ok(value);
       this.rejected.delete(`${kind}:${action}`);

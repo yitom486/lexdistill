@@ -63,8 +63,17 @@ describe('桌面教材请求跨端口：完整 Gateway CORS → 路由 → SQLit
       expect(response.status).toBe(200);
       expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
       const saved = SaveTextbookOutlineResultSchema.parse(await response.json());
-      const slots = await env.repo.listTextbookLessonSlots(saved.documentId);
+      const slots = await env.repo.listTextbookLessonSlots(saved.documentId, userId);
       expect(slots.ok && slots.value.map(slot => slot.lessonId)).toEqual(['cors-lesson']);
+      const readSlots = async (reader: string) => {
+        const result = await fetch(`${env.baseUrl}/api/documents/${reader}/textbook-lessons/${saved.documentId}`);
+        expect(result.status).toBe(200);
+        return result.json();
+      };
+      expect(await readSlots(userId)).toEqual({ slots: slots.ok && slots.value });
+      expect(await readSlots('another-reader')).toEqual({ slots: [] });
+      env.repo.getRawDb().run("UPDATE documents SET source_kind='curriculum_textbook' WHERE id=?", [saved.documentId]);
+      expect(await readSlots('another-reader')).toEqual({ slots: slots.ok && slots.value });
       const events = env.telemetry.store.listTimelineEvents({ userId, traceId: headers['X-Textbook-Trace'], after: 0, limit: 200 });
       expect(events.ok && events.value.map(event => event.name)).toEqual([
         'extract-toc-llm_started', 'extract-toc-llm_result',

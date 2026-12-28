@@ -32,7 +32,6 @@ import { useAppPanelResize } from './hooks/useAppPanelResize.js';
 export function App() {
   const reducedMotion = useMotionPreference();
   useEnsureGateway();
-  usePipelineJobSubscription();
   const coachPanelOpen = usePreferencesStore((s) => s.coachPanelOpen);
   const coachThreadId = usePreferencesStore((s) => s.coachThreadId);
   const shell = useLearningShell();
@@ -49,6 +48,7 @@ export function App() {
 
   const profileUserId = useUserProfileStore((s) => s.profile.userId || 'student_web_01');
 
+  usePipelineJobSubscription(profileUserId);
   const panel = useAppPanelResize();
 
   const cardsQuery = useCardsQuery();

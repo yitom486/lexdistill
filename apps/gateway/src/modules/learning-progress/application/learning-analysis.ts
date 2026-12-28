@@ -1,5 +1,6 @@
+import type { StudyCoachRepository } from './next-study.js';
 import { createHash } from 'node:crypto';
-import { runIsolatedText } from './isolated-text.js';
+import { runIsolatedText } from '../../../infrastructure/acp/isolated-text.js';
 import type { AgentAdapter } from '@lexdistill/agent-runtime';
 import { buildAnalysisSnapshot as buildAnalysisSnapshotUseCase } from '@lexdistill/learning';
 import type { LearnerRepository, TargetLanguage } from '@lexdistill/learner-core';
@@ -54,11 +55,13 @@ export interface RunLearningAnalysisOptions {
  * 时间注入与底层异常翻译。任何必需证据读取失败都中止。
  */
 export async function buildAnalysisSnapshot(
-  repo: LearnerRepository,
+  repo: LearnerRepository & Partial<Pick<StudyCoachRepository, 'studyBridge'>>,
   userId: string,
   language?: TargetLanguage
 ): Promise<Result<AnalysisSnapshot, BusinessError>> {
   try {
+    const reader = repo.studyBridge?.(userId);
+    if (reader) return await reader.analysis(userId, language);
     return await buildAnalysisSnapshotUseCase(
       {
         getProfileSnapshot: () => repo.getProfileSnapshot(userId, language),

@@ -6,7 +6,7 @@ import {
 import { assessmentModelRequests as requests } from '@lexdistill/storage-sqlite';
 import { safeJsonParse } from '@lexdistill/shared';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
-import { draftConflict } from './draft-quality.js';
+import { draftConflict } from '@lexdistill/learning';
 import { corrupt, invalid, type Scope } from './item-versions.js';
 import { libraryRows } from './library.js';
 import { modelTask, modelStatus, type AssessmentModelHost } from './model-requests.js';

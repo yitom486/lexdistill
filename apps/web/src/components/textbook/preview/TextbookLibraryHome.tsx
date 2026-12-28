@@ -1,13 +1,13 @@
 import { BookOpen, ArrowRight, Plus, RefreshCw, ListChecks, PlayCircle } from 'lucide-react';
 import { Button } from '../../ui/button.js';
 import { Badge } from '../../ui/badge.js';
-import type { LearningLibraryBook } from './library-view.js';
+import type { LibraryEntry } from './library-view.js';
 
 export function TextbookLibraryHome({ books, rememberedChapters, onOpen, onBrowse, onImport, onRefresh, onOpenExerciseExamples, loading, loadError, hasSavedResult }: {
-  books: LearningLibraryBook[];
+  books: LibraryEntry[];
   rememberedChapters: Record<string, string>;
-  onOpen: (book: LearningLibraryBook) => void;
-  onBrowse: (book: LearningLibraryBook) => void;
+  onOpen: (book: LibraryEntry) => void;
+  onBrowse: (book: LibraryEntry) => void;
   onImport: () => void;
   onRefresh: () => void;
   onOpenExerciseExamples: () => void;
@@ -36,9 +36,9 @@ export function TextbookLibraryHome({ books, rememberedChapters, onOpen, onBrows
     return language;
   };
 
-  const bookMeta = (book: LearningLibraryBook): string => {
+  const bookMeta = (book: LibraryEntry): string => {
     const organized = book.chapters.filter((chapter) =>
-      Object.entries(chapter.content).some(([key, value]) => key !== 'material' && Array.isArray(value) && value.length > 0)
+      'matched' in chapter ? chapter.matched : Object.entries(chapter.content).some(([key, value]) => key !== 'material' && Array.isArray(value) && value.length > 0)
     ).length;
     return `${book.chapters.length} 个章节 · ${organized} 个已有学习内容`;
   };

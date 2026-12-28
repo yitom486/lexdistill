@@ -26,6 +26,24 @@ export {
   type PreviewCardResult,
 } from '@lexdistill/flashcards';
 
+export function narrowInlineFormat(draft: unknown): AnkiCardFormat | undefined {
+  const narrowed = narrowSaveCardFormatInput(draft);
+  if (!narrowed) return undefined;
+  return {
+    id: narrowed.id,
+    name: narrowed.name,
+    entryType: narrowed.entryType ?? 'term',
+    fields: narrowed.fields,
+    frontTemplate: narrowed.frontTemplate,
+    backTemplate: narrowed.backTemplate,
+    css: narrowed.css,
+    templateVersion: 0,
+    userModified: true,
+    ...(narrowed.deckName ? { deckName: narrowed.deckName } : {}),
+    ...(narrowed.modelName ? { modelName: narrowed.modelName } : {}),
+  };
+}
+
 export async function previewCard(
   deps: RepoDeps,
   request: PreviewCardRequestIn
@@ -33,23 +51,7 @@ export async function previewCard(
   return previewCardUseCase(
     {
       loadFormat: (formatId) => getCardFormat(deps, formatId),
-      narrowInlineFormat: async (draft: unknown): Promise<AnkiCardFormat | undefined> => {
-        const narrowed = narrowSaveCardFormatInput(draft);
-        if (!narrowed) return undefined;
-        return {
-          id: narrowed.id,
-          name: narrowed.name,
-          entryType: narrowed.entryType ?? 'term',
-          fields: narrowed.fields,
-          frontTemplate: narrowed.frontTemplate,
-          backTemplate: narrowed.backTemplate,
-          css: narrowed.css,
-          templateVersion: 0,
-          userModified: true,
-          ...(narrowed.deckName ? { deckName: narrowed.deckName } : {}),
-          ...(narrowed.modelName ? { modelName: narrowed.modelName } : {}),
-        };
-      },
+      narrowInlineFormat: async draft => narrowInlineFormat(draft),
     },
     request
   );

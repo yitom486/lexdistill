@@ -1,7 +1,6 @@
 /**
  * 练习内容前端展示类型契约。
- * 听写题 / 主观写作题内容全部由 Gateway learning.content 按需生成并持久化，
- * 前端不内置任何演示题池；类型仅描述 Gateway 返回的条目形状。
+ * 听写和写作由桌面课程库或独立 Gateway 按需组题，界面只消费回执。
  */
 
 /** 考点挖词精听听写条目（Gateway learning.content generate_quiz + LISTENING_DICTATION） */

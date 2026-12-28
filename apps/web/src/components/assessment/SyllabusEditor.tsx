@@ -1,14 +1,31 @@
+import { questionKind, questionLabel, skillLabel } from './assessment-labels.js';
 import { Plus, Trash2 } from 'lucide-react';
 import type { useSyllabusForm } from './useSyllabusForm.js';
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group.js';
 
-export function SyllabusEditor({ form }: { form: ReturnType<typeof useSyllabusForm> }) {
+export function CoverageDetails({ form }: { form: ReturnType<typeof useSyllabusForm> }) {
+  if (!form.coverage.isSuccess) return null;
+  const p = form.coverage.data;
+  return <>
+    <h3 className="font-semibold">已覆盖 {p.total - p.missing} / {p.total} 题 · 总分 {p.totalPoints}</h3>
+    {p.rows.map((r,i) => <div className="space-y-1 break-all" key={i}>
+      <p className="text-sm font-medium">{skillLabel(r.skillId)} · {questionKind[r.type]} · {r.level || '不限级别'}
+        {' · '}{r.matches.length} / {r.count} 题{r.missing > 0 && <span className="text-accent-ink"> · 缺 {r.missing} 题</span>}</p>
+      {r.matches.map(m => <p key={m.originId} className="text-xs leading-5 text-ink-muted">
+        {m.label} · {questionLabel(m.sourceKind, m.originId, m.externalId)} · 第 {m.revision} 版 · {m.openedBefore ? '旧材料' : '未开卷'}</p>)}
+    </div>)}
+    {!p.missing && <Button disabled={form.busy} onClick={form.open}>按大纲开卷</Button>}
+    {form.nav.open.isError && <p role="alert" className="text-sm text-destructive">{form.nav.open.error.message} 请核对试卷记录。</p>}
+  </>;
+}
+
+export function SyllabusEditor({ form, offline = false }: { form: ReturnType<typeof useSyllabusForm>; offline?: boolean }) {
   const { draft, edit, row, remove, add, busy, valid, check } = form;
   return <section aria-label="编辑大纲" className="surface-card space-y-5 rounded-2xl p-5 sm:p-6">
     <div>
-      <h3 className="text-lg font-semibold">组一份模拟卷</h3>
+      <h3 className="text-lg font-semibold">{offline ? '检查题库覆盖' : '组一份模拟卷'}</h3>
       <p className="mt-1 text-sm leading-6 text-ink-muted">每题用一份不同的材料，每卷最多 50 题。级别按来源标注匹配，未做难度校准。</p>
     </div>
     <div className="grid gap-3 sm:grid-cols-3">

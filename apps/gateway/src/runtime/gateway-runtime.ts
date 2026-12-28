@@ -1,3 +1,6 @@
+import {desktopOwner} from '../infrastructure/desktop-owner.js';
+import type {DesktopStudy} from '../infrastructure/desktop-study-plan.js';
+import type {DesktopAgent} from '../infrastructure/desktop-agent.js';
 import { QuestionTurns } from './context/question-turns.js';
 import type { AgentRuntimeOptions } from './router/runtime-options.js';
 import { ActiveTurns, type TurnLimits } from './session/active-turns.js';
@@ -29,7 +32,7 @@ import {
   generateId,
   isOk,
 } from '@lexdistill/shared';
-import { type LearnerRepository } from '@lexdistill/learner-core';
+import type { LearnerProfileSnapshot, LearnerRepository } from '@lexdistill/learner-core';
 import {
   AssessmentTurns,
   handleProfileGet,
@@ -74,6 +77,8 @@ export class GatewayServer {
   public readonly acpAdapterPool: AcpAdapterPool;
   /** ACP 会话台账（历史/排队走 acp-client 的网关侧索引）。 */
   public readonly acpLedger: AcpConversationLedger;
+  public nativeAgent?:DesktopAgent;
+  public nativeDirectory?: DesktopStudy['directory'];
 
   private readonly adapterOverride?: AgentAdapter | undefined;
 
@@ -95,7 +100,7 @@ export class GatewayServer {
   ): { adapter: AgentAdapter; batchLane: string | null } {
     if (this.adapterOverride) return { adapter: this.adapterOverride, batchLane: batchLane(batchName) };
     const resolved = resolveAgentRuntimeId(runtimeId);
-    return { adapter: this.acpAdapterPool.get(resolved), batchLane: batchLane(batchName) };
+    return { adapter: this.acpAdapterPool.forBatch(resolved), batchLane: batchLane(batchName) };
   }
 
   /**
@@ -106,8 +111,9 @@ export class GatewayServer {
     runtimeId: string,
     model?: string,
     effort?: string,
+    signal?: AbortSignal,
   ): Promise<{ dropModel: boolean; dropEffort: boolean; warnings: string[] }> {
-    const proven = await this.acpAdapterPool.getRuntimeOptions(runtimeId, model ? { model } : undefined);
+    const proven = await this.acpAdapterPool.getRuntimeOptions(runtimeId,{...(model?{model}:{}),...(signal?{signal}:{})});
     return checkProvenOptions(proven, model, effort);
   }
 
@@ -129,10 +135,11 @@ export class GatewayServer {
   public getRuntimeOptions(
     runtimeId?: string | undefined,
     model?: string | undefined,
+    signal?:AbortSignal,
   ): Promise<AgentRuntimeOptions> {
     return this.acpAdapterPool.getRuntimeOptions(
       resolveAgentRuntimeId(runtimeId),
-      model ? { model } : undefined,
+      { ...(model?{model}:{}),...(signal?{signal}:{}) },
     );
   }
   public readonly learnerRepo: LearnerRepository;
@@ -184,6 +191,7 @@ export class GatewayServer {
 
   /** Provider-neutral runtime status for the public Agent API. */
   public async getAgentStatus() {
+    if(this.nativeAgent)return this.nativeAgent.status();
     // 网关自有就绪态：各运行时认证态由 /api/agent/runtimes 的 configured 承载，
     // 回合失败大声报错；不以单运行时登录态卡住全运行时查询门禁。
     return ok({
@@ -207,6 +215,7 @@ export class GatewayServer {
     }>;
     nextCursor: string | null;
   }, BusinessError>> {
+    if(this.nativeAgent)return this.nativeAgent.list(params);
     // 会话历史唯一来源：网关台账（ACP 会话 id 为键）。
     const sessions = this.acpLedger.listConversations(params?.limit ?? 50, { lanes: ['coach'] }).map(item => ({
       id: item.id,
@@ -224,12 +233,14 @@ export class GatewayServer {
       turnId: string;
       type: string;
       text?: string;
+      createdAt?: number;
       id?: string;
       toolName?: string;
       arguments?: Record<string, unknown>;
     }>;
     nextCursor: string | null;
   }, BusinessError>> {
+    if(this.nativeAgent)return this.nativeAgent.items(params.sessionId,params.limit);
     // 会话回放唯一来源：网关台账 transcript；未知 id 报不存在。
     const items = this.acpLedger.isCoachSession(params.sessionId)
       ? this.acpLedger.getTranscriptItems(params.sessionId, params.limit ?? 200)
@@ -241,6 +252,7 @@ export class GatewayServer {
   }
 
   public async setAgentSessionName(sessionId: string, name: string) {
+    if(this.nativeAgent)return this.nativeAgent.rename(sessionId,name);
     if (!this.acpLedger.isCoachSession(sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
@@ -252,6 +264,7 @@ export class GatewayServer {
   }
 
   public async archiveAgentSession(sessionId: string) {
+    if(this.nativeAgent)return this.nativeAgent.archive(sessionId);
     if (!this.acpLedger.isCoachSession(sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
@@ -267,6 +280,7 @@ export class GatewayServer {
     message: string;
     clientUserMessageId?: string;
   }) {
+    if(this.nativeAgent)return this.nativeAgent.add(params.sessionId,params.message,params.clientUserMessageId);
     // 网关侧 ACP 队列（与旧 queue 同 DTO，前端零改动）。
     if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
@@ -284,6 +298,7 @@ export class GatewayServer {
   }
 
   public async listAgentQueue(params: { sessionId: string; limit?: number }) {
+    if(this.nativeAgent)return this.nativeAgent.queue(params.sessionId,params.limit);
     if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
@@ -299,6 +314,7 @@ export class GatewayServer {
     sessionId: string;
     queuedSubmissionId: string;
   }) {
+    if(this.nativeAgent)return this.nativeAgent.remove(params.sessionId,params.queuedSubmissionId);
     if (!this.acpLedger.isCoachSession(params.sessionId)) {
       return err(new BusinessError('E_SESSION_NOT_FOUND', '会话不存在', 'VALIDATION'));
     }
@@ -313,6 +329,9 @@ export class GatewayServer {
     sessionId: string;
     queuedSubmissionId?: string;
   }) {
+    if(this.nativeAgent&&!this.acpLedger.isCoachSession(params.sessionId,desktopOwner)){
+      return err(new BusinessError('E_SESSION_NOT_FOUND','会话不存在','VALIDATION'));
+    }
     // ACP 队列消费走 WS 流（handleQueueStart 的 ACP 分支，带流式回放）；
     // HTTP 启不动无 emit 的 turn，大声指路，不静默吞掉。
     if (!this.acpLedger.isCoachSession(params.sessionId)) {
@@ -335,23 +354,29 @@ export class GatewayServer {
           targetLanguage: 'ja' | 'en' | 'ko';
           targetLevel: string;
         };
+        // A fresh WebView can connect with defaults before it reads the restored database.
+        // Only an explicit settings change may switch a local learner's active track.
+        const desktop = payload.userId === desktopOwner ? this.nativeAgent : undefined;
+        let snapshot: LearnerProfileSnapshot | undefined;
+        if (desktop) {
+          const active = await desktop.profile();
+          if (!active.ok) return err(active.error);
+          snapshot = active.value;
+        }
         const sessionRes = this.sessionManager.createSession(
           payload.userId,
-          payload.targetLanguage,
-          payload.targetLevel
+          snapshot?.targetLanguage ?? payload.targetLanguage,
+          snapshot?.overallLevel ?? payload.targetLevel
         );
-        if (!isOk(sessionRes)) {
-          return err(sessionRes.error);
+        if (!isOk(sessionRes)) return err(sessionRes.error);
+
+        if (!desktop) {
+          await this.learnerRepo.updateLearnerProfile(payload.userId, {
+            targetLanguage: payload.targetLanguage,
+          });
+          const current = await this.learnerRepo.getProfileSnapshot(payload.userId);
+          if (current.ok) snapshot = current.value;
         }
-
-        // 仅同步目标语种轨道；禁止每次重连强行改写 studyGoal（否则刷新会把韩语打回英语）
-        await this.learnerRepo.updateLearnerProfile(payload.userId, {
-          targetLanguage: payload.targetLanguage,
-        });
-
-        // 获取该学习者的最新画像快照
-        const snapshotRes = await this.learnerRepo.getProfileSnapshot(payload.userId);
-        const snapshot = isOk(snapshotRes) ? snapshotRes.value : undefined;
 
         return ok({
           version: '1.0',

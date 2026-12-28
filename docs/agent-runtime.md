@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | [Gateway](../apps/gateway/src/runtime/gateway-runtime.ts) | 会话、消息分发、模型池及工具装配 | 学习领域依赖 [Agent 契约](../packages/agent-runtime/src/contracts)，由网关绑定具体运行时 |
 | [回合处理](../apps/gateway/src/runtime/handlers/turn-handlers.ts) | 结合 [学习快照](../apps/gateway/src/runtime/context/context-builder.ts)和用户选项处理一次请求 | 生产回合走 ACP，不恢复静态快查。沿用用户的模型配置 |
-| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本、图像及原音送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共享 [SDK 入口](../apps/gateway/src/infrastructure/acp/client.ts) 和配置校验 |
+| [ACP 适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) | 将会话、权限请求、文本、图像及原音送往引擎，规范化输出事件 | [运行时池](../apps/gateway/src/infrastructure/acp/acp-adapter-pool.ts) 和 [教材会话](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 共用[启动配置](../apps/gateway/src/infrastructure/turnforge/plugins.ts)和运行时选择规则 |
+| [桌面 Agent](../crates/lexdistill-agent/src/lib.rs) | 通过 TurnForge 建连和恢复会话，执行模型请求并回传流式事件、审批与停止回执 | [会话决策](../crates/lexdistill-storage/src/desktop/agent/turn.rs)由桌面学习库校验。执行进程不打开该库 |
 | [工具目录](../apps/gateway/src/runtime/router/tool-catalog.ts) | 固定任务按预设选取。普通会话只能通过显式列表缩小读取范围 | 工具可见性与写入授权分开检查。会话复用时查 [工具集合升级逻辑](../apps/gateway/src/runtime/router/session-tools.ts) |
 | [会话 MCP 桥](../apps/gateway/src/runtime/mcp/session-tool-bridge.ts) | 将本次会话的工具子集暴露给 ACP。工具执行进入注册表，关闭时撤销对应端点 | 同进程业务调用继续复用原有实现。教材按章节使用 [教材 MCP](../apps/gateway/src/modules/library/mcp)，避免跨任务或跨用户读写 |
 | [会话历史](../apps/gateway/src/runtime/acp-history/acp-conversation-ledger.ts) | 保存对话与队列信息 | 学习结果以业务事务为准。恢复聊天、恢复任务、对账业务写入分别验证 |
@@ -19,6 +20,8 @@
 
 先在自由对话完成一轮交流，再输入 `/agent`。网关根据当前会话能力和实际挂载的工具列出操作。该入口只处理用户直接发送的控制指令，题目追问仍使用自己的专题会话。
 
+主聊恢复和回退沿用本机台账中每轮保存的时间。会话与消息接口返回 Unix 毫秒，历史菜单在显示时转换为秒。旧消息缺少有效时间时不显示时钟。实时消息和题目导师在创建消息时记录时间，后续流式输出不重置起点。
+
 | 操作 | 作用与边界 |
 | --- | --- |
 | 生成中追加指令 | 限当前回合，收到运行时确认后才显示成功。不支持时可排队发送 |
@@ -28,11 +31,24 @@
 | `/agent mode ID` 与 `/agent quota` | 按当前会话列出的 ID 切换模式，或查询运行时提供的配额 |
 | `/agent trust 名称` 与 `/agent untrust` | 使用一个已挂载的只读工具替换本会话单独设置的信任列表，或清空该列表。审批策略单独设置 |
 
-[会话适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 通过 [TurnForge Controls 0.1.4](https://github.com/yitom486/turnforge/releases/tag/v0.1.4) 在网关进程内执行 Rust 编译的 WASM 控制逻辑。SDK 处理运行时协议差异，网关负责校验会话归属、工具范围和维护本地对话记录。当前接入范围不含 TurnForge 原生工作流和记忆库。
+[会话适配器](../packages/agent-runtime/src/adapters/acp/acp-adapter.ts) 继续用 `turnforge-controls 0.1.4` 核对控制指令和已注册工具。实际执行取决于本次会话声明的能力，包括追加消息、压缩、分支、回退、模式和权限切换。桌面应用独立保存对话台账、练习结果和学习证据，未启用 TurnForge 记忆库。
 
 ### 模型接入边界
 
-Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置的 `codex-native`，通过本机 Codex CLI 的原生 App Server 协议通信，应用不独立实现该协议，无需 bunx 或桥接包。插件为 experimental，需要可执行的 Codex CLI 及有效登录。请保留官方 CLI 的完整安装目录，含 `codex-code-mode-host` 等配套程序。仅复制主二进制文件可能导致启用 Code Mode 的会话失败。旧版 `codex-acp` ID 仅作迁移，未知运行时拒绝。自定义供应商通过 SDK 提供的隔离配置使用原生传输。已验证的 CLI 0.177.4 需要 Responses API，旧 chat 配置保留并拒绝启动，禁止自动改写协议或复用其他端点的密钥。其他运行时保持各自的插件。
+完整模式由 Tauri 把自身可执行文件路径交给随包 Gateway。[进程适配器](../apps/gateway/src/infrastructure/turnforge/process.ts) 以 `--agent-stdio` 启动同一程序，每个原生会话独占一个进程。该入口在加载窗口和学习库之前分流，仅处理私有标准流。独立运行 Gateway 时仍使用原有 SDK。`--review-only` 不启动 Gateway 或模型。
+
+| 场景 | 实际运行路径 |
+| --- | --- |
+| ChatGPT 和自定义 Responses | [Rust TurnForge 0.1.9](../crates/lexdistill-agent/Cargo.toml) 通过锁定的 `acp-client 0.1.4` 连接本机 Codex App Server。自定义供应商使用单独的配置目录。 |
+| 标准 ACP | Linux 和 macOS 的 Gemini、Copilot、OpenCode、OpenCode v2、Claude、Cursor、Antigravity 及默认 DeepSeek 由[受限启动器](../crates/lexdistill-agent/src/stdio.rs)运行。Windows 的插件脚本、替换了默认包的 DeepSeek 继续由 SDK 启动。 |
+| 目录、教材章节、试卷和印刷答案 | [请求前估算](../apps/gateway/src/infrastructure/acp/input-size.ts)含图片编码与帧开销的尺寸。超过 8 MiB 或达到 128 张时，目录和章节预选 SDK，试卷和印刷答案预选 AgentPools。已发请求失败时禁止自动换引擎重发。 |
+| 运行时设置 | `@yitom/acp-client@0.4.11` 提供插件注册表、代理和供应商配置。配置变更前检查活跃请求与探针。 |
+
+使用 ChatGPT 前须在本机安装完整的 Codex CLI 并登录。其他运行时需要对应命令、认证和网络。安装包不携带账号或外部模型。历史真机记录与当前[受控门禁](engineering-runbook.md#桌面-agent-门禁)分开验收。
+
+桌面请求在建连前核对账号、语种、通道、工作负载和已有绑定，建连后再次核对。恢复必须得到原线程 ID。新建、复用、替换和恢复都由本地绑定决定。模型不能通过工具参数切换学员。审批只能匹配当前连接、通道和活动回合。任务结束后撤销端点并等待在途调用排空。取消要收到停止回执并完成资源释放，迟到的正常结束不能作为已取消的证据。
+
+目录、出题与主观批改使用临时会话，仅授权当轮已发布的任务工具。例句、批量批改和图片识别禁用应用工具。成绩与试卷以业务事务为准。收尾失败时先核对本地记录，重复请求不得触发第二次写入或重新计分。
 
 网关使用官方 TypeScript SDK v2。会话和教材端点通过 SDK 的 `isLegacyRequest` 识别传输方式。2026-07-28 请求由 `createMcpHandler` 创建独立实例，2025 客户端保留初始化、重连和释放流程。两者共享工具注册、令牌及撤销逻辑。协议无状态时，应用仍然按会话授权，按章节限定教材工具。工具声明通过 Standard Schema 暴露，参数仍由业务 Zod 定义校验。
 
@@ -156,9 +172,9 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 
 固定词汇讲解对已验证的原生 ChatGPT 和 OpenCode 开放。桌面生成按钮通过 `vocabularyTarget` 指定全局词及语种，或仅指定教材行。网关验证用户与目标，绑定上下文任务和会话。只有所选目标的提交成功才确认生成完成，普通追问无需写入。原生实测覆盖 gpt-6-luna low，未逐一验证其他模型。
 
-恢复历史线程前，网关按当前连接的用户、实际通道及规范化运行时核对会话台账。选定续接时使用 restore-only，要求 SDK 确认恢复且返回原线程 ID。若新建时引擎返回已归属其他用户、通道或运行时的线程，网关撤权、解除绑定，保留原线程与学习记录。
+恢复历史线程前，网关按当前连接的用户、实际通道及规范化运行时核对会话台账。选定续接时使用 restore-only，要求运行时确认恢复且返回原线程 ID。若新建时引擎返回已归属其他用户、通道或运行时的线程，网关撤权、解除绑定，保留原线程与学习记录。
 
-交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。教材任务独占 SDK 客户端。每个工作槽只在一章内保留会话与工具修复上下文。换章时先确认旧会话释放，再轮换 MCP 服务、传输和随机地址，只有当前轮获准的工具可以执行。旧地址在任务运行中也会失效。取消等待原请求最多五秒，迟到成功、静默或中断失败均不能当作取消确认。章节事务、重试与恢复归 Gateway 管理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
+交互与教材均先设置模型，再从更新的配置表解析思考档位。设置被拒时终止请求。原生路径为当前章节单独建连，兼容路径由教材任务独占 SDK 客户端。每个工作槽只在一章内保留会话与工具修复上下文。换章时先确认旧会话释放，再轮换 MCP 服务、传输和随机地址，只有当前轮获准的工具可以执行。旧地址在任务运行中也会失效。取消等待原请求最多五秒，迟到成功、静默或中断失败均不能当作取消确认。Gateway 调度章节重试和恢复，默认桌面档案的章节写入与断点核对由 Rust 处理。供应商设置读写与本地历史目录仍使用 SDK 的 internal 入口，升级时单独复查。
 
 ### 自由导师单轮原音
 
@@ -197,7 +213,7 @@ Gateway 固定使用 `@yitom/acp-client@0.4.11`。ChatGPT 默认走 SDK 内置�
 
 ## 三、ACP 多运行时原生对接机制 (`packages/agent-runtime/src/adapters/acp`)
 
-Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Agent Client Protocol (ACP) 的外部编码/推理运行时（`codex-native`、`claude`、`opencode`、`custom` 等），并由网关 `AcpAdapterPool` 按运行时热复用会话、注入 Session MCP Tool Bridge：
+`AcpAdapterPool` 根据宿主、运行时和输入大小选择执行路径。`AcpAdapter` 将运行时能力、审批和事件映射到 Agent 契约，Gateway 负责会话 MCP 端点及业务工具。
 
 ```
 ┌──────────────────────────────────────┐          ┌──────────────────────────────────────┐
@@ -215,12 +231,12 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 ### 3.1 核心对接关键流程
 1. **Session 绑定**：
-   - 学习会话创建时，`AcpAdapter` 通过 `AcpAdapterPool` 复用温进程并建立/恢复 ACP 会话；
+   - 学习会话创建时，`AcpAdapterPool` 选择执行路径，`AcpAdapter` 负责新建或恢复。仅在绑定、工具集和运行配置匹配时复用。
    - 用户做题过程的多轮答疑挂载在同一会话或网关台账记录下，保持上下文记忆连贯。
 2. **Session MCP Tool Bridge**：
-   - `AcpAdapter` 在创建会话时通过 `SessionToolBridge` 动态挂载按轮/按会话隔离的 MCP 工具，使 Agent 按需调用 `learning.content`、`learning.progress`、`learning.submit_grade` 等工具。
+   - `AcpAdapter` 在创建会话时通过 `SessionToolBridge` 动态挂载按轮/按会话隔离的 MCP 工具，使 Agent 按需调用 `learning.content`、`learning.progress` 等工具。批改只接受本轮注册的 `learning.submit_grade.<会话 ID>`。
 3. **安全沙箱与审批拦截 (Approvals)**：
-   - 当 Agent 发起敏感工具调用时，由网关拦截并生成内部 `APPROVAL_REQUESTED`，经 Gateway 转发至前端弹出确认交互。
+   - 交互会话按策略生成 `APPROVAL_REQUESTED`。后台任务直接拒绝超出授权范围的请求。
 
 ---
 
@@ -302,7 +318,7 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 
 #### 连续导入的资源与限流边界
 
-- [章节驱动](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 复用 SDK 连接。一个工作槽同一时刻只处理一章，章内修正沿用会话。换章先释放旧会话，再换 MCP 地址及会话。关闭结果不明的槽停止接单。
+- [章节驱动](../apps/gateway/src/infrastructure/acp/chapter-driver.ts) 按当前执行路径管理原生进程或 SDK 连接。一个工作槽同一时刻只处理一章，章内修正沿用会话。换章先释放旧会话，再换 MCP 地址及会话。关闭结果不明的槽停止接单。
 - [PDF 队列](../apps/gateway/src/modules/library/application/pdf-import/pdf-chapter-queue.ts) 只预取 queueCapacity 份切片，正在处理的章节另计。共用源 PDF 的复制操作串行。轮到本章才逐页检查及备图，备图失败清理未派发文件。换章确认释放后删除上一章文件，最后一章和未领取的切片随任务回收。该上限按章计，单章页数、源文档与渲染仍会影响内存。
 - [调度器](../apps/gateway/src/modules/library/application/agentpool-textbook-runner.ts) 只在当前导入任务内停止派发。明确的 RPC 429、原生失败回合的额度错误或同会话同回合的终止限流通知与失败请求匹配时生效。忽略其他回合、SDK 正在重试的通知和错误正文中的数字。尚未发送的章节不再发起新请求，已经发出的其他章节可正常收尾。不能确认的请求保留待确认。
 
@@ -341,11 +357,11 @@ Agent Gateway 通过 `@yitom/acp-client` 与 `AcpAdapter` 统一接入兼容 Age
 - 当前网关已有 ACP 适配器池。题目生成、独立解题和跨学习者的请求须使用各自的会话。AgentPools 默认释放租约会保留工作会话，复用盲答工作线程时可能看到原键。禁止将出题会话直接交给解题任务。仅共享进程时仍需明确重置会话，核对取消确认、失败清理与请求回执。
 - [共享进程的取消路径](https://github.com/yitom486/agentpools/blob/v0.1.11/crates/agentpools-acp-engine/src/shared_process.rs#L585-L634)在发出取消后，原请求返回与取消等待到期均可能返回 `Cancelled`。后者不能证明执行已经停止。应先在上游区分停止已确认与未确认，隔离未确认的租约，并测试同进程其他任务不受连带影响。不能把该状态直接映射为本项目的取消成功。
 - Dawnsight 的 `apps/desktop/src-tauri/src/agent_pool.rs` 可参考其按任务创建池、固定模型与推理深度、限制队列的做法。未来优先在同一本教材的连续章节上试验。评测同一组材料的排队、耗时、峰值内存、取消释放、隔离和进程故障影响。确认收益和跨平台安装后再决定是否替换现有调度层。
-- 本轮保持 `@yitom/acp-client` 与 `codex-native`，未新增运行时依赖。
+- 以上为 AgentPools 评估时的结论。当前路径见[模型接入边界](#模型接入边界)。
 
 ### AgentPools 0.2.0 与原生试卷识别
 
-[上游 v0.2.0](https://github.com/yitom486/agentpools/actions/runs/50017816577) 已发布。网关锁定 npm 主包与五个平台包。构建时由 [inline-import-pool](../apps/gateway/scripts/inline-import-pool.ts) 核对版本并静态嵌入当前平台扩展。运行时仅原生试卷调用 [pdfImportAdapter](../apps/gateway/src/infrastructure/acp/import-pool.ts)，以当前网关可执行文件的 `--acp-engine` 入口启动锁定的 `@yitom/acp-client` 0.4.9。引擎入口只处理标准输入输出协议，不启动 HTTP 和学习库。开发态由 Bun 直接启动同一 SDK 入口。
+[上游 v0.2.0](https://github.com/yitom486/agentpools/actions/runs/50017816577) 已发布。网关锁定 npm 主包与五个平台包。构建时由 [inline-import-pool](../apps/gateway/scripts/inline-import-pool.ts) 核对版本并静态嵌入当前平台扩展。超出原生输入预算或没有桌面宿主时，试卷与印刷答案通过 [pdfImportAdapter](../apps/gateway/src/infrastructure/acp/import-pool.ts)，以当前网关可执行文件的 `--acp-engine` 入口启动锁定的 `@yitom/acp-client` 0.4.11。引擎入口只处理标准输入输出协议，不启动 HTTP 和学习库。开发态由 Bun 直接启动同一 SDK 入口。
 
 每次只给一个原生工作进程一组预览过的页图。开启临时会话、只读沙箱并禁用应用工具，按选择设置并核对模型和思考深度。仅完整结束且资源释放成功的结果进入后续验证。截止时间由 `runIsolatedText` 负责，中断需原请求返回取消事件。引擎崩溃、晚到成功与无回执均不自动重试。人工审核、页组恢复与幂等仍归题库服务。其他运行时、教材章节、聊天和出题保留各自路径。批量并发尚未启用。
 

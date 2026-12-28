@@ -5,6 +5,7 @@ import { usePipelineJobStore } from '../../stores/usePipelineJobStore.js';
 import { useTocModel } from '../toc/useTocModel.js';
 
 interface SmartImportInput {
+  userId: string;
   path: string;
   traceId: string;
   language: string;
@@ -16,7 +17,7 @@ interface SmartImportInput {
 
 export function useSmartTextbookImport(input: SmartImportInput) {
   const toc = useTocModel();
-  const { mutate, reset, data, isPending } = useExtractTocWithLlmMutation();
+  const { mutate, reset, data, isPending } = useExtractTocWithLlmMutation(input.userId);
   const request = useRef<AbortController | null>(null);
   const { path, traceId, language } = input;
   useLayoutEffect(() => {
@@ -25,7 +26,7 @@ export function useSmartTextbookImport(input: SmartImportInput) {
       request.current?.abort();
       request.current = null;
     };
-  }, [path, language, reset]);
+  }, [path, language, input.userId, reset]);
 
   const start = () => {
     if (request.current || !input.enabled || !path) return;

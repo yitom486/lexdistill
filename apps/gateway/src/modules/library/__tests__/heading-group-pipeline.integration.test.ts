@@ -47,7 +47,7 @@ it('一级标题保存重开、真实 PDF 切片、MCP 工具及事务使用同�
     expect(saved.totalEntries).toBe(4);
     expect(saved.entries.filter(entry => !entry.parentId).map(entry => entry.endPage)).toEqual([2, 4, 6, undefined]);
     repo.getRawDb().close(); repo = new DrizzleLearnerRepository(dbPath);
-    const slots = await repo.listTextbookLessonSlots(saved.documentId);
+    const slots = await repo.listTextbookLessonSlots(saved.documentId, 'owner');
     if (!slots.ok) throw slots.error;
     expect(slots.value.map(slot => slot.lessonId)).toEqual(['child-a', 'root-b', 'root-c', 'root-d']);
     const restored = slots.value.flatMap(slot => slot.tocEntries ?? []);
@@ -97,7 +97,7 @@ it('一级标题保存重开、真实 PDF 切片、MCP 工具及事务使用同�
     expect([...new Set(progress.map(event => event.id))].sort()).toEqual(['child-a', 'root-b', 'root-c', 'root-d']);
     expect(progress.every(event => event.total === 4)).toBe(true);
     expect(harness.driver.finishes).toHaveLength(2);
-    const stats = await repo.getTextbookAssetStats(saved.documentId);
+    const stats = await repo.getTextbookAssetStats(saved.documentId, 'owner');
     expect(stats.ok && stats.value).toMatchObject({ lessons: 4, readyLessons: 4, vocab: 4, grammar: 4, exercises: 4, lines: 4 });
   } finally {
     repo.getRawDb().close(); Bun.gc(true);

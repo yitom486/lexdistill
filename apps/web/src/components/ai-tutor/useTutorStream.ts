@@ -13,7 +13,7 @@ export interface TutorStreamMessage {
   id: string;
   sender: 'ai' | 'user';
   text: string;
-  timestamp: string;
+  createdAt: number;
   isStreaming?: boolean;
   reasoning?: string;
   /** 本轮 AI 输出来源（网关结构化执行摘要）：直出 / 本地回退 / 未请求模型 */
@@ -196,9 +196,10 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
       sound.playClick();
       setIsTyping(true);
       activeStreamMsgIdRef.current = msg.id;
+      const createdAt = Date.now();
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === msg.id ? { ...m, text: '', isStreaming: true, offline: false, failed: false } : m
+          m.id === msg.id ? { ...m, createdAt, text: '', isStreaming: true, offline: false, failed: false } : m
         )
       );
       attachStreamToMessage(msg.id, msg.retryInput, 'EXPLAIN');

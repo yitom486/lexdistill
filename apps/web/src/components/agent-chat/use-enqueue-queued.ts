@@ -28,9 +28,10 @@ export function useEnqueueQueued({
     }
     sound.playClick();
     setInput('');
+    const createdAt = Date.now();
     setMessages((prev) => [
       ...prev,
-      { id: `queue_${Date.now()}`, role: 'user', text: `排队：${text}` },
+      { id: `queue_${createdAt}`, createdAt, role: 'user', text: `排队：${text}` },
     ]);
     queueMessage.mutate(
       { sessionId: coachThreadId, message: text },

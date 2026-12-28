@@ -1,4 +1,4 @@
-import { usePipelineProgress, stageLabels } from './usePipelineProgress.js';
+import { usePipelineProgress } from './usePipelineProgress.js';
 import { useState } from 'react';
 import type { TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
 import { 
@@ -31,7 +31,7 @@ export function TextbookPipelineProgress({ job, onRecheck, onClose, onReset }: P
   const [viewMode, setViewMode] = useState<'workers' | 'chapters'>('workers');
   const [selectedWorker, setSelectedWorker] = useState<WorkerStatusInfo | null>(null);
 
-  const { slots, cancel, cancellingRef, monitorQuery, allEvents, directory, tasks, slotMap, workers, activeWorkerCount } = usePipelineProgress(job);
+  const { progress, cancel, cancellingRef, allEvents, directory, tasks, workers, activeWorkerCount } = usePipelineProgress(job);
 
   return (
     <section className="space-y-5 rounded-2xl border border-line bg-surface p-6 text-ink shadow-sm">
@@ -193,7 +193,14 @@ export function TextbookPipelineProgress({ job, onRecheck, onClose, onReset }: P
         </div>
       )}
 
-      {viewMode === 'chapters' && (
+      {viewMode === 'chapters' && progress.isPending && <p role="status">
+        {job.documentId ? '正在读取章节…' : '等待建立教材目录…'}
+      </p>}
+      {viewMode === 'chapters' && progress.isError && <div role="alert">
+        {progress.data ? '章节刷新失败，保留上次读取的进度。' : '章节进度读取失败。'}
+        <Button variant="outline" size="sm" onClick={() => void progress.refetch()}>重新读取章节</Button>
+      </div>}
+      {viewMode === 'chapters' && progress.data && (
         <TextbookPipelineChapterTable
           job={job}
           tasks={tasks}

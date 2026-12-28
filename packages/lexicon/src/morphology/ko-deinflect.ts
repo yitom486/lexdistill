@@ -31,7 +31,7 @@ interface SuffixRule {
   note: string;
 }
 
-const SUFFIX_RULES: SuffixRule[] = (() => {
+export const SUFFIX_RULES: SuffixRule[] = (() => {
   const rules: SuffixRule[] = [];
   const add = (suffix: string, replace: string, note: string) => {
     rules.push({ suffix, replace, note });
@@ -112,7 +112,7 @@ interface PrefixRule {
 }
 
 /** 否定前缀（안/못 + 可选空格；剥离后 BFS 继续）。 */
-const PREFIX_RULES: PrefixRule[] = [
+export const PREFIX_RULES: PrefixRule[] = [
   { prefix: '안 ', note: '否定' },
   { prefix: '못 ', note: '否定' },
   { prefix: '안', note: '否定' },
@@ -178,7 +178,7 @@ function irregularHits(word: string): JamoHit[] {
   // 过去 ㅆ：갔→가（终声 ㅆ 脱落）
   if (last.jong === 'ㅆ') {
     const bare = composeSyllable(last.cho, last.jung, '');
-    if (bare) hits.push({ stemTail: [prefix + bare], note: '过去时' });
+    if (bare) hits.push({ stemTail: [word.slice(0, -1) + bare], note: '过去时' });
   }
 
   if (prev) {

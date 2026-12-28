@@ -1,13 +1,10 @@
 import { Hono } from 'hono';
 import { validator } from 'hono/validator';
 import { BusinessError, isOk } from '@lexdistill/shared';
-import { parseTextbookAST } from '@lexdistill/document-model';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import type { RouteDeps } from '../../../composition/gateway-deps.js';
-import { buildTextbookLessonQuestions, canQuizDocument } from '../application/textbook-lesson-quiz.js';
-import { normalizeTrackLanguage } from '@lexdistill/shared';
 
-type Dependencies = RouteDeps<'getDocumentById' | 'collectPracticeQuestions'>;
+type Dependencies = RouteDeps<'quizQuestions' | 'collectPracticeQuestions'>;
 
 /**
  * 教材本课真出题：POST /api/textbook-quiz/:userId { documentId, lessonId, count? }。
@@ -35,56 +32,22 @@ export function createTextbookQuizRoutes(deps: Dependencies) {
             new BusinessError('E_INVALID_INPUT', '请指定教材与课次', 'VALIDATION')
           );
         }
-        const got = await deps.repo.getDocumentById(documentId);
-        if (!isOk(got)) return formatBusinessErrorResponse(c, got.error);
-        const doc = got.value;
-        // 自有文档或公共课程资产（种子教材）可出题；别人的私档不行。
-        if (!doc || !canQuizDocument(doc, userId)) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_NOT_FOUND', '未找到指定的教材或文档', 'LEARNER_STATE')
-          );
-        }
-        if (!doc.astJson) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '该文档没有结构化课文，无法出题', 'VALIDATION')
-          );
-        }
-        let astRaw: unknown;
-        try {
-          astRaw = JSON.parse(doc.astJson);
-        } catch {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_INVALID_INPUT', '该文档课文结构已损坏，无法出题', 'VALIDATION')
-          );
-        }
-        const parsed = parseTextbookAST(astRaw);
-        if (!parsed.ok) return formatBusinessErrorResponse(c, parsed.error);
-        const lesson = parsed.value.lessons.find((l) => l.id === lessonId);
-        if (!lesson) {
-          return formatBusinessErrorResponse(
-            c,
-            new BusinessError('E_NOT_FOUND', '该教材没有这一课', 'LEARNER_STATE')
-          );
-        }
-        const language = normalizeTrackLanguage(doc.language);
-        const built = buildTextbookLessonQuestions(lesson, count, language);
-        if (!isOk(built)) return formatBusinessErrorResponse(c, built.error);
+        const built = await deps.repo.quizQuestions({ userId, documentId, chapterId: lessonId }, count);
+        if (!built.ok) return formatBusinessErrorResponse(c, built.error);
+        const { questions, bookTitle, lessonTitle } = built.value;
         const collected = await deps.repo.collectPracticeQuestions({
           userId,
-          title: `《${parsed.value.title}》${lesson.title}专属测评`,
+          title: `《${bookTitle}》${lessonTitle}专属测评`,
           intent: 'GENERATE_QUIZ',
-          questions: built.value,
+          questions,
           sourceRef: `${documentId}/${lessonId}`,
         });
         if (!isOk(collected)) return formatBusinessErrorResponse(c, collected.error);
         return c.json({
-          questions: built.value,
+          questions,
           collectionId: collected.value.collection.id,
-          bookTitle: parsed.value.title,
-          lessonTitle: lesson.title,
+          bookTitle,
+          lessonTitle,
         });
       } catch (e) {
         return formatBusinessErrorResponse(c, e, 'textbookLessonQuiz');

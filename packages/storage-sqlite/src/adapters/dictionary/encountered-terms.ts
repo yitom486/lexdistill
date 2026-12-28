@@ -293,13 +293,9 @@ export async function listEncounteredTerms(
 }
 
 interface HistoryBackfillRow {
-  query: string;
-  top_entry_id: string | null;
-  headword: string | null;
+  headword: string;
   reading: string | null;
-  n: number;
-  first_at: string;
-  last_at: string;
+  created_at: string;
 }
 
 /**
@@ -322,63 +318,51 @@ export async function backfillEncounteredTermsFromHistory(
     return err(new BusinessError('E_INVALID_INPUT', 'language 必须为 ja/en/ko', 'VALIDATION'));
   }
   try {
-    const groups = deps.sqlite
-      .query(
-        `SELECT h.query AS query, h.top_entry_id AS top_entry_id,
-                e.headword AS headword, e.reading AS reading,
-                COUNT(*) AS n, MIN(h.created_at) AS first_at, MAX(h.created_at) AS last_at
-         FROM dictionary_search_history h
-         LEFT JOIN local_dictionary_entries e ON e.id = h.top_entry_id
-         WHERE h.user_id = ? AND h.language = ?
-         GROUP BY h.query, h.top_entry_id, e.headword, e.reading`
-      )
-      .all(uid, language) as HistoryBackfillRow[];
-    let terms = 0;
-    let occurrences = 0;
     const tx = deps.sqlite.transaction(() => {
-      for (const g of groups) {
-        const headword = (g.headword ?? g.query).trim().slice(0, 64);
+      const history = deps.sqlite.query<HistoryBackfillRow, [string, string]>(
+        `SELECT COALESCE(e.headword, h.query) AS headword, e.reading, h.created_at
+         FROM dictionary_search_history h
+         LEFT JOIN local_dictionary_entries e ON e.id = h.top_entry_id AND e.language = h.language
+         WHERE h.user_id = ? AND h.language = ? ORDER BY h.created_at, h.rowid`
+      ).all(uid, language);
+      const groups = new Map<string, {
+        headword: string; reading: string; n: number; first: string; last: string;
+      }>();
+      for (const row of history) {
+        const headword = row.headword.trim().slice(0, 64);
         if (!headword) continue;
-        const reading = (g.reading ?? '').trim().slice(0, 64);
-        const termKey = buildTermKey(headword, reading);
-        const existing = deps.sqlite
-          .query(
-            'SELECT term_key AS term_key FROM encountered_terms WHERE user_id = ? AND language = ? AND term_key = ?'
-          )
-          .get(uid, language, termKey) as { term_key: string } | null;
-        if (!existing) {
-          deps.sqlite
-            .query(
-              `INSERT INTO encountered_terms
-                 (user_id, language, term_key, headword, reading, status,
-                  exposure_count, lookup_count, read_count,
-                  first_seen_at, last_seen_at, flashcard_id)
-               VALUES (?, ?, ?, ?, ?, 'new', ?, 1, 0, ?, ?, NULL)`
-            )
-            .run(
-              uid,
-              language,
-              termKey,
-              headword,
-              reading ? reading : null,
-              g.n,
-              g.first_at,
-              g.last_at
-            );
-          terms += 1;
+        const reading = (row.reading ?? '').trim().slice(0, 64);
+        const key = buildTermKey(headword, reading);
+        const group = groups.get(key);
+        if (group) {
+          group.n++;
+          group.last = row.created_at;
+        } else {
+          groups.set(key, { headword, reading, n: 1, first: row.created_at, last: row.created_at });
         }
-        deps.sqlite
-          .query(
-            `INSERT INTO term_occurrences
-               (id, user_id, language, term_key, source, document_id, quote, created_at)
-             VALUES (?, ?, ?, ?, 'lookup', NULL, NULL, ?)`
-          )
-          .run(generateId('tocc'), uid, language, termKey, g.last_at);
-        occurrences += 1;
       }
+      let terms = 0;
+      for (const [key, g] of groups) {
+        const exists = deps.sqlite.query(
+          'SELECT 1 FROM encountered_terms WHERE user_id = ? AND language = ? AND term_key = ?'
+        ).get(uid, language, key);
+        if (exists) continue;
+        const inserted = deps.sqlite.query(
+          `INSERT INTO encountered_terms
+           (user_id, language, term_key, headword, reading, status, exposure_count, lookup_count,
+            read_count, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, 'new', ?, 1, 0, ?, ?)`
+        ).run(uid, language, key, g.headword, g.reading || null, g.n, g.first, g.last);
+        const audit = deps.sqlite.query(
+          `INSERT INTO term_occurrences (id, user_id, language, term_key, source, created_at)
+           VALUES (?, ?, ?, ?, 'lookup', ?)`
+        ).run(generateId('tocc'), uid, language, key, g.last);
+        if (inserted.changes !== 1 || audit.changes !== 1) throw new Error('回填未完整写入');
+        terms++;
+      }
+      return { terms, occurrences: terms };
     });
-    tx();
-    return ok({ terms, occurrences });
+    return ok(tx.immediate());
   } catch (error) {
     return err(
       translateToBusinessError(error, {

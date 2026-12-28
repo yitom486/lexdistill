@@ -1,3 +1,5 @@
+import { modeName } from './assessment-labels.js';
+import { OfflinePaperReview, ReviewDetails } from './AssessmentDetails.js';
 import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useState } from 'react';
@@ -14,7 +16,7 @@ import { CoachPanel } from './CoachPanel.js';
 import { DraftComparison, assistance } from './DraftComparison.js';
 import { usePaperDraft } from './usePaperDraft.js';
 
-export const modeName = { check: '英语阅读小测', practice: '题库练习', exam: '模拟考试' };
+
 
 export function AssessmentPaperView({ scope, id, ordinal }: { scope: AssessmentScope; id: string; ordinal: number }) {
   const query = useAssessmentPaper(scope, id);
@@ -23,12 +25,14 @@ export function AssessmentPaperView({ scope, id, ordinal }: { scope: AssessmentS
     <Button variant="ghost" size="sm" onClick={() => nav.go(null)}><ArrowLeft className="size-4" />返回题库</Button>
     {query.isPending && <p role="status">正在读取试卷…</p>}
     {query.isError && <p role="alert">试卷读取失败。{query.error.message}<Button variant="outline" onClick={() => void query.refetch()}>重试</Button></p>}
-    {query.isSuccess && <Paper key={query.data.id} paper={query.data} ordinal={ordinal} reload={() => void query.refetch()} />}
+    {query.isSuccess && <PaperEditor key={query.data.id} paper={query.data} ordinal={ordinal} reload={() => void query.refetch()} />}
   </section>;
 }
 
-function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: number; reload: () => void }) {
-  const nav = useAssessmentNavigation(paper);
+export function PaperEditor({ paper, ordinal, reload, onLocalOpen }: {
+  paper: AssessmentPaper; ordinal: number; reload: () => void; onLocalOpen?: (id: string) => void;
+}) {
+  const nav = useAssessmentNavigation(paper, onLocalOpen);
   const [index, setIndex] = useState(() => paper.items[ordinal] ? ordinal : 0);
   useTutorQuestionBoundary(JSON.stringify([paper.id, index]));
   const { input, answer, update, submit, save, writeFailed, dirty, complete, conflict, resolve } = usePaperDraft(paper);
@@ -39,6 +43,18 @@ function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: nu
   const key = (i: number) => String.fromCharCode(65 + i);
   const count = input.answers.filter(a => a.trim()).length;
 
+  const repeat = reviewed && paper.mode === 'check' && <div className="flex flex-wrap items-center gap-2">
+    {paper.items.some(q => q.state !== 'approved')
+      ? <p className="text-sm text-ink-muted">原卷有题目已停用，请改用新材料。</p>
+      : <Button variant="outline" disabled={nav.open.isPending} onClick={() => nav.check(paper.id)}><RotateCcw className="size-4" />重做本卷</Button>}
+    {!onLocalOpen && <Button onClick={nav.report}>查看下次复测建议</Button>}
+    {nav.open.isError && <p role="alert" className="text-sm text-destructive">{nav.open.error.message} 请核对是否有未交卷的阅读小测。</p>}
+  </div>;
+  if (onLocalOpen && paper.status === 'submitted') return <>
+    {conflict && <DraftComparison paper={paper} local={conflict} resolve={resolve} />}
+    <OfflinePaperReview paper={paper} />
+    {repeat}
+  </>;
   return <article className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -79,11 +95,8 @@ function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: nu
         </ToggleGroupItem>)}
       </ToggleGroup> : <Input key={index} aria-label="我的答案" label="我的答案" maxLength={500} disabled={disabled}
         value={input.answers[index] ?? ''} onChange={value => answer(index, value)} />}
-      {result && <div className="space-y-2 rounded-xl bg-surface-dim p-4 text-sm leading-6 text-ink-soft">
-        <p className="break-words font-semibold">{result.correct ? '回答正确' : '再核对一下'} · 我的答案 {paper.answers[index]} · 参考答案 {result.answer}</p>
-        {result.variants && <p className="break-words">还接受 {result.variants.join('、')}</p>}
-        {result.evidence?.quote && <p className="break-words text-ink-muted">原文依据 · {result.evidence.quote}</p>}
-        <p className="whitespace-pre-wrap break-words">{result.explanation}</p>
+      {reviewed && result && <div className="space-y-2 rounded-xl bg-surface-dim p-4 text-sm leading-6 text-ink-soft">
+        <ReviewDetails paper={paper} index={index} />
         <Button variant="outline" size="sm" onClick={() => useStudySessionStore.getState().openTutor({
           id: JSON.stringify([paper.id, index]), questionType: assessmentTutorType(item),
           questionText: item.prompt, passage: item.passage ?? undefined,
@@ -116,14 +129,10 @@ function Paper({ paper, ordinal, reload }: { paper: AssessmentPaper; ordinal: nu
         <Button variant="outline" disabled={disabled || !dirty} onClick={() => submit('draft')}><Save className="size-4" />保存草稿</Button>
         <Button disabled={disabled || !complete} onClick={() => submit('submit')}>交卷并查看解析</Button>
       </div>
-      {save.isError && !conflict && <p role="alert" className="text-sm text-destructive">保存未确认。{save.error.message}
+      {save.isError && !conflict && (dirty || save.variables.action === 'submit') && <p role="alert" className="text-sm text-destructive">保存未确认。{save.error.message}
         <Button variant="outline" onClick={reload}>核对回执</Button></p>}
     </div>}
     {reviewed && <CoachPanel paper={paper} />}
-    {reviewed && paper.mode === 'check' && <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" disabled={nav.open.isPending} onClick={() => nav.check(paper.id)}><RotateCcw className="size-4" />重做本卷</Button>
-      <Button onClick={nav.report}>查看下次复测建议</Button>
-      {nav.open.isError && <p role="alert" className="text-sm text-destructive">{nav.open.error.message}</p>}
-    </div>}
+    {repeat}
   </article>;
 }

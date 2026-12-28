@@ -12,7 +12,14 @@ import type {
   RecordReadingExposuresInput,
 } from '@lexdistill/storage-sqlite';
 import type { TermExampleItem } from './application/term-examples.js';
+import type { DictionaryLookupInput } from './tools/dictionary-lookup-tool.js';
+import type { LearningEncountersOutput } from './tools/learning-encounters-tool.js';
 import type { WordlistGroup } from '@lexdistill/storage-sqlite';
+
+export interface DictionaryTools {
+  lookup(input: DictionaryLookupInput, actionId: string): Promise<Result<LocalDictionaryEntry[], BusinessError>>;
+  hot(language: TargetLanguage, minExposures: number, limit: number): Promise<Result<LearningEncountersOutput, BusinessError>>;
+}
 
 /**
  * M1-2 词典（lexicon）领域仓储能力契约。
@@ -23,6 +30,7 @@ import type { WordlistGroup } from '@lexdistill/storage-sqlite';
  * - 不含 raw 句柄（`getRawDb` 等留在实现类，M4 再收敛）。
  */
 export interface LexiconRepository {
+  dictionaryBridge?(userId: string): DictionaryTools | undefined;
   searchLocalDictionary(
     language: TargetLanguage,
     query: string,
@@ -30,7 +38,8 @@ export interface LexiconRepository {
   ): Promise<Result<LocalDictionaryEntry[], BusinessError>>;
   collectDictionaryEntry(
     userId: string,
-    entryId: string
+    entryId: string,
+    requestId?: string
   ): Promise<Result<DictionaryEntryCollection, BusinessError>>;
   recordDictionarySearch(
     userId: string,
@@ -61,7 +70,8 @@ export interface LexiconRepository {
   ): Promise<Result<{ recorded: number; skipped: boolean }, BusinessError>>;
   getTermExamples(
     input: { language: string; headword: string; reading?: string; meanings: string[] },
-    adapter?: AgentAdapter | undefined
+    adapter?: AgentAdapter | undefined,
+    signal?: AbortSignal
   ): Promise<Result<TermExampleItem[], BusinessError>>;
   listWordlists(
     userId: string,

@@ -47,7 +47,9 @@ it('后台任务防重与阶段广播对应实际 SQLite 提交，取消后关�
     const duplicate = registry.start(repo, input);
     expect(duplicate.ok && duplicate.value.jobId).toBe(start.value.jobId);
     const stages: string[] = [];
+    const terminal: string[] = [];
     unsubscribe = registry.subscribe(start.value.jobId, snapshot => {
+      if (snapshot.status !== 'running') terminal.push(snapshot.status);
       if (snapshot.currentStage) stages.push(snapshot.currentStage);
     });
     await saved.promise;
@@ -55,12 +57,19 @@ it('后台任务防重与阶段广播对应实际 SQLite 提交，取消后关�
     expect(registry.get(start.value.jobId)?.successfulLessons).toBe(0);
     expect(harness.driver.asks).toHaveLength(0);
     expect(stages).not.toContain('saving'); expect(stages).toContain('extracting');
-    const stats = await repo.getTextbookAssetStats('job-book');
+    const stats = await repo.getTextbookAssetStats('job-book', 'owner');
     expect(stats.ok && stats.value.readyLessons).toBe(0); expect(stats.ok && stats.value.lines).toBe(0);
-    const cancelled = registry.cancel(start.value.jobId);
-    expect(cancelled.ok && cancelled.value.status).toBe('cancelled');
+    const cancelling = registry.cancel(start.value.jobId);
+    expect(registry.getActive('owner')?.jobId).toBe(start.value.jobId);
+    const pending = registry.start(repo, input);
+    expect(pending.ok && pending.value.jobId).toBe(start.value.jobId);
+    expect(terminal).toEqual([]);
     release.resolve();
+    const cancelled = await cancelling;
+    expect(cancelled.ok && cancelled.value.status).toBe('cancelled');
+    expect(terminal).toEqual(['cancelled']);
     await registry.shutdown();
+    expect(registry.start(repo, input).ok).toBe(false);
     expect(cancels.length).toBeGreaterThan(0);
     expect(driver.finishes).toHaveLength(1);
     expect(closes).toBe(1);

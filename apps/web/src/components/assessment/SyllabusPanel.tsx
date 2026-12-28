@@ -1,4 +1,4 @@
-import { assessmentLanguage, questionKind, questionLabel, skillLabel } from './assessment-labels.js';
+import { assessmentLanguage, questionKind, skillLabel } from './assessment-labels.js';
 import { useState } from 'react';
 import { generateId } from '@lexdistill/shared';
 import { generationSlots, matchesSyllabusSlot } from '@lexdistill/learning';
@@ -11,7 +11,7 @@ import { Button } from '../ui/button.js';
 import { ModelPicker, useTaskModel } from '../TaskModelPicker.js';
 import { ModelTaskStatus } from './ModelTaskStatus.js';
 import { PendingReview } from './PendingReview.js';
-import { SyllabusEditor } from './SyllabusEditor.js';
+import { CoverageDetails, SyllabusEditor } from './SyllabusEditor.js';
 import { useSyllabusForm } from './useSyllabusForm.js';
 
 type Form = ReturnType<typeof useSyllabusForm>;
@@ -55,15 +55,7 @@ function Coverage({ form, scope }: { form: Form; scope: AssessmentScope }) {
   const slots = generationSlots(p);
   const waiting = form.pending.data?.items.some(q => slots.some(r => matchesSyllabusSlot(r, q.content)));
   return <section className="surface-card space-y-4 rounded-2xl p-5" aria-label="覆盖清单">
-    <h3 className="font-semibold">已覆盖 {p.total - p.missing} / {p.total} 题 · 总分 {p.totalPoints}</h3>
-    {p.rows.map((r,i) => <div className="space-y-1 break-all" key={i}>
-      <p className="text-sm font-medium">{skillLabel(r.skillId)} · {questionKind[r.type]} · {r.level || '不限级别'}
-        {' · '}{r.matches.length} / {r.count} 题{r.missing > 0 && <span className="text-accent-ink"> · 缺 {r.missing} 题</span>}</p>
-      {r.matches.map(m => <p key={m.originId} className="text-xs leading-5 text-ink-muted">
-        {m.label} · {questionLabel(m.sourceKind, m.originId, m.externalId)} · 第 {m.revision} 版 · {m.openedBefore ? '旧材料' : '未开卷'}</p>)}
-    </div>)}
-    {!p.missing && <Button disabled={form.busy} onClick={form.open}>按大纲开卷</Button>}
-    {form.nav.open.isError && <p role="alert" className="text-sm text-destructive">{form.nav.open.error.message} 请在我的试卷中核对。</p>}
+    <CoverageDetails form={form} />
     {p.missing > 0 && <p className="text-sm leading-6 text-ink-soft">补齐后才能开卷。可以导入文件、调整大纲或确认由 AI 补题。</p>}
     {waiting && <p className="text-sm text-accent-ink">请先审核下方题目。</p>}
     {!!p.missing && !waiting && form.pending.isSuccess && (prepare

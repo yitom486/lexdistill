@@ -31,7 +31,7 @@ describe('简单工具纠错与运行故障隔离',()=>{
    }]]));
    const result=await env.repo.executeTextbookPipeline({...input(),...harness.extra});
    expect(result.ok&&result.value.successfulLessons).toBe(repair?1:0);
-   const stats=await env.repo.getTextbookAssetStats('book');expect(stats.ok&&stats.value.readyLessons).toBe(repair?1:0);
+   const stats=await env.repo.getTextbookAssetStats('book', 'owner');expect(stats.ok&&stats.value.readyLessons).toBe(repair?1:0);
   }
  });
  it('数据库暂忙只重试内容保存，不重新调用模型，多个失败批次都保留',async()=>{

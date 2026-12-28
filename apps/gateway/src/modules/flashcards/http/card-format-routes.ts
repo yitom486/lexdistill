@@ -1,10 +1,9 @@
 import type { FlashcardsRepository } from '../../../infrastructure/repositories/flashcards.js';
 import { Hono } from 'hono';
-import { isOk } from '@lexdistill/shared';
-import type { AnkiCardFormat } from '@lexdistill/flashcards';
+import { BusinessError, isOk } from '@lexdistill/shared';
 import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.js';
 import { narrowSaveCardFormatInput } from '@lexdistill/storage-sqlite';
-import { narrowCardSourceEntry } from '../application/card-preview.js';
+import { narrowCardSourceEntry, narrowInlineFormat } from '../application/card-preview.js';
 import { toDetachedArrayBuffer } from './response-bytes.js';
 import type { GatewayDeps } from '../../../composition/gateway-deps.js';
 
@@ -57,11 +56,13 @@ export function createCardFormatRoutes(deps: GatewayDeps<FlashcardsRepository>) 
               'cardPreview'
             );
           }
+          const inlineFormat = body?.inlineFormat ? narrowInlineFormat(body.inlineFormat) : undefined;
+          if (body?.inlineFormat !== undefined && !inlineFormat) {
+            return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT','请检查模板草稿字段。','VALIDATION',false),'cardPreview');
+          }
           const res = await deps.repo.previewCardFormat({
             ...(typeof body?.formatId === 'string' ? { formatId: body.formatId } : {}),
-            ...(body?.inlineFormat && typeof body.inlineFormat === 'object'
-              ? { inlineFormat: body.inlineFormat as AnkiCardFormat }
-              : {}),
+            ...(inlineFormat ? {inlineFormat} : {}),
             entry,
           });
           if (isOk(res)) return c.json(res.value);

@@ -4,6 +4,7 @@ import {
   type AssessmentContent, type AssessmentProvenance, type TargetLanguageCode,
 } from '@lexdistill/protocol';
 import { assessmentOrigins as origins, assessmentVersions as versions } from '@lexdistill/storage-sqlite';
+import { normalizedAssessmentText as normalized } from '@lexdistill/learning';
 import { BusinessError } from '@lexdistill/shared';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
@@ -22,10 +23,6 @@ export function corrupt(): never {
 
 function originId(scope: Scope, sourceKey: string, externalId: string, revision: number, versionId: string) {
   return evidenceHash(scope.userId, scope.language, sourceKey, externalId, revision, versionId);
-}
-
-export function normalized(text: string) {
-  return text.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
 }
 
 export function materialId(scope: Scope, text: string) {

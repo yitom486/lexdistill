@@ -12,13 +12,10 @@ import type { TutorStreamMessage } from './useTutorStream.js';
  */
 export function adaptTutorMessages(messages: TutorStreamMessage[]): YitomChatMessage[] {
   const out: YitomChatMessage[] = [];
-  const now = Date.now();
-  const stamp = (index: number) => now - (messages.length - index) * 1000;
-
-  messages.forEach((message, index) => {
-    const base = stamp(index);
+  messages.forEach((message) => {
+    const { createdAt } = message;
     if (message.sender === 'user') {
-      out.push({ id: message.id, role: 'user', text: message.text, createdAt: base });
+      out.push({ id: message.id, role: 'user', text: message.text, createdAt });
       return;
     }
 
@@ -28,7 +25,7 @@ export function adaptTutorMessages(messages: TutorStreamMessage[]): YitomChatMes
         role: 'thought',
         text: message.reasoning.trim(),
         streaming: Boolean(message.isStreaming && !message.text.trim()),
-        createdAt: base,
+        createdAt,
       });
     }
 
@@ -39,7 +36,7 @@ export function adaptTutorMessages(messages: TutorStreamMessage[]): YitomChatMes
       role: 'agent',
       text,
       streaming: Boolean(message.isStreaming),
-      createdAt: base + 1,
+      createdAt,
     });
   });
 

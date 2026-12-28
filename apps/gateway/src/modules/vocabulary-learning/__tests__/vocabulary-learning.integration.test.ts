@@ -103,6 +103,43 @@ describe('vocabulary.learning context/submit', () => {
     expect(db.query('SELECT learning_version FROM global_vocabulary WHERE id=?').get(schoolId)).toEqual({ learning_version: 1 });
   });
 
+  it('rejects a textbook row reassigned after context was issued', async () => {
+    const { repo } = await seed();
+    const { context, submit } = tools(repo);
+    const db = repo.getRawDb();
+    const school = await wordId(repo, '学校');
+    const cat = await wordId(repo, '猫');
+    const row = db.query<{id:string},[string]>('SELECT id FROM textbook_vocabulary WHERE vocabulary_id=?').get(school);
+    if (!row) throw new Error('missing school row');
+    const task = await context.execute({language:'ja', vocabularyId:school, textbookVocabularyId:row.id}, CTX);
+    if (!task.ok) throw task.error;
+    db.run("DELETE FROM textbook_vocabulary WHERE vocabulary_id=?", [cat]);
+    db.run("UPDATE textbook_vocabulary SET vocabulary_id=? WHERE id=?", [cat,row.id]);
+    const saved = await submit.execute({taskId:task.value.task.taskId,content:CONTENT}, CTX);
+    expect(saved.ok).toBeFalse();
+    expect(db.query('SELECT learning_version,learning_json FROM textbook_vocabulary WHERE id=?').get(row.id))
+      .toEqual({learning_version:0,learning_json:null});
+  });
+
+  it('取消回合后不会签发任务或提交讲解，异步读取期间取消也生效', async () => {
+    const { repo } = await seed();
+    const { context, submit } = tools(repo);
+    const input = { vocabularyId: await wordId(repo, '学校'), language: 'ja' as const };
+    const task = await context.execute(input, CTX);
+    if (!task.ok) throw task.error;
+    const controller = new AbortController();
+    const ctx = { ...CTX, signal: controller.signal };
+    const pending = context.execute(input, ctx);
+    controller.abort();
+    const saved = await submit.execute({ taskId: task.value.task.taskId, content: CONTENT }, ctx);
+    const revoked = { ok: false, error: { code: 'E_TOOL_REVOKED' } };
+    expect(saved).toMatchObject(revoked);
+    expect(await pending).toMatchObject(revoked);
+    expect(await context.execute(input, ctx)).toMatchObject(revoked);
+    expect(repo.getRawDb().query('SELECT learning_json FROM global_vocabulary WHERE id=?').get(input.vocabularyId))
+      .toEqual({ learning_json: null });
+  });
+
   it('教材行目标只写本课行，全局行不动；保存不碰卡片与 FSRS', async () => {
     const { repo } = await seed();
     const { context, submit } = tools(repo);

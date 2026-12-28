@@ -5,16 +5,15 @@ import {
   ToolPermissions,
   ToolLocations,
 } from '@lexdistill/tool-core';
-import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
-import type { DailyStudyPlan, LearnerRepository } from '@lexdistill/learner-core';
+import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
+import type { LearnerRepository } from '@lexdistill/learner-core';
 import type { PracticeBlockSpec } from '@lexdistill/protocol';
 import { PracticeBlockSpecSchema } from '@lexdistill/protocol';
 import { practiceGuidance } from '../../modules/library/study-review.js';
 import type { StudyTurns } from '../../modules/library/application/study-turns.js';
 import { topicMemory } from '../../modules/learning-progress/application/topic-memory.js';
 import { nextStudy, type StudyCoachRepository } from '../../modules/learning-progress/application/next-study.js';
-import { buildAnalysisSnapshot } from '../../modules/learning-progress/application/learning-analysis.js';
-import { createProposal, type PracticeProposal } from '../../modules/practice/application/practice-proposal.js';
+import { proposeForTrack, type PracticeProposal } from '../../modules/practice/application/practice-proposal.js';
 
 export const LearningPlanInputSchema = z.object({
   action: z.enum([
@@ -72,10 +71,13 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
   ): Promise<Result<unknown, BusinessError>> {
     switch (input.action) {
       case 'next': {
+        const current = this.study?.capture(context);
         this.study?.hold(context);
         const base = await nextStudy(this.learnerRepo, context.userId, input.language);
+        if (current && !current()) return err(new BusinessError('E_CLOZE_SCOPE', '本轮学习计划查询已结束。', 'LEARNER_STATE'));
         if (!base.ok) return base;
-        const planning = this.study?.planning(context, base.value.language);
+        const planning = await this.study?.planning(context, base.value.language);
+        if (current && !current()) return err(new BusinessError('E_CLOZE_SCOPE', '本轮学习计划查询已结束。', 'LEARNER_STATE'));
         if (!planning) return base;
         const { outlook, activity } = planning;
         if (outlook && 'pending' in outlook) {
@@ -83,14 +85,24 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
           return ok({ ...base.value, next: 'resume_cloze',
             guidance: '先等当前题作答，不提前公布答案。用户明确要换题时再换。' });
         }
-        const memory = activity
-          ? topicMemory(activity, this.learnerRepo.topicGroups?.(context.userId, base.value.language) ?? new Map())
-          : undefined;
+        let memory;
+        if (activity) {
+          const { userId } = context;
+          const { language } = base.value;
+          const reader = this.learnerRepo.studyBridge?.(userId);
+          const groups = reader ? await reader.topics(userId, language)
+            : ok(this.learnerRepo.topicGroups?.(userId, language) ?? new Map());
+          if (current && !current()) return err(new BusinessError('E_CLOZE_SCOPE', '本轮学习计划查询已结束。', 'LEARNER_STATE'));
+          if (!groups.ok) return groups;
+          memory = topicMemory(activity, groups.value);
+        }
         const advice = { ...base.value, ...(outlook && { outlook }), ...(memory && { topicMemory: memory }) };
         if ('daily' in base.value || base.value.next === 'review_mistakes' || base.value.next === 'review_cards') {
           return ok(advice);
         }
-        const prepared = input.prepare ? planning.prepare(base.value.observed.map(skill => skill.name)) : undefined;
+        const result = input.prepare ? await planning.prepare(base.value.observed.map(skill => skill.name)) : undefined;
+        if (result && !result.ok) return result;
+        const prepared = result?.value;
         const plan = { ...advice, ...(prepared && { prepared }) };
         const followUp = outlook?.due[prepared?.kind === 'review' ? prepared.skipped : 0];
         if (!followUp) return ok(plan);
@@ -99,51 +111,38 @@ export class LearningPlanTool implements ToolDefinition<LearningPlanInput, unkno
         return ok({ ...plan, next: 'review_cloze', followUp,
           guidance: practiceGuidance(followUp) + source + '遵循指定题型。只发 content 和出处，选项外不要泄露答案。' });
       }
-      case 'get':
-        return this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });
-      case 'list_templates':
-        return this.learnerRepo.listPracticePlanTemplates(context.userId, {
-          language: input.language,
-          includeDisabled: input.includeDisabled,
-        });
+      case 'get': {
+        const bridge = this.learnerRepo.studyBridge?.(context.userId);
+        return bridge ? bridge.preview(context.userId, input.date, input.language)
+          : this.learnerRepo.getOrCreateDailyStudyPlan(context.userId, input.date, input.language, { preview: true });
+      }
+      case 'list_templates': {
+        const reader = this.learnerRepo.studyBridge?.(context.userId);
+        return reader ? reader.templates(context.userId, input.language, input.includeDisabled)
+          : this.learnerRepo.listPracticePlanTemplates(context.userId, {
+              language: input.language, includeDisabled: input.includeDisabled,
+            });
+      }
       case 'get_template': {
         if (!input.templateId) {
           return err(new BusinessError('E_INVALID_INPUT', 'get_template 需要 templateId', 'VALIDATION'));
         }
-        return this.learnerRepo.getPracticePlanTemplate(context.userId, input.templateId);
+        const reader = this.learnerRepo.studyBridge?.(context.userId);
+        return reader ? reader.template(context.userId, input.templateId)
+          : this.learnerRepo.getPracticePlanTemplate(context.userId, input.templateId);
       }
       case 'preview_template':
         return this.previewTemplate(input);
       case 'get_today_run': {
-        const res = await this.learnerRepo.listPracticePlanRuns(context.userId, {
-          status: 'IN_PROGRESS',
-          language: input.language,
-        });
-        if (!isOk(res)) return err(res.error);
-        return ok(res.value);
+        const bridge = this.learnerRepo.studyBridge?.(context.userId);
+        return bridge ? bridge.runs(context.userId, input.language)
+          : this.learnerRepo.listPracticePlanRuns(context.userId, { status: 'IN_PROGRESS', language: input.language });
       }
       case 'propose':
-        return this.proposeTemplate(context.userId, input.language);
+        return proposeForTrack(this.learnerRepo, context.userId, input.language);
       default:
         return err(new BusinessError('E_INVALID_INPUT', `未知 action: ${input.action as string}`, 'VALIDATION'));
     }
-  }
-
-  /** P5-PhaseD：从学习者快照生成计划建议草案并签发一次性令牌（不保存）。 */
-  private async proposeTemplate(
-    userId: string,
-    language: 'en' | 'ja' | 'ko' | undefined
-  ): Promise<Result<PracticeProposal, BusinessError>> {
-    const snapRes = await buildAnalysisSnapshot(this.learnerRepo, userId, language);
-    if (!isOk(snapRes)) return snapRes;
-    const snapshot = snapRes.value;
-    const lang: 'en' | 'ja' | 'ko' =
-      language ??
-      (snapshot.targetLanguage === 'en' || snapshot.targetLanguage === 'ko'
-        ? snapshot.targetLanguage
-        : 'ja');
-    const proposal = createProposal(userId, lang, snapshot);
-    return ok(proposal);
   }
 
   private previewTemplate(input: LearningPlanInput): Result<LearningPlanPreview, BusinessError> {
@@ -182,9 +181,11 @@ export class CompletePlanStepTool {
     stepId: z.string().trim().min(1), date: z.string().optional(), language: z.enum(['en', 'ja', 'ko']).optional(),
   }).strict();
 
-  constructor(private readonly repo: LearnerRepository) {}
+  constructor(private readonly repo: LearnerRepository & Partial<StudyCoachRepository>) {}
 
   execute(input: z.infer<typeof this.schema>, context: ToolExecutionContext) {
-    return this.repo.completeDailyPlanStep(context.userId, input.stepId, input.date, input.language);
+    const bridge = this.repo.studyBridge?.(context.userId);
+    return bridge ? bridge.complete(context.userId, input.stepId, input.date, input.language)
+      : this.repo.completeDailyPlanStep(context.userId, input.stepId, input.date, input.language);
   }
 }

@@ -4,9 +4,9 @@ import type { TargetLanguageCode, VocabularyEntry } from '@lexdistill/protocol';
 import { unitsForTrack, selectCourseWords } from '@lexdistill/learner-core';
 import { useUserProfileStore } from '../../stores/useUserProfileStore.js';
 import { useWordlistsQuery, type WordlistWord } from '../../queries/wordlists.js';
-import { useVocabularyQuery, useDailyPickMutation, BankLockedError } from '../../queries/vocabulary.js';
-import { useCollectDictionaryEntryMutation } from '../../queries/dictionary-queries.js';
-import { useMarkCardStudiedMutation, useCardsQuery } from '../../queries/cards-mistakes-questions.js';
+import { selectVocabularyForCard, useVocabularyQuery, useDailyPickMutation, BankLockedError } from '../../queries/vocabulary.js';
+import { useDictionaryStudy } from '../../hooks/useDictionaryStudy.js';
+import { useCardsQuery } from '../../queries/cards-mistakes-questions.js';
 import { sound } from '../../utils/audio.js';
 import { DailyStudySetup, type StudySourceOption } from './DailyStudySetup.js';
 import { DailyStudyStage } from './DailyStudyStage.js';
@@ -40,8 +40,7 @@ function WordStudySession({ language, onGoToReview, courseUnitId, userId, dailyG
   const wordlistsQuery = useWordlistsQuery(userId, language);
   const vocabularyQuery = useVocabularyQuery(language);
   const cardsQuery = useCardsQuery();
-  const collectMutation = useCollectDictionaryEntryMutation();
-  const markStudiedMutation = useMarkCardStudiedMutation();
+  const { collect, markStudied, collectedCardId } = useDictionaryStudy(language, userId);
   const dailyPickMutation = useDailyPickMutation(userId);
 
   const groups = wordlistsQuery.data ?? [];
@@ -113,9 +112,9 @@ function WordStudySession({ language, onGoToReview, courseUnitId, userId, dailyG
   const activeVocab: VocabularyEntry | undefined = useMemo(() => {
     if (!currentWord) return undefined;
     const vocabList = vocabularyQuery.data ?? [];
-    const found = vocabList.find(
-      (v) => v.id === currentWord.entryId || v.word === currentWord.headword
-    );
+    const found = selectVocabularyForCard(vocabList, {
+      entryId: currentWord.entryId, surface: currentWord.headword, reading: currentWord.reading ?? '',
+    });
     if (found) return found;
 
     return {
@@ -136,21 +135,15 @@ function WordStudySession({ language, onGoToReview, courseUnitId, userId, dailyG
     setIsProcessing(true);
 
     try {
-      let cardId: string | undefined = undefined;
-
-      // 若尚未收录入库，执行入库
-      if (!currentWord.collected) {
-        const result = await collectMutation.mutateAsync(currentWord.entryId);
-        cardId = result.card?.id;
-      } else {
-        // 若已收录，从卡片列表反查 cardId
-        const card = cardsQuery.data?.find((c) => c.sourceEntryId === currentWord.entryId);
-        cardId = card?.id;
-      }
+      const { entryId } = currentWord;
+      const linked = groups.flatMap(group => group.words).find(word => word.entryId === entryId)?.cardId;
+      const cardId = linked ?? collectedCardId(entryId) ?? (currentWord.collected
+        ? cardsQuery.data?.find(c => c.sourceEntryId === entryId)?.id
+        : (await collect.mutateAsync(entryId)).card.id);
 
       // 标记为已学透
       if (!cardId) throw new Error('未找到对应生词卡，请重新加载后重试。');
-      await markStudiedMutation.mutateAsync(cardId);
+      await markStudied.mutateAsync(cardId);
 
       sound.playCorrect();
       toast.success(`「${currentWord.headword}」已记录学习，请继续复习巩固`);

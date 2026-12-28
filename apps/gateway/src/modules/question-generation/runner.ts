@@ -1,9 +1,6 @@
 import { BusinessError, err, isOk, ok } from '@lexdistill/shared';
-import type { ToolRegistry } from '@lexdistill/tool-core';
-import type { AgentAdapter, AgentSession } from '@lexdistill/agent-runtime';
-import { resolveAgentFirstMessage } from '@lexdistill/agent-runtime';
-import type { ExternalToolExecutor } from '@lexdistill/agent-runtime';
-import type { ToolDefinition } from '@lexdistill/tool-core';
+import type { ToolDefinition, ToolRegistry } from '@lexdistill/tool-core';
+import { resolveAgentFirstMessage, type AgentAdapter, type AgentSession, type ExternalToolExecutor } from '@lexdistill/agent-runtime';
 import type { GenerationBinding, GenerationBlueprint, GenerationConfig, GenerationRunLimits } from '@lexdistill/protocol';
 import { GENERATION_TOOL_NAMES, createQuestionGenerationTools } from './tools.js';
 import type { GenerationAudioRenderer, QuestionGenerationRepository } from './ports.js';
@@ -41,12 +38,8 @@ const ALLOWED = new Set<string>(GENERATION_TOOL_NAMES);
  * - 任务身份、冻结配置（含模型）、额度、取消与成功条件由后端保证，不靠提示词；
  * - 完成由数据库资产 + 蓝图核对决定，模型自称完成不算成功。
  *
- * 原生能力隔离说明（不伪装边界）：
- * - 动态工具调用走本运行器提供的 allowlist 执行器，非六个工具一律拒绝；
- *   ACP 下按次克隆唯一名并经注册表执行，门面合成引擎上下文，作用域等价；
- * - 会话以 `approvalPolicy: 'never'` 创建（自有预授权工具直行）；
- *   引擎原生动作无 ACP 沙箱对应，残余风险见回归测试；
- * - 不传入 `workingDirectory`，不复用主对话 thread，不共享历史；
+ * 每轮独立挂载六个工具，由 MCP 桥提供实际账号与会话。
+ * 任务会话只放行已发现的本轮工具。关闭时撤权并等待模型退出。
  */
 export async function runGenerationTask(
   service: GenerationTaskService,
@@ -79,23 +72,31 @@ async function runGenerationTaskInner(
   if (request.signal?.aborted) {
     throw new BusinessError('E_GENERATION_CANCELLED', '出题任务已取消', 'TOOL_EXECUTION');
   }
+  // Validate the owner before claiming the run. A desktop read may complete after an abort.
+  const native = service.native(request.userId);
+  const snapshot = native
+    ? await native.task(request.taskId, 'start')
+    : repository.describeTask(request.userId, request.taskId);
+  if (request.signal?.aborted) {
+    throw new BusinessError('E_GENERATION_CANCELLED', '出题任务已取消', 'TOOL_EXECUTION');
+  }
   const taskAbort = new AbortController();
+  if (!service.tryAcquireOwner(request.taskId, taskAbort)) {
+    throw new BusinessError('E_GENERATION_BUSY', '该出题任务正在运行或退出', 'TOOL_EXECUTION');
+  }
   const onExternalAbort = () => taskAbort.abort();
   request.signal?.addEventListener('abort', onExternalAbort, { once: true });
-  // 先校验任务存在与归属（同步 DB 调用，不持有所有者），再占用单运行所有者。
-  const snapshot = repository.describeTask(request.userId, request.taskId);
-  if (!service.tryAcquireOwner(request.taskId, taskAbort)) {
-    request.signal?.removeEventListener('abort', onExternalAbort);
-    throw new BusinessError('E_GENERATION_BUSY', '该出题任务已有运行中的所有者，请勿并发执行', 'TOOL_EXECUTION');
-  }
   let toolHandle: ReturnType<typeof createQuestionGenerationTools> | undefined;
   let activeSession: AgentSession | undefined;
+  let interrupted: Promise<boolean> | undefined;
+  let completed = false;
+  let cleanupError: BusinessError | undefined;
   let toolCalls = 0;
   let failedCalls = 0;
   let terminalError: BusinessError | undefined;
   // ACP 按次克隆（函数作用域：finally 注销需要跨 try 可见）。
   const runAliases = new Map<string, string>();
-  let runClones: ToolDefinition[] = [];
+  const runClones: ToolDefinition[] = [];
   // 运行预算覆盖完整生命周期：计时器在占用所有者后立即启动，
   // 覆盖工具创建、会话建立与模型运行全程。
   const deadline = setTimeout(() => taskAbort.abort(), snapshot.runLimits.maxDurationMs);
@@ -108,7 +109,7 @@ async function runGenerationTaskInner(
     const runLimits: GenerationRunLimits = snapshot.runLimits;
     if (blueprint) assertBlueprintFitsConfig(config, blueprint);
 
-    toolHandle = createQuestionGenerationTools({ repository, ...(audio ? { audio } : {}) },
+    toolHandle = createQuestionGenerationTools({ repository, ...(native?{finish:native.finish}:{}), ...(audio ? { audio } : {}) },
       binding, config, snapshot.expiresAt,
       { ...(blueprint ? { blueprint } : {}), runLimits, ...(snapshot.objective ? { objective: snapshot.objective } : {}) });
 
@@ -146,8 +147,8 @@ async function runGenerationTaskInner(
 
     const adapter = request.acp.adapter;
     // 按次克隆唯一名工具并注册（MCP 桥按名走注册表执行，无视传入实例），
-    // 门面委托 scope 闭包（合成正确上下文），额度与 allowlist 仍走同一闭包，用完注销。
-    const runTag = `g${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffff).toString(36)}`;
+    // 调用方账号与会话由 MCP 桥传入，按任务核对身份、额度与工具范围。
+    const runTag = crypto.randomUUID();
     for (const tool of toolHandle.registry.list()) {
       const cloneName = `${tool.name}.${runTag}`;
       runAliases.set(tool.name, cloneName);
@@ -158,13 +159,9 @@ async function runGenerationTaskInner(
         location: tool.location,
         permission: tool.permission,
         schema: tool.schema,
-        execute: async (raw: unknown, ctx: { userId: string }) => {
-          if (ctx.userId !== binding.userId) {
-            return err(new BusinessError('E_GENERATION_SCOPE', '该工具只允许在绑定的出题任务中调用', 'SECURITY'));
-          }
-          // 合成引擎上下文：闭包按引擎会话 id 归属。
+        execute: async (raw: unknown, ctx: { userId: string; sessionId: string }) => {
           try {
-            return ok(await executeTool(original, raw as Record<string, unknown>, { userId: binding.userId, sessionId: expectedEngineSession, turnId: binding.turnId }));
+            return ok(await executeTool(original, raw as Record<string, unknown>, { ...ctx, turnId: binding.turnId }));
           } catch (cause) {
             return err(cause instanceof BusinessError ? cause : new BusinessError('E_GENERATION_FAILED', '出题工具执行失败', 'TOOL_EXECUTION'));
           }
@@ -181,16 +178,17 @@ async function runGenerationTaskInner(
       sessionId: expectedEngineSession,
       userId: binding.userId,
       systemPrompt: rewriteToolNames(systemPrompt),
+      signal: taskAbort.signal,
       tools: runClones,
       // 冻结模型：以任务配置为准，不接受调用方覆盖，避免记录与实际运行不一致。
       model: config.modelId,
-      // ACP 无 sandboxMode 通道：MCP 调用经 autoApprove（自有预授权工具），
-      // 引擎原生动作走审批面（本运行器见票即 decline，见下）。
-      approvalPolicy: 'never',
-      ephemeral: true,
+      taskToolsOnly: true, codeMode: 'off', approvalPolicy: 'on-request', ephemeral: true,
     });
     if (!isOk(sessionRes)) {
-      for (const clone of runClones) request.acp.toolRegistry.unregister(clone.name);
+      if (['E_ACP_CLOSE', 'E_MCP_CLEANUP'].includes(sessionRes.error.code)) cleanupError = sessionRes.error;
+      if (taskAbort.signal.aborted && sessionRes.error.code === 'E_ACP_CANCELLED') {
+        throw new BusinessError('E_GENERATION_CANCELLED', '会话创建期间已取消出题', 'TOOL_EXECUTION');
+      }
       throw sessionRes.error;
     }
     activeSession = sessionRes.value;
@@ -200,26 +198,28 @@ async function runGenerationTaskInner(
       const declared = new Set(specs.map(s => s.businessName ?? s.name));
       for (const name of declared) {
         if (!expected.has(name)) {
-          for (const clone of runClones) request.acp.toolRegistry.unregister(clone.name);
           throw new BusinessError('E_GENERATION_SCOPE', '适配器上报了专用工具之外的原生能力，已拒绝运行', 'SECURITY');
         }
       }
     }
 
     const onAbortInterrupt = () => {
-      void activeSession?.interrupt().catch(() => undefined);
+      interrupted ??= sessionRes.value.interrupt()
+        .then(result => result.ok || result.error.code === 'E_TURN_NOT_ACTIVE')
+        .catch(() => false);
       // 取消立即传导到工具侧（含听力音频）：不等模型回话，先中止底层 TTS 并收尾。
       void toolHandle?.dispose().catch(() => undefined);
     };
     taskAbort.signal.addEventListener('abort', onAbortInterrupt, { once: true });
-    // 挂载后若已取消（取消恰好发生在占用与挂载之间），立即中断一次，避免信号丢失。
-    if (taskAbort.signal.aborted) onAbortInterrupt();
     try {
+      if (taskAbort.signal.aborted) {
+        onAbortInterrupt();
+        throw new BusinessError('E_GENERATION_CANCELLED', '会话创建期间已取消出题', 'TOOL_EXECUTION');
+      }
       const baseMessage = (storedObjective || '按冻结配置完成出题：先读配置与授权教材，按需提交题目、生成听力音频并组装试卷。只汇报真实工具回执。').slice(0, 2000);
       // 身份随首消息前置，并声明本轮工具名映射（含义与规则不变）。
-      const message = resolveAgentFirstMessage(activeSession, systemPrompt,
+      const message = resolveAgentFirstMessage(activeSession, rewriteToolNames(systemPrompt),
         `${baseMessage}\n本轮工具名映射：${[...runAliases].map(([original, clone]) => `${original}→${clone}`).join('，')}。`);
-      let finalOutput: string | undefined;
       let sawError: BusinessError | undefined;
       for await (const event of activeSession.send({ message })) {
         if (event.type === 'APPROVAL_REQUESTED') {
@@ -229,12 +229,11 @@ async function runGenerationTaskInner(
         }
         if (taskAbort.signal.aborted) break;
         if (event.type === 'ERROR') { sawError = event.error; break; }
-        if (event.type === 'COMPLETED') { finalOutput = event.finalOutput; break; }
+        if (event.type === 'COMPLETED') break;
       }
       if (terminalError) throw terminalError;
       if (taskAbort.signal.aborted) throw new BusinessError('E_GENERATION_CANCELLED', '出题任务已取消或超时', 'TOOL_EXECUTION');
       if (sawError) throw sawError;
-      void finalOutput;
 
       // 成功由数据库资产决定，不由模型结论决定。
       const papers = repository.listTaskPapers(request.userId, request.taskId);
@@ -244,7 +243,8 @@ async function runGenerationTaskInner(
       if (detail.items.length === 0) throw new BusinessError('E_GENERATION_INCOMPLETE', '最终试卷为空，不能视为成功', 'TOOL_EXECUTION');
       if (blueprint) verifyPaperMeetsBlueprint(detail, blueprint);
       // 听力必须已有可用音频（组装时已强制，这里显式复核，避免部分成功伪装完整）。
-      const readyAudio = new Set(repository.describeTask(request.userId, request.taskId).audio.map(a => a.materialId));
+      const finalTask = await service.snapshot(request.userId, request.taskId);
+      const readyAudio = new Set(finalTask.audio.map(a => a.materialId));
       for (const item of detail.items) {
         if (item.category === 'LISTENING' && (!item.materialId || !readyAudio.has(item.materialId))) {
           throw new BusinessError('E_GENERATION_INCOMPLETE', '听力题缺少可用音频，不能视为成功', 'TOOL_EXECUTION');
@@ -252,21 +252,30 @@ async function runGenerationTaskInner(
       }
       if (taskAbort.signal.aborted) throw new BusinessError('E_GENERATION_CANCELLED', '出题任务已取消或超时', 'TOOL_EXECUTION');
       await toolHandle.dispose('COMPLETED');
-      await activeSession.close().catch(() => undefined);
+      completed = true;
       return { status: 'COMPLETED', paperId: latest.paperId, toolCalls, failedCalls, durationMs: Date.now() - startedAt };
     } finally {
       taskAbort.signal.removeEventListener('abort', onAbortInterrupt);
     }
   } catch (error) {
     try { await toolHandle?.dispose(); } catch { /* 收尾失败不掩盖原错 */ }
-    try { await activeSession?.close().catch(() => undefined); } catch { /* ignore */ }
     // 预算耗尽触发的终止按原配额错误报告，不掩盖为普通取消。
     if (terminalError) throw terminalError;
     throw error instanceof BusinessError ? error : new BusinessError('E_GENERATION_FAILED', '出题运行失败', 'TOOL_EXECUTION');
   } finally {
     clearTimeout(deadline);
-    if (request.acp) for (const clone of runClones) request.acp.toolRegistry.unregister(clone.name);
-    service.releaseOwner(request.taskId);
     request.signal?.removeEventListener('abort', onExternalAbort);
+    for (const clone of runClones) request.acp.toolRegistry.unregister(clone.name);
+    if (activeSession) {
+      const confirmed = !interrupted || await interrupted;
+      const closed = await activeSession.close().catch(() => undefined);
+      if (!confirmed || !closed?.ok) {
+        cleanupError = new BusinessError('E_ACP_CLOSE', completed
+          ? '试卷已保存，模型会话释放未确认，请先查看试卷，避免重复出题。'
+          : '出题会话停止或释放未确认，请先核对任务状态。', 'AGENT_RUNTIME');
+      }
+    }
+    service.releaseOwner(request.taskId, cleanupError);
+    if (cleanupError) throw cleanupError;
   }
 }

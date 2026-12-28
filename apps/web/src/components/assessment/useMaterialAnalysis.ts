@@ -1,9 +1,11 @@
 import { useMutation } from '@tanstack/react-query';
 import { generateId } from '@lexdistill/shared';
 import {
-  GeneratedQuestionReceiptSchema, MaterialPreviewSchema, readingExcerpts,
+  GeneratedQuestionReceiptSchema, MaterialPreviewSchema, ReadingMaterialSchema, readingExcerpts,
   type AssessmentModel, type GenerateQuestions, type ReadingMaterial,
 } from '@lexdistill/protocol';
+import { usesLocalReview } from '../../platform/local-review.js';
+import { localAssessment } from '../../platform/assessment.js';
 import { assessmentRequest, scoped, type AssessmentScope } from '../../queries/assessment.js';
 import { useAssessmentTask } from '../../queries/assessment-task.js';
 
@@ -11,8 +13,11 @@ export function useMaterialAnalysis(scope: AssessmentScope) {
   const preview = useMutation({
     networkMode: 'always', retry: false, gcTime: 0,
     mutationFn: async (input: ReadingMaterial) => {
-      const result = scoped(scope, MaterialPreviewSchema.parse(await assessmentRequest(scope, 'material/preview', input)));
-      if (JSON.stringify(result.material) !== JSON.stringify(input)) throw new Error('预览与原文不符，请重新读取。');
+      const material = ReadingMaterialSchema.parse(input);
+      const result = scoped(scope, MaterialPreviewSchema.parse(
+        usesLocalReview(scope.userId) ? await localAssessment(scope.language, { kind: 'preview', material })
+          : await assessmentRequest(scope, 'material/preview', material)));
+      if (JSON.stringify(result.material) !== JSON.stringify(material)) throw new Error('预览与原文不符，请重新读取。');
       return result;
     },
   });

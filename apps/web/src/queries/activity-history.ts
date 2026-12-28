@@ -5,7 +5,8 @@ import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { sound } from '../utils/audio.js';
 import { fireGoldenBurstConfetti, fireTaskCompletedConfetti } from '../utils/confetti.js';
-import { localActivityHistory, localRecordActivity, usesLocalReview } from '../platform/local-review.js';
+import { toast } from 'sonner';
+import { localActivityHistory, localProgress, localRecordActivity, usesLocalReview } from '../platform/local-review.js';
 import { untilNextLearningDay } from './language-profile.js';
 import { QUERY_KEYS } from './query-keys.js';
 
@@ -59,6 +60,47 @@ export function useActivityHistoryQuery(days: number, userId: string, language: 
   });
 }
 
+/** Only a completed playback records time. Never automatically retry an uncertain write. */
+export function useRecordListening(userId: string, language: TargetLanguageCode) {
+  const client = useQueryClient();
+  const local = usesLocalReview(userId);
+  return useMutation({
+    retry: false,
+    ...(local ? { networkMode: 'always' as const } : {}),
+    mutationFn: async (elapsedMs: number) => {
+      if (local) {
+        const durationMs = Math.round(elapsedMs);
+        if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || durationMs > 86_400_000) {
+          throw new Error('听力时长无效，未保存本次记录。');
+        }
+        const listeningMinutes = durationMs / 60_000;
+        const { dailyTask } = await localProgress(language);
+        const { activityDate: date, listeningMinutes: expectedMinutes } = dailyTask;
+        const saved = parseActivity(await localRecordActivity({
+          kind: 'listening', language, date, expectedMinutes, durationMs,
+        }), userId, language);
+        if (saved.activityDate !== date || Math.abs(saved.listeningMinutes - (expectedMinutes + listeningMinutes)) > 1e-9) {
+          throw new Error('听力时长回执不符，请核对今日记录。');
+        }
+        return;
+      }
+      const response = await fetch(`${GATEWAY_BASE_URL}/api/task/activity/${encodeURIComponent(userId)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listeningMinutes: elapsedMs / 60_000, language }),
+      });
+      if (!response.ok) throw new Error('听力时长保存失败');
+    },
+    onSuccess: () => {
+      const current = useUserProfileStore.getState();
+      if (current.profile.userId === userId) void current.fetchProfile(userId);
+      for (const key of [QUERY_KEYS.PROFILE, QUERY_KEYS.DAILY_TASK, QUERY_KEYS.DAILY_PLAN, QUERY_KEYS.ACTIVITY_HISTORY]) {
+        void client.invalidateQueries({ queryKey: key });
+      }
+    },
+    onError: error => toast.error(error.message),
+  });
+}
+
 type ManualEntry = { kind: 'quizzes' | 'cards'; date: string; expectedCount: number };
 
 export function useManualActivity(userId: string, language: TargetLanguageCode, mode: 'app' | 'review') {
@@ -109,7 +151,7 @@ export function useManualActivity(userId: string, language: TargetLanguageCode, 
       }
     },
     onSettled: async () => {
-      await Promise.all([QUERY_KEYS.ACTIVITY_HISTORY, QUERY_KEYS.DAILY_TASK, QUERY_KEYS.DAILY_PLAN].map(
+      await Promise.all([QUERY_KEYS.ACTIVITY_HISTORY, QUERY_KEYS.DAILY_TASK, QUERY_KEYS.DAILY_PLAN, QUERY_KEYS.LEARNING_ANALYSIS].map(
         key => client.invalidateQueries({ queryKey: key }),
       ));
     },

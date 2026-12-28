@@ -1,10 +1,8 @@
-import { createHash } from 'node:crypto';
 import { BusinessError, err, generateId, ok, translateToBusinessError, type Result } from '@lexdistill/shared';
 import { canonicalizeTocEntries, type SaveTextbookOutlineRequest, type SaveTextbookOutlineResult } from '@lexdistill/document-model';
 import type { ContentRepository } from '../ports.js';
 import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
-import { readLocalPdfFile } from './pdf-import/local-file.js';
-import { findTextbookByFingerprint } from './textbook-inspector.js';
+import { fingerprintLocalPdf } from './pdf-import/local-file.js';
 import { ImportMonitor } from './import-monitor.js';
 
 /** 独立保存已确认目录，不启动 OCR 或模型会话。 */
@@ -12,14 +10,13 @@ export async function saveTextbookOutline(
   repo: ContentRepository, userId: string, input: SaveTextbookOutlineRequest, telemetryStore?: TelemetryTimelineStore,
 ): Promise<Result<SaveTextbookOutlineResult, BusinessError>> {
   try {
-    const file = await readLocalPdfFile(input.filePath);
-    if (!file.ok) return file;
-    const sourceFingerprint = createHash('sha256').update(file.value.bytes).digest('hex');
-    const docs = await repo.listDocuments(userId);
-    if (!docs.ok) return docs;
-    const existing = findTextbookByFingerprint(docs.value, sourceFingerprint);
-    const documentId = existing?.id ?? input.documentId ?? generateId();
-    const slots = await repo.listTextbookLessonSlots(documentId);
+    const fingerprint = await fingerprintLocalPdf(input.filePath);
+    if (!fingerprint.ok) return fingerprint;
+    const sourceFingerprint = fingerprint.value;
+    const existing = await repo.findTextbookIdByFingerprint(userId, sourceFingerprint);
+    if (!existing.ok) return existing;
+    const documentId = existing.value ?? input.documentId ?? generateId();
+    const slots = await repo.listTextbookLessonSlots(documentId, userId);
     if (!slots.ok) return slots;
     // 再识别会生成新草稿 ID；同一本书、同标题和物理页的条目仍使用已保存身份。
     const savedEntries = slots.value.flatMap(slot => slot.tocEntries ?? [{ id: slot.lessonId, title: slot.title, startPage: slot.startPage }]);

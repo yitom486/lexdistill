@@ -1,7 +1,6 @@
 import { useMemo, useRef } from 'react';
 import type { TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
-import { planTextbookTasks } from '@lexdistill/document-model';
-import { useTextbookLessonSlotsQuery } from '../../queries/textbook-slots.js';
+import { useTextbookProgressQuery } from '../../queries/textbook-slots.js';
 import { useCancelPipelineJobMutation } from '../../queries/pipeline-jobs.js';
 import { useImportMonitorQuery } from '../../queries/textbook-import-monitor.js';
 import { useImportDirectory } from './monitor/useImportDirectory.js';
@@ -21,8 +20,8 @@ export const stageLabels: Record<string, string> = {
 };
 
 export function usePipelineProgress(job: TextbookPipelineJobSnapshot) {
-  const slots = useTextbookLessonSlotsQuery(job.documentId, job.userId);
-  const cancel = useCancelPipelineJobMutation();
+  const progress = useTextbookProgressQuery(job.documentId, job.userId, job.jobId);
+  const cancel = useCancelPipelineJobMutation(job.userId);
   // 同步取消锁：与 disabled 双重保护同 tick 连击
   const cancellingRef = useRef(false);
   const monitorQuery = useImportMonitorQuery(job.userId, job.traceId ?? '', Boolean(job.traceId));
@@ -34,15 +33,7 @@ export function usePipelineProgress(job: TextbookPipelineJobSnapshot) {
   const snapshot = useImportDirectory(job.userId, job.traceId ?? '', allEvents, Boolean(job.traceId));
   const directory = snapshot?.directory ?? [];
 
-  const planned = useMemo(() => {
-    return slots.data?.length 
-      ? planTextbookTasks(slots.data.map(slot => ({ ...slot, id: slot.lessonId, level: slot.kind }))) 
-      : undefined;
-  }, [slots.data]);
-
-  const tasks = useMemo(() => {
-    return planned?.ok ? planned.value.map(t => t.root) : [];
-  }, [planned]);
+  const tasks = useMemo(() => progress.data ?? [], [progress.data]);
 
   const slotMap = useMemo(() => {
     return new Map(tasks.map(t => [t.lessonId, t]));
@@ -125,5 +116,5 @@ export function usePipelineProgress(job: TextbookPipelineJobSnapshot) {
 
   const activeWorkerCount = workers.filter(w => ['preparing', 'thinking', 'extracting', 'validating', 'saving', 'retrying'].includes(w.stage)).length;
 
-  return { slots, cancel, cancellingRef, monitorQuery, allEvents, directory, tasks, slotMap, workers, activeWorkerCount };
+  return { progress, cancel, cancellingRef, allEvents, directory, tasks, workers, activeWorkerCount };
 }

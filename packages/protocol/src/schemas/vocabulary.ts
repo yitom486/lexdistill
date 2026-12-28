@@ -25,6 +25,7 @@ export const VocabularyEntrySchema = z.object({
     meaning: z.string(), partOfSpeech: z.string().optional(), examples: z.array(ExampleSchema),
     usage: z.string().optional(), contextNote: z.string().optional(), source: z.enum(['TEXTBOOK', 'AI']).optional(),
     textbookVocabularyId: z.string().optional(),
+    learning: VocabularyLearningContentSchema.optional().catch(undefined),
   })),
 });
 export type VocabularyEntry = z.infer<typeof VocabularyEntrySchema>;
@@ -80,3 +81,89 @@ export const DailyPickLockedResponseSchema = DailyPickResponseSchema.extend({
   data: z.object({ requiredMastery: z.number(), currentMastery: z.number() }),
 });
 export type DailyPickLockedResponse = z.infer<typeof DailyPickLockedResponseSchema>;
+
+const localEntry = VocabularyEntrySchema.extend({
+  id: z.string().min(1),
+  cardId: z.string().min(1).optional(),
+  // Ignore malformed saved explanations just as the Gateway does.
+  learning: VocabularyEntrySchema.shape.learning.catch(undefined),
+});
+
+export function desktopVocabularySchema(
+  userId: string,
+  language: VocabularyEntry['language'],
+  scope: VocabularyScope,
+  vocabularyId?: string
+) {
+  return z
+    .object({
+      userId: z.literal(userId),
+      language: z.literal(language),
+      scope: VocabularyScopeSchema,
+      vocabularyId: z.literal(vocabularyId),
+      entries: z.array(localEntry),
+    })
+    .refine(({ scope: returned, entries }) => {
+      if (returned.documentId !== scope.documentId || returned.chapterId !== scope.chapterId) return false;
+      if (vocabularyId !== undefined && (entries.length > 1 || entries.some(row => row.id !== vocabularyId))) return false;
+      const ids = new Set<string>();
+      const cards = new Set<string>();
+      const sources = new Set<string>();
+      for (const entry of entries) {
+        if (
+          entry.language !== language ||
+          ids.has(entry.id) ||
+          entry.collected !== !!entry.cardId ||
+          (entry.cardId && cards.has(entry.cardId)) ||
+          (scope.documentId && !entry.sources.length)
+        ) {
+          return false;
+        }
+        ids.add(entry.id);
+        if (entry.cardId) cards.add(entry.cardId);
+        for (const source of entry.sources) {
+          if (
+            !source.documentId ||
+            !source.chapterId ||
+            !source.textbookVocabularyId ||
+            sources.has(source.textbookVocabularyId) ||
+            (scope.documentId && source.documentId !== scope.documentId) ||
+            (scope.chapterId && source.chapterId !== scope.chapterId)
+          )
+            return false;
+          sources.add(source.textbookVocabularyId);
+        }
+      }
+      return true;
+    })
+    .transform((report) => report.entries);
+}
+
+export function desktopVocabularyReceipt(
+  userId: string,
+  vocabularyId: string,
+  scope: VocabularyScope,
+  language?: VocabularyEntry['language']
+) {
+  return VocabularyCollectionSchema.extend({ scope: VocabularyScopeSchema })
+    .refine(
+      ({ card, created, scope: returned }) =>
+        returned.documentId === scope.documentId &&
+        returned.chapterId === scope.chapterId &&
+        card.userId === userId &&
+        !!card.language &&
+        (!language || card.language === language) &&
+        card.vocabularyId === vocabularyId &&
+        card.type === 'VOCABULARY' &&
+        !!card.id.trim() &&
+        Number.isFinite(Date.parse(card.fsrs.dueAt)) &&
+        (!created || (card.fsrs.state === 'NEW' && card.fsrs.reps === 0))
+    )
+    .transform(({ card, created }) => ({ card, created }));
+}
+
+export const DesktopDailyPickReportSchema = DailyPickResponseSchema.extend({
+  userId: z.string().min(1),
+  request: DailyPickRequestSchema,
+  locked: DailyPickLockedResponseSchema.shape.locked.nullable(),
+});

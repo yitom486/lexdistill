@@ -4,7 +4,20 @@ import { BusinessError } from '@lexdistill/shared';
 import { buildCustomProviderSpawnEnv, getAcpProviderCodexHome, provisionCustomProviderCodexHome, readStoredAcpProvider } from '@yitom/acp-client/internal';
 import { DEFAULT_RUNTIME_ID, PROVIDER_PROTOCOL_ERROR, resolveAgentRuntimeId, toUpstreamAcpRuntimeId } from '../../runtime/router/runtime-catalog.js';
 
-/** One SDK entry for conversation, model discovery and textbook workers. */
+/** The SDK owns the credential store and generated configuration for both transports. */
+export async function providerEnvironment(dir?:string) {
+  const provider = await readStoredAcpProvider(dir);
+  if (provider && provider.wireApi !== 'responses') {
+    throw new BusinessError('E_PROVIDER_PROTOCOL', PROVIDER_PROTOCOL_ERROR, 'VALIDATION');
+  }
+  const home = getAcpProviderCodexHome(dir);
+  if (!provider || !await provisionCustomProviderCodexHome(provider,home)) {
+    throw new BusinessError('E_PROVIDER_NOT_CONFIGURED', '自定义供应商未配置或初始化失败，请检查设置。', 'VALIDATION');
+  }
+  return buildCustomProviderSpawnEnv(provider,provider.apiKey,home);
+}
+
+/** Official SDK connection for the other installed runtime plugins. */
 export async function createRuntimeClient(
   runtimeId: string, workspaceRoot: string, callbacks: AcpClientCallbacks = {},
 ): Promise<AcpClient> {
@@ -13,18 +26,7 @@ export async function createRuntimeClient(
   const plugin = DEFAULT_RUNTIME_REGISTRY.get(upstream);
   if (!plugin) throw new BusinessError('E_ACP_RUNTIME_UNKNOWN', 'ACP 运行时未注册。', 'VALIDATION');
 
-  let env: Record<string, string | undefined> | undefined;
-  if (id === 'custom') {
-    const provider = await readStoredAcpProvider();
-    if (provider && provider.wireApi !== 'responses') {
-      throw new BusinessError('E_PROVIDER_PROTOCOL', PROVIDER_PROTOCOL_ERROR, 'VALIDATION');
-    }
-    const home = getAcpProviderCodexHome();
-    if (!provider || !await provisionCustomProviderCodexHome(provider, home)) {
-      throw new BusinessError('E_PROVIDER_NOT_CONFIGURED', '自定义供应商未配置或初始化失败，请检查设置。', 'VALIDATION');
-    }
-    env = buildCustomProviderSpawnEnv(provider, provider.apiKey, home);
-  }
+  const env = id === 'custom' ? await providerEnvironment() : undefined;
 
   return new AcpClient({
     runtime: plugin, workspaceRoot, callbacks, ...(env ? { env } : {}),

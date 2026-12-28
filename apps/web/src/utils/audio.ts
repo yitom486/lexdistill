@@ -5,6 +5,8 @@ import type { TtsPurpose } from '@lexdistill/speech';
 import { bcp47ForTrack, normalizeTtsTrackLanguage } from '@lexdistill/speech';
 import { createTTSClient } from 'gemini-tts-studio/client';
 import { toast } from 'sonner';
+import { detectTauri } from '../platform/capabilities.js';
+import { localTtsDefaults } from '../platform/tts-defaults.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { buildAudioCacheKey, getAudioCache, saveAudioCache, updateAudioCacheLastPlayed } from '../lib/audio-cache.js';
 import { audioChunksToBlob, isRawPcmMime, PcmStreamPlayer } from '../lib/pcm-audio.js';
@@ -391,7 +393,7 @@ class SpeechStudioEngine {
   }
 
   /**
-   * 默认服务（用户未锁定时）：运行时取网关包注册表首项并缓存 5 分钟，
+   * 默认服务（用户未锁定时）：取桌面内置或网关注册表首项并缓存 5 分钟，
    * 包端增减/重排厂商时前端自动跟随；同步路径取不到时返回 ''，
    * 调用方按不匹配处理（重播失效、合成前先异步解析）。
    */
@@ -404,10 +406,14 @@ class SpeechStudioEngine {
     if (this.cachedDefaultProvider && now - this.cachedDefaultAt < 5 * 60_000) {
       return this.cachedDefaultProvider;
     }
-    const client = createTTSClient({ baseUrl: GATEWAY_BASE_URL, prefix: '/api/tts-studio', headers });
-    const providers = await client.getProviders();
+    let first: string | undefined;
+    if (detectTauri()) {
+      first = (await localTtsDefaults()).defaultProvider;
+    } else {
+      const client = createTTSClient({ baseUrl: GATEWAY_BASE_URL, prefix: '/api/tts-studio', headers });
+      first = (await client.getProviders())[0]?.id?.trim().toLowerCase();
+    }
     if (signal.aborted) throw new Error('调用方已取消合成');
-    const first = providers[0]?.id?.trim().toLowerCase();
     if (!first) throw new TtsStreamError('网关未注册任何 TTS 服务。', 'E_TTS_PROVIDER', true);
     this.cachedDefaultProvider = first;
     this.cachedDefaultAt = now;
@@ -537,7 +543,7 @@ class SpeechStudioEngine {
           .filter(([name, key]) => /^[a-z0-9-]+$/.test(name) && Boolean(key))
           .map(([name, key]) => [`x-${name}-api-key`, key]),
       );
-      // 默认服务运行时解析（网关注册表首项），此处必须拿到实值才发请求。
+      // 默认服务运行时解析（注册表首项），此处必须拿到实值才发请求。
       const provider = (config.preferredService || '').toLowerCase()
         || await this.fetchDefaultProvider(credentialHeaders, controller.signal);
       const language = resolveTrackLanguageTag(options?.lang);

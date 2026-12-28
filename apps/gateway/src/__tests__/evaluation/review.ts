@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { evidenceHash } from '../../modules/learning-progress/persistence/evidence-hash.js';
-import { choiceConflict } from '../../modules/learning-progress/assessment/choice-quality.js';
+import { choiceConflict } from '@lexdistill/learning';
 import { cases } from './questions.js';
 import { pilot } from './pilot.js';
 

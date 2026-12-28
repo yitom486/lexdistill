@@ -7,6 +7,7 @@
  */
 export { AssessmentTurns } from './application/assessment-turns.js';
 export { resolveActiveLanguage } from '@lexdistill/storage-sqlite';
+export type { StudyCoachRepository } from './application/next-study.js';
 export { buildAnalysisSnapshot, type AnalysisSnapshot } from './application/learning-analysis.js';
 export { setTrackLevel } from './persistence/level.js';
 export {

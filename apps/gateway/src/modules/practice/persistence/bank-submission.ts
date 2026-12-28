@@ -13,7 +13,7 @@ export function checkBankSkill(item: BankQuestionRecord): string {
   if (inferLanguageFromSkillId(skill) !== item.language) throw new BusinessError('E_QUESTION_INVALID', '题目考点与学习语种不一致。', 'VALIDATION');
   return skill;
 }
-export function bankReference(item: BankQuestionRecord): string {
+export function bankReference(item: Pick<BankQuestionRecord, 'answer'>): string {
   switch (item.answer.type) {
     case 'SHORT_ANSWER': case 'TRANSLATION': return item.answer.referenceAnswer;
     case 'WRITING': return item.answer.sampleAnswer;

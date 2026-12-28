@@ -489,7 +489,7 @@ export function markdownToAst(
     if (h?.[2] && (LESSON_HEAD_RE.test(h[2]) || groundedTitles?.has(h[2].trim()) === true)) {
       const title = h[2].trim();
       // 页眉重复：与上一节同名（扫描版每页页眉都被抽成标题，页码不同也算同名）则合并
-      const norm = (t: string): string => t.replace(/[\s…·.．]*\d{1,4}\s*$/, '').trim();
+      const norm = (t: string): string => /(?:lesson|unit)\s*\d+$/i.test(t) ? t : t.replace(/[\s…·.．]*\d{1,4}\s*$/, '').trim();
       if (current && sections.length > 0 && norm(sections[sections.length - 1]?.title ?? '') === norm(title)) {
         continue;
       }

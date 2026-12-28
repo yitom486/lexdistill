@@ -217,7 +217,13 @@ fn incomplete_bootstrap_never_publishes_a_database_or_reuses_an_orphan_journal()
     let path = dir.path().join("fresh.db");
     let catalog = desktop::catalog::Catalog::decode(br#"{
         "migrations":[{"version":1,"name":"test","statements":["CREATE TABLE partial(id INTEGER)","INVALID SQL"]}],
-        "starters":{"en":[],"ja":[]}
+        "morphology":{"english":[],"japanese":[],"korean":[],"prefixes":[]},
+        "wordlists":{"rules":{"levels":[],"ceilings":{},"ratio":0.8,"days":21,"units":[]},"sql":"","groups":[],"sources":[]},
+        "evidence":{"proposal_rules":{},"reading_templates":{},"practice_rule_feedback":{},"generation_defaults":{},"preset_policy":{},"questions":[],"transfer":{},"presets":[],"topics":[],"minimum":3,"reading_skill":"test","priority":{},"checks":{},"check_provenance":null,"draft_rules":{"key":"","marked":""},"max_archive_bytes":0,"max_question_rows":500,"max_excerpt_chars":0,"modelRequestLimitMs":150000,"shared":[],"schemas":{}},
+        "gates":{}, "assembly":{"readings":[],"templates":[],"skills":{},"formats":{}},
+        "planning":{"hints":{},"units":[],"exams":{},"bank":{}},
+        "curriculum":{"kana":[],"hangul":[],"lessons":[]},
+        "pitch":[], "dictionaries":[], "starters":{"en":[],"ja":[]}
     }"#).unwrap();
     assert!(matches!(
         catalog.prepare(&path, "student_web_01", Language::En, 0),

@@ -10,7 +10,7 @@ const reason = {
   recheck: '原题隔日仍答错，换材料巩固', practice: '优先巩固', retest: '换材料复测', collect: '补充独立样本', unknown: '尝试独立作答' };
 
 export function PracticeOffer({ plan, busy, confirm, collapsible = false }: {
-  plan: RecommendedPractice; busy: boolean; confirm: () => void; collapsible?: boolean;
+  plan: RecommendedPractice; busy: boolean; confirm: (() => void) | undefined; collapsible?: boolean;
 }) {
   const [expanded, setExpanded] = useState(!collapsible);
   const transfer = plan.reason === 'transfer' || plan.reason === 'transfer-practice';
@@ -29,7 +29,7 @@ export function PracticeOffer({ plan, busy, confirm, collapsible = false }: {
         {plan.items.map(q => <li className="break-all" key={q.originId}>
           {q.label} · {questionLabel(plan.kind, q.originId, q.externalId)} · 第 {q.revision} 版</li>)}
       </ol>
-      <Button disabled={busy} onClick={confirm}>确认练习 {plan.items.length} 题</Button>
+      {confirm && <Button disabled={busy} onClick={confirm}>确认练习 {plan.items.length} 题</Button>}
     </>}
   </>;
 }

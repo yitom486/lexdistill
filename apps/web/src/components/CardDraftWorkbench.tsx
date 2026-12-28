@@ -13,76 +13,85 @@ const SOURCE_LABEL: Record<string, string> = {
   import: '导入',
 };
 
-function DraftRow({ draft }: { draft: CardDraftItem }) {
+function DraftRow({ draft, readOnly, offline, refresh }: {
+  draft: CardDraftItem; readOnly: boolean; offline: boolean; refresh: () => void;
+}) {
   const update = useUpdateCardDraftMutation();
   const accept = useAcceptCardDraftMutation();
   const dismiss = useDismissCardDraftMutation();
-  const [editing, setEditing] = useState(false);
-  const [headword, setHeadword] = useState(draft.headword);
-  const [reading, setReading] = useState(draft.reading);
-  const [meaningsText, setMeaningsText] = useState(draft.meanings.join('；'));
-  const dirty =
-    headword.trim() !== draft.headword ||
-    reading.trim() !== draft.reading ||
-    meaningsText.trim() !== draft.meanings.join('；');
+  const [base, setBase] = useState<CardDraftItem>();
+  const editing = !!base && !readOnly;
+  const [headword, setHeadword] = useState('');
+  const [reading, setReading] = useState('');
+  const [meaningsText, setMeaningsText] = useState('');
+  const busy = update.isPending || accept.isPending || dismiss.isPending;
+  const failure = update.error ?? accept.error ?? dismiss.error;
+  const target = { draftId: draft.id, language: draft.language, expectedUpdatedAt: draft.updatedAt };
+  const conflict = !!base && base.updatedAt !== draft.updatedAt;
+  const patch = {
+    ...(headword.trim() !== base?.headword ? { headword: headword.trim() } : {}),
+    ...(reading.trim() !== base?.reading ? { reading: reading.trim() } : {}),
+    ...(meaningsText.trim() !== base?.meanings.join('；')
+      ? { meanings: meaningsText.split(/[；;]/).map(m => m.trim()).filter(Boolean) } : {}),
+  };
+  const canSave = !busy && !conflict && Object.keys(patch).length > 0 && !!headword.trim() &&
+    !!(patch.meanings ?? base?.meanings)?.length;
+
+  function reset() {
+    update.reset();
+    accept.reset();
+    dismiss.reset();
+  }
+
+  function startEdit() {
+    reset();
+    setBase(draft);
+    setHeadword(draft.headword);
+    setReading(draft.reading);
+    setMeaningsText(draft.meanings.join('；'));
+  }
+
+  function onError(error: Error) {
+    if (!offline) {
+      sound.playMistake();
+      toast.error(error.message);
+    }
+  }
 
   const handleSave = () => {
-    if (update.isPending || !dirty) return;
-    sound.playClick();
-    update.mutate(
-      {
-        draftId: draft.id,
-        patch: {
-          headword: headword.trim(),
-          reading: reading.trim(),
-          meanings: meaningsText
-            .split(/[；;]/)
-            .map((m) => m.trim())
-            .filter((m) => m),
-        },
+    if (!canSave || !base) return;
+    if (!offline) sound.playClick();
+    update.mutate({ ...target, expectedUpdatedAt: base.updatedAt, patch }, {
+      onSuccess: () => {
+        setBase(undefined);
+        if (!offline) sound.playCorrect();
+        if (!offline) toast.success('草稿已更新（你改过的字段 AI 不再覆盖）');
       },
-      {
-        onSuccess: () => {
-          sound.playCorrect();
-          setEditing(false);
-          toast.success('草稿已更新（你改过的字段 AI 不再覆盖）');
-        },
-        onError: (e) => {
-          sound.playMistake();
-          toast.error(e instanceof Error ? e.message : '草稿更新失败');
-        },
-      }
-    );
+      onError,
+    });
   };
 
   const handleAccept = () => {
-    if (accept.isPending) return;
-    sound.playClick();
-    accept.mutate(
-      { draftId: draft.id },
-      {
-        onSuccess: () => {
-          sound.playCorrect();
-          toast.success(`已入库：${draft.headword}，开始按 FSRS 复习`);
-        },
-        onError: (e) => {
-          sound.playMistake();
-          toast.error(e instanceof Error ? e.message : '草稿入库失败');
-        },
-      }
-    );
+    if (busy || editing) return;
+    reset();
+    if (!offline) sound.playClick();
+    accept.mutate(target, {
+      onSuccess: () => {
+        if (!offline) sound.playCorrect();
+        if (!offline) toast.success(`已入库：${draft.headword}，开始按 FSRS 复习`);
+      },
+      onError,
+    });
   };
 
   const handleDismiss = () => {
-    if (dismiss.isPending) return;
-    sound.playClick();
-    dismiss.mutate(
-      { draftId: draft.id },
-      {
-        onSuccess: () => toast.success('已丢弃该草稿'),
-        onError: (e) => toast.error(e instanceof Error ? e.message : '草稿驳回失败'),
-      }
-    );
+    if (busy || editing) return;
+    reset();
+    if (!offline) sound.playClick();
+    dismiss.mutate(target, {
+      onSuccess: () => { if (!offline) toast.success('已丢弃该草稿'); },
+      onError,
+    });
   };
 
   return (
@@ -114,7 +123,7 @@ function DraftRow({ draft }: { draft: CardDraftItem }) {
           )
         )}
         {draft.partOfSpeech && <Badge variant="secondary">{draft.partOfSpeech}</Badge>}
-        <Badge variant="outline">{SOURCE_LABEL[draft.source] ?? '其他来源'}</Badge>
+        <Badge variant="outline">{Object.prototype.hasOwnProperty.call(SOURCE_LABEL, draft.source) ? SOURCE_LABEL[draft.source] : '其他来源'}</Badge>
         {draft.kind === 'sentence' && (
           <Badge variant="amber" title="句子草稿：接受后建成句子卡，不记相遇词">
             句子
@@ -126,18 +135,20 @@ function DraftRow({ draft }: { draft: CardDraftItem }) {
           </Badge>
         )}
         <span className="flex-1" />
-        {!editing && (
-          <Button variant="ghost" size="sm" onClick={() => setEditing(true)} title="逐字段修改" aria-label="修改草稿">
-            <Pencil className="w-3.5 h-3.5" />
+        {!readOnly && <>
+          {!editing && (
+            <Button variant="ghost" size="sm" onClick={startEdit} disabled={busy} title="逐字段修改" aria-label="修改草稿">
+              <Pencil className="w-3.5 h-3.5" />
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={handleAccept} disabled={busy || editing} title="接受并入库成卡" aria-label={`接受草稿并入库：${draft.headword}`}>
+            <Check className="w-3.5 h-3.5 text-tone-emerald-600" />
+            入库
           </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={handleAccept} disabled={accept.isPending} title="接受并入库成卡" aria-label={`接受草稿并入库：${draft.headword}`}>
-          <Check className="w-3.5 h-3.5 text-tone-emerald-600" />
-          入库
-        </Button>
-        <Button variant="ghost" size="sm" onClick={handleDismiss} disabled={dismiss.isPending} title="不要这条" aria-label={`丢弃草稿：${draft.headword}`}>
-          <X className="w-3.5 h-3.5 text-ink-stone-400" />
-        </Button>
+          <Button variant="ghost" size="sm" onClick={handleDismiss} disabled={busy || editing} title="不要这条" aria-label={`丢弃草稿：${draft.headword}`}>
+            <X className="w-3.5 h-3.5 text-ink-stone-400" />
+          </Button>
+        </>}
       </div>
       {editing ? (
         <div className="flex items-center gap-2">
@@ -148,18 +159,14 @@ function DraftRow({ draft }: { draft: CardDraftItem }) {
             aria-label={draft.kind === 'sentence' ? '草稿译文' : '草稿释义'}
             className="flex-1 h-7 px-2 rounded-lg border border-line bg-surface outline-none focus:border-tone-amber-500 text-xs"
           />
-          <Button size="sm" disabled={!dirty || update.isPending} onClick={handleSave}>
+          <Button size="sm" disabled={!canSave} onClick={handleSave}>
             保存修改
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => {
-              setEditing(false);
-              setHeadword(draft.headword);
-              setReading(draft.reading);
-              setMeaningsText(draft.meanings.join('；'));
-            }}
+            disabled={busy}
+            onClick={() => { reset(); setBase(undefined); }}
           >
             取消
           </Button>
@@ -170,43 +177,48 @@ function DraftRow({ draft }: { draft: CardDraftItem }) {
           {draft.meanings.join('；')}
         </p>
       )}
+      {conflict && <p role="alert">草稿已在其他窗口修改，请取消编辑后核对最新内容。</p>}
+      {failure && !conflict && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        {failure.message}
+        <Button size="sm" variant="outline" onClick={() => { reset(); refresh(); }}>刷新草稿</Button>
+      </div>}
     </div>
   );
 }
 
-/**
- * 生词草稿箱（挂 CARDS 页顶部）：AI/导入提议的候选生词，用户逐条确认才入库。
- * 空草稿时不渲染，保持复习页干净。
- */
+/** 完整模式与本地复习共用草稿列表及操作。 */
 export function CardDraftWorkbench() {
   const shell = useLearningShell();
-  const { data: drafts = [], isLoading, isError, refetch } = useCardDraftsQuery(undefined, shell.track);
-  // 加载中与空草稿不占位，保持复习页干净；读取失败必须可见（不可静默吞掉待确认草稿）。
-  if (isLoading || (!isError && drafts.length === 0)) return null;
-  if (isError) {
-    return (
-      <section className="mb-4 p-4 rounded-2xl border border-dashed border-line space-y-2">
-        <p className="text-xs text-ink-ghost">生词草稿读取失败，待确认的候选暂不可见。</p>
-        <Button variant="outline" size="sm" onClick={() => void refetch()} className="gap-1 text-xs">
-          重新读取
-        </Button>
-      </section>
-    );
+  return <CardDraftList language={shell.track} />;
+}
+
+export function CardDraftList({ language, offline = false }: { language: string; offline?: boolean }) {
+  const query = useCardDraftsQuery(undefined, language);
+  if (query.isPending) return offline ? <p role="status">正在读取生词草稿…</p> : null;
+  const drafts = query.data ?? [];
+  if (!query.isError && !drafts.length) {
+    return offline ? <p className="text-sm text-ink-muted">暂无待确认的生词或句子。</p> : null;
   }
   return (
-    <section className="mb-4 p-4 rounded-2xl border border-dashed border-tone-amber-500o40 bg-wash-amber-500o5 space-y-2">
-      <div className="flex items-center gap-2">
-        <Inbox className="w-4 h-4 text-tone-amber-500" />
-        <h3 className="text-sm font-bold text-ink">
-          待确认生词（{drafts.length}）
-        </h3>
-        <span className="text-xs text-ink-ghost">
-          AI 抽词/助手整理的候选，接受才入库成卡
-        </span>
-      </div>
-      {drafts.map((d) => (
-        <DraftRow key={d.id} draft={d} />
-      ))}
+    <section aria-label="待确认草稿" className="mb-4 space-y-2 rounded-2xl border border-dashed border-line bg-paper-soft p-4">
+      {query.isError && <div role="alert" className="space-y-2">
+        <p className="text-sm text-ink">生词草稿读取失败。{query.error.message}</p>
+        {query.data !== undefined && <p className="text-xs text-ink-muted">显示上次读取的草稿，可能不是最新。</p>}
+        <Button variant="outline" size="sm" onClick={() => void query.refetch()}>重新读取</Button>
+      </div>}
+      {drafts.length > 0 && <>
+        <div className="flex flex-wrap items-center gap-2">
+          <Inbox className="h-4 w-4 text-ink-muted" />
+          <h3 className="text-sm font-bold text-ink">待确认生词（{drafts.length}）</h3>
+          <span className="text-xs text-ink-muted">
+            {!query.isError && '确认后才会加入复习。'}
+            {drafts.length === 50 && '仅显示最近 50 条。'}
+          </span>
+        </div>
+        <div className={offline ? 'max-h-96 space-y-2 overflow-y-auto' : 'space-y-2'}>
+          {drafts.map(d => <DraftRow key={d.id} draft={d} readOnly={query.isError} offline={offline} refresh={() => void query.refetch()} />)}
+        </div>
+      </>}
     </section>
   );
 }

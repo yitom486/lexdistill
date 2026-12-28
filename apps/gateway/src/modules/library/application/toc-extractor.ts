@@ -1,13 +1,17 @@
+import {imageInputSize} from '../../../infrastructure/acp/input-size.js';
 import type { AgentAdapter, AgentImageAttachment } from '@lexdistill/agent-runtime';
 import { BusinessError, err, generateId, ok, logger, translateToBusinessError, type Result } from '@lexdistill/shared';
 import { DEFAULT_TEXTBOOK_PIPELINE_SETTINGS, type TextbookPipelineSettings, type TocEntry } from '@lexdistill/document-model';
 import { buildTocExtractionPrompt, buildTocExtractionPromptForEmbeddedImages, buildTocExtractionPromptForEmbeddedText } from './prompts/toc-extraction-prompt.js';
 import { LibraryProposeTocTool, type ProposedToc } from '../tools/library-propose-toc-tool.js';
+import type { SmartMapping } from './smart-outline.js';
 import type { ImportMonitor } from './import-monitor.js';
 import type { PdfTaskFile } from './pdf-import/pdf-task-workspace.js';
 import { awaitModelActivity } from './model-activity-deadline.js';
 
+type DirectoryDraft = Omit<ProposedToc, 'entries'> & { entries: TocEntry[]; mapping?: SmartMapping };
 export interface ExtractTocWithLlmInput {
+  verify?: (proposal:ProposedToc)=>Promise<DirectoryDraft>;
   userId: string; title?: string | undefined; language?: string | undefined;
   timeouts?: Pick<TextbookPipelineSettings, 'firstResponseTimeoutMs' | 'stallTimeoutMs' | 'wallTimeoutMs'>;
   pdfFile: PdfTaskFile; model?: string | undefined; effort?: string | undefined;
@@ -62,7 +66,7 @@ export async function loadTocImageAttachments(
 }
 
 /** 目录会话读取裁剪 PDF；只有草稿工具，原生文件读取由适配器提供。 */
-export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<Result<Omit<ProposedToc, 'entries'> & { entries: TocEntry[] }, BusinessError>> {
+export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<Result<DirectoryDraft, BusinessError>> {
   const embedded = input.fileAccess === 'embedded-text';
   if (!embedded && !input.adapter.supportsLocalFileInput?.()) return err(new BusinessError('E_AGENT_CAPABILITY', '当前模型通道不支持本机 PDF 读取，请切换模型通道', 'AGENT_RUNTIME'));
   if (embedded && (!input.embeddedText || input.embeddedText.length === 0)
@@ -81,23 +85,29 @@ export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<
     const systemPrompt = '读取当前教材 PDF，依据实际目录提交草稿，不编造目录。通过本会话目录工具提交结果。';
     // ACP 无 systemPrompt 通道（与聊天身份同款）：首消息前置；文字内嵌替代原生读文件。
     const promptHead = embedded ? `${systemPrompt}\n\n` : '';
+    const message = input.attachments && input.attachments.length > 0
+      ? promptHead + buildTocExtractionPromptForEmbeddedImages(input, input.embeddedText ?? [], input.attachments.map(item => item.label ?? ''))
+      : embedded
+        ? promptHead + buildTocExtractionPromptForEmbeddedText(input, input.embeddedText ?? [])
+        : buildTocExtractionPrompt(input);
     const created = await input.adapter.createSession({ sessionId, userId: input.userId, tools: [input.proposalTool], systemPrompt,
+      signal:controller.signal,taskToolsOnly:true,codeMode:'off',
+      imageInput:imageInputSize(message,input.attachments??[]),
       approvalPolicy: 'on-request', ephemeral: true,
       ...(input.model ? { model: input.model } : {}),
       // 档位经建会话生效（ACP 以 setConfigOption 落盘；旧 turnOptions 通路无适配器读取，已删除）。
       // sandboxMode/workingDirectory 无 ACP 对应物，不传：内嵌模式不需要，原生模式由能力门禁前置大声拒绝。
       ...(input.effort ? { effort: input.effort } : {}),
     });
-    if (!created.ok) return created;
+    if (!created.ok) {
+      if(controller.signal.aborted && ['E_ACP_CANCELLED','E_TURN_STOPPING'].includes(created.error.code))
+        return err(new BusinessError('E_CANCELLED','目录识别已取消','AGENT_RUNTIME'));
+      return created;
+    }
     const session = created.value;
     const turn = input.monitor?.turn(session, { attemptId });
     const interrupt = () => { input.proposalTool.end(sessionId); void session.interrupt().catch(cause => logger.warn('目录会话中断失败', { cause: String(cause) })); };
     controller.signal.addEventListener('abort', interrupt, { once: true });
-    const message = input.attachments && input.attachments.length > 0
-      ? promptHead + buildTocExtractionPromptForEmbeddedImages(input, input.embeddedText ?? [], input.attachments.map(item => item.label ?? ''))
-      : embedded
-        ? promptHead + buildTocExtractionPromptForEmbeddedText(input, input.embeddedText ?? [])
-        : buildTocExtractionPrompt(input);
     input.monitor?.record('session', 'opened', { model: input.model ?? null, effort: input.effort ?? null, tools: session.toolSpecs ?? null }, { sessionId });
     input.monitor?.record('model', 'input', { message, systemPrompt, model: input.model ?? null, effort: input.effort ?? null, pdfFile: input.pdfFile, contextMode: 'directory-session' }, turn?.binding);
     const iterator = session.send({
@@ -123,6 +133,7 @@ export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<
       const proposal = input.proposalTool.take(sessionId);
       if (!completed || !proposal) return err(new BusinessError('E_TOC_PROPOSAL_MISSING', '模型未提交有效目录；可指定目录页范围后重新识别', 'AGENT_RUNTIME', true));
       if (proposal.tocEndPage === undefined || !input.pdfFile.originalPages.includes(proposal.tocEndPage)) return err(new BusinessError('E_TOC_RANGE_INVALID', '模型未确认实际目录结束页，请指定目录范围后重新识别', 'VALIDATION', true));
+      if (input.verify) return ok(await input.verify(proposal));
       return ok({ ...proposal, entries: proposal.entries.map(({parentIndex, ...entry}, index) => ({ ...entry, id: `toc-${index + 1}`,
         ...(parentIndex !== undefined ? { parentId: `toc-${parentIndex + 1}` } : {}),
       })) });
@@ -131,7 +142,9 @@ export async function extractTocWithLlm(input: ExtractTocWithLlmInput): Promise<
       input.proposalTool.end(sessionId);
       controller.signal.removeEventListener('abort', interrupt);
       void iterator.return?.().catch(cause => logger.warn('目录响应流收尾失败', { cause: String(cause) }));
-      turn?.flush(); await session.close();
+      turn?.flush();
+      const closed=await session.close();
+      if(!closed.ok)return closed;
       input.monitor?.record('session', 'closed', undefined, { sessionId });
     }
   } catch (cause) { return err(cause instanceof BusinessError ? cause : translateToBusinessError(cause, '目录识别')); }

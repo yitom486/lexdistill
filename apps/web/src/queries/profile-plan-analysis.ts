@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CourseRouteSnapshot, UnitRouteItem, DailyStudyPlan, SkillMetric } from '@lexdistill/learner-core';
+import type { CourseRouteSnapshot, UnitRouteItem, DailyStudyPlan } from '@lexdistill/learner-core';
 import { LearningAnalysisReportSchema } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
+import { localCompleteStep, localPlan, localRoute, localLevel } from '../platform/planning.js';
+import { localLearningAnalysis, usesLocalReview } from '../platform/local-review.js';
+import { untilNextLearningDay } from './language-profile.js';
+import { curriculumOptions } from '../platform/curriculum.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -10,32 +14,7 @@ import { normalizeTrackLanguage } from '../learning/learning-shell.js';
 
 /** P1-2 拆分：画像 / 计划 / 分析组（自 原聚合层 逐行平移，仅改 import）。 */
 
-/**
- * 学习者技能画像雷达指标查询 (依托 Hono RPC / Gateway，带语种作用域隔离)
- */
-export function useLearnerProfileQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
-
-  return useQuery<SkillMetric[]>({
-    queryKey: [...QUERY_KEYS.PROFILE, userId, targetLanguage],
-    queryFn: async () => {
-      // R06：失败直接抛出（调用方区分成功空与读取失败）；key/重试/staleTime 不变
-      const url = `${GATEWAY_BASE_URL}/api/profile/${userId}?lang=${targetLanguage}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        logger.debug('[useLearnerProfileQuery] profile request failed', res.status);
-        throw new Error('学情画像读取失败，请重试。');
-      }
-      const data = await res.json();
-      if (data && typeof data === 'object' && Array.isArray(data.allMetrics)) {
-        return data.allMetrics as SkillMetric[];
-      }
-      throw new Error('学情画像数据无效，请重试。');
-    },
-    staleTime: 1000 * 60 * 2,
-  });
-}
+export { useLearnerProfileQuery } from './skill-radar.js';
 
 export function useDailyPlanQuery(userIdOverride?: string, date?: string, langOverride?: string) {
   const profileUserId = useUserProfileStore(s => s.profile.userId);
@@ -43,15 +22,20 @@ export function useDailyPlanQuery(userIdOverride?: string, date?: string, langOv
   const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
   const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
 
+  const local = usesLocalReview(userId);
   return useQuery<DailyStudyPlan | null>({
+    ...(local ? { ...curriculumOptions, gcTime: 0 } : {}),
     queryKey: [...QUERY_KEYS.DAILY_PLAN, userId, date ?? 'today', targetLanguage],
+    refetchInterval: query => local && !date && !query.state.error
+      ? untilNextLearningDay(query.state.data?.planDate) : false,
     queryFn: async ({ signal }) => {
-        const url = new URL(`${GATEWAY_BASE_URL}/api/learning/plan/${encodeURIComponent(userId)}`);
-        url.searchParams.set('lang', targetLanguage);
-        if (date) url.searchParams.set('date', date);
-        const res = await fetch(url.toString(), { signal });
-        if (!res.ok) throw new Error('今日学习计划读取失败，请重试。');
-        return (await res.json()) as DailyStudyPlan;
+      if (local) return localPlan(targetLanguage, date);
+      const url = new URL(`${GATEWAY_BASE_URL}/api/learning/plan/${encodeURIComponent(userId)}`);
+      url.searchParams.set('lang', targetLanguage);
+      if (date) url.searchParams.set('date', date);
+      const res = await fetch(url.toString(), { signal });
+      if (!res.ok) throw new Error('今日学习计划读取失败，请重试。');
+      return (await res.json()) as DailyStudyPlan;
     },
     staleTime: 1000 * 30,
   });
@@ -72,9 +56,12 @@ export function useCourseRouteQuery(userIdOverride?: string, langOverride?: stri
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
   const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
   const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+  const local = usesLocalReview(userId);
   return useQuery<CourseRoute | null>({
+    ...(local ? { ...curriculumOptions, gcTime: 0 } : {}),
     queryKey: [...QUERY_KEYS.PROFILE, userId, targetLanguage, 'course-route'],
     queryFn: async () => {
+      if (local) return localRoute(targetLanguage);
       try {
         const res = await fetch(
           `${GATEWAY_BASE_URL}/api/course-route/${encodeURIComponent(userId)}?lang=${targetLanguage}`
@@ -96,18 +83,22 @@ export function useCourseRouteQuery(userIdOverride?: string, langOverride?: stri
   });
 }
 
-export function useCompletePlanStepMutation(userIdOverride?: string) {
+export function useCompletePlanStepMutation(userIdOverride?: string, langOverride?: string) {
   const profileUserId = useUserProfileStore(s => s.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
   const queryClient = useQueryClient();
-  const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
+  const profileLang = useUserProfileStore(s => s.profile.targetLanguage);
+  const language = normalizeTrackLanguage(langOverride ?? profileLang);
+  const local = usesLocalReview(userId);
 
   return useMutation({
-    mutationFn: async (payload: { stepId: string; date?: string }) => {
+    ...(local ? curriculumOptions : {}),
+    mutationFn: async (payload: { stepId: string; date: string; planId: string }) => {
+      if (local) return localCompleteStep({ ...payload, language });
       const res = await fetch(`${GATEWAY_BASE_URL}/api/learning/plan/${userId}/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, language }),
+        body: JSON.stringify({ stepId: payload.stepId, date: payload.date, language }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as {
@@ -117,10 +108,19 @@ export function useCompletePlanStepMutation(userIdOverride?: string) {
       }
       return (await res.json()) as DailyStudyPlan;
     },
+    onError: () => {
+      if (local) void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.DAILY_PLAN, userId] });
+    },
     onSuccess: (plan) => {
-      queryClient.setQueryData(
+      queryClient.setQueryData<DailyStudyPlan | null>(
         [...QUERY_KEYS.DAILY_PLAN, userId, 'today', plan.language],
-        plan
+        current => {
+          if (!current || current.id !== plan.id || current.planDate !== plan.planDate) return current;
+          if (current.warmup && current.warmup.revision > (plan.warmup?.revision ?? -1)) {
+            return { ...plan, warmup: current.warmup };
+          }
+          return plan;
+        }
       );
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
@@ -130,7 +130,7 @@ export function useCompletePlanStepMutation(userIdOverride?: string) {
 
 function useAnalysisScope(override?: string, lang?: string) {
   const profile = useUserProfileStore(s => s.profile);
-  const userId = override ?? profile.userId;
+  const userId = override || profile.userId || DEFAULT_USER_ID;
   const language = normalizeTrackLanguage(lang ?? profile.targetLanguage);
   const runtimeId = usePreferencesStore(s => coachScopeOf(s, language).runtimeId || s.agentRuntimeId);
   const model = usePreferencesStore(s => coachScopeOf(s, language).modelId);
@@ -157,24 +157,36 @@ async function requestAnalysis(scope: ReturnType<typeof useAnalysisScope>, refre
 }
 
 /** 被动请求只能触发本地规则，无模型调用。 */
-export function useLearningAnalysisQuery(userId?: string, langOverride?: string) {
+export function useLearningAnalysisQuery(userId?: string, langOverride?: string, offline = false) {
   const scope = useAnalysisScope(userId, langOverride);
+  const local = usesLocalReview(scope.userId);
   return useQuery({
-    queryKey: scope.key,
-    queryFn: ({ signal }) => requestAnalysis(scope, false, signal),
+    networkMode: local || offline ? 'always' : 'online',
+    // A cached AI response from the full dashboard must never appear in local review.
+    queryKey: offline ? [...scope.key, 'review'] : scope.key,
+    queryFn: ({ signal }) => {
+      if (local) return localLearningAnalysis(scope.language);
+      if (offline) throw new Error('当前档案不支持离线分析。');
+      return requestAnalysis(scope, false, signal);
+    },
+    refetchInterval: query => local && !query.state.error && query.state.data?.source === 'local-rules'
+      ? untilNextLearningDay(query.state.data.generatedAt.slice(0, 10)) : false,
     staleTime: 0,
     retry: false,
   });
 }
 
 /** 显式触发才使用个人选择的模型，迟到结果只放回原来的查询。 */
-export function useRefreshLearningAnalysisMutation(userId?: string) {
+export function useRefreshLearningAnalysisMutation(userId?: string, langOverride?: string) {
   const client = useQueryClient();
-  const scope = useAnalysisScope(userId);
+  const scope = useAnalysisScope(userId, langOverride);
   return useMutation({
     mutationFn: async () => ({ key: scope.key, report: await requestAnalysis(scope, true) }),
     retry: false,
-    onSuccess: ({ key, report }) => { client.setQueryData(key, report); },
+    onSuccess: async ({ key, report }) => {
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, report);
+    },
   });
 }
 
@@ -203,12 +215,16 @@ export type LevelInfo = {
   hint: string;
 };
 
-/** 档位信息（当前档 + 升级提示语；做题/字母落盘后网关自动升降级）。 */
-export function useLevelInfoQuery(userId = DEFAULT_USER_ID, langOverride?: string) {  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
+/** 读取当前阶段与测评升级提示。 */
+export function useLevelInfoQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
+  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
   const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+  const local = usesLocalReview(userId);
   return useQuery<LevelInfo | null>({
+    ...(local ? { ...curriculumOptions, gcTime: 0 } : {}),
     queryKey: [...QUERY_KEYS.PROFILE, userId, targetLanguage, 'level'],
     queryFn: async () => {
+      if (local) return localLevel(targetLanguage);
       try {
         const res = await fetch(
           `${GATEWAY_BASE_URL}/api/level/${encodeURIComponent(userId)}?lang=${targetLanguage}`

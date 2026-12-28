@@ -12,12 +12,23 @@ type GlobalVocabularyRow = typeof globalVocabulary.$inferSelect;
 type TextbookVocabularyRow = typeof textbookVocabulary.$inferSelect;
 type VocabularySource = VocabularyEntry['sources'][number];
 
+function savedLearning(raw: string | null): VocabularyLearningContent | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = VocabularyLearningContentSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function toSourceEntry(
   local: TextbookVocabularyRow,
   doc: { id: string; title: string },
   chapterTitle: string,
 ): VocabularySource {
-  return { documentId: doc.id, chapterId: local.chapterId, bookTitle: doc.title,
+  const learning = savedLearning(local.learningJson);
+  return { ...(learning ? { learning } : {}), documentId: doc.id, chapterId: local.chapterId, bookTitle: doc.title,
     chapterTitle, meaning: local.meaning,
     ...(local.partOfSpeech ? { partOfSpeech: local.partOfSpeech } : {}), examples: readCardExamples(local.examplesJson),
     ...(local.usageNotes ? { usage: local.usageNotes } : {}), ...(local.contextNote ? { contextNote: local.contextNote } : {}),
@@ -25,13 +36,7 @@ function toSourceEntry(
 }
 
 function toVocabularyEntry(word: GlobalVocabularyRow, sources: VocabularyEntry['sources'], cardId: string | undefined): VocabularyEntry {
-  let learning: VocabularyLearningContent | undefined;
-  if (word.learningJson) {
-    try {
-      const parsed = VocabularyLearningContentSchema.safeParse(JSON.parse(word.learningJson));
-      if (parsed.success) learning = parsed.data;
-    } catch { /* 坏内容当作未生成，读链路永不抛 */ }
-  }
+  const learning = savedLearning(word.learningJson);
   return { id: word.id, word: word.word, reading: word.reading, language: normalizeTrackLanguage(word.language), meaning: word.meaning,
     level: word.jlptLevel, collected: !!cardId, ...(cardId ? { cardId } : {}),
     ...(learning ? { learning } : {}), sources };
@@ -87,6 +92,7 @@ export function collectVocabularyCardInTx(tx: Tx, input: VocabularyCardInput): V
   }
   if (!vocabulary) throw new BusinessError('E_VOCABULARY_SAVE_FAILED', '词汇保存失败，请重试', 'DATABASE');
   let existing = tx.select().from(flashcards).where(and(eq(flashcards.userId, userId), eq(flashcards.type, 'VOCABULARY'), eq(flashcards.vocabularyId, vocabulary.id))).get();
+  if (existing && existing.language !== language) throw new BusinessError('E_INVALID_INPUT', '复习卡与词汇语种不一致，请检查词汇库', 'VALIDATION');
   if (!existing) {
     // Only adopt one exact legacy match; never guess among duplicate or edited cards.
     const candidates = tx.select().from(flashcards).where(and(eq(flashcards.userId, userId), eq(flashcards.language, language), eq(flashcards.type, 'VOCABULARY'),
@@ -120,34 +126,47 @@ export type VocabularyLearningTarget =
   | { kind: 'global'; vocabularyId: string }
   | { kind: 'textbook'; textbookVocabularyId: string };
 export interface SaveVocabularyLearningInput {
-  userId: string; target: VocabularyLearningTarget;
-  content: VocabularyLearningContent; sessionId?: string | undefined;
+  userId: string;
+  sessionId: string;
+  taskId: string;
+  language: VocabularyEntry['language'];
+  content: VocabularyLearningContent;
+  target:
+    | { kind: 'global'; vocabularyId: string }
+    | { kind: 'textbook'; vocabularyId: string; textbookVocabularyId: string; documentId: string; chapterId: string };
 }
 
-/**
- * 保存词汇 AI 讲解（按词覆盖，版本+1）。
- * 只写两张词汇表；卡片与 FSRS 调度绝不触碰。
- */
-export function saveVocabularyLearning(db: DrizzleDb, input: SaveVocabularyLearningInput): { version: number } {
+/** Check the exact word and lesson again inside the write transaction. */
+export function saveVocabularyLearning(db: DrizzleDb, input: SaveVocabularyLearningInput) {
   return db.transaction(tx => {
-    const payload = JSON.stringify(input.content);
-    const stamp = nowIso();
-    if (input.target.kind === 'global') {
-      const row = tx.select().from(globalVocabulary).where(and(eq(globalVocabulary.id, input.target.vocabularyId), eq(globalVocabulary.userId, input.userId))).get();
-      if (!row) throw new BusinessError('E_NOT_FOUND', '未找到当前用户的词汇', 'VALIDATION');
-      const version = (row.learningVersion ?? 0) + 1;
-      tx.update(globalVocabulary).set({ learningJson: payload, learningVersion: version, learningUpdatedAt: stamp,
-        ...(input.sessionId ? { learningSessionId: input.sessionId } : {}) }).where(eq(globalVocabulary.id, row.id)).run();
-      return { version };
+    const { target, language, userId, sessionId } = input;
+    const updatedAt = nowIso();
+    const patch = {
+      learningJson: JSON.stringify(VocabularyLearningContentSchema.parse(input.content)),
+      learningUpdatedAt: updatedAt,
+      learningSessionId: sessionId,
+    };
+    const owner = and(eq(globalVocabulary.id, target.vocabularyId),
+      eq(globalVocabulary.userId, userId), eq(globalVocabulary.language, language));
+    if (target.kind === 'global') {
+      const result = tx.update(globalVocabulary)
+        .set({ ...patch, learningVersion: sql`${globalVocabulary.learningVersion} + 1` })
+        .where(owner).returning({ version: globalVocabulary.learningVersion }).get();
+      if (!result) throw new BusinessError('E_NOT_FOUND', '未找到当前用户的词汇', 'VALIDATION');
+      return { version: result.version, updatedAt };
     }
-    const row = tx.select({ local: textbookVocabulary }).from(textbookVocabulary)
+    const row = tx.select({ id: textbookVocabulary.id }).from(textbookVocabulary)
       .innerJoin(documents, eq(documents.id, textbookVocabulary.documentId))
-      .where(and(eq(textbookVocabulary.id, input.target.textbookVocabularyId), eq(documents.userId, input.userId))).get();
-    if (!row) throw new BusinessError('E_NOT_FOUND', '未找到当前用户的教材词汇', 'VALIDATION');
-    const version = (row.local.learningVersion ?? 0) + 1;
-    tx.update(textbookVocabulary).set({ learningJson: payload, learningVersion: version, learningUpdatedAt: stamp,
-      ...(input.sessionId ? { learningSessionId: input.sessionId } : {}) }).where(eq(textbookVocabulary.id, row.local.id)).run();
-    return { version };
+      .innerJoin(globalVocabulary, eq(globalVocabulary.id, textbookVocabulary.vocabularyId))
+      .where(and(owner, eq(documents.userId, userId), eq(documents.language, language),
+        eq(documents.id, target.documentId), eq(textbookVocabulary.chapterId, target.chapterId),
+        eq(textbookVocabulary.id, target.textbookVocabularyId))).get();
+    if (!row) throw new BusinessError('E_TASK_TARGET_INVALID', '教材词汇已变化，请重新选择。', 'VALIDATION');
+    const result = tx.update(textbookVocabulary)
+      .set({ ...patch, learningVersion: sql`${textbookVocabulary.learningVersion} + 1` })
+      .where(eq(textbookVocabulary.id, row.id)).returning({ version: textbookVocabulary.learningVersion }).get();
+    if (!result) throw new BusinessError('E_NOT_FOUND', '未找到当前用户的教材词汇', 'VALIDATION');
+    return { version: result.version, updatedAt };
   });
 }
 
@@ -238,7 +257,7 @@ export function collectGlobalVocabulary(db: DrizzleDb, userId: string, vocabular
     const word = tx.select().from(globalVocabulary).where(and(eq(globalVocabulary.id, vocabularyId), eq(globalVocabulary.userId, userId))).get();
     if (!word) throw new BusinessError('E_NOT_FOUND', '未找到当前用户的词汇', 'VALIDATION');
     const context = scope.documentId ? tx.select({ local: textbookVocabulary }).from(textbookVocabulary).innerJoin(documents, eq(documents.id, textbookVocabulary.documentId))
-      .where(and(eq(documents.userId, userId), eq(documents.id, scope.documentId), eq(textbookVocabulary.vocabularyId, vocabularyId),
+      .where(and(eq(documents.userId, userId), eq(documents.language, word.language), eq(documents.id, scope.documentId), eq(textbookVocabulary.vocabularyId, vocabularyId),
         ...(scope.chapterId ? [eq(textbookVocabulary.chapterId, scope.chapterId)] : []))).get()?.local : undefined;
     if (scope.documentId && !context) throw new BusinessError('E_NOT_FOUND', '该词汇不属于指定教材或章节', 'VALIDATION');
     return collectVocabularyCardInTx(tx, { userId, language: word.language, vocabularyId, word: word.word, reading: word.reading,

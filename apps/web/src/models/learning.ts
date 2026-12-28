@@ -16,6 +16,8 @@ export interface QuizQuestionItem {
   correctAnswer: string;
   explanation: string;
   testedSkill: string;
+  difficultyTier?: number;
+  acceptableVariants?: string[];
 }
 
 export interface StudyCardItem {
@@ -47,6 +49,8 @@ export interface StudyCardItem {
 }
 
 export interface MistakeNotebookItem {
+  recordedAt?: string;
+  retryCount?: number;
   id: string;
   categoryTag: string;
   prompt: string;

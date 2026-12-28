@@ -148,6 +148,14 @@ export async function listDocuments(
   }
 }
 
+export async function requireOwnedDocument(deps: RepoDeps, userId: string, id: string): Promise<Result<void, BusinessError>> {
+  try {
+    const row = deps.db.select({ id: documents.id }).from(documents)
+      .where(and(eq(documents.id, id), eq(documents.userId, userId))).get();
+    return row ? ok(undefined) : err(new BusinessError('E_NOT_FOUND', '未找到当前用户的教材', 'LEARNER_STATE'));
+  } catch (cause) { return err(translateToBusinessError(cause, 'requireOwnedDocument')); }
+}
+
 export async function getDocumentById(
   deps: RepoDeps,
   id: string

@@ -88,15 +88,16 @@ export function AiTutorDrawer({
     setIsTyping(false);
     activeStreamMsgIdRef.current = null;
 
+    const createdAt = Date.now();
     if (gateway.isConnected) {
-      const aiMsgId = `ai-boot-${Date.now()}`;
+      const aiMsgId = `ai-boot-${createdAt}`;
       activeStreamMsgIdRef.current = aiMsgId;
       setMessages([
         {
           id: aiMsgId,
           sender: 'ai',
           text: '',
-          timestamp: '刚刚',
+          createdAt,
           isStreaming: true,
         },
       ]);
@@ -111,7 +112,7 @@ export function AiTutorDrawer({
         id: 'msg-init',
         sender: 'ai',
         text: buildTutorOpeningGreeting(track, context, true),
-        timestamp: '刚刚',
+        createdAt,
         offline: true,
         retryInput: buildTutorBootstrapPrompt(track, context),
       },
@@ -139,8 +140,9 @@ export function AiTutorDrawer({
     if (!content || isTyping) return;
 
     sound.playClick();
-    const userMsgId = `user-${Date.now()}`;
-    const aiMsgId = `ai-${Date.now()}`;
+    const createdAt = Date.now();
+    const userMsgId = `user-${createdAt}`;
+    const aiMsgId = `ai-${createdAt}`;
     activeStreamMsgIdRef.current = aiMsgId;
 
     setMessages((prev) => [
@@ -149,13 +151,13 @@ export function AiTutorDrawer({
         id: userMsgId,
         sender: 'user',
         text: content,
-        timestamp: '刚刚',
+        createdAt,
       },
       {
         id: aiMsgId,
         sender: 'ai',
         text: '',
-        timestamp: '刚刚',
+        createdAt,
         isStreaming: true,
       },
     ]);

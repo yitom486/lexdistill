@@ -11,6 +11,7 @@ import { buildKanaTutorContext } from "../lib/kana-tutor.js";
 import type { KanaItem } from "@lexdistill/protocol";
 import type { AiTutorContext } from '../components/AiTutorDrawer.js';
 import { unitsForTrack } from '@lexdistill/learner-core';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import type { MatrixTab, ScriptDisplayMode, DrillMode, RecognitionMode } from '../components/kana-studio/types.js';
 const RECOGNITION_MODES: RecognitionMode[] = ['AUDIO_TO_KANA', 'KANA_TO_ROMAJI', 'HIRA_TO_KATA'];
@@ -19,12 +20,13 @@ function guessWordScript(kana: string): 'HIRAGANA' | 'KATAKANA' {
     const hasHira = /[\u3040-\u309F]/.test(kana);
     return hasKata && !hasHira ? 'KATAKANA' : 'HIRAGANA';
 }
-export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
-    const intent = useStudySessionStore(s => s.planIntent);
+export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void, offline = false) {
+    const intent = useStudySessionStore(s => offline ? undefined : s.planIntent);
     const unit = unitsForTrack('ja').find(u => u.id === intent?.courseUnitId);
     const focusKanaIds = unit?.evidence.type === 'kana-coverage' ? unit.evidence.kanaIds : undefined;
     const { data: allKana = [], refetch: refetchKana, isLoading: isKanaLoading, isError: isKanaError } = useCurriculumKanaQuery();
-    const practiceMutation = useKanaPracticeMutation();
+    const userId = useUserProfileStore(s => s.profile.userId);
+    const practiceMutation = useKanaPracticeMutation(userId);
     const [selectedMatrixTab, setMatrixTab] = useState<MatrixTab>('SEION');
     const focusType = allKana.find(k => focusKanaIds?.includes(k.id))?.type;
     const matrixTab: MatrixTab = focusType ? focusType === 'YOON' ? 'YOON' : focusType === 'DAKUON' || focusType === 'HANDAKUON' ? 'DAKUON_HANDAKUON' : 'SEION' : selectedMatrixTab;
@@ -51,8 +53,8 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
         setDrillAnswered(0);
         setDrillCorrect(0);
     };
-    const generateWords = useGenerateKanaWordsMutation();
-    const collectEntry = useCollectDictionaryEntryMutation();
+    const generateWords = useGenerateKanaWordsMutation(userId);
+    const collectEntry = useCollectDictionaryEntryMutation('ja');
     const [wordList, setWordList] = useState<KanaWordItem[]>([]);
     const [wordIndex, setWordIndex] = useState(0);
     const [wordInput, setWordInput] = useState('');
@@ -138,7 +140,7 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
         limit: drillCount,
         round: drillRound,
         enabled: isDrillActive && !isWordMode,
-    });
+    }, userId);
     const drillItems = adaptiveKanaQueueQuery.data ?? [];
     const currentDrillKana: KanaItem | undefined = drillItems[drillIndex];
     const mixedPlan = useMemo<RecognitionMode[]>(() => {
@@ -191,8 +193,27 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
         }
         return currentDrillKana.katakana;
     }, [currentDrillKana, activeMode, scriptMode]);
+    const saving = React.useRef(false);
+    const saveResult = async (kanaId: string, isCorrect: boolean, scriptType: 'HIRAGANA' | 'KATAKANA') => {
+        if (saving.current) return false;
+        const previous = practiceMutation.isError ? practiceMutation.variables : undefined;
+        const requestId = previous?.kanaId === kanaId && previous.scriptType === scriptType
+            ? previous.requestId : undefined;
+        saving.current = true;
+        try {
+            await practiceMutation.mutateAsync({ kanaId, isCorrect, scriptType, requestId: requestId ?? crypto.randomUUID() });
+            return true;
+        } catch (error) {
+            setSelectedOption(null);
+            setIsAnswered(false);
+            toast.error(error instanceof Error ? error.message : '练习保存失败，请重试。');
+            return false;
+        } finally {
+            saving.current = false;
+        }
+    };
     const handleSelectDrillOption = async (option: string) => {
-        if (isAnswered || practiceMutation.isPending || !currentDrillKana)
+        if (isAnswered || saving.current || practiceMutation.isPending || !currentDrillKana)
             return;
         setSelectedOption(option);
         setIsAnswered(true);
@@ -208,18 +229,7 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
         else {
             isCorrect = option === currentDrillKana.katakana;
         }
-        try {
-            await practiceMutation.mutateAsync({
-                kanaId: currentDrillKana.id, isCorrect,
-                scriptType: scriptMode === 'KATAKANA' ? 'KATAKANA' : 'HIRAGANA',
-            });
-        }
-        catch (error) {
-            setSelectedOption(null);
-            setIsAnswered(false);
-            toast.error(error instanceof Error ? error.message : '练习保存失败，请重试。');
-            return;
-        }
+        if (!await saveResult(currentDrillKana.id, isCorrect, scriptMode === 'KATAKANA' ? 'KATAKANA' : 'HIRAGANA')) return;
         setDrillAnswered((n) => n + 1);
         if (isCorrect) {
             sound.playCorrect();
@@ -262,21 +272,13 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
             .slice(0, 3);
         return [correct, ...distractors].sort(() => 0.5 - Math.random());
     }, [currentWord, wordList]);
-    const recordWordResult = (isCorrect: boolean) => {
-        if (!currentWord)
-            return;
-        practiceMutation.mutate({
-            kanaId: currentWord.entryId,
-            isCorrect,
-            scriptType: guessWordScript(currentWord.kana),
-        });
-    };
-    const handleSubmitWordInput = () => {
-        if (isAnswered || !currentWord)
+    const handleSubmitWordInput = async () => {
+        if (isAnswered || saving.current || !currentWord)
             return;
         const converted = romajiToKana(wordInput.trim(), allKana, scriptMode === 'KATAKANA' ? 'KATAKANA' : 'HIRAGANA');
         const isCorrect = converted !== '' && toHiragana(converted) === toHiragana(currentWord.kana);
         setIsAnswered(true);
+        if (!await saveResult(currentWord.entryId, isCorrect, guessWordScript(currentWord.kana))) return;
         setDrillAnswered((n) => n + 1);
         if (isCorrect) {
             sound.playCorrect();
@@ -292,15 +294,15 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
             setDrillStreak(0);
             toast.error(`拼写有误，正确答案为: ${currentWord.kana}`);
         }
-        recordWordResult(isCorrect);
     };
-    const handleSelectMeaningOption = (option: string) => {
-        if (isAnswered || !currentWord)
+    const handleSelectMeaningOption = async (option: string) => {
+        if (isAnswered || saving.current || !currentWord)
             return;
         setSelectedOption(option);
         setIsAnswered(true);
         const correct = currentWord.meanings[0] ?? '';
         const isCorrect = option === correct;
+        if (!await saveResult(currentWord.entryId, isCorrect, guessWordScript(currentWord.kana))) return;
         setDrillAnswered((n) => n + 1);
         if (isCorrect) {
             sound.playCorrect();
@@ -316,7 +318,6 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
             setDrillStreak(0);
             toast.error(`回答有误，正确释义为: ${correct}`);
         }
-        recordWordResult(isCorrect);
     };
     const handleCollectWord = () => {
         if (!currentWord)
@@ -367,6 +368,6 @@ export function useKanaStudio(onOpenTutor?: (ctx: AiTutorContext) => void) {
             ...(extra?.userPick ? { userPick: extra.userPick } : {}),
         }));
     };
-    return { focusKanaIds, allKana, refetchKana, isKanaLoading, isKanaError, practiceMutation, matrixTab, setMatrixTab, scriptMode, setScriptMode, showRomaji, setShowRomaji, activeKana, setActiveKana, isKanaGuideOpen, setIsKanaGuideOpen, isMemoryGuideOpen, setIsMemoryGuideOpen, activeRowGuide, setActiveRowGuide, isDrillActive, setIsDrillActive, drillMode, setDrillMode, drillIndex, setDrillIndex, drillStreak, setDrillStreak, selectedOption, setSelectedOption, isAnswered, setIsAnswered, drillCount, setDrillCount, drillRound, setDrillRound, drillAnswered, setDrillAnswered, drillCorrect, setDrillCorrect, resetRoundStats, generateWords, collectEntry, wordList, setWordList, wordIndex, setWordIndex, wordInput, setWordInput, wordStudyDone, setWordStudyDone, wordFailed, setWordFailed, isWordMode, currentWord, filteredKanaList, groupedByRow, handlePlayAudio, handleSelectKana, handleOpenKanaGuide, handleOpenRowGuide, adaptiveKanaTypes, adaptiveKanaQueueQuery, drillItems, currentDrillKana, mixedPlan, activeMode, drillOptions, drillCorrectAnswer, handleSelectDrillOption, handleNextDrill, meaningOptions, recordWordResult, handleSubmitWordInput, handleSelectMeaningOption, handleCollectWord, handleNextWord, handleRefreshWords, handleAskTutor };
+    return { focusKanaIds, allKana, refetchKana, isKanaLoading, isKanaError, practiceMutation, matrixTab, setMatrixTab, scriptMode, setScriptMode, showRomaji, setShowRomaji, activeKana, setActiveKana, isKanaGuideOpen, setIsKanaGuideOpen, isMemoryGuideOpen, setIsMemoryGuideOpen, activeRowGuide, setActiveRowGuide, isDrillActive, setIsDrillActive, drillMode, setDrillMode, drillIndex, setDrillIndex, drillStreak, setDrillStreak, selectedOption, setSelectedOption, isAnswered, setIsAnswered, drillCount, setDrillCount, drillRound, setDrillRound, drillAnswered, setDrillAnswered, drillCorrect, setDrillCorrect, resetRoundStats, generateWords, collectEntry, wordList, setWordList, wordIndex, setWordIndex, wordInput, setWordInput, wordStudyDone, setWordStudyDone, wordFailed, setWordFailed, isWordMode, currentWord, filteredKanaList, groupedByRow, handlePlayAudio, handleSelectKana, handleOpenKanaGuide, handleOpenRowGuide, adaptiveKanaTypes, adaptiveKanaQueueQuery, drillItems, currentDrillKana, mixedPlan, activeMode, drillOptions, drillCorrectAnswer, handleSelectDrillOption, handleNextDrill, meaningOptions, handleSubmitWordInput, handleSelectMeaningOption, handleCollectWord, handleNextWord, handleRefreshWords, handleAskTutor };
 }
 export type KanaStudioState = ReturnType<typeof useKanaStudio>;

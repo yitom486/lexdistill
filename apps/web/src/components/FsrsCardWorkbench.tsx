@@ -89,6 +89,7 @@ export function FsrsCardWorkbench() {
     const found = selectVocabularyForCard(list, {
       ...(activeCard.vocabularyId ? { vocabularyId: activeCard.vocabularyId } : {}),
       surface: activeCard.frontWord,
+      reading: activeCard.reading,
     });
     if (found) return found;
     return {
@@ -117,6 +118,7 @@ export function FsrsCardWorkbench() {
 
   const { handleExportApkg, handleAskAi, handleCardReview } = useReviewActions({
     track: shell.track,
+    formatId: reviewFormat?.id ?? 'study-basic',
     activeCard,
     filteredCards,
     currentCardIndex,

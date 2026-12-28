@@ -8,10 +8,15 @@ import { Badge } from '../ui/badge.js';
 import { Progress } from '../ui/progress.js';
 import { sound } from '../../utils/audio.js';
 import type { AiTutorContext } from '../AiTutorDrawer.js';
-import type { ReadingSession } from './useReadingSession.js';
+import type { ReadingPassageSet } from '@lexdistill/protocol';
+import type { useReadingRound } from './useReadingRound.js';
 
 interface QuestionPanelProps {
-  session: ReadingSession;
+  session: ReturnType<typeof useReadingRound> & {
+    userId: string;
+    activeSet: ReadingPassageSet | undefined;
+    plainBody: string;
+  };
   questionRef: RefObject<HTMLDivElement | null>;
   onOpenTutor?: ((ctx: AiTutorContext) => void) | undefined;
 }

@@ -17,6 +17,9 @@ import {
 } from '../ui/select.js';
 import { BlockRow } from './PracticeBlockEditor.js';
 import { BLOCK_KINDS, BLOCK_KIND_LABELS, VOCAB_KINDS } from './practice-plan-editor-options.js';
+import { validatePracticePlanTemplate } from '@lexdistill/learning';
+import { Switch } from '../ui/switch.js';
+import { Input } from '../ui/input.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import { useSavePracticeTemplateMutation } from '../../queries/practice-plan.js';
@@ -60,7 +63,9 @@ function defaultBlock(kind: PracticeBlockKind, language: string): PracticeBlockS
 }
 
 export function PracticePlanEditor({ isOpen, onClose, userId, language, template, proposal }: PracticePlanEditorProps) {
-  const saveMutation = useSavePracticeTemplateMutation(userId);
+  const saveMutation = useSavePracticeTemplateMutation(userId, language);
+  const [templateId] = useState(() => template?.id ?? generateId('tpl'));
+  const [problem, setProblem] = useState('');
   const [name, setName] = useState(template?.name ?? proposal?.suggestedName ?? '');
   const [blocks, setBlocks] = useState<PracticeBlockSpec[]>(template?.blocks ?? proposal?.blocks ?? []);
   const [enabled, setEnabled] = useState(template?.enabled ?? true);
@@ -70,16 +75,17 @@ export function PracticePlanEditor({ isOpen, onClose, userId, language, template
     template?.schedule?.kind === 'weekly' ? [...template.schedule.weekdays] : [1, 2, 3, 4, 5]
   );
 
-  React.useEffect(() => {
-    setName(template?.name ?? proposal?.suggestedName ?? '');
-    setBlocks(template?.blocks ?? proposal?.blocks ?? []);
-    setEnabled(template?.enabled ?? true);
-    setScheduleKind(template?.schedule?.kind ?? 'daily');
-    setWeekdays(template?.schedule?.kind === 'weekly' ? [...template.schedule.weekdays] : [1, 2, 3, 4, 5]);
-  }, [template, proposal, isOpen]);
-
   const updateBlock = (id: string, patch: Partial<PracticeBlockSpec>) =>
-    setBlocks((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+    setBlocks(prev => prev.map(b => {
+      if (b.id !== id) return b;
+      if (!patch.kind || patch.kind === b.kind) return { ...b, ...patch };
+      const defaults = defaultBlock(patch.kind, language);
+      const next = { ...b, ...patch, gradingMode: defaults.gradingMode };
+      if (!VOCAB_KINDS.has(patch.kind)) delete next.vocabularySource;
+      if (patch.kind === 'TRANSLATION') next.translationDirection = defaults.translationDirection;
+      else delete next.translationDirection;
+      return next;
+    }));
 
   const addBlock = (kind: PracticeBlockKind) => {
     if (blocks.length >= 8) {
@@ -114,16 +120,17 @@ export function PracticePlanEditor({ isOpen, onClose, userId, language, template
   }, [blocks]);
 
   const handleSave = async () => {
+    setProblem('');
     if (!name.trim()) {
-      toast.error('请填写模板名称');
+      setProblem('请填写模板名称');
       return;
     }
     if (blocks.length === 0) {
-      toast.error('至少需要一个练习块');
+      setProblem('至少需要一个练习块');
       return;
     }
     if (scheduleKind === 'weekly' && weekdays.length === 0) {
-      toast.error('按星期重复时至少选择一天');
+      setProblem('按星期重复时至少选择一天');
       return;
     }
     const now = new Date().toISOString();
@@ -132,7 +139,7 @@ export function PracticePlanEditor({ isOpen, onClose, userId, language, template
         ? { kind: 'weekly', weekdays: [...weekdays].sort((a, b) => a - b) }
         : { kind: 'daily' };
     const tpl: PracticePlanTemplate = {
-      id: template?.id ?? generateId('tpl'),
+      id: templateId,
       userId,
       language,
       name: name.trim(),
@@ -141,36 +148,35 @@ export function PracticePlanEditor({ isOpen, onClose, userId, language, template
       blocks,
       schedule,
       createdAt: template?.createdAt ?? now,
-      updatedAt: now,
+      updatedAt: template?.updatedAt ?? now,
     };
+    const validation = validatePracticePlanTemplate(tpl);
+    if (!validation.ok) {
+      setProblem(validation.error.userMessage);
+      return;
+    }
     try {
-      const saved = await saveMutation.mutateAsync(tpl);
-      void saved;
+      await saveMutation.mutateAsync({ template: tpl, previous: template ?? null });
       toast.success('模板已保存');
       onClose();
     } catch (e) {
-      toast.error((e as Error).message);
+      setProblem((e as Error).message);
     }
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex flex-col overflow-hidden">
+    <Dialog open={isOpen} onOpenChange={(open) => !open && !saveMutation.isPending && onClose()}>
+      <DialogContent className="max-w-2xl w-[calc(100%-2rem)] flex flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{template ? '编辑练习计划' : '新建练习计划'}</DialogTitle>
         </DialogHeader>
 
         <div className="min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-4 pr-1">
           <div className="flex items-center gap-3">
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：考研英语晚间 35 分钟"
-              aria-label="模板名称"
-              className="min-w-0 flex-1 rounded-md border border-line-slate-300 px-3 py-2 text-sm dark:border-ink-slate-600 transition-colors"
-            />
+            <Input label="模板名称" value={name} onChange={setName} className="min-w-0 flex-1"
+              placeholder="例如：考研英语晚间 35 分钟" aria-label="模板名称" />
             <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用模板" />
               启用
             </label>
           </div>
@@ -243,8 +249,9 @@ export function PracticePlanEditor({ isOpen, onClose, userId, language, template
           </div>
         </div>
 
+        {problem && <p role="alert" className="text-sm text-ink-rose-600">{problem}</p>}
         <DialogFooter className="shrink-0 gap-2">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={saveMutation.isPending} onClick={onClose}>
             取消
           </Button>
           <Button onClick={handleSave} disabled={saveMutation.isPending}>

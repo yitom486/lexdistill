@@ -42,7 +42,8 @@ export function ChatHistoryPopover(props: ChatHistoryPopoverProps) {
       entries={sessions.map((t) => ({
         id: t.id,
         title: t.name || t.preview || t.id.slice(0, 12),
-        ...(t.updatedAt ? { timestamp: t.updatedAt } : { subtitle: t.id.slice(0, 8) }),
+        // 桌面会话保存 Unix 毫秒，ChatHistoryMenu 接收 Unix 秒。
+        ...(t.updatedAt ? { timestamp: Math.floor(t.updatedAt / 1000) } : { subtitle: t.id.slice(0, 8) }),
       }))}
       activeId={coachThreadId}
       onRefresh={() => {

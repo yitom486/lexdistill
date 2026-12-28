@@ -52,6 +52,9 @@ fn manual_matches_gateway_without_scheduling_cards() {
         }
     }
     assert_eq!(totals(&db), ("en".into(), 4, 4, 1, 2));
+    for (lang, minutes) in [("en", 9.25), ("ja", 0.125), ("ko", 0.375)] {
+        assert_eq!(db.query_row("SELECT total_study_minutes FROM learner_language_profiles WHERE user_id=?1 AND language=?2",[USER,lang],|r|r.get::<_,f64>(0)).unwrap(), minutes);
+    }
     assert_eq!(
         db.query_row("SELECT count(*) FROM review_schedule_events", [], |r| r
             .get::<_, i64>(0))
@@ -67,6 +70,64 @@ fn manual_matches_gateway_without_scheduling_cards() {
         .unwrap(),
         0
     );
+}
+
+#[test]
+#[ignore = "checks playback duration, replay protection, and rollback"]
+fn listening_requires_a_complete_current_receipt() {
+    let (_dir, path, cases) = fixture();
+    let db = Connection::open(&path).unwrap();
+    let sample = cases
+        .iter()
+        .find(|v| v["input"]["kind"] == "listening")
+        .unwrap();
+    let now = sample["now"].as_i64().unwrap();
+    let input = sample["input"].clone();
+    let submit = |v: Value, ms| {
+        let request = serde_json::from_value(v).unwrap();
+        manual::record(&path, USER, &request, ms)
+    };
+    for patch in [
+        json!({"userId":"other"}),
+        json!({"expectedCount":0}),
+        json!({"quizzes":1}),
+    ] {
+        let mut invalid = input.clone();
+        invalid
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert!(serde_json::from_value::<Entry>(invalid).is_err());
+    }
+    assert!(submit(input.clone(), now + 86_400_000).is_err());
+    for bad in [0, -1, 86_400_001] {
+        let mut invalid = input.clone();
+        invalid["durationMs"] = json!(bad);
+        assert!(submit(invalid, now).is_err());
+    }
+    let total = || {
+        db.query_row(
+            "SELECT total_study_minutes FROM learner_profiles WHERE user_id=?1",
+            [USER],
+            |r| r.get::<_, f64>(0),
+        )
+        .unwrap()
+    };
+    db.execute_batch("CREATE TRIGGER fail_time BEFORE UPDATE ON study_activity_logs BEGIN SELECT RAISE(ABORT,'fail'); END;").unwrap();
+    assert!(submit(input.clone(), now).is_err());
+    assert_eq!(total(), 8.);
+    db.execute_batch("DROP TRIGGER fail_time").unwrap();
+    let barrier = Barrier::new(2);
+    let race = || {
+        barrier.wait();
+        submit(input.clone(), now).is_ok()
+    };
+    std::thread::scope(|threads| {
+        let other = threads.spawn(race);
+        assert_ne!(race(), other.join().unwrap());
+    });
+    assert_eq!(total(), 8.25);
+    assert_eq!(totals(&db), ("en".into(), 0, 0, 0, 0));
 }
 
 #[test]

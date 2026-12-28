@@ -61,7 +61,7 @@ function useSourceReader(scope: AssessmentScope, loaded: (form: Inputs) => void)
   return { read, cancelRead: () => controller.current?.abort() };
 }
 
-export function useImportForm(scope: AssessmentScope) {
+export function useImportForm(scope: AssessmentScope, offline = false) {
   const [form, setForm] = useState<Inputs>(blank);
   const fileRef = useRef<HTMLInputElement>(null);
   const { preview, commit } = useQuestionImport(scope);
@@ -83,7 +83,7 @@ export function useImportForm(scope: AssessmentScope) {
   };
   const remote = AssessmentSourceSchema.safeParse({ format: form.format, url: form.url });
   const fetchSource = () => {
-    if (!remote.success || busy || form.text) return;
+    if (offline || !remote.success || busy || form.text) return;
     reset();
     read.mutate(remote.data);
   };
@@ -115,7 +115,7 @@ export function useImportForm(scope: AssessmentScope) {
   const [first, ...rest] = excerpts.items;
   const excerpt = ReadingMaterialSchema.safeParse({ ...fields, type, text: excerpts.candidate?.text });
   const previewSelection = () => {
-    if (!busy && !read.isError && format === 'text' && !first && excerpt.success) {
+    if (!offline && !busy && !read.isError && format === 'text' && !first && excerpt.success) {
       analysis.reset();
       analysis.preview.mutate(excerpt.data);
     }
@@ -129,7 +129,7 @@ export function useImportForm(scope: AssessmentScope) {
   const validate = () => {
     if (busy || read.isError) return;
     if (format === 'text') {
-      if (material.success && !analysis.preview.isSuccess) analysis.preview.mutate(material.data);
+      if (!offline && material.success && !analysis.preview.isSuccess) analysis.preview.mutate(material.data);
     } else if (parsed.success) {
       commit.reset();
       preview.mutate(parsed.data);
@@ -137,7 +137,7 @@ export function useImportForm(scope: AssessmentScope) {
   };
   const confirm = () => {
     if (!busy && preview.isSuccess && preview.data.changes && !preview.data.invalid && !commit.isSuccess) {
-      commit.mutate({ input: preview.variables, token: preview.data.token, digest: preview.data.digest });
+      commit.mutate({ input: preview.variables, token: preview.data.token, digest: preview.data.digest, rows: preview.data.lines.length, changes: preview.data.changes });
     }
   };
   return { form, fileRef, read, busy, edit, selectFile, loadExample, validate, confirm, preview, commit,

@@ -22,7 +22,7 @@ export function TodayPlanWorkbench() {
   const shell = useLearningShell();
   const profile = useUserProfileStore(state => state.profile);
   const { data: plan, isLoading, isError, isFetching, refetch } = useDailyPlanQuery();
-  const completeStep = useCompletePlanStepMutation();
+  const completeStep = useCompletePlanStepMutation(plan?.userId, plan?.language);
   const startPlanStep = useStudySessionStore((s) => s.startPlanStep);
 
   const startStep = (step: DailyPlanStep) => {
@@ -31,11 +31,13 @@ export function TodayPlanWorkbench() {
   };
 
   const markDone = (step: DailyPlanStep) => {
+    if (!plan) return;
     sound.playClick();
     completeStep.mutate(
       {
         stepId: step.id,
-        ...(plan?.planDate ? { date: plan.planDate } : {}),
+        date: plan.planDate,
+        planId: plan.id,
       },
       {
         onSuccess: () => toast.success(`已勾选「${step.title}」`),

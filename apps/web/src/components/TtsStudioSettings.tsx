@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ChevronDown, SlidersHorizontal, Database } from 'lucide-react';
 import { Switch } from './ui/switch.js';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.js';
+import { detectTauri } from '../platform/capabilities.js';
 import { useTtsDefaultsQuery } from '../queries/tts-defaults.js';
 import { useTtsStore } from '../stores/useTtsStore.js';
 import type { SupportedLanguage } from '../utils/audio.js';
@@ -19,15 +20,15 @@ export function TtsStudioSettings({ lang }: { lang: SupportedLanguage }) {
 
   const { voiceId, voiceIdMale, voiceIdFemale, modelId, saveAudioCache, setSaveAudioCache } = useTtsStore();
 
+  const local = detectTauri();
   const defaults = useTtsDefaultsQuery();
   const serverText = defaults.data?.previewTexts[lang.toLowerCase()] ?? '';
   const effectiveText = userText.trim() || serverText;
-  // 试音文案占位必须区分三态：读取中 / 读取失败（可重试，绝不显示“正在同步”）/ 网关未下发。
   const previewPlaceholder = defaults.isPending
-    ? '正在同步试音文案…'
+    ? '正在读取试音文案…'
     : defaults.isError
       ? '试音文案读取失败，可直接输入句子试听。'
-      : serverText || '暂无服务端试音文案，可输入句子试听。';
+      : serverText || '暂无默认试音文案，可输入句子试听。';
 
   return (
     <section id="settings-speech" className="rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-8">
@@ -40,10 +41,10 @@ export function TtsStudioSettings({ lang }: { lang: SupportedLanguage }) {
 
       <div className="mt-4 border-t border-line pt-4 text-xs text-ink-mute">
         {defaults.isPending ? (
-          <p>正在同步网关试音配置…</p>
+          <p>{local ? '正在读取内置试音配置…' : '正在同步网关试音配置…'}</p>
         ) : defaults.isError ? (
           <p className="flex flex-wrap items-center gap-2">
-            <span>试音文案读取失败，请检查网关后重试。</span>
+            <span>{local ? '内置试音文案读取失败，请重试。' : '试音文案读取失败，请检查网关后重试。'}</span>
             <button
               type="button"
               onClick={() => void defaults.refetch()}

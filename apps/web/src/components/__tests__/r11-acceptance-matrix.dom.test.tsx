@@ -236,8 +236,8 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
   mockInfra();
   const { TextbookCurriculum } = await import('../TextbookCurriculum.js');
   const { useUserProfileStore } = await import('../../stores/useUserProfileStore.js');
-  const prevTrack = useUserProfileStore.getState().profile.targetLanguage;
-  await act(async () => { useUserProfileStore.setState((s) => ({ profile: { ...s.profile, targetLanguage: 'ja' } })); });
+  const previous = useUserProfileStore.getState().profile;
+  await act(async () => { useUserProfileStore.setState((s) => ({ profile: { ...s.profile, userId: 'other-reader', targetLanguage: 'ja' } })); });
   const sample = await import('../../fixtures/textbook-sample-ast.js');
   const ast = sample.SAMPLE_TEXTBOOK_JSON as unknown as Record<string, unknown>;
   const doc = dom!.dom.window.document;
@@ -257,6 +257,7 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
         if (positionMode === 'fail') return new Response('boom', { status: 500 });
         return Response.json({ position: { locator: { lessonId: 'shinpen-l2' } } });
       }
+      if (url.includes('/reading-exposures')) return Response.json({ recorded: 3, skipped: false });
       if (url.includes('/api/vocabulary/')) return Response.json([]);
       return Response.json({});
     });
@@ -276,6 +277,14 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
     await waitFor(() => calls.some(c => c.method === 'PUT' && c.url.includes('/position')));
     const writes = calls.filter(c => c.method === 'PUT' && c.url.includes('/position'));
     expect(writes.every(c => JSON.parse(c.body ?? '{}').locator.lessonId === 'shinpen-l2')).toBe(true);
+    await waitFor(() => calls.some(c => c.url.endsWith('/reading-exposures')));
+    const exposures = calls.filter(c => c.url.endsWith('/reading-exposures'));
+    expect(exposures).toHaveLength(1);
+    expect(exposures[0]?.url).toEndWith('/api/documents/other-reader/doc1/reading-exposures');
+    expect(JSON.parse(exposures[0]?.body ?? '{}')).toMatchObject({ lessonId: 'shinpen-l2', language: 'ja',
+      terms: [{headword:'おはようございます',reading:'おはようございます'},
+        {headword:'失礼します',reading:'しつれいします'}, {headword:'どうぞ',reading:'どうぞ'}] });
+    expect(writes.every(c => c.url.endsWith('/api/documents/other-reader/doc1/position'))).toBe(true);
     // 读取失败：保持当前选择，不清空、不崩溃
     positionMode = 'fail';
     await act(async () => { await client.refetchQueries({ predicate: q => q.queryKey.includes('position') }); });
@@ -284,7 +293,7 @@ it('教材位置：恢复选中已存课次；读取失败不清空当前选择'
     expect(calls.filter(c => c.method === 'PUT' && c.url.includes('/position')).length).toBe(writes.length);
     client.clear();
   } finally {
-    await act(async () => { useUserProfileStore.setState((s) => ({ profile: { ...s.profile, targetLanguage: prevTrack } })); });
+    await act(async () => { useUserProfileStore.setState({ profile: previous }); });
     globalThis.fetch = originalFetch;
   }
 }, 60000);

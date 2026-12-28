@@ -6,7 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/co
 import { Badge } from '../../ui/badge.js';
 import { Button } from '../../ui/button.js';
 import { useTextbookGrowth } from '../../../queries/textbook-practice.js';
-import { exerciseNames } from './PreviewExercise.js';
+import { exerciseNames } from './exercise-names.js';
 
 const answerText = (answer: ExerciseAnswer) => typeof answer === 'string' ? answer : answer.map(value => typeof value === 'string' ? value : `${value.left} → ${value.right}`).join('；');
 function GrowthGroups({ summary }: { summary: TextbookGrowth }) {
@@ -44,15 +44,15 @@ function AttemptCard({ attempt, previous }: { attempt: TextbookExerciseAttempt; 
     </div>
   </details>;
 }
-export function ExerciseHistory({ documentId, chapterId }: { documentId: string; chapterId: string }) {
+export function ExerciseHistory({ documentId, chapterId, userId }: { documentId: string; chapterId: string; userId?: string }) {
   const [open, setOpen] = useState(false);
-  const query = useTextbookGrowth(documentId, chapterId, open);
+  const query = useTextbookGrowth(documentId, chapterId, open, userId);
   const previous = new Map(query.data?.history.map(attempt => [attempt.id, attempt]));
   return <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl border border-line-soft bg-paper-soft p-4">
     <CollapsibleTrigger className="flex w-full items-center gap-2 text-sm font-medium"><History className="h-4 w-4" />作答历史与成长<ChevronDown className="ml-auto h-4 w-4" /></CollapsibleTrigger>
     <CollapsibleContent className="mt-4 space-y-4">
       {query.isPending && <p role="status" className="text-sm text-ink-muted">正在读取已保存的作答…</p>}
-      {query.isError && <div role="alert" className="space-y-2 text-sm text-ink-muted"><p>作答历史读取失败，请重试。</p><Button variant="outline" onClick={() => void query.refetch()}>重新读取</Button></div>}
+      {query.isError && <div role="alert" className="space-y-2 text-sm text-ink-muted"><p>{query.data ? '作答历史刷新失败，保留上次读取的记录。' : '作答历史读取失败，请重试。'}</p><Button variant="outline" onClick={() => void query.refetch()}>重新读取</Button></div>}
       {query.data && <>
         <GrowthGroups summary={query.data.summary} />
         {!query.data.history.length && <p className="text-sm text-ink-muted">本章尚无正式提交记录。</p>}

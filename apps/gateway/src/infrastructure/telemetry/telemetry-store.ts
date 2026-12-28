@@ -212,6 +212,8 @@ export class SqliteTelemetryStore implements TelemetryTimelineStore {
       );
       CREATE INDEX IF NOT EXISTS idx_otel_timeline_events_trace
         ON otel_timeline_events(user_id, trace_id, sequence);
+      CREATE INDEX IF NOT EXISTS idx_otel_timeline_events_document
+        ON otel_timeline_events(user_id, document_id, sequence);
       CREATE INDEX IF NOT EXISTS idx_otel_timeline_events_time
         ON otel_timeline_events(occurred_at);
     `);

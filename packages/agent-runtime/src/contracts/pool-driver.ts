@@ -29,6 +29,8 @@ export interface AgentPoolDriver {
   acquire(): Promise<AgentPoolLease>;
   /** Keep the worker slot but retire the previous chapter session before opening the next. */
   renew(lease: AgentPoolLease): Promise<void>;
+  /** Prepare an isolated chapter using the complete input, before claiming a paid attempt. */
+  prepare?(lease:AgentPoolLease,prompt:string,pages:readonly AgentImageAttachment[]|undefined,signal:AbortSignal):Promise<void>;
   ask(lease: AgentPoolLease, prompt: string, pages?: readonly AgentImageAttachment[]): Promise<AgentPoolAskResult>;
   /** 排空自上次调用后的活动标记；永不阻塞。 */
   drainEvents(lease: AgentPoolLease): AgentPoolActivityEvent[];

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toolRequestId } from '../../../infrastructure/tool-request.js';
 import {
   type ToolDefinition,
   type ToolExecutionContext,
@@ -6,6 +7,7 @@ import {
   ToolLocations,
 } from '@lexdistill/tool-core';
 import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { cardToolError } from './card-tool-context.js';
 import type { LexiconRepository } from '../../dictionary/ports.js';
 import type { DictionaryEntryCollection } from '../../dictionary/public.js';
 
@@ -35,10 +37,11 @@ export class FlashcardsCollectTool
 
   public async execute(
     input: FlashcardsCollectInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<DictionaryEntryCollection, BusinessError>> {
-    void _context;
-    const result = await this.learnerRepo.collectDictionaryEntry(input.userId, input.entryId);
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
+    const result = await this.learnerRepo.collectDictionaryEntry(input.userId, input.entryId, toolRequestId(context));
     if (!isOk(result)) return result;
     return ok(result.value);
   }

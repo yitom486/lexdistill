@@ -90,7 +90,7 @@ export function createTextbookPracticeRoutes(deps: Dependencies) {
     .post('/api/practice/:userId/grade-subjective/receipt', async c => {
       try {
         const { requestId, recover } = await submission(c.req.param('userId'), await c.req.json(), 'verify');
-        const saved = recover();
+        const saved = await recover();
         return saved ? c.json({ ...saved, requestId }) : c.json({ status: 'absent' as const, requestId });
       } catch (cause) { return formatBusinessErrorResponse(c, cause, 'verifySubjectivePractice'); }
     })
@@ -98,7 +98,7 @@ export function createTextbookPracticeRoutes(deps: Dependencies) {
       try {
         const userId = c.req.param('userId');
         const { input, language, requestId, receipt, recover } = await submission(userId, await c.req.json(), 'grade');
-        const saved = recover();
+        const saved = await recover();
         if (saved) return c.json({ ...saved, requestId });
 
         const { model } = input;
@@ -123,7 +123,7 @@ export function createTextbookPracticeRoutes(deps: Dependencies) {
         }
         const trimmedStd = input.standardAnswer.trim();
         const trimmedUser = input.userSubmission.trim();
-        receipt.claim();
+        await receipt.claim();
         const attemptResult = await grading.submit(userId, {
           requestId: crypto.randomUUID(),
           answer: trimmedUser,
@@ -149,13 +149,13 @@ export function createTextbookPracticeRoutes(deps: Dependencies) {
           },
         });
         if (!attemptResult.ok) {
-          receipt.releaseFailed();
+          await receipt.releaseFailed();
           return formatBusinessErrorResponse(c, attemptResult.error);
         }
 
         const grade = attemptResult.value.grading;
         if (!grade) {
-          receipt.releaseFailed();
+          await receipt.releaseFailed();
           return formatBusinessErrorResponse(
             c,
             new BusinessError('E_GRADING_RESULT_MISSING', '模型没有返回有效批改结果，答案已保留', 'AGENT_RUNTIME', true)
@@ -183,8 +183,8 @@ export function createTextbookPracticeRoutes(deps: Dependencies) {
         if (!gradedAt || status !== 'GRADED' || modelId !== model || rubricVersion !== 'textbook-grade-v1') {
           throw new BusinessError('E_WRITING_UNCONFIRMED', '批改来源无法核验，请保留原答案。', 'AGENT_RUNTIME');
         }
-        receipt.stage(mapped, { skillId: input.testedSkillId, modelId, gradedAt, rubricVersion });
-        const confirmed = recover();
+        await receipt.stage(mapped, { skillId: input.testedSkillId, modelId, gradedAt, rubricVersion });
+        const confirmed = await recover();
         if (!confirmed) throw new BusinessError('E_WRITING_RECEIPT_MISSING', '批改结果未确认，请核对。', 'DATABASE');
         return c.json({ ...confirmed, requestId });
       } catch (cause) { return formatBusinessErrorResponse(c, cause, 'gradeSubjectivePractice'); }

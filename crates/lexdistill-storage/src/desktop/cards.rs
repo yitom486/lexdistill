@@ -12,6 +12,14 @@ pub enum Language {
     Ko,
 }
 impl Language {
+    pub(super) fn parse(code: &str) -> Result<Self, Error> {
+        match code {
+            "en" => Ok(Self::En),
+            "ja" => Ok(Self::Ja),
+            "ko" => Ok(Self::Ko),
+            _ => Err(Error::Invalid),
+        }
+    }
     pub(super) fn code(self) -> &'static str {
         match self {
             Self::En => "en",
@@ -73,7 +81,7 @@ pub struct Card {
     studied_at: Option<String>,
 }
 
-fn decode(row: &Row<'_>) -> Result<Card, Error> {
+pub(super) fn decode(row: &Row<'_>) -> Result<Card, Error> {
     let optional = |field: &str| {
         row.get::<_, Option<String>>(field)
             .map(|s| s.filter(|v| !v.is_empty()))
@@ -112,14 +120,17 @@ pub(super) fn reader(path: &Path) -> Result<Connection, Error> {
 }
 
 pub fn get(path: &Path, user: &str, id: &str) -> Result<Card, Error> {
-    reader(path)?
-        .query_row(
-            "SELECT * FROM flashcards WHERE user_id=?1 AND id=?2",
-            params![user, id],
-            |r| Ok(decode(r)),
-        )
-        .optional()?
-        .ok_or(Error::NotFound)?
+    get_in(&reader(path)?, user, id)
+}
+
+pub(super) fn get_in(db: &Connection, user: &str, id: &str) -> Result<Card, Error> {
+    db.query_row(
+        "SELECT * FROM flashcards WHERE user_id=?1 AND id=?2",
+        params![user, id],
+        |r| Ok(decode(r)),
+    )
+    .optional()?
+    .ok_or(Error::NotFound)?
 }
 
 fn counts(
@@ -144,17 +155,34 @@ fn counts(
 }
 
 pub fn count_due(path: &Path, user: &str, language: Language, now_ms: i64) -> Result<u32, Error> {
-    Ok(counts(&reader(path)?, user, language, &timestamp(now_ms)?)?.1)
+    count_in(&reader(path)?, user, language, now_ms)
+}
+
+pub(super) fn count_in(
+    db: &Connection,
+    user: &str,
+    language: Language,
+    now_ms: i64,
+) -> Result<u32, Error> {
+    Ok(counts(db, user, language, &timestamp(now_ms)?)?.1)
 }
 
 pub fn page(path: &Path, user: &str, request: PageRequest, now_ms: i64) -> Result<Page, Error> {
+    let mut db = reader(path)?;
+    page_in(&db.transaction()?, user, request, now_ms)
+}
+
+pub(super) fn page_in(
+    tx: &rusqlite::Transaction<'_>,
+    user: &str,
+    request: PageRequest,
+    now_ms: i64,
+) -> Result<Page, Error> {
     if !(1..=500).contains(&request.limit) || user.trim().is_empty() {
         return Err(Error::Invalid);
     }
-    let mut db = reader(path)?;
-    let tx = db.transaction()?;
     let now = timestamp(now_ms)?;
-    let (total, due_count, next_due_at_ms) = counts(&tx, user, request.language, &now)?;
+    let (total, due_count, next_due_at_ms) = counts(tx, user, request.language, &now)?;
     let mut stmt = tx.prepare(
         "WITH scoped AS (
         SELECT *,julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?3) AS is_due

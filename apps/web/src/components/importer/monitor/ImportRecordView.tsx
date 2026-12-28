@@ -1,6 +1,10 @@
 import { z } from 'zod';
-import type { ImportEvent } from '@lexdistill/document-model';
+import { SaveTextbookOutlineResultSchema, type ImportEvent } from '@lexdistill/document-model';
 
+const outlineSchema = z.object({
+  receipt: SaveTextbookOutlineResultSchema.omit({ entries: true }),
+  entries: SaveTextbookOutlineResultSchema.shape.entries,
+});
 const messageSchema = z.object({ text: z.string().optional(), reasoning: z.string().optional() });
 const failureSchema = z.object({ code: z.string().optional(), message: z.string(), retryable: z.boolean().optional(), details: z.unknown().optional() });
 const openedSchema = z.object({ model: z.string().nullable(), effort: z.string().nullable().optional(), tools: z.unknown().optional(), toolDescriptions: z.array(z.object({ name: z.string(), description: z.string() })).optional() });
@@ -11,6 +15,18 @@ const committedSchema = z.object({ stats: z.object({ vocabCount: z.number(), gra
 const waitSchema = z.object({ elapsedMs: z.number(), idleMs: z.number(), timeoutMs: z.number(), nativeTurnAccepted: z.boolean(), nativeTurnId: z.string().nullable(), lastModelEvent: z.string().nullable(), engineRetryCount: z.number(), inputCharacters: z.number(), attachmentCount: z.number(), attachmentBytes: z.number(), lastEngineError: z.object({ code: z.string(), message: z.string() }).nullable() });
 const checks: Record<string, string> = { field_format: '内容字段与枚举', task_identity: '系统绑定身份', directory_membership: '目录归属', directory_coverage: '目录覆盖', source_references: '原页引用', content_format: '正文、来源与答案结构' };
 export function ImportRecordView({ event, detail }: { event: ImportEvent; detail: unknown }) {
+  if (event.category === 'directory' && event.name === 'confirmed_saved') {
+    const parsed = outlineSchema.safeParse(detail);
+    if (!parsed.success || parsed.data.receipt.documentId !== event.documentId) {
+      return <p role="alert">目录保存记录不完整或与当前教材不符。</p>;
+    }
+    const { title, totalEntries, minPage, maxPage } = parsed.data.receipt;
+    const pages = minPage === maxPage ? minPage : `${minPage}–${maxPage}`;
+    return <>
+      <p>《{title}》共 {totalEntries} 个提取部分，PDF 第 {pages} 页</p>
+      <details><summary className="cursor-pointer">详细记录</summary><JsonValue value={detail} /></details>
+    </>;
+  }
   if (event.name === 'opened') {
     const parsed = openedSchema.safeParse(detail);
     if (parsed.success) return <section className="space-y-2" data-testid="native-tool-declarations">

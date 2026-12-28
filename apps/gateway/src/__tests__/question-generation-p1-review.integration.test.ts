@@ -64,8 +64,8 @@ class FakeAdapter implements AgentAdapter {
       return found;
     };
     const registry = this.toolRegistry;
-    const call: ExternalToolExecutor = async (name, args, ctx) => {
-      const res = await registry.execute(byOriginal(name), args, { userId: ctx.userId, sessionId: 'gateway-session' });
+    const call: ExternalToolExecutor = async (name, args) => {
+      const res = await registry.execute(byOriginal(name), args, { userId: options.userId, sessionId: options.sessionId });
       if (!res.ok) throw res.error;
       return res.value;
     };
@@ -131,7 +131,7 @@ describe('P1 review regressions', () => {
     } finally { s.sqlite.close(); }
   });
 
-  it('会话隔离使用最严档：按次克隆、审批 never、冻结模型、无工作目录', async () => {
+  it('会话隔离只允许本轮工具，冻结模型且无工作目录', async () => {
     const s = setup();
     try {
       const task = s.service.createTask({ userId: binding.userId, sessionId: binding.sessionId, turnId: binding.turnId, config });
@@ -149,8 +149,7 @@ describe('P1 review regressions', () => {
         expect(mounted.filter(name => name.startsWith(`${original}.`))).toHaveLength(1);
       }
       expect(seen.options).not.toHaveProperty('sandboxMode');
-      // 自有预授权工具直行（never）；引擎原生动作无 ACP 沙箱对应。
-      expect(seen.options?.approvalPolicy).toBe('never');
+      expect(seen.options).toMatchObject({ taskToolsOnly: true, codeMode: 'off', approvalPolicy: 'on-request' });
       expect(seen.options?.ephemeral).toBe(true);
       // 冻结模型来自任务配置，调用方无法覆盖。
       expect(seen.options?.model).toBe(config.modelId);
@@ -193,6 +192,54 @@ describe('P1 review regressions', () => {
       expect(declines).toEqual([{ approvalId: 'appr1', decision: 'decline' }]);
       expect(s.service.queryTask(binding.userId, task.taskId).status).toBe('CANCELLED');
     } finally { s.sqlite.close(); }
+  });
+
+  it('停机等待正在创建的会话关闭，取消后不发起模型请求', async () => {
+    const s = setup();
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const closing = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const toolRegistry = new ToolRegistry();
+    let sent = 0;
+    const inner = new FakeAdapter(toolRegistry, async () => 'late', {});
+    const adapter:AgentAdapter = {
+      id:'shutdown', name:'shutdown',
+      async createSession(input) {
+        opening.resolve();
+        await release.promise;
+        const result = await inner.createSession(input);
+        if (result.ok) {
+          result.value.send = async function* () { sent++; yield {type:'COMPLETED'}; };
+          result.value.close = async () => { closing.resolve(); await finish.promise; return ok(undefined); };
+        }
+        return result;
+      },
+      resumeSession: async () => { throw new Error('unexpected resume'); },
+    };
+    try {
+      const task = s.service.createTask({...binding, config});
+      const running = runGenerationTask(s.service, s.repository, s.renderer, {
+        userId:binding.userId, taskId:task.taskId,acp:{adapter,toolRegistry}
+      }).catch(e=>e);
+      await opening.promise;
+      let exited = false;
+      const stop = s.service.shutdown().then(() => { exited = true; });
+      release.resolve();
+      await closing.promise;
+      expect(exited).toBe(false);
+      expect(s.service.hasOwner(task.taskId)).toBe(true);
+      expect(s.service.tryAcquireOwner('late', new AbortController())).toBe(false);
+      finish.resolve();
+      await stop;
+      expect(await running).toMatchObject({code:'E_GENERATION_CANCELLED'});
+      expect(sent).toBe(0);
+      expect(s.service.hasOwner(task.taskId)).toBe(false);
+      expect(s.service.queryTask(binding.userId,task.taskId).status).toBe('CANCELLED');
+      expect(toolRegistry.list()).toHaveLength(0);
+    } finally {
+      release.resolve();finish.resolve();s.sqlite.close();
+    }
   });
 
   it('取消直达听力服务：渲染器收到中止且无音频落库', async () => {
@@ -242,10 +289,10 @@ describe('P1 review regressions', () => {
         resolveRunAdapter: () => ({ adapter: new FakeAdapter(toolRegistry, script, {}), acp: true }),
         toolRegistry });
       expect(await runs.start(binding.userId, task.taskId)).toEqual({ started: true });
-      expect(runs.runState(binding.userId, task.taskId).running).toBe(true);
+      expect((await runs.runState(binding.userId, task.taskId)).running).toBe(true);
       expect(await runs.start(binding.userId, task.taskId)).toEqual({ started: false, reason: 'RUNNING' });
-      for (let i = 0; i < 100 && runs.runState(binding.userId, task.taskId).running; i++) await new Promise(r => setTimeout(r, 50));
-      const state = runs.runState(binding.userId, task.taskId);
+      for (let i = 0; i < 100 && (await runs.runState(binding.userId, task.taskId)).running; i++) await new Promise(r => setTimeout(r, 50));
+      const state = await runs.runState(binding.userId, task.taskId);
       expect(state.running).toBe(false);
       expect(state.last).toMatchObject({ status: 'COMPLETED' });
       expect(await runs.start(binding.userId, task.taskId)).toEqual({ started: false, reason: 'CLOSED' });

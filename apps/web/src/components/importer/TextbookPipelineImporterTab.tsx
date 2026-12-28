@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { TextbookImportMonitor } from './monitor/TextbookImportMonitor.js';
 import { PendingChapters } from './PendingChapters.js';
 import { usePendingChapters } from '../../queries/textbook-import-monitor.js';
-import { DEFAULT_USER_ID } from '../../queries/query-keys.js';
 import { Button } from '../ui/button.js';
 import { TextbookFileStep } from './TextbookFileStep.js';
 import { TextbookTocStep } from './TextbookTocStep.js';
@@ -29,7 +28,7 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
   const flow = useTextbookImportFlow(props);
   const documentId = flow.activeJob?.documentId ?? flow.targetDocument?.documentId ??
     (flow.outlineMutation.variables?.filePath === flow.path ? flow.outlineMutation.data?.documentId : undefined);
-  const pending = usePendingChapters(flow.activeJob?.status === 'running' ? undefined : documentId);
+  const pending = usePendingChapters(flow.activeJob?.status === 'running' ? undefined : documentId, flow.userId);
   const [monitorOpen, setMonitorOpen] = useState(false);
 
   const clear = () => {
@@ -109,7 +108,7 @@ export function TextbookPipelineImporterTab(props: TextbookPipelineImporterTabPr
       </nav>
 
       <PendingChapters {...pending} />
-      {monitorOpen && <TextbookImportMonitor open onOpenChange={setMonitorOpen} userId={DEFAULT_USER_ID} traceId={flow.traceId} directoryOnly />}
+      {monitorOpen && <TextbookImportMonitor open onOpenChange={setMonitorOpen} userId={flow.userId} traceId={flow.traceId} directoryOnly />}
 
       {flow.step === 1 && <TextbookFileStep flow={flow} source={props} onClear={clear} />}
 

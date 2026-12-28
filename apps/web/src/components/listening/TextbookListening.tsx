@@ -3,19 +3,23 @@ import { ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play } from 'lucide-reac
 import { Button } from '../ui/button.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { Slider } from '../ui/slider.js';
-import { useTextbooksQuery } from '../../queries/textbook-library.js';
+import { useSelectedLesson } from '../../queries/textbook-reading.js';
+import { useTextbookShelfQuery } from '../../queries/textbook-library.js';
+import { BookReadStatus } from '../textbook/BookReadStatus.js';
 import { usePreferencesStore } from '../../stores/usePreferencesStore.js';
 import { useListeningPlayback } from '../../hooks/useListeningPlayback.js';
 import { trackToSpeechLang } from '../../config/speech-language.js';
 import type { TextbookLesson } from '../../models/textbook.js';
 
 export function TextbookListening({ language }: { language: 'en' | 'ja' | 'ko' }) {
-  const books = useTextbooksQuery();
+  const books = useTextbookShelfQuery(undefined, 'listening');
   const [selected, setSelected] = useState('');
   const lessons = (books.data ?? []).filter(book => book.language?.toLowerCase() === language)
-    .flatMap(book => book.lessons.filter(lesson => lesson.dialogues.length > 0)
-      .map(lesson => ({ lesson, key: `${book.documentId ?? book.id}:${lesson.id}`, title: `${book.shortTitle} · ${lesson.title}` })));
+    .flatMap(book => book.chapters.filter(chapter => chapter.matched)
+      .map(lesson => ({ book, lesson, key: JSON.stringify([book.documentId, lesson.id]), title: `${book.shortTitle} · ${lesson.title}` })));
   const active = lessons.find(entry => entry.key === selected) ?? lessons[0];
+  const detail = useSelectedLesson(active?.book, active?.lesson.id);
+  const { lesson } = detail;
   if (books.isLoading) return <p className="py-6 text-sm text-ink-ghost">正在加载教材…</p>;
   if (books.isError && !books.data?.length) return <div role="alert" className="space-y-2 text-sm text-ink-ghost"><p>教材读取失败，请重试。</p><Button variant="outline" onClick={() => void books.refetch()}>重新加载教材</Button></div>;
   if (!active) return <p className="py-6 text-sm text-ink-ghost">当前语言暂无含对话的教材。可以先做听写练习。</p>;
@@ -25,7 +29,11 @@ export function TextbookListening({ language }: { language: 'en' | 'ja' | 'ko' }
       <SelectTrigger aria-label="教材课次" className="w-full"><SelectValue>{active.title}</SelectValue></SelectTrigger>
       <SelectContent>{lessons.map(entry => <SelectItem key={entry.key} value={entry.key}>{entry.title}</SelectItem>)}</SelectContent>
     </Select>
-    <LessonAudio key={active.key} lesson={active.lesson} language={language} />
+    <BookReadStatus detail={detail} />
+    {detail.book && !lesson?.dialogues.length && <p role="alert">当前课次已没有对话。
+      <Button variant="outline" onClick={() => void books.refetch()}>重新加载教材</Button>
+    </p>}
+    {!!lesson?.dialogues.length && <LessonAudio key={active.key} lesson={lesson} language={language} />}
   </div>;
 }
 

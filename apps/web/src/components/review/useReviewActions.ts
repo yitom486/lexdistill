@@ -11,6 +11,7 @@ import type { useExportApkgMutation } from '../../queries/anki-queries.js';
 
 interface ReviewActionsInput {
   track: TrackLanguage;
+  formatId?: string;
   activeCard: StudyCardItem | undefined;
   filteredCards: StudyCardItem[];
   currentCardIndex: number;
@@ -49,9 +50,15 @@ export function useReviewActions(input: ReviewActionsInput) {
   const handleExportApkg = () => {
     sound.playClick();
     exportApkg.mutate(
-      { language: track },
+      { language: track, ...(input.formatId && { formatId: input.formatId }) },
       {
-        onSuccess: ({ blob, filename }) => {
+        onSuccess: (result) => {
+          if (!result) return;
+          if (!('blob' in result)) {
+            toast.success(`已导出 ${result.noteCount} 张至 ${result.filename}${result.truncated ? '（达到导出上限）' : ''}`);
+            return;
+          }
+          const { blob, filename } = result;
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;

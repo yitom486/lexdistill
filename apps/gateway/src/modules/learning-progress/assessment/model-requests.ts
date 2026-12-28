@@ -6,13 +6,14 @@ import {
 import { assessmentModelRequests as requests } from '@lexdistill/storage-sqlite';
 import { BusinessError, nowIso } from '@lexdistill/shared';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
-import { runIsolatedText, TEXT_CLEANUP_LIMIT_MS, TEXT_TURN_LIMIT_MS } from '../application/isolated-text.js';
+import { runIsolatedText } from '../../../infrastructure/acp/isolated-text.js';
+import { MODEL_REQUEST_LIMIT_MS } from '../../../infrastructure/acp/text-limits.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
 import { invalid, type Scope } from './item-versions.js';
 
 type Action = AssessmentModelStatus['action'];
 export interface AssessmentModelHost {
-  select: (model: AssessmentModel) => Promise<AgentAdapter>;
+  select: (model: AssessmentModel,signal?:AbortSignal) => Promise<AgentAdapter>;
   signal: AbortSignal;
 }
 interface Task<T> {
@@ -27,7 +28,7 @@ interface Task<T> {
 
 const owner = (s: Scope) => and(eq(requests.userId, s.userId), eq(requests.language, s.language));
 const byId = (s: Scope, id: string) => and(owner(s), eq(requests.requestId, id));
-const deadline = () => new Date(Date.now() - TEXT_TURN_LIMIT_MS - 2 * TEXT_CLEANUP_LIMIT_MS - 10_000).toISOString();
+const deadline = () => new Date(Date.now() - MODEL_REQUEST_LIMIT_MS).toISOString();
 
 export function effectiveStatus(row: { status: string; startedAt: string }) {
   return row.status === 'running' && row.startedAt <= deadline() ? 'unconfirmed' : row.status;
@@ -80,7 +81,7 @@ export async function modelTask<T>(deps: RepoDeps, scope: Scope, host: Assessmen
   try {
     const output = await runIsolatedText({
       ...(task.attachments ? { attachments: task.attachments() } : {}),
-      ...work.prompt, userId: scope.userId, select: () => host.select(model), signal: host.signal,
+      ...work.prompt, userId: scope.userId, select: signal => host.select(model,signal), signal: host.signal,
       model: model.modelId, effort: model.effort ?? undefined, beforeSend: validate,
     });
     return deps.sqlite.transaction(() => {

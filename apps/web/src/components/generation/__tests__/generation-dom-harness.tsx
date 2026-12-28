@@ -33,10 +33,11 @@ export class FakeSession implements AgentSession {
   }
   async *send(input: { message: string }): AsyncIterable<AgentEvent> {
     try {
-      const registry = this.registry;
-      const resolveClone = (name: string) => this.resolveClone(name);
-      const call: ExternalToolExecutor = async (name, args, ctx) => {
-        const res = await registry.execute(resolveClone(name), args, { userId: ctx.userId, sessionId: 'gateway-session' });
+      const call: ExternalToolExecutor = async (name, args) => {
+        const res = await this.registry.execute(this.resolveClone(name), args, {
+          userId: this.userId,
+          sessionId: this.sessionId,
+        });
         if (!res.ok) throw res.error;
         return res.value;
       };
@@ -305,6 +306,8 @@ export async function bootDomBackend(fromSidebar = false, assessmentAdapter?: Ag
     constructor(src?: string) { if (src) this.src = src; }
     async play() { played.push(this.src); this.onended?.(); }
     pause() {}
+    removeAttribute() { this.src = ''; }
+    load() {}
   };
   URL.createObjectURL = ((blob: Blob) => { blobs.push(blob); return `blob:mock-${blobs.length}`; }) as typeof URL.createObjectURL;
   URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;

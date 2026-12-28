@@ -45,6 +45,40 @@ describe('wordlists（零基础单词表）', () => {
     expect(en.value[0]?.words.length).toBe(24);
   });
 
+  it('只按字面前缀纳入词包，排除第三方近似 ID', async () => {
+    const db = repo.getRawDb();
+    for (const id of ['starterXenYother', 'STARTER_EN_other']) {
+      db.run(`INSERT INTO local_dictionary_entries
+        (id,language,headword,meanings_json,source_label,license_note,created_at)
+        VALUES (?, 'en', 'other', '["其他"]', 'Third party', 'test', '2026-01-01')`, [id]);
+    }
+    const result = await repo.listWordlists(userId, 'en');
+    if (!result.ok) throw result.error;
+    expect(result.value[0]?.words).toHaveLength(24);
+  });
+
+  it('同源多卡只显示一次，忽略他人、其他语种和非词汇卡', async () => {
+    const db = repo.getRawDb();
+    for (const [id, user, language, type, studied] of [
+      ['b', userId, 'en', 'VOCABULARY', null],
+      ['a', userId, 'en', 'VOCABULARY', null],
+      ['outside', 'other', 'en', 'VOCABULARY', '2026-01-01'],
+      ['wrong-language', userId, 'ko', 'VOCABULARY', '2026-01-01'],
+      ['sentence', userId, 'en', 'SENTENCE', '2026-01-01'],
+    ] as const) {
+      db.run(`INSERT INTO flashcards (id,user_id,language,type,front,back,tags,fsrs,source_entry_id,studied_at)
+              VALUES (?,?,?,?, 'water','水','[]','{}','starter_en_water',?)`, [id, user, language, type, studied]);
+    }
+    const read = async () => {
+      const res = await repo.listWordlists(userId, 'en');
+      if (!res.ok) throw res.error;
+      return res.value[0]?.words.filter(w => w.entryId === 'starter_en_water');
+    };
+    expect(await read()).toEqual([expect.objectContaining({ collected: true, studied: false })]);
+    await repo.markCardStudied(userId, 'b');
+    expect(await read()).toEqual([expect.objectContaining({ collected: true, studied: true })]);
+  });
+
   it('收藏→已收，讲透→已学透（状态实时叠加）', async () => {
     const collected = await repo.collectDictionaryEntry(userId, 'n5_ja_watashi');
     expect(isOk(collected)).toBe(true);

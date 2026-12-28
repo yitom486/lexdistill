@@ -111,6 +111,35 @@ describe('查词排序：词频升序 + 来源优先级', () => {
     expect(res.value[0]?.frequency).toBe(50);
   });
 
+  it('同形同读的其他语种不影响本语种的排序和来源列表', async () => {
+    seedFreq(repo, { term: '稀有词', reading: 'けう', frequency: 98, source: 'ja-rank' });
+    seedFreq(repo, { term: '稀有词X', reading: 'けう', frequency: 30, source: 'ja-rank' });
+    repo.getRawDb().run(
+      `INSERT INTO dictionary_term_meta (term, reading, language, freq_value, source_id, updated_at)
+       VALUES ('稀有词', 'けう', 'ko', 2, 'ko-rank', '2026-12-20T00:00:00Z')`
+    );
+    const result = await repo.searchLocalDictionary('ja', '稀有');
+    if (!result.ok) throw result.error;
+    expect(result.value.map(e => e.id)).toEqual(['w_common', 'w_rare']);
+    expect(result.value[1]?.frequencies).toEqual([{ source: 'ja-rank', value: 98 }]);
+  });
+
+  it('同词头、读音和词频的条目保持原顺序，直接查词和还原结果一致', async () => {
+    for (const id of ['builtin', 'custom:1']) {
+      seedEntry(repo, { id, headword: '食べる', reading: 'たべる', meanings: ['eat'] });
+    }
+    const before = await repo.searchLocalDictionary('ja', '食べる');
+    if (!before.ok) throw before.error;
+    const ids = before.value.map(e => e.id);
+    expect(ids).toHaveLength(2);
+    seedFreq(repo, { term: '食べる', reading: 'たべる', frequency: 12 });
+    for (const query of ['食べる', '食べていました']) {
+      const result = await repo.searchLocalDictionary('ja', query);
+      if (!result.ok) throw result.error;
+      expect(result.value.map(e => e.id)).toEqual(ids);
+    }
+  });
+
   it('来源优先级高者在前', async () => {
     seedSource(repo, { id: 's-low' });
     seedSource(repo, { id: 's-high', priority: 10 });

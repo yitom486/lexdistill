@@ -6,6 +6,7 @@ import {
   ToolLocations,
 } from '@lexdistill/tool-core';
 import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { cardToolError } from './card-tool-context.js';
 import type { LearnerRepository } from '@lexdistill/learner-core';
 
 export const FlashcardsDueInputSchema = z.object({
@@ -42,9 +43,10 @@ export class FlashcardsDueTool implements ToolDefinition<FlashcardsDueInput, Due
 
   public async execute(
     input: FlashcardsDueInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<DueCardSummary[], BusinessError>> {
-    void _context;
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
     const result = await this.learnerRepo.getDueCards(input.userId, input.limit ?? 50, {
       dueOnly: true,
       ...(input.language ? { language: input.language } : {}),

@@ -5,6 +5,26 @@ import { SessionToolBridge } from '../runtime/mcp/session-tool-bridge.js';
 import { AcpAdapterPool } from '../infrastructure/acp/acp-adapter-pool.js';
 import { ok } from '@lexdistill/shared';
 
+it('routes oversized outline input to the selected SDK before starting a native worker',async()=>{
+  const selected:string[]=[];
+  const bridge=new SessionToolBridge({execute:async()=>ok(null),resolveBaseUrl:()=>'http://127.0.0.1:9'});
+  const pool=new AcpAdapterPool({bridge,createClient:async id=>{
+    selected.push(id);
+    throw new Error('fixture refuses connection');
+  }});
+  pool.attachNativeHost('/missing-native-agent',{PATH:'/empty'});
+  try{
+    const adapter=pool.forBatch('opencode');
+    const opts={userId:'test',sessionId:'toc',ephemeral:true,tools:[]};
+    const large=await adapter.createSession({...opts,imageInput:{images:2,bytes:9*1024*1024}});
+    expect(large.ok).toBeFalse();
+    expect(selected).toEqual(['opencode']);
+    const small=await adapter.createSession({...opts,imageInput:{images:2,bytes:512}});
+    expect(small.ok).toBeFalse();
+    expect(selected).toEqual(['opencode']);
+  }finally{await pool.closeAll();}
+});
+
 describe('getAgentRuntimeOptions', () => {
   it('未知运行时如实返回空＋error，不抛；二次命中缓存', async () => {
 
@@ -204,6 +224,8 @@ function probePool(label: string, gate = Promise.resolve()) {
     return {
       connect: async () => ({ ok: true }),
       createSession: async () => ({ ok: true, value: {
+        sessionId: 'session-' + call,
+        close: async () => ({ok:true}),
         configOptions: [{ configId: 'model', options: [{ value: 'a', name: label + call }, { value: 'b' }] }],
         setConfigOption: async () => ({ ok: true }),
       }}),
@@ -212,6 +234,48 @@ function probePool(label: string, gate = Promise.resolve()) {
   }});
   return { pool, counts: () => [created, disconnected] };
 }
+
+it('retires the old provider transport before changing credentials, fences re-entry and leaves other runtimes alone', async () => {
+  const {pool,counts} = probePool('provider');
+  const input = {sessionId:'task',userId:'tester'};
+  const original = pool.get('custom');
+  const separate = pool.get('codex-native');
+  try {
+    const first = await original.createSession(input);
+    expect(first.ok).toBeTrue();
+    if (!first.ok) throw first.error;
+    await first.value.close();
+    const saved = await pool.changeProvider(async () => {
+      expect(counts()).toEqual([1,1]);
+      expect(() => pool.get('custom')).toThrow();
+      expect((await original.createSession(input)).ok).toBeFalse();
+      return true;
+    });
+    expect(saved).toBeTrue();
+    expect(pool.get('codex-native')).toBe(separate);
+    const second = await pool.get('custom').createSession(input);
+    expect(second.ok).toBeTrue();
+    if (second.ok) await second.value.close();
+    await pool.changeProvider(async () => {});
+    expect(counts()).toEqual([2,2]);
+  } finally { await pool.closeAll(); }
+});
+
+it('rejects a provider change while a custom session is opening', async () => {
+  const gate = Promise.withResolvers<void>();
+  const {pool} = probePool('busy',gate.promise);
+  const creating = pool.get('custom').createSession({sessionId:'opening',userId:'tester'});
+  let changed = false;
+  try {
+    await expect(pool.changeProvider(async () => { changed = true; })).rejects.toMatchObject({code:'E_PROVIDER_BUSY'});
+    expect(changed).toBeFalse();
+  } finally {
+    gate.resolve();
+    const opened = await creating;
+    if (opened.ok) await opened.value.close();
+    await pool.closeAll();
+  }
+});
 
 it('shares only identical concurrent model probes within the same gateway', async () => {
   const a = probePool('first');
@@ -227,6 +291,37 @@ it('shares only identical concurrent model probes within the same gateway', asyn
     const other = await b.pool.getRuntimeOptions('codex-native', { model: 'a' });
     expect(other.models[0]?.label).toBe('second1');
   } finally { await Promise.all([a.pool.closeAll(), b.pool.closeAll()]); }
+});
+
+it('keeps a coalesced native model probe alive only while callers are waiting', async () => {
+  const signals:AbortSignal[]=[];
+  const read=Promise.withResolvers<void>();
+  const cache=new RuntimeOptionsCache({
+    createClient(){throw new Error('unexpected fallback')},
+    nativeOptions:async(_runtime,_model,signal)=>{
+      signals.push(signal);
+      await read.promise;
+      return {models:[{value:'first',label:'First'}],efforts:[]};
+    },
+  });
+  const a=new AbortController(), b=new AbortController();
+  const request=(signal:AbortSignal)=>cache.get('codex-native',{signal});
+  const first=request(a.signal),second=request(b.signal);
+  try {
+    a.abort();
+    expect(signals[0]?.aborted).toBe(false);
+    expect((await first).models).toEqual([]);
+    b.abort();
+    expect(signals[0]?.aborted).toBe(true);
+    const replacement=cache.get('codex-native');
+    expect(signals.length).toBe(2);
+    read.resolve();
+    expect((await second).models).toEqual([]);
+    expect((await replacement).models[0]?.value).toEqual('first');
+  } finally {
+    read.resolve();
+    await cache.close();
+  }
 });
 
 it('drains an outstanding model probe and discards its result on shutdown', async () => {

@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select.js';
-import type { TextbookBook } from '../../models/textbook.js';
+import type { ShelfBook } from '../../platform/textbook-shelf.js';
 
 export type LanguageFilter = 'ALL' | 'JA' | 'EN' | 'KO';
 
@@ -22,9 +22,8 @@ const LANGUAGE_FILTER_LABELS: Record<LanguageFilter, string> = {
 };
 
 interface CurriculumHeaderProps {
-  booksList: TextbookBook[];
-  filteredBooks: TextbookBook[];
-  currentBook: TextbookBook;
+  filteredBooks: ShelfBook[];
+  currentBook: ShelfBook;
   languageFilter: LanguageFilter;
   onFilterChange: (next: LanguageFilter) => void;
   selectedBookId: string;
@@ -34,7 +33,6 @@ interface CurriculumHeaderProps {
 
 /** 教材头（纯展示）：书名信息、语种筛选、教材切换与导入入口。 */
 export function StoredCurriculumHeader({
-  booksList,
   filteredBooks,
   currentBook,
   languageFilter,
@@ -83,7 +81,7 @@ export function StoredCurriculumHeader({
             <TabsList className="bg-veil-stone-200o60-stone-900">
               <TabsIndicator />
               {filteredBooks.map((book) => (
-                <TabsTrigger key={book.id} value={book.id} className="px-3 py-1.5 text-xs">
+                <TabsTrigger key={book.documentId} value={book.documentId} className="px-3 py-1.5 text-xs">
                   {book.shortTitle}
                 </TabsTrigger>
               ))}

@@ -1,4 +1,11 @@
+import { useRef } from 'react';
+import { desktopReadingTemplate, readingTopics, type DesktopReadingTemplate } from '@lexdistill/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocalContent } from '../platform/content.js';
+import { curriculumOptions } from '../platform/curriculum.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { localGenerateReading, localReadingSets, localSubmitReading, localReviewReading } from '../platform/reading.js';
+import { localTopics } from '../platform/catalog.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { ReadingReviewSchema, type SubmitReadingReview, ReadingReceiptSchema, ReadingPassageSetSchema, type SubmitReadingPractice, type ReadingPassageSet, type NewsTopic } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
@@ -12,10 +19,13 @@ export function useReadingSetsQuery(
   userId = DEFAULT_USER_ID,
   enabled = true,
 ) {
+  const local = usesLocalReview(userId);
   return useQuery<ReadingPassageSet[]>({
+    ...(local && { networkMode: 'always', retry: false }),
     enabled,
     queryKey: [...QUERY_KEYS.READING, userId, origin ?? 'ALL', lang ?? 'ALL'],
     queryFn: async () => {
+      if (local) return localReadingSets(origin, lang);
       // R09b：失败直接抛出（调用方区分加载中/读取失败/成功空）；key/重试/staleTime 不变
       let res: { ok: boolean; status: number; json: () => Promise<unknown> };
       try {
@@ -41,15 +51,18 @@ export function useReadingSetsQuery(
       }
       return ReadingPassageSetSchema.array().parse(sets);
     },
-    staleTime: 1000 * 60 * 5, // 5 分钟缓存
+    staleTime: local ? 0 : 1000 * 60 * 5, // 5 分钟缓存
   });
 }
 
 /** 新闻栏目 SSOT（Gateway / protocol） */
 export function useNewsTopicsQuery() {
+  const local = usesLocalReview(DEFAULT_USER_ID);
   return useQuery<NewsTopic[]>({
+    ...(local && { networkMode: 'always', retry: false }),
     queryKey: QUERY_KEYS.NEWS_TOPICS,
     queryFn: async () => {
+      if (local) return localTopics();
       try {
         // 连字符路由在 Hono 客户端类型中缺失，此处为显式边界断言（与此前 as any 等价）。
         const readingApi = apiClient.api.reading as unknown as {
@@ -72,21 +85,36 @@ export function useNewsTopicsQuery() {
 
 export function useGenerateReadingSetMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
+  // An unconfirmed save is safe to repeat only with its original id and inputs.
+  const pending = useRef<DesktopReadingTemplate | null>(null);
 
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (payload: {
       origin?: 'ai' | 'news';
       difficulty?: number;
       language?: 'JA' | 'EN' | 'KO';
       topic?: string;
     }) => {
+      const language = payload.language ?? 'EN';
+      const difficulty = payload.difficulty ?? 2;
+      const topic = payload.topic ?? readingTopics[language];
+      if (local && (payload.origin ?? 'ai') === 'ai') {
+        const last = pending.current;
+        const same = last && last.language === language.toLowerCase() &&
+          last.difficulty === difficulty && last.topic === topic.trim();
+        const request = same ? last : desktopReadingTemplate({language, difficulty, topic});
+        pending.current = request;
+        const saved = await localGenerateReading(request);
+        if (pending.current === request) pending.current = null;
+        return saved;
+      }
       const res = await apiClient.api.reading.generate[':userId'].$post({
         param: { userId },
         json: {
           origin: payload.origin || 'ai',
-          difficulty: payload.difficulty || 2,
-          language: payload.language || 'EN',
-          topic: payload.topic || 'education and media literacy',
+          difficulty, language, topic,
         },
       });
       if (res.ok) {
@@ -103,11 +131,16 @@ export function useGenerateReadingSetMutation(userId = DEFAULT_USER_ID) {
 }
 
 /** 提交阅读理解答题成绩 (Hono RPC) */
-export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
+export function useSubmitReadingPracticeMutation(userId: string, set: ReadingPassageSet | undefined) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    ...(usesLocalReview(userId) && { networkMode: 'always', retry: false }),
     mutationFn: async (payload: SubmitReadingPractice) => {
+      if (usesLocalReview(userId)) {
+        if (!set) throw new Error('请选择阅读篇目。');
+        return localSubmitReading(set, payload);
+      }
       const res = await apiClient.api.reading.practice[':userId'].$post({ param: { userId }, json: payload });
       if (!res.ok) throw new Error('提交阅读成绩失败，请检查篇目和作答轮次。');
       const { success, ...data } = await res.json();
@@ -122,6 +155,7 @@ export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
       queryClient.setQueriesData<ReadingPassageSet[]>({ queryKey: [...QUERY_KEYS.READING, userId] },
         rows => rows?.map(set => set.id === receipt.setId ? { ...set, lastAttempt: receipt } : set));
       void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.READING, userId] });
+      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.ASSESSMENT, userId, set?.language.toLowerCase(), 'history'] });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
@@ -130,11 +164,13 @@ export function useSubmitReadingPracticeMutation(userId = DEFAULT_USER_ID) {
   });
 }
 
-export function useReadingReviewMutation(userId: string) {
+export function useReadingReviewMutation(userId: string, set: ReadingPassageSet) {
   const client = useQueryClient();
   return useMutation({
     retry: false,
+    ...(usesLocalReview(userId) && { networkMode: 'always' }),
     mutationFn: async (input: SubmitReadingReview) => {
+      if (usesLocalReview(userId)) return localReviewReading(set, input);
       const response = await apiClient.api.reading.review[':userId'].$post({ param: { userId }, json: input });
       if (!response.ok) throw new Error('复测未保存，请刷新篇目后重试。');
       const review = ReadingReviewSchema.parse(await response.json());
@@ -144,6 +180,7 @@ export function useReadingReviewMutation(userId: string) {
       return review;
     },
     onSuccess: review => {
+      void client.invalidateQueries({ queryKey: [...QUERY_KEYS.ASSESSMENT, userId, set?.language.toLowerCase(), 'history'] });
       client.setQueriesData<ReadingPassageSet[]>({ queryKey: [...QUERY_KEYS.READING, userId] },
         rows => rows?.map(set => set.id === review.setId && set.review?.round === review.round
           ? { ...set, review: { ...review, due: false } } : set));
@@ -175,10 +212,13 @@ export type DictationChallengeItem = {
   grammarExplanation: string;
 };
 
-/** 调用 Gateway learning.content 生成写作题干 */
+/** 默认桌面使用本机模板生成写作题干。 */
 export function useGenerateWritingPromptsMutation(userId: string) {
   const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
+  const local = usesLocalReview(userId);
+  const localContent = useLocalContent();
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (payload: {
       genre?: string;
       difficulty?: number;
@@ -186,6 +226,19 @@ export function useGenerateWritingPromptsMutation(userId: string) {
       skillIds?: string[];
       collect?: boolean;
     }) => {
+      if (local) {
+        const data = await localContent({
+          kind: 'writing',
+          language,
+          genre: payload.genre || 'translation',
+          difficulty: payload.difficulty || 3,
+          count: payload.count || 3,
+          skillId: payload.skillIds?.[0],
+          collect: payload.collect ?? true,
+        });
+        if (!data.writingPrompts) throw new Error('没有可用的写作题干。');
+        return { prompts: data.writingPrompts, collected: !!data.collectionId };
+      }
       const res = await apiClient.api.learning.content[':userId'].$post({
         param: { userId },
         json: {
@@ -231,8 +284,23 @@ export function useGenerateWritingPromptsMutation(userId: string) {
 
 export function useGenerateDictationMutation(userId = DEFAULT_USER_ID) {
   const language = normalizeTrackLanguage(useUserProfileStore(s => s.profile.targetLanguage));
+  const local = usesLocalReview(userId);
+  const localContent = useLocalContent();
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (payload?: { count?: number; skillIds?: string[] }) => {
+      if (local) {
+        const data = await localContent({
+          kind: 'dictation',
+          language,
+          count: payload?.count || 4,
+          skillId: payload?.skillIds?.[0],
+          difficulty: 2,
+          collect: true,
+        });
+        if (!data.dictationItems) throw new Error('听写题为空');
+        return data.dictationItems;
+      }
       const res = await apiClient.api.learning.content[':userId'].$post({
         param: { userId },
         json: {

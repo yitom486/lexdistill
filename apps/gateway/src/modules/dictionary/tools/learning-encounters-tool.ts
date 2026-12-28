@@ -5,7 +5,7 @@ import {
   ToolPermissions,
   ToolLocations,
 } from '@lexdistill/tool-core';
-import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { ok, isOk, err, type Result, BusinessError } from '@lexdistill/shared';
 import type { LexiconRepository } from '../ports.js';
 
 export const LearningEncountersInputSchema = z.object({
@@ -55,11 +55,18 @@ export class LearningEncountersTool
 
   public async execute(
     input: LearningEncountersInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<LearningEncountersOutput, BusinessError>> {
-    void _context;
+    if (input.userId !== context.userId) {
+      return err(new BusinessError('E_TOOL_INPUT', '工具参数与当前学习账号不符。', 'VALIDATION', false));
+    }
+    if (context.signal?.aborted) {
+      return err(new BusinessError('E_TOOL_REVOKED', '当前学习回合已结束。', 'VALIDATION', false));
+    }
     const minExposures = input.minExposures ?? 3;
     const limit = input.limit ?? 10;
+    const native = this.learnerRepo.dictionaryBridge?.(context.userId);
+    if (native) return native.hot(input.language ?? 'ja', minExposures, limit);
     const result = await this.learnerRepo.listEncounteredTerms(
       input.userId,
       input.language ?? 'ja',

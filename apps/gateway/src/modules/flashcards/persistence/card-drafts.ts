@@ -100,6 +100,12 @@ interface CardDraftRow {
   updated_at: string;
 }
 
+function requireDraftChange(changes: number) {
+  if (changes !== 1) {
+    throw new BusinessError('E_INVALID_INPUT', '草稿已变化，请刷新后重试', 'VALIDATION');
+  }
+}
+
 function parseStringArray(raw: string | null): string[] {
   if (!raw) return [];
   try {
@@ -257,9 +263,9 @@ export async function proposeCardDrafts(
         if (value.selectionContextId) {
           const sel = deps.sqlite
             .query(
-              'SELECT user_id AS userId, document_id AS documentId FROM selection_contexts WHERE id = ?'
+              'SELECT user_id AS userId, document_id AS documentId FROM selection_contexts WHERE id = ? AND language = ?'
             )
-            .get(value.selectionContextId) as { userId: string; documentId: string | null } | null;
+            .get(value.selectionContextId, value.language) as { userId: string; documentId: string | null } | null;
           if (!sel || sel.userId !== value.userId) {
             throw new BusinessError('E_NOT_FOUND', '未找到指定的选区', 'LEARNER_STATE');
           }
@@ -382,9 +388,10 @@ export async function updateCardDraft(
     const touch = (f: string) => {
       if (!touched.includes(f)) touched.push(f);
     };
-    if (typeof patch.headword === 'string' && patch.headword.trim()) {
+    const headword = patch.headword?.trim().slice(0, draft.kind === 'sentence' ? 500 : 64);
+    if (headword) {
       sets.push('headword = ?');
-      args.push(patch.headword.trim().slice(0, 64));
+      args.push(headword);
       touch('headword');
     }
     if (typeof patch.reading === 'string') {
@@ -416,11 +423,7 @@ export async function updateCardDraft(
       return err(new BusinessError('E_INVALID_INPUT', '没有可更新的字段', 'VALIDATION'));
     }
     // 改表记/读音即改键：新键若撞其他 pending 同源草稿则拒绝（防分叉）。
-    const headLimit = draft.kind === 'sentence' ? 500 : 64;
-    const newHeadword =
-      typeof patch.headword === 'string' && patch.headword.trim()
-        ? patch.headword.trim().slice(0, headLimit)
-        : draft.headword;
+    const newHeadword = headword || draft.headword;
     const newReading =
       typeof patch.reading === 'string' ? patch.reading.trim().slice(0, 64) : (draft.reading ?? '');
     const newKey = buildTermKey(newHeadword, newReading);
@@ -440,15 +443,16 @@ export async function updateCardDraft(
       sets.push('term_key = ?');
       args.push(newKey);
     }
-    // 改表记/读音即改键：新键若撞已有 pending 同源草稿则拒绝（防分叉）。
-    const now = nowIso();
+    // 同一毫秒内连续修改也要推进版本，避免旧编辑覆盖新内容。
+    const now = new Date(Math.max(Date.now(), Date.parse(row.updated_at) + 1)).toISOString();
     const tx = deps.sqlite.transaction(() => {
-      deps.sqlite
+      const changed = deps.sqlite
         .query(
           `UPDATE card_drafts SET ${sets.join(', ')}, edited_fields_json = ?, updated_at = ?
-           WHERE id = ? AND user_id = ?`
+           WHERE id = ? AND user_id = ? AND status = 'pending' AND updated_at = ?`
         )
-        .run(...args, JSON.stringify(touched), now, draftId.trim(), uid);
+        .run(...args, JSON.stringify(touched), now, draftId.trim(), uid, row.updated_at);
+      requireDraftChange(changed.changes);
     });
     tx();
     const updated = deps.sqlite
@@ -507,12 +511,13 @@ export async function acceptCardDraft(
           phonetic: draft.reading ?? null, partOfSpeech: draft.partOfSpeech ?? null,
           tags: JSON.stringify(['草稿接受', draft.source]), fsrs, studiedAt: now }).run();
       }
-      deps.sqlite
+      const changed = deps.sqlite
         .query(
           `UPDATE card_drafts SET status = 'accepted', flashcard_id = ?, updated_at = ?
-           WHERE id = ?`
+           WHERE id = ? AND user_id = ? AND status = 'pending' AND updated_at = ?`
         )
-        .run(cardId, now, draftId.trim());
+        .run(cardId, now, draftId.trim(), uid, row.updated_at);
+      requireDraftChange(changed.changes);
     });
     // 相遇词回填与 collect 漏斗同级：失败只 warn，不推翻已建的卡。
     // 句子草稿跳过（整句不是“词”，进相遇词是污染）。
@@ -568,9 +573,11 @@ export async function dismissCardDraft(
     if (row.status !== 'pending') {
       return err(new BusinessError('E_INVALID_INPUT', '草稿已处理', 'VALIDATION'));
     }
-    deps.sqlite
-      .query(`UPDATE card_drafts SET status = 'dismissed', updated_at = ? WHERE id = ?`)
-      .run(nowIso(), draftId.trim());
+    const changed = deps.sqlite
+      .query(`UPDATE card_drafts SET status = 'dismissed', updated_at = ?
+              WHERE id = ? AND user_id = ? AND status = 'pending' AND updated_at = ?`)
+      .run(nowIso(), draftId.trim(), uid, row.updated_at);
+    requireDraftChange(changed.changes);
     const updated = deps.sqlite
       .query(`SELECT ${DRAFT_COLUMNS} FROM card_drafts WHERE id = ?`)
       .get(draftId.trim()) as CardDraftRow;

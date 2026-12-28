@@ -1,16 +1,13 @@
 import type { LearnerLevel, TargetLanguage } from './types.js';
 
-export const DAILY_PLAN_STEP_KINDS = [
-  'NEW_WORDS',
-  'CARDS',
-  'GRAMMAR',
-  'READING',
-  'QUIZ',
-  'MISTAKES',
-  'PRACTICE_PLAN',
-  /** 字母门：五十音/谚文未过关时的跟读 drill 步（零基础专属） */
-  'ALPHABET',
-] as const;
+import { DAILY_PLAN_STEP_KINDS, DailyPlanReceiptSchema } from '@lexdistill/protocol';
+import { unitsForTrack } from './course-units.js';
+
+export { DAILY_PLAN_STEP_KINDS };
+
+export const DesktopDailyPlanSchema = DailyPlanReceiptSchema.refine(({ steps, language }) =>
+  steps.every(s => !s.courseUnitId || (s.progressText && unitsForTrack(language).some(u => u.id === s.courseUnitId)))
+);
 
 export type DailyPlanStepKind = (typeof DAILY_PLAN_STEP_KINDS)[number];
 

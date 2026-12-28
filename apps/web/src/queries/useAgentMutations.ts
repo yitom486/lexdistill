@@ -11,7 +11,12 @@ import { usePreferencesStore } from '../stores/usePreferencesStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { practiceHistoryKey } from './assessment.js';
-import { QUERY_KEYS } from './query-keys.js';
+import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
+import { useLocalContent } from '../platform/content.js';
+import { normalizeTrackLanguage } from '../learning/learning-shell.js';
+import { curriculumOptions } from '../platform/curriculum.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { submitLocalQuizAnswer } from '../platform/notebook.js';
 
 export interface SubjectiveGradePayload {
   selection: AssessmentModel | undefined;
@@ -41,10 +46,13 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
 /** Only committed answers update learning queries and the persisted profile mirror. */
 export function useSubmitQuizMutation() {
   const queryClient = useQueryClient();
-  const userId = useUserProfileStore(s => s.profile.userId);
+  const userId = useUserProfileStore(s => s.profile.userId || DEFAULT_USER_ID);
+  const local = usesLocalReview(userId);
 
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (payload: ObjectiveAnswerInput) => {
+      if (local) return submitLocalQuizAnswer(payload);
       const response = await fetch(`${GATEWAY_BASE_URL}/api/practice/answers/${encodeURIComponent(userId)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
@@ -52,7 +60,8 @@ export function useSubmitQuizMutation() {
       if (!response.ok) throw new Error(body?.error?.userMessage ?? '保存作答失败，请重试。');
       return ObjectiveAnswerResultSchema.parse(body);
     },
-    onSuccess: () => {
+    onSuccess: (_, { language }) => {
+      void queryClient.invalidateQueries({ queryKey: practiceHistoryKey({ userId, language }) });
       void useUserProfileStore.getState().fetchProfile(userId);
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MISTAKES });
@@ -64,15 +73,36 @@ export function useSubmitQuizMutation() {
   });
 }
 
-/** 自适应出题（HTTP learning.content） */
+/** 自适应出题；默认桌面和带练走同一份本机模板。 */
 export function useGenerateAdaptiveQuizMutation() {
   const queryClient = useQueryClient();
   const userId = useUserProfileStore(s => s.profile.userId);
 
+  const local = usesLocalReview(userId);
+  const localContent = useLocalContent();
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (options?: { weaknessSkillId?: string; count?: number; targetLanguage?: string }) => {
       const targetLanguage =
         options?.targetLanguage || useUserProfileStore.getState().profile.targetLanguage || 'ja';
+      if (local) {
+        const skillId = options?.weaknessSkillId?.trim() || undefined;
+        const rawCount = options?.count ?? 1;
+        const { questions, summary } = await localContent({
+          kind: 'quiz',
+          language: normalizeTrackLanguage(targetLanguage),
+          count: Number.isFinite(rawCount) ? Math.max(1, Math.min(20, Math.floor(rawCount))) : 1,
+          skillId,
+          difficulty: 2,
+          collect: true,
+        });
+        return {
+          targetSkillId: skillId ?? 'adaptive',
+          targetSkillName: 'learning.content 自适应组卷',
+          adaptationReason: summary,
+          questions,
+        };
+      }
       const response = await fetch(
         `${GATEWAY_BASE_URL}/api/questions/${encodeURIComponent(userId)}/generate`,
         {
@@ -91,7 +121,7 @@ export function useGenerateAdaptiveQuizMutation() {
       return response.json();
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.QUESTIONS });
+      if (!local) void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.QUESTIONS });
     },
   });
 }

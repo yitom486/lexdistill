@@ -23,7 +23,8 @@ export async function createGateway(db: string = dbPath) {
   // P1 专用出题宿主：任务服务 + 后台运行调度（按冻结运行时走池，仅六个专用工具）。
   // P5 生产语音：只读宿主环境密钥（GEMINI/GOOGLE/AZURE），未配置如实失败，不静默降级、不记录密钥。
   const generationRepository = new SqliteQuestionGenerationRepository(repo.getRawDb());
-  const generationService = new GenerationTaskService({ repository: generationRepository });
+  const generationService = new GenerationTaskService({ repository: generationRepository,
+    native: userId => repo.studyBridge(userId)?.generationTasks });
   const generation = {
     service: generationService,
     runs: new GenerationRunManager({ service: generationService, repository: generationRepository,

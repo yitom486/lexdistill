@@ -78,16 +78,19 @@ it("阅读报告从原题暂停并恢复证据，区分重做、跨日新题和�
     await see('已有跨日新材料记录');
     expect(service.profile().delayedNew.total).toBe(3);
     const reportBeforeWriting = service.profile();
-    const writing = h.repo.writingReceipts.forSubmission(h.userId, 'dom-writing', 'en', {});
-    writing.claim();
-    writing.stage({
+    const writing = h.repo.writingReceipts.forSubmission(h.userId, 'dom-writing', 'en', {
+      questionId: 'private-writing-id', userSubmission: 'private-writing-response',
+      prompt: 'private-prompt', testedSkillId: 'en.grammar.subjunctive', model: 'sample-model',
+    });
+    await writing.claim();
+    await writing.stage({
       questionId: 'private-writing-id', score: 90, isCorrect: true, mistakeRecorded: false,
       userSubmission: 'private-writing-response', correctAnswer: 'private-key', explanation: 'private-feedback',
     }, {
       skillId: 'en.grammar.subjunctive', modelId: 'sample-model', rubricVersion: 'textbook-grade-v1',
       gradedAt: new Date(Date.now() - 72 * 3600_000).toISOString(),
     });
-    writing.recover(() => { throw new Error('unexpected mistake'); });
+    await writing.recover(() => { throw new Error('unexpected mistake'); });
     expect(service.profile()).toEqual(reportBeforeWriting);
     await h.click('全部作答依据');
     await see('共 7 条作答记录');

@@ -5,8 +5,7 @@ import { DocumentSourceKindSchema, listNewsTopics, TargetLanguageSchema,
   type AnnotationItem, type NewsTopic } from '@lexdistill/protocol';
 import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
 import type { StudyTurns } from '../application/study-turns.js';
-import { canQuizDocument } from '../application/textbook-lesson-quiz.js';
-import type { ContentRepository, StudyCatalogItem, StudyPoint, StudySource, StudySourceRepository } from '../ports.js';
+import type { StudyCatalogItem, StudyPoint, StudySource, StudySourceRepository } from '../ports.js';
 
 export const LearningLibraryInputSchema = z.object({
   action: z.enum(['list_documents', 'get_document_slice', 'list_annotations', 'list_news_topics', 'search', 'discover', 'cloze', 'choice']),
@@ -53,11 +52,14 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
   readonly permission = 'READ';
   readonly schema = LearningLibraryInputSchema;
 
-  constructor(private readonly repo: Pick<ContentRepository, 'getDocumentById' | 'listAnnotations'> & StudySourceRepository,
+  constructor(private readonly repo: StudySourceRepository,
     private readonly turns?: StudyTurns) {}
 
   async execute(input: LearningLibraryInput, context: ToolExecutionContext): Promise<Result<LibraryOutput, BusinessError>> {
     const { userId } = context;
+    const current = this.turns?.capture(context) ?? (() => !context.signal?.aborted);
+    const expired = () => err(new BusinessError('E_CLOZE_SCOPE', '本轮学习资料查询已结束。', 'LEARNER_STATE'));
+    if (!current()) return expired();
     const { action, language, documentId, sourceKind, query, answer } = input;
     const news = input.newsRef && language ? this.turns?.excerpt(context, language, input.newsRef) : undefined;
     const focus = action === 'discover' ? query : answer;
@@ -65,23 +67,27 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
     const filter = { language, documentId, sourceKind, limit: input.limit ?? 5, offset: input.offset ?? 0 };
     const page = { ...filter, limit: filter.limit + 1 };
     const nextOffset = (count: number) => count > filter.limit ? filter.offset + filter.limit : null;
-    const cite = (sentence: string): Citation | undefined => {
+    const cite = async (sentence: string): Promise<Result<Citation | undefined, BusinessError>> => {
       if (input.newsRef) {
-        if (documentId || !language) return;
-        if (news?.excerpt.includes(sentence)) return { kind: 'news', ref: input.newsRef, title: news.title };
-        return;
+        if (documentId || !language || !news?.excerpt.includes(sentence)) return ok(undefined);
+        return ok({ kind: 'news', ref: input.newsRef, title: news.title });
       }
-      if (!documentId) return;
-      const [hit] = this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, sentence, true);
-      if (!hit?.excerpt.includes(sentence)) return;
+      if (!documentId) return ok(undefined);
+      const result = await this.repo.studySources(userId, { ...filter, offset: 0, limit: 1 }, sentence, true);
+      if (!result.ok) return result;
+      const [hit] = result.value;
+      if (!hit?.excerpt.includes(sentence)) return ok(undefined);
       const { excerpt: _, ...source } = hit;
-      return source;
+      return ok(source);
     };
     switch (action) {
       case 'list_news_topics':
         return ok({ action, topics: listNewsTopics() });
       case 'list_documents': {
-        const docs = this.repo.studyCatalog(userId, page);
+        const result = await this.repo.studyCatalog(userId, page);
+        if (!current()) return expired();
+        if (!result.ok) return result;
+        const docs = result.value;
         return ok({ action, documents: docs.slice(0, filter.limit), nextOffset: nextOffset(docs.length) });
       }
       case 'discover': {
@@ -90,21 +96,30 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
         if (input.newsRef && !quote) return invalid('无法唯一确定摘要中的原句，请核对短语或提供确切的 quote。');
         let evidence: LibraryOutput['evidence'];
         if (quote) {
-          const source = cite(quote);
+          const citation = await cite(quote);
+          if (!current()) return expired();
+          if (!citation.ok) return citation;
+          const source = citation.value;
           if (!source) return invalid('未找到逐字相同的原句。核对本轮 newsRef 与 excerpt 或文档原文，不可使用标题代替摘要。');
           if (!query || !quote.includes(query) || !/[\p{L}\p{N}]/u.test(query)) {
             return invalid('请提供能在原句中逐字核实的短语及其出处。');
           }
           evidence = { focus: query, quote, source };
         }
-        const points = this.repo.studyPoints(userId, page, query);
+        const result = await this.repo.studyPoints(userId, page, query);
+        if (!current()) return expired();
+        if (!result.ok) return result;
+        const points = result.value;
         return ok({ action, ...(evidence ? { evidence } : {}), points: points.slice(0, filter.limit),
           nextOffset: nextOffset(points.length) });
       }
       case 'search': {
         if (!language || !query) return invalid('检索需要语种与原文关键词。');
         this.turns?.hold(context);
-        const matches = this.repo.studySources(userId, page, query);
+        const result = await this.repo.studySources(userId, page, query);
+        if (!current()) return expired();
+        if (!result.ok) return result;
+        const matches = result.value;
         return ok({ action, matches: matches.slice(0, filter.limit), nextOffset: nextOffset(matches.length) });
       }
       case 'choice':
@@ -116,35 +131,41 @@ export class LearningLibraryTool implements ToolDefinition<LearningLibraryInput,
         if (!canBlank(quote, answer)) {
           return invalid('答案须在原文中只出现一次，挖空后须保留上下文。');
         }
-        const source = cite(quote);
+        this.turns?.hold(context);
+        const citation = await cite(quote);
+        if (!current()) return expired();
+        if (!citation.ok) return citation;
+        const source = citation.value;
         if (!source) return invalid('无法核实这段原文，请重新检索。');
         const item = { quote, answer, choices: action === 'choice' ? makeChoices(answer, input.distractors) : null };
         const origin = source.kind === 'news'
           ? { documentId: null, newsTitle: source.title }
           : { documentId: source.documentId, newsTitle: null };
-        const preview = this.turns?.preview(context, language, { ...origin, ref: source.ref, ...item });
+        const preview = await this.turns?.preview(context, language, { ...origin, ref: source.ref, ...item });
+        if (!current()) return expired();
         return ok({ action, exercise: { source, content: questionText(preview ?? item), correctAnswer: answer } });
       }
       case 'get_document_slice':
       case 'list_annotations': {
         if (!documentId) return invalid('需要 documentId');
-        const result = await this.repo.getDocumentById(documentId);
-        if (!result.ok) return result;
-        const doc = result.value;
-        if (!doc || !canQuizDocument(doc, userId) || (language && doc.language !== language)) {
-          return err(new BusinessError('E_NOT_FOUND', '未找到文档。', 'LEARNER_STATE'));
-        }
         if (action === 'list_annotations') {
-          const rows = await this.repo.listAnnotations(documentId, userId);
+          const rows = await this.repo.studyAnnotations(userId, {
+            documentId, language, offset: page.offset, limit: page.limit,
+          });
+          if (!current()) return expired();
           if (!rows.ok) return rows;
-          const annotations = rows.value.slice(filter.offset, filter.offset + filter.limit)
+          const annotations = rows.value.slice(0, filter.limit)
             .map(({ userId: _, ...note }) => note);
-          return ok({ action, annotations, nextOffset: nextOffset(rows.value.length - filter.offset) });
+          return ok({ action, annotations, nextOffset: nextOffset(rows.value.length) });
         }
         const start = input.start ?? 0;
         const end = input.end ?? start + 800;
-        if (end <= start || end - start > 2000) return invalid('请选择 1 至 2000 个字符的原文区间。');
-        return ok({ action, slice: doc.content.slice(start, end) });
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end - start > 2000) {
+          return invalid('请选择 1 至 2000 个字符的原文区间。');
+        }
+        const result = await this.repo.studySlice(userId, { documentId, language, start, end });
+        if (!current()) return expired();
+        return result.ok ? ok({ action, slice: result.value }) : result;
       }
     }
   }

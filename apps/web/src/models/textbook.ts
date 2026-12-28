@@ -1,7 +1,7 @@
-import type { LessonContent, TextbookLearningContent, TextbookAST, ContentDirectoryNode } from '@lexdistill/document-model';
+import type { LessonContent, TextbookLearningContent, TextbookAST, ContentDirectoryNode, TocEntry } from '@lexdistill/document-model';
 /**
  * 教材前端类型契约。
- * 教材内容 SSOT 在 Gateway SQLite（documents.ast_json），
+ * 教材内容来自 SQLite 章节清单与学习表，兼容旧教材 AST，
  * 本文件只保留展示层类型，禁止内置任何教材内容数据。
  */
 
@@ -50,6 +50,7 @@ export interface TextbookGrammarPoint {
 }
 
 export interface TextbookLesson {
+  tocEntries?: TocEntry[];
   directory?: ContentDirectoryNode[];
   kind?: 'lesson' | 'section';
   content?: LessonContent;
@@ -70,8 +71,11 @@ export interface TextbookLesson {
 export interface TextbookBook {
   canonicalAst?: TextbookAST;
   id: string;
-  /** Gateway documents 行 id（已入库教材才有；未入库的新导入 AST 为空） */
+  /** SQLite documents 行 id（已入库教材才有；未入库的新导入 AST 为空） */
   documentId?: string;
+  owned?: boolean;
+  canPractice?: boolean;
+  textImport?: { kind?: 'text' | 'epub' | 'mobi' | 'url' | undefined; taskId: string; filename: string; lessons: number; createdAt: string } | undefined;
   language?: 'JA' | 'EN' | 'KO';
   title: string;
   shortTitle: string;

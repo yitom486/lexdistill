@@ -2,7 +2,7 @@ import { BusinessError } from '@lexdistill/shared';
 import type { AgentAdapter } from '@lexdistill/agent-runtime';
 import type { ToolRegistry } from '@lexdistill/tool-core';
 import type { GenerationAudioRenderer, QuestionGenerationRepository } from './ports.js';
-import type { GenerationConfig } from '@lexdistill/protocol';
+import type { GenerationConfig, GenerationRunState } from '@lexdistill/protocol';
 import type { GenerationTaskService } from './service.js';
 import { runGenerationTask } from './runner.js';
 import type { TelemetryRuntime } from '../../infrastructure/telemetry/otel-runtime.js';
@@ -26,40 +26,57 @@ export interface GenerationRunManagerDeps {
  */
 export class GenerationRunManager {
   private readonly running = new Set<string>();
-  private readonly last = new Map<string, { status: 'COMPLETED'; paperId: string } | { status: 'FAILED'; code: string }>();
+  private readonly last = new Map<
+    string,
+    { status: 'COMPLETED'; paperId: string } | { status: 'FAILED'; code: string }
+  >();
 
   constructor(private readonly deps: GenerationRunManagerDeps) {}
 
-  async start(userId: string, taskId: string): Promise<{ started: true } | { started: false; reason: 'RUNNING' | 'CLOSED' }> {
+  async start(
+    userId: string,
+    taskId: string
+  ): Promise<{ started: true } | { started: false; reason: 'RUNNING' | 'CLOSED' }> {
     // 归属先行：他人任务直接抛 E_GENERATION_SCOPE，不泄露存在性之外的任何状态。
-    const snapshot = this.deps.service.queryTask(userId, taskId);
-    if (snapshot.status !== 'ACTIVE' || snapshot.isExpired) return { started: false, reason: 'CLOSED' };
-    if (this.running.has(taskId) || this.deps.service.hasOwner(taskId)) return { started: false, reason: 'RUNNING' };
+    const snapshot = await this.deps.service.snapshot(userId, taskId, 'start');
+    if (this.deps.service.isStopping || snapshot.status !== 'ACTIVE' || snapshot.isExpired)
+      return { started: false, reason: 'CLOSED' };
+    if (this.running.has(taskId) || this.deps.service.hasOwner(taskId))
+      return { started: false, reason: 'RUNNING' };
+    this.last.delete(taskId);
     this.running.add(taskId);
     void this.execute(userId, taskId, snapshot.config).finally(() => this.running.delete(taskId));
     return { started: true };
   }
 
-  runState(userId: string, taskId: string): { taskId: string; status: string; running: boolean; last: unknown } {
+  async runState(userId: string, taskId: string): Promise<GenerationRunState> {
+    const running = this.running.has(taskId);
+    const last = this.last.get(taskId) ?? null;
+    const native = this.deps.service.native(userId);
+    if (native) return native.state(taskId, running, last);
     const snapshot = this.deps.service.queryTask(userId, taskId);
-    return { taskId, status: snapshot.status, running: this.running.has(taskId), last: this.last.get(taskId) ?? null };
+    return { taskId, status: snapshot.status, running, last };
   }
 
   private async execute(userId: string, taskId: string, config: GenerationConfig): Promise<void> {
-    const audio = this.deps.resolveAudio?.(config);
     try {
+      const audio = this.deps.resolveAudio?.(config);
       const runAdapter = this.deps.resolveRunAdapter(config.runtimeId);
       if (!runAdapter.acp) {
         throw new BusinessError('E_GENERATION_NO_ACP', '出题只走 ACP 池', 'AGENT_RUNTIME');
       }
       const result = await runGenerationTask(this.deps.service, this.deps.repository, audio, {
-        userId, taskId,
+        userId,
+        taskId,
         acp: { adapter: runAdapter.adapter, toolRegistry: this.deps.toolRegistry },
         telemetry: this.deps.telemetry,
       });
       this.last.set(taskId, { status: 'COMPLETED', paperId: result.paperId });
     } catch (error) {
-      this.last.set(taskId, { status: 'FAILED', code: error instanceof BusinessError ? error.code : 'E_GENERATION_FAILED' });
+      this.last.set(taskId, {
+        status: 'FAILED',
+        code: error instanceof BusinessError ? error.code : 'E_GENERATION_FAILED',
+      });
     }
   }
 }

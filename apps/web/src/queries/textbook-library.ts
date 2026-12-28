@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
 import { parseTextbookAST } from '@lexdistill/document-model';
@@ -8,25 +9,26 @@ import {
   readGatewayErrorDetails,
   readGatewayUserMessage,
 } from '../lib/gateway-error.js';
-import type { TextbookBook } from '../models/textbook.js';
+import { gatewayShelfBook, readShelf, type ShelfBook, type ShelfView } from '../platform/textbook-shelf.js';
 import { convertAstToTextbookBook } from '../components/importer/textbook-converter.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 
-/** P1-2 拆分：教材 / 批注组（自 原聚合层 逐行平移，仅改 import）。 */
+import { usesLocalReview } from '../platform/local-review.js';
+import type { TrackLanguage } from '../learning/learning-shell.js';
+import type { GeneratedQuestion } from '@lexdistill/protocol';
+import {
+  type FileKind, localImportText, localImportBookFile, localImportDocumentPath, localImportWebArticle, localLessonQuiz, textbookRequest,
+} from '../platform/textbook-request.js';
 
-/**
- * 教材知识树查询（Gateway documents 为 SSOT；成功空库返回空数组，
- * 读取失败交给 Query 保留缓存并暴露错误，不把失败伪装为空库）。
- *
- * QueryKey 豁免说明（G2）：本键不带 track——documents 按 userId 隔离，
- * 教材 Tab 仅在 ja 轨道开放（见 learning-shell allowedTabs），无跨语种串扰；
- * kana 为 JA 唯一底座、news-topics 为语言中立，均同理豁免。
- */
-export function useTextbooksQuery(userId = DEFAULT_USER_ID) {
-  return useQuery<TextbookBook[]>({
-    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId],
+/** 同一档案的教材与公共课程跨语种共用列表，展示时按语种筛选。 */
+export function useTextbookShelfQuery(userId = DEFAULT_USER_ID, view: ShelfView = 'library') {
+  const local = usesLocalReview(userId);
+  return useQuery<ShelfBook[]>({
+    ...(local && { networkMode: 'always', retry: false } as const),
+    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, 'shelf', view, local],
     queryFn: async () => {
       try {
+        if (local) return readShelf(await textbookRequest({ kind: 'shelf', view }));
         const res = await apiClient.api.documents[':userId'].$get({ param: { userId } });
         if (!res.ok) {
           const payload: unknown = await res.json().catch(() => null);
@@ -37,12 +39,12 @@ export function useTextbooksQuery(userId = DEFAULT_USER_ID) {
         if (res.ok) {
           const docs = await res.json();
           if (Array.isArray(docs) && docs.length > 0) {
-            const dynamicBooks: TextbookBook[] = [];
+            const dynamicBooks: ShelfBook[] = [];
             for (const doc of docs) {
               if (doc.astJson) {
                 try {
                   const parsed = parseTextbookAST(JSON.parse(doc.astJson));
-                  if (parsed.ok) dynamicBooks.push({ ...convertAstToTextbookBook(parsed.value), documentId: doc.id });
+                  if (parsed.ok) dynamicBooks.push(gatewayShelfBook(convertAstToTextbookBook(parsed.value), doc.id, view));
                 } catch {
                   // ignore corrupt ast
                 }
@@ -52,7 +54,7 @@ export function useTextbooksQuery(userId = DEFAULT_USER_ID) {
           }
         }
       } catch (e) {
-        logger.debug('[useTextbooksQuery] failed to load documents from gateway', e);
+        logger.debug('[useTextbookShelfQuery] failed to load documents', e);
         throw e instanceof GatewayRequestError ? e : new GatewayRequestError('暂时无法读取已保存教材。');
       }
       return [];
@@ -62,6 +64,7 @@ export function useTextbooksQuery(userId = DEFAULT_USER_ID) {
 }
 
 export interface ImportDocumentResult {
+  language?: TrackLanguage;
   documentId: string;
   title: string;
   lessons: number;
@@ -74,10 +77,21 @@ export interface ImportDocumentResult {
  */
 export function useImportDocumentMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
   return useMutation({
+    ...(local && { networkMode: 'always', retry: false, gcTime: 0 } as const),
     mutationFn: async (
-      vars: { filePath: string } | { url: string } | { text: string; filename?: string }
-    ): Promise<ImportDocumentResult> => {
+      vars: { filePath: string } | { url: string } | { text: string; filename?: string } | { pickBookFile: FileKind }
+    ): Promise<ImportDocumentResult | null> => {
+      if ('pickBookFile' in vars) {
+        if (!local) throw new Error('请在默认桌面档案中选择教材文件。');
+        return localImportBookFile(vars.pickBookFile);
+      }
+      if (local) {
+        if ('text' in vars) return localImportText(vars.text, vars.filename);
+        if ('filePath' in vars) return localImportDocumentPath(vars.filePath);
+        return localImportWebArticle(vars.url);
+      }
       const res = await fetch(`${GATEWAY_BASE_URL}/api/library/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -101,8 +115,10 @@ export function useImportDocumentMutation(userId = DEFAULT_USER_ID) {
         lessons: typeof body.lessons === 'number' ? body.lessons : 0,
       };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
+    onSuccess: (result) => {
+      if (!result) return;
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
     },
     onError: (e) => {
       logger.debug('[useImportDocumentMutation] document import failed', e);
@@ -111,6 +127,7 @@ export function useImportDocumentMutation(userId = DEFAULT_USER_ID) {
 }
 
 export interface TextbookLessonQuizResult {
+  localQuestions?: GeneratedQuestion[];
   questions: Array<Record<string, unknown>>;
   collectionId: string;
   bookTitle: string;
@@ -118,18 +135,31 @@ export interface TextbookLessonQuizResult {
 }
 
 /**
- * 本课真出题：POST /api/textbook-quiz/:userId { documentId, lessonId, count }。
+ * 桌面本地在一笔事务内保存练习队列和客观题。浏览器另行保存题库。
  * 只消费本课 AST 已有语料（自带习题 → 生词 → 对话），无语料如实报错并指路 AI 抽生词；
  * 题目同步收进练习队列（转卡防线不变），返回给调用方即时开练。
  */
 export function useTextbookLessonQuizMutation(userId = DEFAULT_USER_ID) {
   const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
+  const previous = useRef<{ scope: string; id: string } | null>(null);
   return useMutation({
-    mutationFn: async (vars: {
+    ...(local && { networkMode: 'always', retry: false, gcTime: 0 } as const),
+    mutationFn: async ({ language, ...vars }: {
       documentId: string;
       lessonId: string;
+      language: TrackLanguage;
       count?: number;
     }): Promise<TextbookLessonQuizResult> => {
+      if (local) {
+        const count = Number.isFinite(vars.count) ? Math.max(1, Math.min(20, Math.floor(vars.count!))) : 5;
+        const scope = JSON.stringify([userId, language, vars.documentId, vars.lessonId, count]);
+        if (previous.current?.scope !== scope) previous.current = { scope, id: crypto.randomUUID() };
+        const requestId = previous.current.id;
+        const result = await localLessonQuiz({ ...vars, language, count, requestId });
+        if (previous.current?.id === requestId) previous.current = null;
+        return result;
+      }
       const res = await fetch(`${GATEWAY_BASE_URL}/api/textbook-quiz/${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -152,8 +182,9 @@ export function useTextbookLessonQuizMutation(userId = DEFAULT_USER_ID) {
         lessonTitle: typeof p.lessonTitle === 'string' ? p.lessonTitle : '',
       };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PRACTICE_COLLECTIONS });
+    onSuccess: (_, { language }) => {
+      if (local) void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.QUESTIONS, userId, language] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PRACTICE_COLLECTIONS });
     },
     onError: (e) => {
       logger.debug('[useTextbookLessonQuizMutation] quiz failed', e);

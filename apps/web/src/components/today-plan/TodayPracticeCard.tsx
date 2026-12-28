@@ -1,19 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { TodayPracticeSchema } from '@lexdistill/protocol';
-import { assessmentKey, assessmentRequest, scoped, type AssessmentScope } from '../../queries/assessment.js';
+import { assessmentKey, assessmentSuggestion, scoped, type AssessmentScope } from '../../queries/assessment.js';
 import { PracticeOffer } from '../assessment/PracticeOffer.js';
 import { useAssessmentNavigation } from '../assessment/useAssessmentNavigation.js';
 import { Button } from '../ui/button.js';
 
 const conditions = { 'declared-solo': '自报独立', assisted: '使用帮助', unknown: '条件未确认' };
 
-function useTodayPractice(scope: AssessmentScope) {
-  const nav = useAssessmentNavigation(scope);
+function useTodayPractice(scope: AssessmentScope, onOpen?: (id: string) => void) {
+  const nav = useAssessmentNavigation(scope, onOpen);
   const query = useQuery({
     queryKey: [...assessmentKey(scope), 'today-practice'],
     retry: false, networkMode: 'always', gcTime: 0, staleTime: 0,
     queryFn: async ({ signal }) => scoped(scope, TodayPracticeSchema.parse(
-      await assessmentRequest(scope, 'today-practice', undefined, signal))),
+      await assessmentSuggestion(scope, 'today', signal))),
     refetchInterval: q => {
       const data = q.state.data;
       if (!data || q.state.status !== 'success') return false;
@@ -30,8 +30,8 @@ function useTodayPractice(scope: AssessmentScope) {
   return { nav, query, refresh };
 }
 
-export function TodayPracticeCard({ scope }: { scope: AssessmentScope }) {
-  const { nav, query, refresh } = useTodayPractice(scope);
+export function TodayPracticeCard({ scope, onViewPaper }: { scope: AssessmentScope; onViewPaper?: (id: string) => void }) {
+  const { nav, query, refresh } = useTodayPractice(scope, onViewPaper);
   const busy = nav.open.isPending || query.isFetching;
   if (query.isError) return <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-ink-soft">
     今日加练暂时无法读取。<Button size="sm" variant="outline" disabled={busy} onClick={refresh}>重试加练</Button>
@@ -49,17 +49,17 @@ export function TodayPracticeCard({ scope }: { scope: AssessmentScope }) {
       {nav.open.isError && <p role="alert">{nav.open.error.message} 请刷新核对。</p>}
       {(nav.open.isError || result.plan.status !== 'ready') &&
         <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>刷新加练</Button>}
-      {result.plan.status === 'short' &&
+      {!onViewPaper && result.plan.status === 'short' &&
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => nav.go(null)}>前往题库</Button>}
     </>}
     {result.state === 'resume' && <div className="flex flex-wrap items-center justify-between gap-2">
       <p>上次推荐的练习还有一份未交卷。</p>
-      <Button size="sm" disabled={busy} onClick={() => nav.go(result.paperId)}>继续加练</Button>
+      <Button size="sm" disabled={busy} onClick={() => (onViewPaper ?? nav.go)(result.paperId)}>继续加练</Button>
     </div>}
     {result.state === 'submitted' && <div className="flex flex-wrap items-center justify-between gap-2">
       <p>加练已交卷 · {conditions[result.assistance]} · {result.total
         ? '有效题目答对 ' + result.correct + '/' + result.total : '本卷题目均已暂停统计'}</p>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => nav.go(result.paperId)}>查看加练复盘</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => (onViewPaper ?? nav.go)(result.paperId)}>查看加练复盘</Button>
     </div>}
   </section>;
 }

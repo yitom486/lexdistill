@@ -1,8 +1,10 @@
 import React, { useRef, useState } from 'react';
+import { LEVEL_THRESHOLDS } from '@lexdistill/learner-core';
 import { toast } from 'sonner';
 import { Award, GraduationCap } from 'lucide-react';
 import { fireSuccessConfetti } from './magicui/index.js';
 import { sound } from '../utils/audio.js';
+import type { TrackLanguage } from '../learning/learning-shell.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import type { PlacementFinishInfo } from '../queries/practice-plan.js';
@@ -41,10 +43,14 @@ function useLevelUpWatcher(level: LevelInfo['level'] | undefined) {
 export function LevelCard() {
   const shell = useLearningShell();
   const profileUserId = useUserProfileStore((s) => s.profile.userId || DEFAULT_USER_ID);
-  const { data: info, isLoading, isError, refetch } = useLevelInfoQuery(undefined, shell.track);
+  return <PlacementCard key={`${profileUserId}:${shell.track}`} userId={profileUserId} language={shell.track} />;
+}
+
+export function PlacementCard({ userId, language }: { userId: string; language: TrackLanguage }) {
+  const { data: info, isLoading, isError, refetch } = useLevelInfoQuery(userId, language);
   useLevelUpWatcher(info?.level);
-  const startExam = useStartPlacementMutation();
-  const finishExam = useFinishPlacementMutation();
+  const startExam = useStartPlacementMutation(userId);
+  const finishExam = useFinishPlacementMutation(userId);
   const [exam, setExam] = useState<{ examId: string; runId: string; target: PlacementLevel } | null>(null);
   const [result, setResult] = useState<PlacementFinishInfo | null>(null);
 
@@ -78,7 +84,7 @@ export function LevelCard() {
                 </span>
                 {g.thin ? (
                   <Badge variant="amber" className="text-xs">
-                    题量不足·仅供参考
+                    题量不足·暂不可晋级
                   </Badge>
                 ) : g.met ? (
                   <Badge variant="emerald" className="text-xs">
@@ -93,7 +99,7 @@ export function LevelCard() {
             ))}
             {(result.uncoveredGroups ?? []).length > 0 && (
               <p className="text-xs text-ink-stone-400">
-                部分考点题库不足未覆盖，本次不计入判定（待题库扩充）。
+                部分必考分项没有有效题目，暂不可晋级。
               </p>
             )}
           </div>
@@ -114,7 +120,7 @@ export function LevelCard() {
       <section className="rounded-2xl border border-line-amber-500o30 bg-wash-amber-500o5 p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <GraduationCap className="w-4 h-4 text-tone-amber-600" />
-          <h3 className="text-sm font-bold">定级考 · 目标{LEVEL_LABELS[exam.target]}（20 道，≥80% 过线）</h3>
+          <h3 className="text-sm font-bold">定级考 · 目标{LEVEL_LABELS[exam.target]}（{LEVEL_THRESHOLDS.examVocabQuestions} 道，总正确率 ≥{LEVEL_THRESHOLDS.examPass * 100}% 且各分项达标）</h3>
           <span className="flex-1" />
           <Button
             size="sm"
@@ -122,7 +128,7 @@ export function LevelCard() {
             onClick={() => {
               sound.playClick();
               finishExam.mutate(
-                { examId: exam.examId },
+                { examId: exam.examId, runId: exam.runId, language, targetLevel: exam.target },
                 {
                   onSuccess: (r) => {
                     if (r.passed) {
@@ -136,24 +142,23 @@ export function LevelCard() {
                     setExam(null);
                     setResult(r);
                   },
-                  onError: (e) => {
-                    sound.playMistake();
-                    toast.error(e instanceof Error ? e.message : '交卷失败');
-                  },
+                  onError: () => sound.playMistake(),
                 }
               );
             }}
           >
             {finishExam.isPending ? '判卷中…' : '交卷'}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setExam(null)}>
+          <Button variant="ghost" size="sm" disabled={finishExam.isPending} onClick={() => setExam(null)}>
             稍后再考
           </Button>
         </div>
+        {finishExam.isError && <p role="alert" className="text-sm text-destructive">{finishExam.error.message}</p>}
         <PracticeRunWorkbench
+          placement
           runId={exam.runId}
-          userId={profileUserId}
-          language={shell.track}
+          userId={userId}
+          language={language}
           onExit={() => setExam(null)}
         />
       </section>
@@ -195,21 +200,19 @@ export function LevelCard() {
             size="sm"
             variant={idx === 0 ? 'default' : 'outline'}
             disabled={startExam.isPending}
-            title={`考过即定为${LEVEL_LABELS[lv]}（20 道题，可重考）`}
+            title={`考过即定为${LEVEL_LABELS[lv]}（${LEVEL_THRESHOLDS.examVocabQuestions} 道题，可重考）`}
             onClick={() => {
               sound.playClick();
               startExam.mutate(
-                { language: shell.track, targetLevel: lv },
+                { language, targetLevel: lv },
                 {
                   onSuccess: (r) => {
                     sound.playCorrect();
+                    finishExam.reset();
                     setExam({ examId: r.exam.id, runId: r.runId, target: lv });
                     toast.success(`定级考已开考：目标${LEVEL_LABELS[lv]}，答完点交卷`);
                   },
-                  onError: (e) => {
-                    sound.playMistake();
-                    toast.error(e instanceof Error ? e.message : '开考失败');
-                  },
+                  onError: () => sound.playMistake(),
                 }
               );
             }}
@@ -219,9 +222,11 @@ export function LevelCard() {
           </Button>
         ))}
       </div>
+      {startExam.isError && <p role="alert" className="text-sm text-destructive">{startExam.error.message}</p>}
       <p className="text-xs text-ink-ghost">
         {info?.hint ? info.hint : `通过${higher[0] ? LEVEL_LABELS[higher[0]] : ''}阶段测评后升级`}
         <span className="text-ink-stone-400 ml-1.5">（日常失误不降级 · 收藏数量不计入晋级）</span>
+        {language !== 'en' && <span className="block">开考前请先完成 {LEVEL_THRESHOLDS.examAlphabetQuestions} 道字母练习，晋级时字母正确率须达到 {LEVEL_THRESHOLDS.examPass * 100}%。</span>}
       </p>
       {isError && info && <p className="text-xs text-ink-faint-soft">档位可能不是最新。<Button size="sm" variant="ghost" onClick={() => void refetch()}>重试</Button></p>}
     </section>

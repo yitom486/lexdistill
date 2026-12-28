@@ -16,6 +16,7 @@
       "version": "0.3.2",
       "devDependencies": {
         "@tauri-apps/cli": "2.13.1",
+        "zod-to-json-schema": "3.25.2",
       },
     },
     "apps/gateway": {

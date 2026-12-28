@@ -8,8 +8,7 @@ import {
 import { ok, err, type Result, BusinessError } from '@lexdistill/shared';
 import type { RenderedCard, AnkiCardFormat } from '@lexdistill/flashcards';
 import type { FlashcardsRepository } from '../ports.js';
-import { narrowCardSourceEntry } from '../application/card-preview.js';
-import { narrowSaveCardFormatInput } from '@lexdistill/storage-sqlite';
+import { narrowCardSourceEntry, narrowInlineFormat } from '../application/card-preview.js';
 
 export const FlashcardsRenderInputSchema = z.object({
   /** 已存模板 id（与 inlineFormat 二选一；都不给则用内置 study-basic）。 */
@@ -22,6 +21,7 @@ export const FlashcardsRenderInputSchema = z.object({
     meanings: z.array(z.string()).min(1).max(24),
     partOfSpeech: z.string().max(64).optional(),
     pitchLabel: z.string().max(256).optional(),
+    pitchPositions: z.array(z.number().nonnegative()).max(8).optional(),
     frequency: z.number().optional(),
     sentence: z.string().max(1000).optional(),
     sourceUrl: z.string().max(500).optional(),
@@ -70,9 +70,9 @@ export class FlashcardsRenderTool
       );
     }
     let inlineFormat: AnkiCardFormat | undefined;
-    if (input.inlineFormat && typeof input.inlineFormat === 'object') {
-      const narrowed = narrowSaveCardFormatInput(input.inlineFormat);
-      if (!narrowed) {
+    if (input.inlineFormat !== undefined) {
+      inlineFormat = narrowInlineFormat(input.inlineFormat);
+      if (!inlineFormat) {
         return err(
           new BusinessError(
             'E_INVALID_INPUT',
@@ -82,19 +82,6 @@ export class FlashcardsRenderTool
           )
         );
       }
-      inlineFormat = {
-        id: narrowed.id,
-        name: narrowed.name,
-        entryType: narrowed.entryType ?? 'term',
-        fields: narrowed.fields,
-        frontTemplate: narrowed.frontTemplate,
-        backTemplate: narrowed.backTemplate,
-        css: narrowed.css,
-        templateVersion: 0,
-        userModified: true,
-        ...(narrowed.deckName ? { deckName: narrowed.deckName } : {}),
-        ...(narrowed.modelName ? { modelName: narrowed.modelName } : {}),
-      };
     }
     const result = await this.learnerRepo.previewCardFormat({
       ...(input.formatId ? { formatId: input.formatId } : {}),

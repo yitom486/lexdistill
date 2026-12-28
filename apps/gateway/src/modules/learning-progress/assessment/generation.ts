@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { generationSlots, matchesSyllabusSlot } from '@lexdistill/learning';
+import { draftConflict, generationSlots, matchesSyllabusSlot, normalizedAssessmentText as normalized } from '@lexdistill/learning';
 import {
   FocusOutputSchema, FocusReceiptSchema, readingExcerpts, DraftQuestionsSchema, GeneratedQuestionReceiptSchema, GenerateQuestionsSchema,
   type AssessmentProvenance, type GenerateQuestions,
@@ -9,9 +9,8 @@ import { nowIso, safeJsonParse } from '@lexdistill/shared';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
 import { checkCoachingLanguage, focusInstructions, focusSnapshot } from './focus.js';
-import { draftConflict } from './draft-quality.js';
 import { checkCoverage } from './coverage.js';
-import { invalid, itemKeys, normalized, registerItem, type Scope } from './item-versions.js';
+import { invalid, itemKeys, registerItem, type Scope } from './item-versions.js';
 import { attachMaterial, materialSlots } from './material.js';
 import { modelTask, type AssessmentModelHost } from './model-requests.js';
 import { readingChecks } from './reading-checks.js';

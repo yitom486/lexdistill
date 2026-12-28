@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
-import { useCancelGenerationTaskMutation, useGenerationRunStateQuery, useGenerationTaskQuery } from '../../queries/generation.js';
+import { useCancelGenerationTaskMutation, useGenerationRunStateQuery, type useGenerationTaskQuery } from '../../queries/generation.js';
 
 function statusVariant(status: string): 'amber' | 'emerald' | 'secondary' | 'destructive' {
   if (status === 'COMPLETED') return 'emerald';
@@ -21,8 +21,9 @@ function statusText(task: { status: string; isExpired: boolean } | undefined, ru
 /**
  * 任务状态卡：快照 + 后台运行态（均轮询），取消、过期与错误原文展示。
  */
-export function TaskStatusCard({ userId, taskId }: { userId: string; taskId: string }) {
-  const task = useGenerationTaskQuery(userId, taskId);
+export function TaskStatusCard({ userId, taskId, task }: {
+  userId: string; taskId: string; task: ReturnType<typeof useGenerationTaskQuery>;
+}) {
   const runState = useGenerationRunStateQuery(userId, taskId);
   const cancel = useCancelGenerationTaskMutation(userId);
   // 同步取消锁：与 disabled 双重保护同 tick 连击（observer pending 翻转有时序差）
@@ -30,7 +31,7 @@ export function TaskStatusCard({ userId, taskId }: { userId: string; taskId: str
   const running = runState.data?.running ?? false;
   const snapshot = task.data;
   const paperCount = snapshot?.papers.length ?? 0;
-  const last = runState.data?.last as { status?: string; code?: string } | null | undefined;
+  const last = runState.data?.last;
   const failedCode = last?.status === 'FAILED' && typeof last.code === 'string' ? last.code : null;
 
   return (

@@ -8,11 +8,12 @@ import type { GenerationAudioRenderer, QuestionGenerationRepository } from './po
 export const GENERATION_TOOL_NAMES = ['generation.config', 'generation.textbook', 'generation.pool', 'generation.submit', 'generation.audio', 'generation.paper'] as const;
 
 /** This registry is private to one generation task, never added to the coach's global tools. */
-export function createQuestionGenerationTools(deps: { repository: QuestionGenerationRepository; audio?: GenerationAudioRenderer },
+export function createQuestionGenerationTools(deps: { repository: QuestionGenerationRepository; audio?: GenerationAudioRenderer; finish?: (binding:GenerationBinding,status:'COMPLETED'|'CANCELLED')=>Promise<void> },
   rawBinding: GenerationBinding, config: GenerationConfig, expiresAt: string,
   extra?: { blueprint?: GenerationBlueprint | null; runLimits?: GenerationRunLimits | null; objective?: string | null }) {
   const binding = Object.freeze({ ...rawBinding });
-  deps.repository.createTask(binding, config, expiresAt, extra ?? undefined);
+  // A native task has already been opened and checked against its frozen configuration.
+  if (!deps.finish) deps.repository.createTask(binding, config, expiresAt, extra ?? undefined);
   const registry = new ToolRegistry();
   const controller = new AbortController();
   const pending = new Set<Promise<unknown>>();
@@ -94,7 +95,8 @@ export function createQuestionGenerationTools(deps: { repository: QuestionGenera
       if (status === 'CANCELLED') controller.abort();
       disposal = (async () => {
         await Promise.allSettled([...pending]);
-        deps.repository.finishTask(binding, status);
+        if(deps.finish)await deps.finish(binding,status);
+        else deps.repository.finishTask(binding, status);
       })();
       return disposal;
     },

@@ -14,7 +14,7 @@ interface WordDrillProps {
 
 /** 单词巩固（纯展示）：听写选词/词义回想、失败引导、收藏与导航。 */
 export function HangulWordDrill({ drill, onOpenTutor }: WordDrillProps) {
-  const collectEntry = useCollectDictionaryEntryMutation();
+  const collectEntry = useCollectDictionaryEntryMutation('ko');
   const { currentWord, wordOptions, wordCorrectAnswer, selectedOption, isAnswered, wordIndex, wordList, drillMode, wordFailed } = drill;
 
   if (wordFailed && wordList.length === 0) {
@@ -54,7 +54,7 @@ export function HangulWordDrill({ drill, onOpenTutor }: WordDrillProps) {
   return (
     <div className="space-y-4">
       <div className="text-sm text-ink-ghost">
-        第 {wordIndex + 1} / {wordList.length} 词 · {drillMode === 'WORD_DICTATION' ? '听发音选单词（四选一，无需输入法）' : '看单词选英文释义'}
+        第 {wordIndex + 1} / {wordList.length} 词 · {drillMode === 'WORD_DICTATION' ? '听发音选单词（四选一，无需输入法）' : '看单词选释义'}
       </div>
       {drill.drillMode === 'WORD_DICTATION' ? (
         <Button

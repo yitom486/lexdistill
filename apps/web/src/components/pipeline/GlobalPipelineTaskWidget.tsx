@@ -27,7 +27,7 @@ export function GlobalPipelineTaskWidget() {
   const clearActiveJob = usePipelineJobStore((s) => s.clearActiveJob);
   const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
 
-  const cancelJob = useCancelPipelineJobMutation();
+  const cancelJob = useCancelPipelineJobMutation(activeJob?.userId);
 
   if (!activeJob || activeJob.status === 'idle') {
     return null;

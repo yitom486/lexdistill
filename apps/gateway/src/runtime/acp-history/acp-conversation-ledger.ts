@@ -1,6 +1,6 @@
 import { tutorTopic, type TargetLanguageCode, type TutorActivity, type TutorTopic } from '@lexdistill/protocol';
 import { normalizeAgentRuntimeId } from '../router/runtime-catalog.js';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { openSync, closeSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BusinessError } from '@lexdistill/shared';
 import { getDefaultAgentDataDir } from '@yitom/acp-client/internal';
@@ -30,6 +30,7 @@ export interface AcpConversation {
   acpSessionId: string;
   userId: string;
   lane: string;
+  language?: TargetLanguageCode;
   runtimeId: string;
   title: string;
   preview: string;
@@ -56,7 +57,7 @@ export interface AcpLedgerData {
 
 export interface AcpLedgerBackend {
   load(): AcpLedgerData | null;
-  save(data: AcpLedgerData): void;
+  save(data: AcpLedgerData, required?:boolean): void;
 }
 
 const MAX_CONVERSATIONS = 100;
@@ -64,15 +65,24 @@ const MAX_TURNS_PER_CONVERSATION = 100;
 const MAX_TEXT_CHARS = 4000;
 const MAX_QUEUE_PER_THREAD = 20;
 
-function clipText(text: string): string {
-  const clean = String(text ?? '');
-  return clean.length > MAX_TEXT_CHARS ? `${clean.slice(0, MAX_TEXT_CHARS)}…` : clean;
+function clipText(text: string,limit=MAX_TEXT_CHARS): string {
+  const clean=String(text??'').toWellFormed();
+  if(clean.length<=limit)return clean;
+  const last=clean.charCodeAt(limit-1);
+  const end=last>=0xd800 && last<=0xdbff?limit-1:limit;
+  return clean.slice(0,end)+'…';
+}
+
+function transcriptEntry({ role, text, at }: AcpConversationTurn) {
+  // Older sessions may lack a valid turn time. Never stamp a replay as newly sent.
+  const dated = Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000_000;
+  return { role, text: clipText(text), ...(dated ? { createdAt: at } : {}) };
 }
 
 function previewOf(userText: string, agentText: string): string {
   const base = agentText.trim() || userText.trim();
   const flat = base.replace(/\s+/g, ' ');
-  return flat.length > 120 ? `${flat.slice(0, 120)}…` : flat;
+  return clipText(flat,120);
 }
 
 /** 默认文件后端：随应用数据目录走，路径可用 env 覆盖（测试/排障）。 */
@@ -104,12 +114,25 @@ export function defaultAcpLedgerBackend(): AcpLedgerBackend {
         return null;
       }
     },
-    save(data: AcpLedgerData): void {
+    save(data: AcpLedgerData,required=false): void {
+      const tmp=filePath+'.'+crypto.randomUUID()+'.tmp';
+      let created = false;
       try {
         mkdirSync(dirname(filePath), { recursive: true });
-        writeFileSync(filePath, JSON.stringify(data), 'utf8');
+        const fd = openSync(tmp, 'wx', 0o600);
+        created = true;
+        try {
+          writeFileSync(fd, JSON.stringify(data), 'utf8');
+        } finally {
+          closeSync(fd);
+        }
+        renameSync(tmp,filePath);
       } catch (error) {
+        if (created) {
+          try { unlinkSync(tmp); } catch { /* already cleaned up */ }
+        }
         warnOnce(error);
+        if(required)throw new BusinessError('E_AGENT_HISTORY_WRITE','无法保存会话变更，请检查本机存储。','DATABASE');
       }
     },
   };
@@ -166,20 +189,30 @@ export class AcpConversationLedger {
     }
   }
 
-  public owns(threadId: string, userId: string, lane: string, runtimeId: string): boolean {
+  /** Only the fields used to check a live or requested thread. */
+  public binding(threadId: string) {
+    this.ensureLoaded();
+    const row=this.conversations.get(threadId);
+    if(!row)return;
+    return {id:row.acpSessionId,userId:row.userId,lane:row.lane,archived:row.archived,
+      runtimeId:normalizeAgentRuntimeId(row.runtimeId), language:row.language};
+  }
+
+  public owns(threadId: string, userId: string, lane: string, runtimeId: string, language?: TargetLanguageCode): boolean {
     this.ensureLoaded();
     const entry = this.conversations.get(threadId);
-    return entry?.userId === userId && entry.lane === lane &&
+    return !!entry && !entry.archived && entry.userId === userId && entry.lane === lane &&
+      (!language || !entry.language || entry.language === language) &&
       normalizeAgentRuntimeId(entry.runtimeId) === normalizeAgentRuntimeId(runtimeId);
   }
 
   /** Only successful replies in retained tutor conversations count as interest.
    * Never read or forward message text, titles, IDs or free-form focus labels. */
-  public tutorActivity(userId: string, language: TargetLanguageCode): TutorActivity[] {
+  public tutorSamples(userId: string, language: TargetLanguageCode) {
     this.ensureLoaded();
-    const topics = new Map<TutorTopic, TutorActivity>();
+    const samples: Array<{topic:TutorTopic; at:number}> = [];
     for (const entry of this.conversations.values()) {
-      if (entry.archived || entry.userId !== userId || typeof entry.lane !== 'string' || !entry.lane.startsWith('tutor:')) continue;
+      if (entry.archived || entry.userId !== userId || (entry.language && entry.language !== language) || typeof entry.lane !== 'string' || !entry.lane.startsWith('tutor:')) continue;
       let key: unknown;
       try { key = JSON.parse(entry.lane.slice(6)); } catch { continue; }
       if (!Array.isArray(key) || key.length !== 2 || key[0] !== language) continue;
@@ -188,18 +221,61 @@ export class AcpConversationLedger {
       for (const turn of entry.turns) {
         if (turn?.role !== 'assistant' || turn.source !== 'agent' || !Number.isSafeInteger(turn.at) ||
             turn.at < 0 || turn.at > Date.now()) continue;
-        const at = new Date(turn.at).toISOString();
-        const previous = topics.get(topic);
-        topics.set(topic, { topic, followUps: (previous?.followUps ?? 0) + 1,
-          lastTutoredAt: previous && previous.lastTutoredAt > at ? previous.lastTutoredAt : at });
+        samples.push({topic, at:turn.at});
       }
+    }
+    return samples;
+  }
+
+  public tutorActivity(userId: string, language: TargetLanguageCode): TutorActivity[] {
+    const topics = new Map<TutorTopic, TutorActivity>();
+    for (const sample of this.tutorSamples(userId, language)) {
+      const {topic} = sample;
+      const at = new Date(sample.at).toISOString();
+      const previous = topics.get(topic);
+      topics.set(topic, {topic, followUps: (previous?.followUps ?? 0) + 1,
+        lastTutoredAt: previous && previous.lastTutoredAt > at ? previous.lastTutoredAt : at});
     }
     return [...topics.values()].sort((a, b) => b.lastTutoredAt.localeCompare(a.lastTutoredAt) || a.topic.localeCompare(b.topic));
   }
 
-  public isCoachSession(id: string): boolean {
+  public isCoachSession(id: string, userId?: string, language?: TargetLanguageCode): boolean {
     this.ensureLoaded();
-    return this.conversations.get(id)?.lane === 'coach';
+    const entry=this.conversations.get(id);
+    return entry?.lane === 'coach' && !entry.archived && (userId === undefined || entry.userId === userId) &&
+      (!language || !entry.language || entry.language === language);
+  }
+
+  public coachIndex(userId:string) {
+    this.ensureLoaded();
+    return [...this.conversations.values()].filter(row=>this.isCoachSession(row.acpSessionId,userId))
+      .map(({acpSessionId:id, userId,lane,archived,title,preview,createdAt,updatedAt})=>({
+        id,userId,lane,archived,title:clipText(title,512),preview:clipText(preview,121),createdAt,updatedAt,
+      }));
+  }
+
+  public coachSnapshot(id:string,userId:string){
+    if(!this.isCoachSession(id,userId))return;
+    const row=this.conversations.get(id)!;
+    return {id, userId:row.userId,lane:row.lane,archived:row.archived,updatedAt:row.updatedAt};
+  }
+
+  public coachTurns(id:string,userId:string){
+    if(!this.isCoachSession(id,userId))return [];
+    return this.conversations.get(id)!.turns.slice(-MAX_TURNS_PER_CONVERSATION).map(transcriptEntry);
+  }
+
+  private readonly queueListeners=new Set<(sessionId:string,userId:string)=>void>();
+  public onQueueChanged(listener:(sessionId:string,userId:string)=>void){
+    this.queueListeners.add(listener);
+    return ()=>this.queueListeners.delete(listener);
+  }
+  private changed(id:string){
+    const row=this.conversations.get(id);
+    if(row?.lane!=='coach')return;
+    for(const notify of this.queueListeners){
+      try {notify(id,row.userId);} catch { /* A closed socket cannot roll back the queue. */ }
+    }
   }
 
   public has(acpSessionId: string): boolean {
@@ -212,6 +288,7 @@ export class AcpConversationLedger {
     acpSessionId: string;
     userId: string;
     lane: string;
+    language?: TargetLanguageCode;
     runtimeId: string;
     model?: string;
     effort?: string;
@@ -224,6 +301,7 @@ export class AcpConversationLedger {
       acpSessionId: input.acpSessionId,
       userId: input.userId,
       lane: input.lane,
+      ...(input.language ? {language: input.language} : existing?.language ? {language: existing.language} : {}),
       runtimeId: input.runtimeId,
       title: existing?.title || '新的对话',
       preview: existing?.preview || '',
@@ -232,6 +310,7 @@ export class AcpConversationLedger {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       archived: existing?.archived ?? false,
+      ...(existing?.identityV !== undefined ? { identityV: existing.identityV } : {}),
       turns: existing?.turns ?? [],
     });
     this.prune();
@@ -262,6 +341,7 @@ export class AcpConversationLedger {
     for (let n = count; n > 0 && session.turns.length; n--) {
       while (session.turns.length && session.turns.pop()?.role !== 'user') { /* remove this reply */ }
     }
+    if (!session.turns.length) delete session.identityV;
     session.preview = previewOf('', session.turns.at(-1)?.text ?? '');
     session.updatedAt = Date.now();
     this.persist();
@@ -270,7 +350,7 @@ export class AcpConversationLedger {
   public recordTurn(
     acpSessionId: string,
     turn: { user: string; agent: string; source?: string },
-    meta?: { at?: number },
+    meta?: { at?: number; applyIdentity?: boolean },
   ): void {
     if (!acpSessionId) return;
     this.ensureLoaded();
@@ -291,6 +371,7 @@ export class AcpConversationLedger {
       };
       this.conversations.set(acpSessionId, conversation);
     }
+    if (meta?.applyIdentity) conversation.identityV = ACP_IDENTITY_VERSION;
     if (turn.user.trim()) {
       conversation.turns.push({
         role: 'user',
@@ -320,6 +401,12 @@ export class AcpConversationLedger {
     this.persist();
   }
 
+  /** Check without consuming the marker. Failed or cancelled turns do not install it. */
+  public needsIdentity(id: string) {
+    this.ensureLoaded();
+    return !!id && (this.conversations.get(id)?.identityV ?? 0) < ACP_IDENTITY_VERSION;
+  }
+
   /**
    * 首轮身份门：新会话返回 true；身份版本之前的老会话返回一次 true 并打标；
    * 其余 false。调用方据此决定本轮是否前置导师身份（常驻靠 resume）。
@@ -336,26 +423,24 @@ export class AcpConversationLedger {
     return true;
   }
 
-  public rename(acpSessionId: string, title: string): boolean {
-    if (!acpSessionId) return false;
+  private edit(id:string,patch:Pick<AcpConversation,'title'>|{archived:true}): boolean {
     this.ensureLoaded();
-    const conversation = this.conversations.get(acpSessionId);
-    if (!conversation) return false;
-    conversation.title = title.trim() || conversation.title;
-    conversation.updatedAt = Date.now();
-    this.persist();
+    const current=this.conversations.get(id);
+    if (!current || current.archived)return false;
+    const next={...current,...patch,updatedAt:Math.max(Date.now(),current.updatedAt+1)};
+    // An explicit rename/archive must be durable before changing the live ledger.
+    this.backend.save({version:1,conversations:[...this.conversations.values()].map(row=>row===current?next:row)},true);
+    this.conversations.set(id,next);
+    if(next.archived && this.queues.delete(id))this.changed(id);
     return true;
   }
 
+  public rename(acpSessionId: string, title: string): boolean {
+    return !!title.trim() && this.edit(acpSessionId,{title:clipText(title.trim(),512)});
+  }
+
   public archive(acpSessionId: string): boolean {
-    if (!acpSessionId) return false;
-    this.ensureLoaded();
-    const conversation = this.conversations.get(acpSessionId);
-    if (!conversation) return false;
-    conversation.archived = true;
-    conversation.updatedAt = Date.now();
-    this.persist();
-    return true;
+    return this.edit(acpSessionId,{archived:true});
   }
 
   /** 历史列表（与旧 threads 同 DTO，前端零改动；归档的不再列出）。
@@ -389,18 +474,23 @@ export class AcpConversationLedger {
     turnId: string;
     type: string;
     text: string;
+    createdAt?: number;
   }> | null {
     if (!acpSessionId) return null;
     this.ensureLoaded();
     const conversation = this.conversations.get(acpSessionId);
     if (!conversation) return null;
+    if (limit <= 0) return [];
     return conversation.turns
-      .slice(-Math.max(0, limit))
-      .map((turn, index) => ({
-        turnId: `${acpSessionId}:t${index}`,
-        type: turn.role === 'user' ? 'user_message' : 'assistant_message',
-        text: turn.text,
-      }));
+      .slice(-limit)
+      .map((turn, index) => {
+        const { role, ...entry } = transcriptEntry(turn);
+        return {
+          turnId: `${acpSessionId}:t${index}`,
+          type: role === 'user' ? 'user_message' : 'assistant_message',
+          ...entry,
+        };
+      });
   }
 
   public queueAdd(threadId: string, message: string): AcpQueuedMessage {
@@ -420,6 +510,7 @@ export class AcpConversationLedger {
     };
     queue.push(item);
     this.queues.set(threadId, queue);
+    this.changed(threadId);
     return item;
   }
 
@@ -454,6 +545,7 @@ export class AcpConversationLedger {
     const index = queue.findIndex(item => item.id === queuedSubmissionId);
     if (index < 0) return false;
     queue.splice(index, 1);
+    this.changed(threadId);
     return true;
   }
 }

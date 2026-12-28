@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usesLocalReview } from '../platform/local-review.js';
+import { curriculumOptions, localCompleteLesson, localLessons } from '../platform/curriculum.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
@@ -64,12 +66,17 @@ function toLesson(row: Record<string, unknown>): LessonItem {
 }
 
 /** 语法讲义列表（含学完态；无讲义的轨道返回空数组，UI 显式空态）。 */
-export function useLessonsQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
+export function useLessonsQuery(userIdOverride?: string, langOverride?: string) {
+  const profileId = useUserProfileStore(s => s.profile.userId);
+  const userId = userIdOverride ?? profileId ?? DEFAULT_USER_ID;
   const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
   const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+  const local = usesLocalReview(userId);
   return useQuery<LessonItem[]>({
+    ...(local ? curriculumOptions : {}),
     queryKey: [...QUERY_KEYS.LESSONS, userId, targetLanguage],
     queryFn: async () => {
+      if (local) return localLessons(targetLanguage);
       const url = `${GATEWAY_BASE_URL}/api/lessons/${userId}?lang=${targetLanguage}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('讲义加载失败');
@@ -81,10 +88,17 @@ export function useLessonsQuery(userId = DEFAULT_USER_ID, langOverride?: string)
 }
 
 /** 学完打卡（幂等；成功后刷新讲义 + 题库，解锁即时生效）。 */
-export function useCompleteLessonMutation(userId = DEFAULT_USER_ID) {
+export function useCompleteLessonMutation(userIdOverride?: string, langOverride?: string) {
+  const profileId = useUserProfileStore(s => s.profile.userId);
+  const userId = userIdOverride ?? profileId ?? DEFAULT_USER_ID;
+  const profileLang = useUserProfileStore(s => s.profile.targetLanguage);
+  const language = normalizeTrackLanguage(langOverride || profileLang);
+  const local = usesLocalReview(userId);
   const queryClient = useQueryClient();
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (skillId: string) => {
+      if (local) return localCompleteLesson(language, skillId);
       const url = `${GATEWAY_BASE_URL}/api/lessons/${userId}/complete`;
       const res = await fetch(url, {
         method: 'POST',
@@ -96,7 +110,7 @@ export function useCompleteLessonMutation(userId = DEFAULT_USER_ID) {
     },
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LESSONS }),
+        queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.LESSONS, userId, language] }),
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.QUESTIONS }),
       ]);
     },

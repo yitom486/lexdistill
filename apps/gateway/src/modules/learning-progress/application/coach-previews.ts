@@ -24,13 +24,18 @@ export class CoachPreviews {
     return { token, expiresAt: new Date(until).toISOString() };
   }
 
-  take(owner: string, token: string) {
+  revision(owner: string, token: string) {
     const entry = this.entries.get(owner);
     if (!entry || entry.token !== token || this.now() >= entry.until) {
       throw new BusinessError('E_PREVIEW_EXPIRED', '本次预览已使用、关闭或过期，请重新核对。', 'VALIDATION');
     }
-    this.entries.delete(owner);
     return entry.revision;
+  }
+
+  take(owner: string, token: string) {
+    const revision = this.revision(owner, token);
+    this.entries.delete(owner);
+    return revision;
   }
 
   revoke(owner: string, token: string) {

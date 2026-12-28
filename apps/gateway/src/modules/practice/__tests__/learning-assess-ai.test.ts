@@ -114,6 +114,47 @@ describe('learning.assess mode routing (P6-3)', () => {
     expect(out.isCorrect).toBe(true);
   });
 
+  it('sends item IDs in a single temporary batch and never assigns a shifted result',async()=>{
+    const adapter=makeMockAdapter({kind:'success',text:AI_SINGLE_JSON});
+    const open=adapter.createSession;
+    const seen:string[]=[];
+    let isolated=false;
+    adapter.createSession=async options=>{
+      isolated=options.ephemeral===true && options.codeMode==='off' && options.tools?.length===0;
+      const result=await open(options);
+      if(result.ok)result.value.send=async function*(input){
+        seen.push(input.message);
+        yield {type:'COMPLETED',finalOutput:JSON.stringify({results:[
+          {itemId:'first',invalid:true},JSON.parse(AI_SINGLE_JSON)
+        ]})};
+      };
+      return result;
+    };
+    const tool=new LearningAssessTool(repo,adapter);
+    const result=await tool.execute({action:'grade_batch',mode:'ai',items:['first','second'].map(itemId=>({...singleInput,itemId}))},ctx);
+    expect(isolated).toBeTrue();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain('itemId=first');
+    expect(seen[0]).toContain('itemId=second');
+    expect(result).toMatchObject({ok:true,value:{results:[
+      {itemId:'first',grading:{source:'rule-fallback'}},
+      {itemId:'second',grading:{source:'ai'}}
+    ]}});
+  });
+
+  it('preserves explicit cancellation for single and batch grading without a rule score',async()=>{
+    const adapter=makeMockAdapter({kind:'success',text:AI_SINGLE_JSON});
+    let opens=0;
+    const open=adapter.createSession;
+    adapter.createSession=opts=>{opens++;return open(opts);};
+    const tool=new LearningAssessTool(repo,adapter);
+    const cancelled={...ctx,signal:AbortSignal.abort()};
+    const expected={ok:false,error:{code:'E_TEXT_CANCELLED'}};
+    expect(await tool.execute({...singleInput,mode:'ai'},cancelled)).toMatchObject(expected);
+    expect(await tool.execute({action:'grade_batch',mode:'ai',items:[{...singleInput,itemId:'one'}]},cancelled)).toMatchObject(expected);
+    expect(opens).toBe(0);
+  });
+
   it('ai mode grades via model with source=ai', async () => {
     const tool = new LearningAssessTool(repo, makeMockAdapter({ kind: 'success', text: AI_SINGLE_JSON }));
     const res = await tool.execute({ ...singleInput, mode: 'ai' }, ctx);

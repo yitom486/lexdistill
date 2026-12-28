@@ -141,7 +141,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
       runtimeId: 'selected-runtime', gateway: gw, busy, setBusy, setMessages, setAgentTurnHealth: setHealth,
       queueDrainRef, lastCoachPromptRef: lastPrompt, snapshot: () => ({}),
       track: 'ja', setInput, coachModelId: '', coachEffort: '', coachApprovalPolicy: 'never',
-      coachThreadId: '', coachPersistThread: true,
+      coachThreadId: coachThread, coachPersistThread: true,
       setCoachThreadId: (v: string) => { coachThread = v; }, queryClient, refetchAgentStatus: () => {},
     });
     useEffect(() => {
@@ -229,6 +229,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   expect(stateOf().health).toEqual({ state: 'failed', message: '引擎未确认停止。' });
   await act(async () => { holder.current.startQueuedTurn(); });
   const queued = online.getCaptured();
+  expect(queued.threadId).toBe('t-coach-1');
   await act(async () => { queued.onComplete({ status: 'COMPLETED', finalOutput: '队列回复', queueRemaining: 1 }); });
   await act(async () => { holder.current.interrupt(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
@@ -275,7 +276,7 @@ it('题目导师流：离线不发送 + 在线 EXPLAIN/learning + 中断 + 离�
   };
   await act(async () => { dom!.root.render(<Harness gw={onlineGw} />); });
   await act(async () => {
-    holder.current.setMessages([{ id: 'm1', sender: 'ai', text: '', timestamp: '刚刚', isStreaming: true }]);
+    holder.current.setMessages([{ id: 'm1', sender: 'ai', text: '', createdAt: Date.now(), isStreaming: true }]);
   });
   const sent = holder.current.attachStreamToMessage('m1', '请解释', 'EXPLAIN');
   expect(sent).toBe(true);
@@ -287,7 +288,7 @@ it('题目导师流：离线不发送 + 在线 EXPLAIN/learning + 中断 + 离�
   expect(done.source).toBe('streamed');
 
   await act(async () => {
-    holder.current.setMessages([{ id: 'm2', sender: 'ai', text: '一半', timestamp: '刚刚', isStreaming: true }]);
+    holder.current.setMessages([{ id: 'm2', sender: 'ai', text: '一半', createdAt: Date.now(), isStreaming: true }]);
     holder.current.attachStreamToMessage('m2', '第二问');
   });
   const cancelled = captured;
@@ -303,7 +304,7 @@ it('题目导师流：离线不发送 + 在线 EXPLAIN/learning + 中断 + 离�
   expect(stopped.text).toContain('已中断');
   expect(interrupts).toEqual(['learning']);
   await act(async () => {
-    holder.current.setMessages([{ id: 'm3', sender: 'ai', text: '', timestamp: '刚刚', isStreaming: true }]);
+    holder.current.setMessages([{ id: 'm3', sender: 'ai', text: '', createdAt: Date.now(), isStreaming: true }]);
     holder.current.setIsTyping(true);
     holder.current.attachStreamToMessage('m3', '第三问');
     cancelled.onDelta('', '旧结果');
@@ -568,7 +569,13 @@ it('自由导师切回缓存过的语种可恢复历史，读取失败可重试�
   const originalFetch = globalThis.fetch;
   const client = makeClient();
   const fetched: string[] = [];
-  let response: (signal?: AbortSignal | null) => Response | Promise<Response> = () => Response.json({ items: [{ turnId: 'one', type: 'assistant_message', text: '只在英语显示的记录' }] });
+  const recordedAt = Date.UTC(2026, 10, 2, 13, 47, 22, 307);
+  let response: (signal?: AbortSignal | null) => Response | Promise<Response> = () => Response.json({
+    items: [
+      { turnId: 'question', type: 'user_message', text: '过去的提问', createdAt: recordedAt },
+      { turnId: 'one', type: 'assistant_message', text: '只在英语显示的记录', createdAt: recordedAt },
+    ],
+  });
   globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (String(url).includes('/items?')) {
       fetched.push(String(url));
@@ -596,6 +603,7 @@ it('自由导师切回缓存过的语种可恢复历史，读取失败可重试�
     await act(async () => { dom!.root.render(<QueryClientProvider client={client}><AgentChatPanel /></QueryClientProvider>); });
     await flush();
     expect(doc.body.textContent).toContain('只在英语显示的记录');
+    expect(doc.body.textContent).toContain(new Date(recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     await select('ja');
     expect(doc.body.textContent).not.toContain('只在英语显示的记录');
     expect(doc.body.textContent).not.toContain('正在恢复');
@@ -693,6 +701,42 @@ it('本机连接和所选模型配置分开显示，未确认的偏好不冒充�
     prefs.setState({ coachScopes: state.coachScopes, agentRuntimeId: state.agentRuntimeId });
     globalThis.fetch = originalFetch;
   }
+});
+
+it('会话历史将桌面台账的毫秒时间显示为本地日期，缺失时间时保留短编号', async () => {
+  const { root, dom } = await freshDom();
+  mockInfra();
+  const { ChatHistoryPopover } = await import('../ChatHistoryPopover.js');
+  const updatedAt = Date.UTC(2026, 11, 28, 3, 14, 19, 907);
+  const session = {
+    id: 'current-session',
+    name: '最近的提问',
+    preview: '',
+    createdAt: updatedAt - 90_000,
+    updatedAt,
+    ephemeral: false,
+  };
+  const noop = () => {};
+  await act(async () => {
+    root.render(
+      <ChatHistoryPopover
+        historyOpen
+        sessions={[session, { ...session, id: 'no-clock-entry', updatedAt: 0, name: '旧提问' }]}
+        coachThreadId={session.id}
+        coachPersistThread
+        setHistoryOpen={noop}
+        refetchThreads={noop}
+        startNewChat={noop}
+        openSession={noop}
+        setCoachPersistThread={noop}
+        archiveThread={{ mutate: noop }}
+      />,
+    );
+  });
+  const menu = dom.window.document.querySelector('[data-slot="chat-history-menu"]');
+  expect(menu?.textContent).toContain('最近的提问');
+  expect(menu?.textContent).toContain(new Date(updatedAt).toLocaleString());
+  expect(menu?.textContent).toContain('no-clock');
 });
 
 it('打开导师不改写运行时默认或尚未确认的思考偏好', async () => {

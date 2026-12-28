@@ -122,6 +122,18 @@ describe('教材词汇 → 词汇库 → 复习：真实数据库与 HTTP', () =
     expect(linked.ok && linked.value.vocabularyId).toBeTruthy();
   });
 
+  it('收藏前核对教材、已有卡和全局词条的语种，错误关联不得返回成功', async () => {
+    const id = await vocabularyId();
+    const db = repo.getRawDb();
+    db.run("UPDATE documents SET language='en' WHERE id=?", [scope.documentId]);
+    expect((await request(`/api/vocabulary/${userId}/${id}/collect`, scope)).ok).toBe(false);
+    expect(count()).toBe(0);
+    const { card } = await collect(id, {});
+    db.run("UPDATE flashcards SET language='en' WHERE id=?", [card.id]);
+    expect((await request(`/api/vocabulary/${userId}/${id}/collect`, {})).ok).toBe(false);
+    expect(count()).toBe(1);
+  });
+
   it('跨用户、错误教材章节、非法语种被拒绝，不产生卡片或修改词条', async () => {
     const id = await vocabularyId();
     expect((await request(`/api/vocabulary/intruder/${id}/collect`, {})).ok).toBe(false);

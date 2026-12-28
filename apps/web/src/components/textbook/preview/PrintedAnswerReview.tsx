@@ -58,14 +58,14 @@ function Review({userId,exerciseRef}:{userId:string; exerciseRef:PrintedRef}) {
               原题 {slot.number}　{slot.answers.join(' / ')}
             </li>)}</ol>
             <p>请逐空对照原图。若有误，请重新预览。确认后将作为本题判分依据。</p>
-            <Button disabled={pending || confirm.isSuccess || confirm.isError} onClick={() => confirm.mutate()}>
-              {confirm.isSuccess ? '已核对，请刷新练习' : '确认与原书一致'}
+            <Button disabled={pending || confirm.isSuccess || (confirm.isError && !flow.retrySave)} onClick={() => confirm.mutate()}>
+              {confirm.isSuccess ? '已核对，请刷新练习' : flow.retrySave ? '重试保存' : '确认与原书一致'}
             </Button>
           </>}
         </div>
       </div>}
       {(read.isPending || preview.isPending) && <Button variant="outline" onClick={flow.cancel}>取消</Button>}
     </>}
-    {flow.error && <p role="alert">{flow.error.message} 请重新预览后再试。</p>}
+    {flow.error && <p role="alert">{flow.error.message} {flow.retrySave ? '可在本次预览有效期内重试保存。' : '请重新预览后再试。'}</p>}
   </section>;
 }

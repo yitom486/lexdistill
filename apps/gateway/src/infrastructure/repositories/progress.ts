@@ -1,3 +1,6 @@
+import {desktopOwner} from '../desktop-owner.js';
+import type {DesktopStudy} from '../desktop-study-plan.js';
+import type {FocusTarget} from '@lexdistill/protocol';
 import { assessment } from '../../modules/learning-progress/assessment/assessment.js';
 import { practiceHistory, topicGroups } from '../../modules/learning-progress/persistence/practice-history.js';
 import {
@@ -36,7 +39,7 @@ import {
 } from '../../modules/learning-progress/persistence/mistakes.js';
 import type { RepoDeps } from '../persistence/repo-context.js';
 
-export function createProgressRepository(deps: RepoDeps) {
+export function createProgressRepository(deps:RepoDeps,native:()=>DesktopStudy['previewEvidence']|undefined=()=>undefined) {
   return {
     getLevelInfo: getLevelInfo.bind(undefined, deps),
     setTrackLevel: setTrackLevel.bind(undefined, deps),
@@ -60,7 +63,13 @@ export function createProgressRepository(deps: RepoDeps) {
     recordDailyActivity: recordDailyActivity.bind(undefined, deps),
     getOrCreateDailyStudyPlan: getOrCreateDailyStudyPlan.bind(undefined, deps),
     assessment(userId: string, language: Parameters<typeof practiceHistory>[2]) {
-      return assessment(deps, { userId, language });
+      const service=assessment(deps,{userId,language});
+      const preview=userId===desktopOwner?native():undefined;
+      return {
+        ...service,
+        previewCoach:(paperId:string)=>preview?.coach(language,paperId)??service.coachSnapshot(paperId),
+        previewFocus:(target:FocusTarget)=>preview?.focus(language,target)??service.focusSnapshot(target),
+      };
     },
     practiceHistory: practiceHistory.bind(undefined, deps),
     topicGroups: topicGroups.bind(undefined, deps),

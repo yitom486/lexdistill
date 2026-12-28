@@ -7,6 +7,8 @@ import { Button } from '../ui/button.js';
 import { GATEWAY_BASE_URL } from '../../lib/api-client.js';
 import { buildTtsStreamBody, fetchTtsStream } from '../../lib/tts-stream.js';
 import { audioChunksToBlob } from '../../lib/pcm-audio.js';
+import { desktopTtsQuery } from '../../queries/tts-defaults.js';
+import { detectTauri } from '../../platform/capabilities.js';
 import { useTtsStore } from '../../stores/useTtsStore.js';
 import type { SupportedLanguage } from '../../utils/audio.js';
 const fieldClass = 'w-full rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
@@ -65,12 +67,17 @@ export function TtsServiceSettings({ lang }: { lang: SupportedLanguage }) {
     setLocalBaseUrl, setVoiceId, setModelId, stop,
   } = useTtsStore();
 
-  const providers = useQuery({
+  const local = detectTauri();
+  const desktop = useQuery({ ...desktopTtsQuery, enabled: local, select: data => data.providers });
+  const remote = useQuery({
+    enabled: !local,
     queryKey: ['tts-studio', 'providers', GATEWAY_BASE_URL],
     queryFn: () => createTTSClient({ baseUrl: GATEWAY_BASE_URL, prefix: '/api/tts-studio' }).getProviders(),
     staleTime: 5 * 60_000,
     retry: 1,
   });
+
+  const providers = local ? desktop : remote;
 
   const chooseService = (service: string) => {
     if (service === preferredService) return;

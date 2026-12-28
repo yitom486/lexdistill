@@ -80,7 +80,7 @@ describe('按章节实际内容提交', () => {
     for (const other of cases)
       expect(repo.getRawDb().query(`SELECT count(*) AS n FROM ${other.table}`).get()).toEqual({ n: other.kind === example.kind ? 1 : 0 });
     expect(repo.getRawDb().query('SELECT count(*) AS n FROM global_vocabulary').get()).toEqual({ n: example.kind === 'vocabulary' ? 1 : 0 });
-    const stats = await repo.getTextbookAssetStats('book');
+    const stats = await repo.getTextbookAssetStats('book', 'owner');
     expect(stats.ok && stats.value.readyLessons).toBe(1);
     expect(harness.driver.asks).toHaveLength(1);
     expect(harness.driver.finishes).toHaveLength(1);
@@ -96,7 +96,7 @@ describe('按章节实际内容提交', () => {
     const result = await repo.commitTextbookLesson(scope, [{ kind: 'articles', action: 'delete', id: 'article' }]);
     expect(result.ok ? '' : result.error.code).toBe('E_CONTENT_MISSING');
     expect(repo.getRawDb().query('SELECT text FROM textbook_articles').all()).toEqual([{ text: '保存的文章' }]);
-    const stats = await repo.getTextbookAssetStats('book');
+    const stats = await repo.getTextbookAssetStats('book', 'owner');
     expect(stats.ok && stats.value.readyLessons).toBe(1);
   });
 });

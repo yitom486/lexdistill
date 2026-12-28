@@ -1,7 +1,7 @@
 /**
  * TTS 内置试音文案（领域 SSOT）。
  *
- * 由网关 `/api/tts-studio/defaults` 原样下发，前端只负责运行时拉取与展示，
+ * 由桌面构建和网关 `/api/tts-studio/defaults` 共同读取，前端只负责展示，
  * 不得在前端复刻第二份拷贝。文案按 TTS 轨道（`TtsTrackLanguage`）索引。
  */
 import type { TtsTrackLanguage } from './types.js';

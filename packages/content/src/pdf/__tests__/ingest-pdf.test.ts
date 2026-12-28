@@ -34,6 +34,14 @@ describe('extract-headings', () => {
 });
 
 describe('markdown-to-ast core', () => {
+  it('keeps distinct English unit numbers while merging repeated page headers', () => {
+    const res = markdownToAst('# Unit 1\nOne.\n# Unit 1 24\nMore.\n# Unit 2\nTwo.\n# Lesson 3\nThree.\n# Lesson 4\nFour.');
+    if (!isOk(res)) throw res.error;
+    expect(res.value.lessons.map(row => [row.title, row.dialogues.length])).toEqual([
+      ['Unit 1', 2], ['Unit 2', 1], ['Lesson 3', 1], ['Lesson 4', 1],
+    ]);
+  });
+
   it('detectDocScript 按字符集判定', () => {
     expect(detectDocScript('こんにちは')).toBe('JA');
     expect(detectDocScript('안녕하세요')).toBe('KO');

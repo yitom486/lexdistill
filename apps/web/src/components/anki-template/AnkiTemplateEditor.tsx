@@ -12,19 +12,8 @@ import type { AnkiCardFormatInfo } from '../../queries/anki-queries.js';
 
 export type TemplateEditorField = 'fields' | 'front' | 'back' | 'css';
 
-/** 字段标记清单（与 learner-core FIELD_MARKERS 同步；Web 侧只做插入菜单，不做渲染）。 */
-export const FIELD_MARKERS = [
-  'expression',
-  'reading',
-  'glossary',
-  'sentence',
-  'audio',
-  'tags',
-  'url',
-  'pitch-accent',
-  'frequency',
-  'furigana',
-] as const;
+import { FIELD_MARKERS } from '@lexdistill/flashcards/render';
+export { FIELD_MARKERS };
 
 interface AnkiTemplateEditorProps {
   formats: AnkiCardFormatInfo[];

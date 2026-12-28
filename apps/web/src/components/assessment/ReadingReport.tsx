@@ -52,9 +52,9 @@ function Interpretation({ data: p }: { data: ReadingProfile }) {
   </div>;
 }
 
-export function ReadingReport({ scope }: { scope: AssessmentScope }) {
+export function ReadingReport({ scope, onViewPaper }: { scope: AssessmentScope; onViewPaper?: (id: string) => void }) {
   const profile = useReadingProfile(scope);
-  const nav = useAssessmentNavigation(scope);
+  const nav = useAssessmentNavigation(scope, onViewPaper);
   const [expanded, setExpanded] = useState(false);
   if (profile.isError) return <p role="alert">无法核对阅读小测记录。{profile.error.message}<Button variant="outline" onClick={() => void profile.refetch()}>重试</Button></p>;
   if (profile.isPending) return <p role="status">正在核对阅读小测…</p>;
@@ -69,12 +69,14 @@ export function ReadingReport({ scope }: { scope: AssessmentScope }) {
         <h3 className="text-lg font-semibold text-ink">区分原文反驳与未提及</h3>
         <p className="text-xs text-ink-muted">{p.materials} 篇材料 · {p.days} 个练习日 · 答对数 / 题数</p>
       </div>
-      <Button disabled={nav.open.isPending || profile.isFetching} onClick={() => {
-        if (p.openPaperId || p.recommendation === 'exhausted') nav.go(p.openPaperId);
-        else nav.check();
-      }}>{action}<ChevronRight className="size-4" /></Button>
+      {(!onViewPaper || p.recommendation !== 'exhausted') &&
+        <Button disabled={nav.open.isPending || profile.isFetching} onClick={() => {
+          if (p.openPaperId) (onViewPaper ?? nav.go)(p.openPaperId);
+          else if (p.recommendation === 'exhausted') nav.go(null);
+          else nav.check();
+        }}>{action}<ChevronRight className="size-4" /></Button>}
     </header>
-    {nav.open.isError && <p role="alert" className="text-sm text-destructive">{nav.open.error.message} 请在我的试卷中核对。</p>}
+    {nav.open.isError && <p role="alert" className="text-sm text-destructive">{nav.open.error.message} 请核对试卷记录。</p>}
     {p.recommendation === 'wait' && p.nextCheckAt && <p className="text-sm text-ink-muted">
       建议 {formatCheckTime(p.nextCheckAt)} 后复测。还有 {p.remaining} 篇新材料，提前练习会消耗新题。</p>}
     {p.recommendation === 'exhausted' && <p className="text-sm text-ink-muted">剩余新材料不足三篇，可以回看原卷或重做。</p>}
@@ -90,11 +92,11 @@ export function ReadingReport({ scope }: { scope: AssessmentScope }) {
         {expanded ? '收起依据' : '查看小测依据'}<ChevronDown className="size-4" /></Button>}
     </div>
     {expanded && <div className="space-y-2">
-      <p className="text-xs text-ink-muted">最近 {p.refs.length} 条（UTC 日期）。点击可核对原题，或暂停有争议的题目统计。</p>
+      <p className="text-xs text-ink-muted">最近 {p.refs.length} 条（UTC 日期）。点击可核对原题{!onViewPaper && '，或暂停有争议的题目统计'}。</p>
       <ol className="grid gap-2 sm:grid-cols-2">
         {p.refs.map((ref, i) => <li key={ref.ref}>
           <Button variant="ghost" className="h-auto w-full flex-wrap justify-start whitespace-normal py-2"
-            aria-label={'打开依据 ' + (i + 1)} onClick={() => nav.go(ref.paperId, ref.ordinal)}>
+            aria-label={'打开依据 ' + (i + 1)} onClick={() => onViewPaper ? onViewPaper(ref.paperId) : nav.go(ref.paperId, ref.ordinal)}>
             {ref.day} · 第 {ref.ordinal + 1} 题 · {groups[ref.group]}{ref.delayed ? ' · 跨日' : ''} · {ref.correct ? '答对' : '答错'}
             <ChevronRight className="size-3" />
           </Button>

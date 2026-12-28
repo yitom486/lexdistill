@@ -36,6 +36,7 @@ interface TurnReport {
   model?: string | undefined;
   runtimeId?: string | undefined;
   toolWarnings?: string[];
+  applyIdentity?: boolean;
 }
 
 /** Seal, persist and report once. Interrupts are owned by ActiveTurns. */
@@ -46,7 +47,7 @@ export function finishAgentTurn(server: GatewayServer, turn: ActiveTurn, request
   const fromQueue = request.type === WsEventTypes.CLIENT_QUEUE_START;
   const source = streamed ? 'agent' : 'local';
   if (streamed && threadId && user !== undefined && reply && !error) {
-    server.acpLedger.recordTurn(threadId, { user, agent: reply, source });
+    server.acpLedger.recordTurn(threadId, { user, agent: reply, source }, { applyIdentity: report.applyIdentity === true });
   }
   const contextUsage = turn.session instanceof AcpAgentSession ? turn.session.getLastUsage() : undefined;
   const summary = buildTurnExecutionSummary({

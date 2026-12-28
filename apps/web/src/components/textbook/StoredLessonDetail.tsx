@@ -17,6 +17,7 @@ import type { StoredLessonActions } from './useStoredLessonActions.js';
 export type LessonSubTab = 'READER' | 'VOCAB' | 'GRAMMAR' | 'EXERCISES';
 
 interface LessonDetailProps {
+  userId: string;
   book: TextbookBook;
   lesson: TextbookLesson;
   subTab: LessonSubTab;
@@ -29,6 +30,7 @@ interface LessonDetailProps {
 
 /** 课次详情（纯展示）：标题栏、出题/抽词、子选项卡与四块内容。 */
 export function StoredLessonDetail({
+  userId,
   book,
   lesson,
   subTab,
@@ -119,6 +121,7 @@ export function StoredLessonDetail({
       {/* 子内容 1: 交互式阅读器 (双模式：原版双栏排版 + 划词查词 + 闪卡 + AI 导师) */}
       {subTab === 'READER' && (
         <InteractivePdfReader
+          userId={userId}
           book={book}
           lesson={lesson}
           onAddCard={onAddCardFromTextbook}

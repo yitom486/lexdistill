@@ -20,6 +20,27 @@
 3. 偶发单失败（首跑挂、重跑绿）处理：先查同期 live-dev 是否在跑、
    再看 Windows 文件锁／PDF native 耗时，最后才怀疑用例本身。
 
+### 桌面 Agent 门禁
+
+Linux 使用 [CI](../.github/workflows/ci.yml) 指定的 Bun、Rust 和 Tauri 依赖。从仓库根目录执行上一节门禁和 CI 的锁定 Rust 测试，包含独立核心依赖检查、Clippy、跨语言回放及桌面测试。Web 构建和冻结安装成功后执行以下命令。
+
+```bash
+bun run build:sidecar
+bun run smoke:sidecar
+bash scripts/check-native-agent.sh
+```
+
+[原生脚本](../scripts/check-native-agent.sh) 将锁定版本的官方测试端编译到目标目录，首次运行需要 crates.io 或预热缓存。它执行日常测试默认跳过的原生用例，再核对编译后的 Gateway、桌面入口、WebSocket、MCP、PDFium 和临时 SQLite。覆盖新建、恢复、跨档案拒绝、审批、取消、工具撤权、分章处理、出题和批改，同时验证 PDF 目录写入往返与两条 TTS 路由的默认配置。受控测试端使用隔离的 HOME 和 PATH。普通 `test:all` 不能代替这一组。
+
+Linux 发版在上传前运行同一脚本的安装包检查。需要 `dpkg-deb` 和 `bsdtar`（Ubuntu 的 `libarchive-tools`）。两个参数都应为本次构建的包。脚本将它们解到不同临时目录，逐包运行 Gateway smoke、原生会话和 `compiled_native_agent`，使用各包自己的桌面入口、Gateway 和 PDF 运行库。
+
+```bash
+bundle=apps/desktop/src-tauri/target/release/bundle
+bash scripts/check-native-agent.sh "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm
+```
+
+安装验收须独立检查 DEB、RPM 等产物的摘要，使用无开发依赖的新档案验证完整模式、离线复习、重启与退出。单独记录真实服务登录、模型费用、平台与签名情况。
+
 ## 3. 孤儿进程检查（收尾必做）
 
 - `tasklist /FI "IMAGENAME eq bun.exe"` 核对：只剩已知 live-dev 即正常；

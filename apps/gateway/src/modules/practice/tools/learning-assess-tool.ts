@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import {runIsolatedText} from '../../../infrastructure/acp/isolated-text.js';
+import { practiceRuleFeedback } from './practice-rule-feedback.js';
 import {
   type ToolDefinition,
   type ToolExecutionContext,
@@ -12,7 +14,6 @@ import {
   type Result,
   BusinessError,
   extractErrorText,
-  generateId,
   translateToBusinessError,
 } from '@lexdistill/shared';
 import type { LearnerRepository } from '@lexdistill/learner-core';
@@ -113,6 +114,15 @@ export class LearningAssessTool
     context: ToolExecutionContext
   ): Promise<Result<LearningAssessOutput | LearningAssessBatchOutput, BusinessError>> {
     try {
+      if (input.mode==='ai' && context.signal?.aborted) {
+        return err(new BusinessError('E_TEXT_CANCELLED','批改已取消。','AGENT_RUNTIME'));
+      }
+      const bridge = this.learnerRepo instanceof DrizzleLearnerRepository && this.learnerRepo.studyBridge(context.userId);
+      if (bridge && input.mode !== 'ai') {
+        const parsed = LearningAssessInputSchema.safeParse(input);
+        if (!parsed.success) return err(new BusinessError('E_INVALID_INPUT', '评测参数无效。', 'VALIDATION'));
+        return await bridge.assess(context.userId, parsed.data);
+      }
       const action = input.action ?? 'grade';
 
       if (action === 'grade_batch') {
@@ -161,8 +171,8 @@ export class LearningAssessTool
         isCorrect: true,
         score: 100,
         accuracyRate: 1.0,
-        grammarFeedback: '完全契合标准范例，句式结构与用词规范严谨。',
-        nativeNuanceAdvice: '表达地道自然，用词与语境调性高度吻合。',
+        grammarFeedback: practiceRuleFeedback.exact.grammarFeedback,
+        nativeNuanceAdvice: practiceRuleFeedback.exact.nativeNuanceAdvice,
         refinementSuggestion: cleanStd,
         mistakeDetected: false,
       };
@@ -170,19 +180,19 @@ export class LearningAssessTool
 
     // 母语负迁移与语法诊断规则
     let negativeTransferTag: string | undefined;
-    let grammarFeedback = '整体语义通顺，但助词或动词接续与母语思维有所偏差。';
-    let nativeNuanceAdvice = '建议遵循日语“名词 + 格助词 + 谓语”的标准语序节奏。';
+    let grammarFeedback: string = practiceRuleFeedback.general.grammarFeedback;
+    let nativeNuanceAdvice: string = practiceRuleFeedback.general.nativeNuanceAdvice;
     let score = 75;
 
     if (language === 'ja') {
       if (cleanSub.includes('で') && cleanStd.includes('に')) {
-        negativeTransferTag = 'ZH_TRANSFER_LOCATION_DE_INSTEAD_OF_NI';
-        grammarFeedback = '检测到母语负迁移：中文“在”常被习惯性映射为「で」，但在静态存在句中必须用「に」。';
-        nativeNuanceAdvice = '请牢记：“静态落脚用 に，动态发力才用 で”。';
+        negativeTransferTag = practiceRuleFeedback.de.negativeTransferTag;
+        grammarFeedback = practiceRuleFeedback.de.grammarFeedback;
+        nativeNuanceAdvice = practiceRuleFeedback.de.nativeNuanceAdvice;
         score = 55;
       } else if (cleanSub.includes('に') && cleanStd.includes('で')) {
-        negativeTransferTag = 'PARTICLE_NI_INSTEAD_OF_DE';
-        grammarFeedback = '助词选择偏差：动作行为发生地需要格助词「で」，「に」用于归着点。';
+        negativeTransferTag = practiceRuleFeedback.ni.negativeTransferTag;
+        grammarFeedback = practiceRuleFeedback.ni.grammarFeedback;
         score = 60;
       } else {
         score = Math.max(50, Math.min(90, Math.round((cleanSub.length / cleanStd.length) * 80)));
@@ -272,6 +282,7 @@ export class LearningAssessTool
       ],
       context
     );
+    if (!ai.ok && cannotGrade(ai.error))return err(ai.error);
     if (isOk(ai) && ai.value[0]) {
       const { itemId: _drop, ...grading } = ai.value[0];
       return ok({
@@ -293,6 +304,7 @@ export class LearningAssessTool
     const items = input.items ?? [];
     const ai = await this.requestAiGrading(
       items.map((it) => ({
+        itemId:it.itemId,
         prompt: it.prompt,
         standardAnswer: it.standardAnswer,
         userSubmission: it.userSubmission,
@@ -301,20 +313,15 @@ export class LearningAssessTool
       })),
       context
     );
+    if (!ai.ok && cannotGrade(ai.error))return err(ai.error);
     const aiByIndex = isOk(ai) ? ai.value : [];
-    // 先按 itemId 对齐（模型乱序/缺题时仍正确），无 itemId 的按位置兜底
-    const aiById = new Map<string, (typeof aiByIndex)[number]>();
-    const aiPositional: typeof aiByIndex = [];
-    for (const g of aiByIndex) {
-      if (g.itemId) aiById.set(g.itemId, g);
-      else aiPositional.push(g);
-    }
+    const aiById = new Map(aiByIndex.map(grade=>[grade.itemId,grade]));
     const strip = (g: (typeof aiByIndex)[number]) => {
       const { itemId: _drop, ...rest } = g;
       return { ...rest, accuracyRate: Number((g.score / 100).toFixed(2)) };
     };
     const results = items.map((it) => {
-      const graded = aiById.get(it.itemId) ?? aiPositional.shift();
+      const graded = aiById.get(it.itemId);
       if (graded) return { itemId: it.itemId, grading: { ...strip(graded), source: 'ai' as const } };
       return {
         itemId: it.itemId,
@@ -349,7 +356,7 @@ export class LearningAssessTool
 
   /**
    * P6-3：经 AgentAdapter 请求模型批改（分析会话不注入任何工具，模型只返回 JSON）。
-   * 返回与输入等长的规范化结果数组；任一环节失败返回 err（由调用方回退规则）。
+   * 只保留通过结构校验且可定位到原题的评分。
    */
   private async requestAiGrading(
     items: Array<{
@@ -368,14 +375,7 @@ export class LearningAssessTool
     if (items.length === 0) {
       return err(new BusinessError('E_INVALID_INPUT', 'AI 批改需要至少一道题', 'VALIDATION'));
     }
-    const sessionRes = await this.adapter.createSession({
-      sessionId: generateId('assess'),
-      userId: context.userId,
-      systemPrompt: GRADING_SYSTEM_PROMPT,
-      tools: [],
-    });
-    if (!isOk(sessionRes)) return err(sessionRes.error);
-    const session = sessionRes.value;
+    const adapter=this.adapter;
     let outcome: Result<
       Array<Omit<LearningAssessOutput, 'source' | 'accuracyRate'> & { itemId?: string | undefined }>,
       BusinessError
@@ -384,33 +384,22 @@ export class LearningAssessTool
       const numbered = items
         .map(
           (it, i) =>
-            `【第${i + 1}题 itemId=${it.itemId}｜语种=${it.language}｜考点=${it.testedSkillId}】\n题干：${it.prompt}\n参考答案：${it.standardAnswer}\n学生作答：${it.userSubmission}`
+            `【第${i + 1}题${it.itemId ? ` itemId=${it.itemId}` : ''}｜语种=${it.language}｜考点=${it.testedSkillId}】\n题干：${it.prompt}\n参考答案：${it.standardAnswer}\n学生作答：${it.userSubmission}`
         )
         .join('\n\n');
       const message =
         items.length === 1
           ? `请批改下面这道题，只返回 JSON：\n${numbered}`
           : `请逐题批改下面 ${items.length} 道题，只返回 JSON（results 数组按 itemId 对齐）：\n${numbered}`;
-      let text = '';
-      let streamError: BusinessError | undefined;
-      for await (const ev of session.send({ message })) {
-        if (ev.type === 'TEXT_DELTA') {
-          text += ev.delta;
-        } else if (ev.type === 'ERROR') {
-          streamError = ev.error;
-          break;
-        } else if (ev.type === 'COMPLETED') {
-          if (ev.finalOutput) text = ev.finalOutput;
-          break;
-        }
-      }
-      outcome = streamError ? err(streamError) : parseAiGradingResults(text, items.length);
+      const text = await runIsolatedText({
+        select:()=>adapter,userId:context.userId,signal:context.signal,
+        systemPrompt:GRADING_SYSTEM_PROMPT,message,
+      });
+      outcome=parseAiGradingResults(text,items.length,items.map(item=>item.itemId));
     } catch (error) {
       outcome = err(
         translateToBusinessError(error, { category: 'AGENT_RUNTIME', action: 'requestAiGrading' })
       );
-    } finally {
-      void session.close().catch(() => {});
     }
     // P4-1 artifact：成功失败都记一行（只插不改）；artifact 自身失败只 warn，
     // 绝不推翻批改结果（不伪造成功，也不用 artifact 错误覆盖业务错误）。
@@ -465,6 +454,10 @@ export class LearningAssessTool
 }
 
 /** P6-3：批改系统提示（反馈文本为中文，与中文学习壳层一致）。 */
+function cannotGrade(error:BusinessError){
+  return ['E_TEXT_CLEANUP','E_TEXT_CANCELLED','E_TEXT_STOP_UNCONFIRMED'].includes(error.code);
+}
+
 const GRADING_SYSTEM_PROMPT = [
   '你是外语学习批改引擎。用户给你题干、参考答案、学生作答与目标语种（ja=日语，en=英语，ko=韩语）。',
   '只返回 JSON，不要输出 markdown 围栏之外的任何文字。',
@@ -475,11 +468,12 @@ const GRADING_SYSTEM_PROMPT = [
 
 /**
  * P6-3：从模型文本提取批改 JSON（容忍前后杂文本与 markdown 围栏；单题/批量自适应）。
- * 返回与输入等长的结果数组；整体不可解析返回 null（调用方回退规则）。
+ * 整体不可解析时返回错误，交给调用方决定是否使用规则批改。
  */
 export function parseAiGradingResults(
   raw: string,
-  expectedCount: number
+  expectedCount: number,
+  ids?:readonly (string|undefined)[]
 ): Result<Array<Omit<LearningAssessOutput, 'source' | 'accuracyRate'> & { itemId?: string | undefined }>, BusinessError> {
   if (!raw) {
     return err(new BusinessError('E_ASSESS_PARSE', 'AI 批改结果为空，已回退规则批改。', 'AGENT_RUNTIME', true));
@@ -510,9 +504,16 @@ export function parseAiGradingResults(
     const parsed = AiGradingJsonSchema.safeParse(rawResults[i]);
     if (!parsed.success) continue;
     const g = parsed.data;
+    // Assign position before filtering malformed siblings. A short reply
+    // without IDs cannot prove which of the requested questions it covers.
+    const itemId=g.itemId || (rawResults.length===expectedCount?ids?.[i]:undefined);
+    if (ids?.[0] && (!itemId || !ids.includes(itemId)))continue;
+    if (itemId && out.some(existing=>existing.itemId===itemId)) {
+      return err(new BusinessError('E_ASSESS_PARSE','批改题号重复，无法确认对应关系。','AGENT_RUNTIME',true));
+    }
     const score = Math.max(0, Math.min(100, Math.round(g.score)));
     out.push({
-      ...(g.itemId ? { itemId: g.itemId } : {}),
+      ...(itemId ? {itemId} : {}),
       isCorrect: g.isCorrect,
       score,
       grammarFeedback: g.grammarFeedback,

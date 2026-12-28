@@ -10,6 +10,15 @@ struct Progress {
     last: Option<String>,
 }
 
+pub(super) fn default_goal(lang: &str) -> Result<&'static str, Error> {
+    match lang {
+        "ja" => Ok("JLPT_N2"),
+        "en" => Ok("CET6"),
+        "ko" => Ok("TOPIK_I"),
+        _ => Err(Error::Invalid),
+    }
+}
+
 // An inactive language starts from its own defaults. Only the active language
 // may inherit or update the main profile's totals and goals.
 pub(super) fn ensure_profiles(
@@ -18,12 +27,7 @@ pub(super) fn ensure_profiles(
     lang: &str,
     iso: &str,
 ) -> Result<bool, Error> {
-    let goal = match lang {
-        "ja" => "JLPT_N2",
-        "en" => "CET6",
-        "ko" => "TOPIK_I",
-        _ => return Err(Error::Invalid),
-    };
+    let goal = default_goal(lang)?;
     let suffix = &user[user.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..];
     tx.execute("INSERT INTO learner_profiles(user_id,display_name,target_language,study_goal,learner_level,overall_level,retention_rate,updated_at)
       VALUES (?1,?2,'en','CET6','NOVICE','待评测',1,?3) ON CONFLICT(user_id) DO NOTHING",
@@ -47,11 +51,14 @@ pub(super) fn ensure_profiles(
     Ok(active == lang)
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy)]
 pub(super) enum Kind {
     Cards,
     Quizzes,
+    Resolved,
+    Reading(u32),
+    Assessment(u32),
+    Listening(f64),
 }
 
 pub(super) fn record(
@@ -94,6 +101,8 @@ pub(super) fn record(
     let (add_cards, add_quizzes, original) = match kind {
         Kind::Cards => (1, 0, cards),
         Kind::Quizzes => (0, 1, quizzes),
+        Kind::Resolved | Kind::Listening(_) => (0, 0, 0),
+        Kind::Reading(n) | Kind::Assessment(n) => (0, n, quizzes),
     };
     if expected.is_some_and(|count| count != original) {
         return Err(Error::Stale);
@@ -111,6 +120,8 @@ pub(super) fn record(
         3
     } else if ratio >= 0.5 {
         2
+    } else if ratio == 0.0 && matches!(kind, Kind::Listening(_)) {
+        0
     } else {
         1
     };
@@ -123,10 +134,16 @@ pub(super) fn record(
         profile.max = profile.max.max(profile.streak);
         profile.last = Some(today.clone());
     }
+    let minutes = if let Kind::Listening(value) = kind {
+        value
+    } else {
+        0.0
+    };
     changed(tx.execute("UPDATE learner_language_profiles SET total_cards_reviewed=total_cards_reviewed+?7,
+        total_study_minutes=total_study_minutes+?9,
         total_quizzes_answered=total_quizzes_answered+?8,
         streak_days=?3,max_streak_days=?4,last_active_date=?5,updated_at=?6 WHERE user_id=?1 AND language=?2",
-        params![user,lang,profile.streak,profile.max,profile.last,iso,add_cards,add_quizzes])?)?;
+        params![user,lang,profile.streak,profile.max,profile.last,iso,add_cards,add_quizzes,minutes])?)?;
     if active {
         mirror_profile(tx, user, lang, None)?;
     }
@@ -137,10 +154,12 @@ pub(super) fn record(
         (SELECT 1 FROM study_activity_logs WHERE user_id=?1 AND language=?2 AND activity_date=?3)",
         params![user, lang, today],
     )?;
-    changed(tx.execute("UPDATE study_activity_logs SET cards_reviewed_count=?4,quizzes_count=?10,is_goal_completed=?5,
+    changed(tx.execute("UPDATE study_activity_logs SET mistakes_resolved_count=mistakes_resolved_count+?11,
+        reading_count=reading_count+?12,listening_minutes=listening_minutes+?13,
+        cards_reviewed_count=?4,quizzes_count=?10,is_goal_completed=?5,
         intensity_level=?6,is_overtime_burst=?7,completed_at=CASE WHEN ?8 THEN ?9 ELSE completed_at END
         WHERE user_id=?1 AND language=?2 AND activity_date=?3",
-        params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso,quizzes])?)
+        params![user,lang,today,cards,complete,intensity,ratio>=1.5,first,iso,quizzes,matches!(kind,Kind::Resolved),matches!(kind,Kind::Reading(_)),minutes])?)
 }
 
 pub(super) fn mirror_profile(

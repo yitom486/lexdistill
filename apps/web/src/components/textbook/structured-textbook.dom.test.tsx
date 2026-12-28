@@ -3,7 +3,8 @@ import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TextbookASTSchema, type LessonContent } from '@lexdistill/document-model';
 import { convertAstToTextbookBook } from '../importer/textbook-converter.js';
-import { useTextbooksQuery } from '../../queries/textbook-library.js';
+import { useSelectedLesson } from '../../queries/textbook-reading.js';
+import { useTextbookShelfQuery } from '../../queries/textbook-library.js';
 import { StructuredLessonPanel } from './StructuredLessonPanel.js';
 import { StructuredExerciseList } from './StructuredExerciseList.js';
 import { VocabularyExplanation } from './VocabularyExplanation.js';
@@ -33,8 +34,9 @@ it('教材查询沿用规范 AST 视图契约；段落/对话、原书/AI 讲解
     return Response.json([{ id: 'book', astJson: JSON.stringify(ast) }]);
   }, { preconnect: originalFetch.preconnect });
   function Harness() {
-    const books = useTextbooksQuery('render-user');
-    const book = books.data?.[0], lesson = book?.lessons[0];
+    const books = useTextbookShelfQuery('render-user');
+    const entry = books.data?.[0];
+    const { book, lesson } = useSelectedLesson(entry, entry?.chapters[0]?.id, 'render-user');
     return <>{book && <h2>{book.title} / {book.totalLessons} 课</h2>}{lesson?.content && <><StructuredLessonPanel content={lesson.content} tab="READER" /><StructuredLessonPanel content={lesson.content} tab="GRAMMAR" /><VocabularyExplanation word={lesson.content.vocabularies[0]!} /><StructuredExerciseList exercises={lesson.content.exercises} /></>}</>;
   }
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });

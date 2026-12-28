@@ -22,6 +22,7 @@ export interface QueueDrainDeps {
   setBusy: (v: boolean) => void;
   setAgentTurnHealth: (h: AgentTurnHealth) => void;
   recordAgentTurnCompletion: (data: TurnCompletedPayload) => void;
+  coachThreadId: string;
   setCoachThreadId: (v: string) => void;
   queryClient: QueryClient;
   coachApprovalPolicy: string;
@@ -53,6 +54,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
     setBusy,
     setAgentTurnHealth,
     recordAgentTurnCompletion,
+    coachThreadId,
     setCoachThreadId,
     queryClient,
     coachApprovalPolicy,
@@ -60,21 +62,24 @@ export function useQueueDrain(deps: QueueDrainDeps) {
   } = deps;
 
   const startQueuedTurn = useCallback(
-    (queuedSubmissionId?: string) => {
-      if (!gateway.isConnected) return;
+    (queuedSubmissionId?: string, threadId = coachThreadId) => {
+      if (!gateway.isConnected || !threadId) return;
       if (queueDrainRef.current) return;
       queueDrainRef.current = true;
       sound.playClick();
-      const aiId = `a_q_${Date.now()}`;
+      const createdAt = Date.now();
+      const aiId = `a_q_${createdAt}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `sys_q_${Date.now()}`,
+          id: `sys_q_${createdAt}`,
+          createdAt,
           role: 'system',
           text: '▶ 正在消费队列下一项…',
         },
         {
           id: aiId,
+          createdAt,
           role: 'assistant',
           text: '',
           reasoning: '',
@@ -123,23 +128,26 @@ export function useQueueDrain(deps: QueueDrainDeps) {
         if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
           queueTimerRef.current = setTimeout(() => {
             queueTimerRef.current = null;
-            if (turnEpochRef.current === finishedEpoch) startQueuedTurn();
+            if (turnEpochRef.current === finishedEpoch) startQueuedTurn(undefined, data.threadId ?? threadId);
           }, 80);
         }
       };
 
       const ok = gateway.startQueueStream({
+        threadId,
         lane: 'coach',
         ...(queuedSubmissionId ? { queuedSubmissionId } : {}),
         ...(coachApprovalPolicy ? { approvalPolicy: coachApprovalPolicy } : {}),
         ...stream,
         onApprovalRequest: (info) => {
           if (!isCurrent()) return;
+          const requestedAt = Date.now();
           setMessages((prev) => [
             ...prev,
             {
               id: `appr_${info.approvalId}`,
               role: 'approval',
+              createdAt: requestedAt,
               text: info.description,
               approval: {
                 approvalId: info.approvalId,
@@ -192,6 +200,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
       setBusy,
       setAgentTurnHealth,
       recordAgentTurnCompletion,
+      coachThreadId,
       setCoachThreadId,
       queryClient,
       coachApprovalPolicy,

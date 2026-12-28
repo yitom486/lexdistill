@@ -222,7 +222,11 @@ it('词典包：读取中/失败/空/有数据四态，离线禁用原因明确'
         if (mode === 'hold') await gate;
         if (mode === 'error') return new Response('boom', { status: 500 });
         if (mode === 'empty') return Response.json({ packages: [] });
-        return Response.json({ packages: [{ id: 'p1', language: 'ja', provider: 't', installed: false, installerReady: true, licenseName: 'L', enabled: true, priority: 0 }] });
+        return Response.json({ packages: [{
+          id: 'p1', language: 'ja', provider: 't', installed: false, installerReady: true, licenseName: 'L',
+          version: '1', sourceUrl: 'https://example.org', licenseUrl: 'https://example.org/license',
+          attribution: 't', description: 'Test', installMode: 'on_demand',
+        }] });
       }
       return Response.json({});
     });

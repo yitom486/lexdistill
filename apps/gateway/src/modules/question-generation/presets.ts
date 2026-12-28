@@ -1,5 +1,5 @@
 import { BusinessError } from '@lexdistill/shared';
-import { GenerationBlueprintSchema, GenerationConfigSchema,
+import { GenerationBlueprintSchema, GenerationConfigSchema, GenerationPresetPolicy,
   type BankAnswerType, type BankCategory, type GenerationBlueprint, type GenerationConfig,
   type GenerationListeningMode } from '@lexdistill/protocol';
 import { buildQuickPracticePreset } from './preset.js';
@@ -85,8 +85,9 @@ export function resolvePreset(input: ResolvePresetInput): ResolvedPreset {
     modelId: input.modelId, promptVersion: preset.promptVersion,
     maxQuestions: totalItems, categoryLimits: fullCounts,
     allowedAnswerTypes: preset.allowedAnswerTypes,
-    maxDifficultyTier: 3, maxAudio: listeningCount, maxAudioAttempts: listeningCount * 3,
-    maxPapers: 1, maxPaperItems: totalItems, textbookScopes: [],
+    maxDifficultyTier: GenerationPresetPolicy.maxDifficultyTier, maxAudio: listeningCount,
+    maxAudioAttempts: listeningCount * GenerationPresetPolicy.audioAttemptsPerItem,
+    maxPapers: GenerationPresetPolicy.maxPapers, maxPaperItems: totalItems, textbookScopes: [],
     ...(listeningCount > 0 ? { audio: input.audio } : {}),
   });
   const unchanged = Object.entries(preset.categoryCounts).every(([key, value]) => fullCounts[key as BankCategory] === value)

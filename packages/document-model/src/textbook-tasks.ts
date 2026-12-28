@@ -100,8 +100,12 @@ export function planTextbookTasks<T extends TextbookTaskNode>(entries: readonly 
   }
 
   const tasks: TextbookExtractionTask<T>[] = cuttingRoots.map(cutRoot => {
-    const subtreeIds = collectSubtreeIds(cutRoot);
-    const taskEntries = entries.filter(e => subtreeIds.has(e.id));
+    // Stored manifests are flat. A leaf's entire subtree is the node itself.
+    let taskEntries = [cutRoot];
+    if (childrenMap.has(cutRoot.id)) {
+      const subtreeIds = collectSubtreeIds(cutRoot);
+      taskEntries = entries.filter(e => subtreeIds.has(e.id));
+    }
     return {
       root: cutRoot,
       ancestors: ancestors.get(cutRoot.id) ?? [],

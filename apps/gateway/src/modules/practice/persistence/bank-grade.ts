@@ -21,7 +21,7 @@ export function readBankGradingContext(deps: RepoDeps & BankAnswerDeps, userId: 
   return { submission, item, paper, modelId: deps.bank.describeTask(userId, input.taskId).config.modelId };
 }
 
-export function validateBankWriting(item: ReturnType<typeof readBankGradingContext>['item'], answer: string) {
+export function validateBankWriting(item: Pick<ReturnType<typeof readBankGradingContext>['item'], 'answer' | 'language'>, answer: string) {
   if (item.answer.type !== 'WRITING') return;
   const words = [...new Intl.Segmenter(item.language, { granularity: 'word' }).segment(answer)].filter(part => part.isWordLike).length;
   if ((item.answer.minWords !== undefined && words < item.answer.minWords)

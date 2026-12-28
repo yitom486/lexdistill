@@ -21,7 +21,7 @@ const CONTENT_METHODS = [
   'seedTextbookTocSkeleton', 'writeTextbookContent', 'readTextbookMaterial', 'completeTextbookChapter', 'listTextbookLessonSlots', 'importDocumentFile',
   'saveAnnotation', 'listAnnotations', 'deleteAnnotation', 'convertAnnotationToCard',
   'listDocumentLessonRefs', 'saveReadingPosition',
-  'getReadingPosition', 'saveKnowledgePoints',
+  'getReadingPosition', 'quizQuestions', 'studyCatalog', 'studySlice', 'studyAnnotations', 'saveKnowledgePoints',
   'listKnowledgePoints', 'getAdaptiveKanaQueue',
   'getCurriculumHangul', 'getCurriculumKana', 'listReadingSets', 'saveReadingSet',
   'recordKanaPractice', 'recordHangulPractice', 'recordReadingPractice', 'recordReadingReview',

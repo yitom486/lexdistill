@@ -16,6 +16,7 @@ type Script = (call: ExternalToolExecutor, ctx: { sessionId: string; userId: str
 interface AcpSeen {
   options?: CreateSessionOptions;
   message?: string;
+  close?: AgentSession['close'];
 }
 
 /**
@@ -43,8 +44,8 @@ function acpHarness(script: Script, seen: AcpSeen): { adapter: AgentAdapter; too
         toolSpecs: [],
         send: async function* (input: AgentInput): AsyncIterable<AgentEvent> {
           seen.message = input.message;
-          const call: ExternalToolExecutor = async (name, args, ctx) => {
-            const res = await toolRegistry.execute(byOriginal(clones, name), args, { userId: ctx.userId, sessionId: 'gateway-session' });
+          const call: ExternalToolExecutor = async (name, args) => {
+            const res = await toolRegistry.execute(byOriginal(clones, name), args, { userId: options.userId, sessionId: options.sessionId });
             if (!res.ok) throw res.error;
             return res.value;
           };
@@ -59,7 +60,7 @@ function acpHarness(script: Script, seen: AcpSeen): { adapter: AgentAdapter; too
         submitApproval: async () => ok(undefined),
         steer: async () => ok(undefined),
         interrupt: async () => { abort.abort(); return ok(undefined); },
-        close: async () => { abort.abort(); return ok(undefined); },
+        close: seen.close ?? (async () => { abort.abort(); return ok(undefined); }),
       };
       return ok(session);
     },
@@ -124,7 +125,7 @@ describe('P1 dedicated generation runner with real tools and SQLite', () => {
       acpRunRequest(harness, binding.userId, task.taskId));
     expect(result.status).toBe('COMPLETED');
     expect(result.toolCalls).toBe(4);
-    // 隔离：按次克隆唯一名（共享名不在会话上）；ACP 无 sandbox 通道，审批走 never。
+    // 隔离：按次克隆唯一名（共享名不在会话上），只授权这组工具。
     const mounted = (seen.options?.tools ?? []).map(tool => tool.name);
     expect(mounted).toHaveLength(6);
     for (const original of [...GENERATION_TOOL_NAMES]) {
@@ -132,7 +133,7 @@ describe('P1 dedicated generation runner with real tools and SQLite', () => {
     }
     expect(mounted).not.toContain('generation.config');
     expect(seen.options).not.toHaveProperty('sandboxMode');
-    expect(seen.options?.approvalPolicy).toBe('never');
+    expect(seen.options).toMatchObject({taskToolsOnly:true,ephemeral:true,approvalPolicy:'on-request',codeMode:'off'});
     expect(seen.options?.ephemeral).toBe(true);
     expect(seen.options?.model).toBe(config.modelId);
     expect(seen.options?.systemPrompt).toContain('只负责当前已授权任务');
@@ -175,11 +176,13 @@ describe('P1 dedicated generation runner with real tools and SQLite', () => {
       createSession: async (options: CreateSessionOptions) => {
         seen.options = options;
         const tools = (options.tools ?? []).map(tool => ({ name: tool.name }));
-        const handle = { sessionId: 'acp-gen-1', prompt: async () => ({ ok: true as const, value: '' }) };
+        const handle = { sessionId: 'acp-gen-1', close:async()=>ok(undefined), prompt: async () => ({ ok: true as const, value: '' }) };
         const session = new AcpAgentSession(String(options.sessionId), 'acp-gen-1', handle as never, [], undefined);
         const innerSend = async function* () {
           const byName = (original: string) => cloneOf(tools, original);
-          const ctx = { userId: binding.userId, sessionId: 'gateway-session' };
+          const ctx = { userId: binding.userId, sessionId: options.sessionId };
+          const stolen=await toolRegistry.execute(byName('generation.config'),{},{...ctx,sessionId:'other'});
+          expect(stolen).toMatchObject({ok:false,error:{code:'E_GENERATION_SCOPE'}});
           // 模拟 MCP 桥：按名走注册表执行（与 SessionToolBridge 同语义）。
           const call = async (original: string, args: unknown) => {
             const res = await toolRegistry.execute(byName(original), args, ctx);
@@ -219,9 +222,9 @@ describe('P1 dedicated generation runner with real tools and SQLite', () => {
       expect(mounted.filter(name => name.startsWith(`${original}.`))).toHaveLength(1);
     }
     expect(mounted).not.toContain('generation.config');
-    // ACP 无 sandbox 通道，审批走 never（自有预授权工具直行）
+    // 只允许任务工具，其他引擎操作均需拒绝。
     expect(seen.options).not.toHaveProperty('sandboxMode');
-    expect(seen.options?.approvalPolicy).toBe('never');
+    expect(seen.options).toMatchObject({taskToolsOnly:true,ephemeral:true,approvalPolicy:'on-request',codeMode:'off'});
     expect(seen.options?.model).toBe(config.modelId);
     // 身份前置＋工具名映射进首消息
     expect(seen.message).toContain('只负责当前已授权任务');
@@ -295,6 +298,21 @@ describe('P1 dedicated generation runner with real tools and SQLite', () => {
     expect(s.repository.describeTask(binding.userId, task.taskId).usage.usedQuestions).toBe(1);
   });
 
+  it('reports cleanup failure once without overwriting a committed paper or rerunning audio',async()=>{
+    const s=track(setup());
+    let closes=0;
+    const seen:AcpSeen={close:async()=>{closes++;throw new Error('lost peer');}};
+    const harness=acpHarness(happyScript(),seen);
+    const task=s.service.createTask({...binding,config});
+    const request=acpRunRequest(harness,binding.userId,task.taskId);
+    await expect(runGenerationTask(s.service,s.repository,s.renderer,request)).rejects.toMatchObject({code:'E_ACP_CLOSE'});
+    expect(s.service.hasOwner(task.taskId)).toBe(false);
+    expect(s.service.queryTask(binding.userId,task.taskId).status).toBe('COMPLETED');
+    await expect(runGenerationTask(s.service,s.repository,s.renderer,request)).rejects.toMatchObject({code:'E_GENERATION_INACTIVE'});
+    expect(closes).toBe(1);
+    expect(harness.toolRegistry.list()).toHaveLength(0);
+    expect(s.repository.listTaskPapers(binding.userId,task.taskId)).toHaveLength(1);
+  });
   it('cancels an in-flight run, interrupts the model and leaves no success claim', async () => {
     const s = track(setup());
     const task = s.service.createTask({ userId: binding.userId, sessionId: binding.sessionId, turnId: binding.turnId, config });

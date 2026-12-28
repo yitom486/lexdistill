@@ -6,6 +6,10 @@ export interface LearningLibraryBook {
   chapters: { id: string; title: string; subtitle: string; content: TextbookLearningContent }[];
 }
 
+export type LibraryEntry = LearningLibraryBook | (Omit<LearningLibraryBook, 'chapters'> & {
+  chapters: { id: string; title: string; subTitle: string; matched: boolean }[];
+});
+
 export function savedBookView(book: TextbookBook): LearningLibraryBook {
   return { id: book.documentId ?? book.id, title: book.title, language: book.language ?? '', level: book.level, temporary: false,
     chapters: book.lessons.map(chapter => ({ id: chapter.id, title: chapter.title, subtitle: chapter.subTitle !== chapter.title ? chapter.subTitle : '',

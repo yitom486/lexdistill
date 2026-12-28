@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import { createDesktopAgent } from '../infrastructure/desktop-agent.js';
 import { ToolRegistry } from '@lexdistill/tool-core';
 import { ok } from '@lexdistill/shared';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
@@ -36,6 +37,33 @@ it('aggregates completed tutor interactions across threads without copying trans
   expect(restored.tutorActivity(ctx.userId, 'ja')).toHaveLength(1);
   expect(restored.tutorActivity('other-user', 'en')).toEqual([]);
   expect(restored.listConversations()).toEqual([]);
+});
+
+it('sends only scoped topic and timestamp pairs to the desktop, rejects a changed language or invented topic',async()=>{
+  const ledger = new AcpConversationLedger(memoryAcpLedgerBackend());
+  const owner='student_web_01';
+  record(ledger,'one','READING','en',owner);
+  record(ledger,'other','LISTENING','ko',owner);
+  record(ledger,'private','private detail','en',owner);
+  record(ledger,'foreign','FILL','en','other');
+  record(ledger,'local','READING','en',owner,'local');
+  const expected = {topic:'READING' as const,followUps:1,lastTutoredAt:new Date(1000).toISOString()};
+  let data:unknown={language:'en',activity:[expected]};
+  const requests:unknown[]=[];
+  const agent=createDesktopAgent(ledger,async input=>{
+    requests.push(input);
+    return {operation:'studyAgent',userId:owner,action:'activity',data};
+  });
+  expect(await agent.activity('en')).toEqual([expected]);
+  expect(requests).toEqual([{operation:'studyAgent',userId:owner,
+    query:{action:'activity',language:'en',samples:[{topic:'READING',at:1000}]}}]);
+  for(data of [{language:'ja',activity:[expected]},
+      {language:'en',activity:[{...expected,topic:'FILL_BLANK'}]},
+      {language:'en',activity:[{...expected,followUps:9}]},
+      {language:'en',activity:[expected,expected]},
+      {language:'en',activity:[{...expected,text:'secret'}]}]){
+    await expect(agent.activity('en')).rejects.toThrow();
+  }
 });
 
 async function fixture() {

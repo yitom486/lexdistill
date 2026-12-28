@@ -7,7 +7,7 @@
 仓库：<https://github.com/yitom486/lexdistill>
 
 LexDistill 是一个面向多语种学习的自适应学习工作室：提供 FSRS 闪卡、靶向自适应出题、主观题多维批改、
-错题本攻克流转、学情画像雷达。桌面默认档案通过 Rust 读取学习目标、今日进度、按语种统计的学习历史和卡片，并保存学习设置、评分和当日补记，其他学习功能通过 Agent Gateway（HTTP + WebSocket）访问同一份 SQLite 学习库。数据库迁移见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
+错题本攻克流转、学情画像雷达。默认桌面档案通过 Rust 读写本机 SQLite 学习库，支持离线复习、教材学习、阅读组题、练习计划与规则估分。完整模式通过桌面内置的 Rust TurnForge 进程运行模型会话。Agent Gateway 负责调度、MCP 工具、实时传输和音频合成，复用 Rust 的会话归属与学习数据处理。详见[模型接入边界](docs/agent-runtime.md#模型接入边界)。数据库迁移见 `packages/storage-sqlite`。模型会话和运行日志不作为学习记录。
 
 **产品策略：桌面端是完整产品形态，提供本地学习数据与 Agent 辅导。**浏览器运行态用于共享界面的开发、预览和调试，不是必须独立发行的产品。Android 是后续轻量伴随端方向，首期不要求手机本地运行 Agent / ACP；远程 AI、离线与跨设备同步方案留待 Android 排期前决策。
 
@@ -25,6 +25,7 @@ apps/
   gateway/    Agent Gateway：HTTP、WebSocket、MCP 和领域调度（默认端口 8080）
   desktop/    Tauri v2 桌面壳（frontendDist 复用 web/dist，完整模式以 sidecar 拉起 Gateway）
 crates/
+  lexdistill-agent/    TurnForge 原生会话、流式事件、审批与取消
   lexdistill-core/     独立 Rust FSRS 排程
   lexdistill-storage/  SQLite 复习队列、评分事务、快照与回放
 packages/
@@ -33,7 +34,7 @@ packages/
   learner-core/   日计划、学习者画像与错题生命周期
   learning-algorithms/  FSRS 等学习算法
   storage-sqlite/ 表结构、迁移和持久化实现
-  agent-runtime/  Agent 契约与适配器，学习主通路由 Gateway 选择 ACP 运行时
+  agent-runtime/  Agent 契约、审批策略、会话控制与 ACP 适配器
   tool-core/      Tool 契约、权限分级、ToolRegistry
 docs/           架构、协议、学习者模型、MVP 路线等正式文档
 ```
@@ -96,10 +97,11 @@ bun run release -- 0.1.0               # 校验、提交、打 tag 并推送，�
 
 ## 脚本说明
 
-仓库根 `scripts/` 为空目录，占位用，勿直接加零散脚本。真实脚本收归各包：
+仓库根 `scripts/` 存放跨包门禁和发布工具。各包的构建、导入和测试脚本随包维护。
 
 | 脚本 | 位置 | 用途 |
 | --- | --- | --- |
+| `bash scripts/check-native-agent.sh` | [桌面 Agent 门禁](docs/engineering-runbook.md#桌面-agent-门禁) | 用受控 CLI、真实 MCP 与编译后的桌面宿主验证会话和任务 |
 | `sidecar:build` | `apps/gateway/scripts/build-sidecar.ts` | `Bun.build compile` 产出桌面端 Sidecar 到 `apps/desktop/src-tauri/binaries/`（gitignored；当前 Windows x64 文件约 111 MB，含 `bun:sqlite`；Android 不在现有构建目标内） |
 | `dictionary:import:oewn` | `apps/gateway/src/scripts/import-oewn.ts` | Open English WordNet 离线导入（默认 dry-run，`--apply` 才写库） |
 
@@ -122,7 +124,7 @@ LexDistill 将学习者模型、课程资产和 Agent 能力组合成一个可�
 - **Spaced repetition**：使用 FSRS 管理词汇、语法和混淆句型卡片；
 - **AI tutoring**：通过 Agent Gateway 提供流式讲解、批改、诊断和练习生成；
 - **Learner-first**：学习记录、错题、卡片和学情指标以 SQLite 为唯一事实源；
-- **Provider-agnostic**：所有 Agent 运行时都经 ACP 协议接入 Gateway，换模型或换厂商不触碰业务代码；
+- **Provider-agnostic**：模型接入统一经过 Agent 契约，运行时适配器处理 Codex App Server 和标准 ACP 协议；
 - **桌面优先**：Tauri 桌面端是完整产品，复用 React 界面；Android 作为后续轻量伴随端评估，不要求本地 Agent。
 
 GitHub 项目简介（About）：

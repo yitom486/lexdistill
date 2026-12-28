@@ -1,5 +1,5 @@
 import { initFsrsState } from '@lexdistill/learning-algorithms';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, isNull, sql } from 'drizzle-orm';
 import {
   ok,
   err,
@@ -177,20 +177,18 @@ export async function markCardStudied(
   cardId: string
 ): Promise<Result<{ cardId: string; studiedAt: string }, BusinessError>> {
   try {
-    const rows = await deps.db
-      .select({ id: flashcards.id })
-      .from(flashcards)
-      .where(and(eq(flashcards.id, cardId), eq(flashcards.userId, userId)))
-      .limit(1);
-    if (rows.length === 0) {
-      return err(new BusinessError('E_NOT_FOUND', '卡片不存在', 'LEARNER_STATE'));
-    }
-    const now = nowIso();
-    await deps.db
-      .update(flashcards)
-      .set({ studiedAt: now })
-      .where(eq(flashcards.id, cardId));
-    return ok({ cardId, studiedAt: now });
+    const owned = and(eq(flashcards.id, cardId), eq(flashcards.userId, userId));
+    const row = deps.db.transaction(tx => {
+      tx.update(flashcards).set({ studiedAt: nowIso() })
+        .where(and(owned, isNull(flashcards.studiedAt))).run();
+      const saved = tx.select({ studiedAt: flashcards.studiedAt }).from(flashcards).where(owned).get();
+      if (!saved) return undefined;
+      if (!saved.studiedAt || !Number.isFinite(Date.parse(saved.studiedAt))) {
+        throw new Error('卡片讲透时间无效');
+      }
+      return { cardId, studiedAt: saved.studiedAt };
+    });
+    return row ? ok(row) : err(new BusinessError('E_NOT_FOUND', '卡片不存在', 'LEARNER_STATE'));
   } catch (error) {
     return err(
       translateToBusinessError(error, {

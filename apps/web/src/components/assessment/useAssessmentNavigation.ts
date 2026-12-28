@@ -5,7 +5,7 @@ import { useOpenAssessment, type AssessmentScope } from '../../queries/assessmen
 import { generateId } from '@lexdistill/shared';
 import type { OpenAssessment, RecommendedPractice } from '@lexdistill/protocol';
 
-export function useAssessmentNavigation(scope: AssessmentScope) {
+export function useAssessmentNavigation(scope: AssessmentScope, onOpen?: (id: string) => void) {
   const position = useStudySessionStore(s => s.assessmentPosition);
   const open = useOpenAssessment(scope);
   const active = position?.userId === scope.userId && position.language === scope.language ? position : null;
@@ -29,13 +29,14 @@ export function useAssessmentNavigation(scope: AssessmentScope) {
     if (outstanding.current?.key !== key) outstanding.current = { key, request };
     open.mutate(outstanding.current.request, { onSuccess: data => {
       outstanding.current = null;
-      go(data.id);
+      if (onOpen) onOpen(data.id);
+      else go(data.id);
     } });
   };
   return {
     current: active, go, report, start, open,
     startRecommended: (plan: RecommendedPractice, practiceDay?: string) => {
-      if (!currentScope() || plan.status !== 'ready' || !plan.token) return;
+      if ((!onOpen && !currentScope()) || plan.status !== 'ready' || !plan.token) return;
       start({ requestId: generateId('next'), mode: 'practice', practiceToken: plan.token,
         ...(practiceDay ? { practiceDay } : {}), origins: plan.items.map(item => item.originId) });
     },

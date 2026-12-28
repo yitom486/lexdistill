@@ -8,7 +8,7 @@ import { evidenceHash } from '../persistence/evidence-hash.js';
 import { currentOrigin, invalid, itemKeys, registerItem, type Scope } from './item-versions.js';
 import { modelTask, type AssessmentModelHost } from './model-requests.js';
 import { reservePdfRange } from './pdf-progress.js';
-import { draftConflict } from './draft-quality.js';
+import { draftConflict } from '@lexdistill/learning';
 
 const pageNumber = z.number().int().positive();
 const output = z.object({

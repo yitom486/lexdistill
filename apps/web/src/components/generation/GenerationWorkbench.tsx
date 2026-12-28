@@ -13,7 +13,7 @@ import { useGenerationTasksQuery, useGenerationTaskQuery } from '../../queries/g
 export function GenerationWorkbench({ userId, track }: { userId: string; track: TrackLanguage }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const tasks = useGenerationTasksQuery(userId, track);
-  const task = useGenerationTaskQuery(userId, selectedTaskId);
+  const task = useGenerationTaskQuery(userId, selectedTaskId, track);
   const snapshot = task.data;
   const paperId = snapshot?.papers.length ? snapshot.papers[snapshot.papers.length - 1]!.paperId : null;
 
@@ -45,10 +45,9 @@ export function GenerationWorkbench({ userId, track }: { userId: string; track: 
       {!selectedTaskId && <TaskSetupPanel key={`${userId}:${track}`} userId={userId} track={track} onStarted={setSelectedTaskId} />}
       {selectedTaskId && (
         <div className="space-y-4">
-          <TaskStatusCard userId={userId} taskId={selectedTaskId} />
-          {task.isError && <p role="alert" className="text-xs text-ink-rose-600">{(task.error as Error).message}</p>}
-          {paperId && snapshot?.status === 'COMPLETED' && (
-            <BankPaperView key={`${userId}:${paperId}`} userId={userId} taskId={selectedTaskId} paperId={paperId} />
+          <TaskStatusCard userId={userId} taskId={selectedTaskId} task={task} />
+          {!task.isError && paperId && snapshot?.status === 'COMPLETED' && (
+            <BankPaperView audio={snapshot.audio} language={track} key={`${userId}:${paperId}`} userId={userId} taskId={selectedTaskId} paperId={paperId} />
           )}
           {selectedTaskId && (
             <Button variant="outline" onClick={() => setSelectedTaskId(null)} aria-label="新建任务">新建任务</Button>

@@ -24,7 +24,7 @@ it('单元下有 session 时按 session 切分，课内小目录归入所属 ses
  expect(result.ok&&result.value.successfulLessons).toBe(2);
  expect(harness.driver.asks).toHaveLength(2);
  expect(harness.driver.asks[0]).toContain('  - 小目录');
- const slots=await repo.listTextbookLessonSlots('book');expect(slots.ok&&slots.value.map(row=>row.lessonId)).toEqual(['intro','lesson']);
+ const slots=await repo.listTextbookLessonSlots('book', 'owner');expect(slots.ok&&slots.value.map(row=>row.lessonId)).toEqual(['intro','lesson']);
 
  // 单元下无 session 时：自身作为独立切分面
  const repo2=new DrizzleLearnerRepository(':memory:');
@@ -33,5 +33,5 @@ it('单元下有 session 时按 session 切分，课内小目录归入所属 ses
   tocEntries:[{id:'u_empty',title:'独立单元',level:'unit',startPage:1}],
   lessonJobs:[{lessonId:'u_empty',text:'整个单元内容'}]});
  expect(res2.ok&&res2.value.successfulLessons).toBe(1);
- const slots2=await repo2.listTextbookLessonSlots('book2');expect(slots2.ok&&slots2.value.map(row=>row.lessonId)).toEqual(['u_empty']);
+ const slots2=await repo2.listTextbookLessonSlots('book2', 'owner');expect(slots2.ok&&slots2.value.map(row=>row.lessonId)).toEqual(['u_empty']);
 });

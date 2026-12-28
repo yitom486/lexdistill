@@ -31,6 +31,7 @@ export function DictationQuestion({ item, language, onNext, last, onOpenTutor }:
         onKeyDown={event => event.key === 'Enter' && void answer.submit()}
         className="rounded-md border border-line-soft bg-paper-soft px-3 py-2" />
     </label>
+    {answer.error && <p role="alert" className="text-sm text-destructive">{answer.error}</p>}
     {answer.result ? <>
       <div role="status" className="space-y-2 border-l-2 border-line-soft pl-4">
         <p className="flex items-center gap-2 font-medium"><CheckCircle2 className="h-4 w-4" />

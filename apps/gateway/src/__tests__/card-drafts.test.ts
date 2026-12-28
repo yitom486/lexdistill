@@ -63,6 +63,41 @@ describe('card-drafts（生词草稿）', () => {
     expect(renamed.value.termKey).not.toBe(updated.value.termKey);
   });
 
+  it('编辑长句后正文和去重键一致，入库保留完整句子', async () => {
+    const proposed = await repo.proposeCardDrafts([{ ...DRAFT, kind: 'sentence' }]);
+    if (!proposed.ok) throw proposed.error;
+    const id = proposed.value[0]!.id;
+    const headword = '这是较长的句子。'.repeat(20);
+    const edited = await repo.updateCardDraft('u1', id, { headword });
+    if (!edited.ok) throw edited.error;
+    expect(edited.value.headword).toBe(headword);
+    expect(edited.value.termKey).toBe(headword + '\u0001' + DRAFT.reading);
+    const saved = await repo.acceptCardDraft('u1', id);
+    if (!saved.ok) throw saved.error;
+    expect(repo.getRawDb().query('SELECT front FROM flashcards WHERE id=?').get(saved.value.cardId)).toEqual({ front: headword });
+  });
+
+  it('写入时草稿已变化则编辑、丢弃和接受均不报告成功，入库副作用回滚', async () => {
+    const result = await repo.proposeCardDrafts([DRAFT]);
+    if (!result.ok) throw result.error;
+    const id = result.value[0]!.id;
+    const db = repo.getRawDb();
+    const counts = () => [
+      db.query('SELECT COUNT(*) AS n FROM flashcards').get(),
+      db.query('SELECT COUNT(*) AS n FROM global_vocabulary').get(),
+      db.query('SELECT COUNT(*) AS n FROM term_occurrences').get(),
+    ];
+    const before = counts();
+    db.run("CREATE TRIGGER refuse_write BEFORE UPDATE ON card_drafts BEGIN SELECT RAISE(IGNORE); END");
+    const results = [
+      await repo.updateCardDraft('u1', id, { meanings: ['新含义'] }),
+      await repo.dismissCardDraft('u1', id),
+      await repo.acceptCardDraft('u1', id),
+    ];
+    expect(results.map(r => r.ok)).toEqual([false, false, false]);
+    expect(counts()).toEqual(before);
+  });
+
   it('改键撞车拒绝：与另一条 pending 同源草稿重复', async () => {
     const a = await repo.proposeCardDrafts([DRAFT]);
     const b = await repo.proposeCardDrafts([{ ...DRAFT, headword: '明確', reading: 'めいかく' }]);

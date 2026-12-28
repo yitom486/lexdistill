@@ -52,3 +52,25 @@ export const TextbookInspectionResultSchema = z.object({
   summary: z.string(),
 });
 export type TextbookInspectionResult = z.infer<typeof TextbookInspectionResultSchema>;
+
+// A receipt must describe exactly the rows being shown, even when no chapter has a passage.
+function consistent(result: TextbookInspectionResult) {
+  const book = result.matchedDocument;
+  if (!result.summary.trim()) return false;
+  if (!book) return result.status === 'not_imported' && !result.canDirectlyUse;
+  const rows = book.lessonDetails;
+  if (!book.documentId.trim() || rows.length !== book.lessonCount ||
+      new Set(rows.map(row => row.lessonId)).size !== rows.length ||
+      rows.some(row => !row.lessonId.trim() || row.hasPassage !== (row.lineCount > 0))) return false;
+  const counts = ['lineCount', 'vocabCount', 'grammarCount', 'exerciseCount'] as const;
+  if (counts.some(key => !Number.isSafeInteger(book[key]) ||
+      book[key] !== rows.reduce((sum, row) => sum + row[key], 0))) return false;
+  const ready = rows.filter(row => row.status === 'ready').length;
+  const hasAssets = counts.some(key => book[key] > 0);
+  const complete = book.outlineConfirmed && rows.length > 0 && ready === rows.length;
+  return ready === book.readyLessonCount && book.passageLessonCount === rows.filter(row => row.hasPassage).length &&
+    result.canDirectlyUse === hasAssets && book.hasShreddedAssets === hasAssets &&
+    result.status === (complete ? 'ready' : 'partial');
+}
+
+export const VerifiedTextbookInspectionSchema = TextbookInspectionResultSchema.refine(consistent);

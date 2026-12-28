@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { isOk } from '@lexdistill/shared';
-import { readLocalPdfFile, stripLocalPdfPathQuotes } from '../application/pdf-import/local-file.js';
+import { createHash } from 'node:crypto';
+import { fingerprintLocalPdf, readLocalPdfFile, stripLocalPdfPathQuotes } from '../application/pdf-import/local-file.js';
 
 describe('stripLocalPdfPathQuotes（网关入口剥引号）', () => {
   it('成对引号剥掉，无引号不变，不成对不动', () => {
@@ -29,4 +30,20 @@ describe('readLocalPdfFile 带引号路径可直读（临时文件，跑完即�
       await fsp.rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('reads the same fingerprint across chunk boundaries and rejects invalid or oversized PDFs', async () => {
+  const dir = await fsp.mkdtemp(path.join(tmpdir(), 'pdf-fingerprint-'));
+  const file = path.join(dir, '目录.pdf');
+  try {
+    const bytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(3 * 1024 * 1024 + 13, 75), Buffer.from('%%EOF')]);
+    await fsp.writeFile(file, bytes);
+    const expected = createHash('sha256').update(bytes).digest('hex');
+    expect(await fingerprintLocalPdf(`"${file}"`)).toEqual({ ok: true, value: expected });
+    await fsp.writeFile(file, 'broken');
+    expect((await fingerprintLocalPdf(file)).ok).toBe(false);
+    await fsp.writeFile(file, '%PDF-');
+    await fsp.truncate(file, 500 * 1024 * 1024 + 1);
+    expect((await fingerprintLocalPdf(file)).ok).toBe(false);
+  } finally { await fsp.rm(dir, { recursive: true, force: true }); }
 });

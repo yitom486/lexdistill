@@ -11,11 +11,10 @@ interface DictionaryWordlistProps {
   wordlistsLoading: boolean;
   wordlistsError?: boolean;
   onRetry?: () => void;
-  collectedIds: string[];
   studyId: string | null;
   setStudyId: (id: string | null) => void;
   collectEntry: (entryId: string) => void;
-  studyCompleteEntry: (entryId: string) => void;
+  studyCompleteEntry: (entryId: string, cardId?: string) => void;
   collectPending: boolean;
   studyPending: boolean;
   onGoToStudy?: (() => void) | undefined;
@@ -28,7 +27,6 @@ export function DictionaryWordlist({
   wordlistsLoading,
   wordlistsError,
   onRetry,
-  collectedIds,
   studyId,
   setStudyId,
   collectEntry,
@@ -69,9 +67,7 @@ export function DictionaryWordlist({
         <Button type="button" size="sm" variant="link" onClick={onRetry}>重新读取词表</Button>
       </p>}
       {groups.map((group) => {
-        const done = group.words.filter(
-          (w) => w.collected || collectedIds.includes(w.entryId)
-        ).length;
+        const done = group.words.filter(w => w.collected).length;
         return (
           <div key={group.id} className="space-y-1.5">
             <p className="text-xs font-semibold text-ink-mute-deep">
@@ -83,7 +79,6 @@ export function DictionaryWordlist({
             {group.subtitle && <p className="text-xs text-ink-stone-400">{group.subtitle}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {group.words.map((w) => {
-                const isCollected = w.collected || collectedIds.includes(w.entryId);
                 const expanded = studyId === w.entryId;
                 return (
                   <div key={w.entryId} className="sm:col-span-2">
@@ -118,7 +113,7 @@ export function DictionaryWordlist({
                         <Badge variant="emerald" className="text-xs shrink-0">
                           已学透
                         </Badge>
-                      ) : isCollected ? (
+                      ) : w.collected ? (
                         <Badge variant="amber" className="text-xs shrink-0">
                           已收
                         </Badge>
@@ -137,11 +132,11 @@ export function DictionaryWordlist({
                           sourceLabel: w.sourceLabel,
                         }}
                         language={language}
-                        collected={isCollected}
+                        collected={w.collected}
                         collectPending={collectPending}
                         studyPending={studyPending}
                         onCollect={collectEntry}
-                        onStudyComplete={studyCompleteEntry}
+                        onStudyComplete={entryId => studyCompleteEntry(entryId, w.cardId)}
                       />
                     )}
                   </div>

@@ -1,8 +1,11 @@
 import { err, generateId, isOk, ok, type Result, BusinessError } from '@lexdistill/shared';
 import type { LearningContentLexiconRepository } from '../../ports.js';
-import type { LearningContentContext, LearningContentInput, LearningContentOutput, HangulWord } from '../../contracts.js';
-
-
+import type {
+  LearningContentContext,
+  LearningContentInput,
+  LearningContentOutput,
+  HangulWord,
+} from '../../contracts.js';
 
 /** 韩语表层形（音节块 + 字母 + 空格/中点；拉丁/汉字混入一律排除）。 */
 const KOREAN_SURFACE_RE = /^[\uAC00-\uD7A3\u3130-\u318F\s·・]+$/;
@@ -16,15 +19,23 @@ export async function handleHangulWordsAction(
   context: LearningContentContext,
   input: LearningContentInput
 ): Promise<Result<LearningContentOutput, BusinessError>> {
-  void context;
   const language = input.language ?? 'ko';
   if (language !== 'ko') {
-    return err(
-      new BusinessError('E_INVALID_INPUT', '韩语单词听写暂仅支持韩语。', 'VALIDATION', false)
-    );
+    return err(new BusinessError('E_INVALID_INPUT', '韩语单词听写暂仅支持韩语。', 'VALIDATION', false));
   }
   const count = Math.min(Math.max(input.count ?? 5, 1), 20);
 
+  const native = repo.courseFor?.(context.userId);
+  if (native) {
+    const result = await native.hangulWords(count);
+    if (!isOk(result)) return result;
+    return ok({
+      action: input.action,
+      language,
+      summary: `已从本地词典抽出 ${result.value.length} 个韩语词语。`,
+      hangulWords: result.value,
+    });
+  }
   const sampledRes = await repo.sampleLocalDictionaryEntries('ko', count * 4 + 5);
   if (!isOk(sampledRes)) return sampledRes;
   const picked = sampledRes.value

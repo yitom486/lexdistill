@@ -320,7 +320,7 @@ function buildRules(): DeinflectRule[] {
   return rules;
 }
 
-const JA_RULES = buildRules();
+export const JA_RULES = buildRules();
 
 /**
  * 活用形还原：BFS 链式展开（≤3 跳），返回去重候选（不含原形）。

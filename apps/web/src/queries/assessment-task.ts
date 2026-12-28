@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AssessmentModelStatusSchema, type AssessmentModelRequest } from '@lexdistill/protocol';
+import { usesLocalReview } from '../platform/local-review.js';
+import { localAssessment } from '../platform/assessment.js';
 import { assessmentKey, assessmentRequest, type AssessmentScope } from './assessment.js';
 
 const local = { networkMode: 'always', retry: false, gcTime: 0, meta: { reportsErrorInline: true } } as const;
@@ -14,7 +16,9 @@ export function useAssessmentTask<I extends AssessmentModelRequest, R extends { 
   const { userId, language } = scope;
   const status = useMutation({
     ...local, mutationFn: async ({ id, cancel }: { id: string; cancel: boolean }) => {
-      const data = await assessmentRequest(scope, 'model-requests/' + encodeURIComponent(id) + (cancel ? '/cancel' : ''),
+      const data = !cancel && usesLocalReview(userId)
+        ? await localAssessment(language, { kind: 'status', id })
+        : await assessmentRequest(scope, 'model-requests/' + encodeURIComponent(id) + (cancel ? '/cancel' : ''),
         cancel ? {} : undefined);
       const receipt = AssessmentModelStatusSchema.parse(data);
       if (receipt.requestId !== id || receipt.action !== (route === 'coach' ? 'coach' : 'questions')) {

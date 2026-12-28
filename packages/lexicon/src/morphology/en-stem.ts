@@ -20,7 +20,7 @@ export interface StemCandidate {
 const MAX_CANDIDATES = 12;
 
 /** 极小不规则表（公开基础词汇事实；拼写不能由后缀规则得到者）。 */
-const IRREGULARS: Array<[string, string, string, CoarsePos]> = [
+export const IRREGULARS: Array<[string, string, string, CoarsePos]> = [
   ['am', 'be', '不规则变化', 'verb'],
   ['is', 'be', '不规则变化', 'verb'],
   ['are', 'be', '不规则变化', 'verb'],

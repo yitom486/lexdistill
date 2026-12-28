@@ -1,3 +1,4 @@
+import type { StudyCoachRepository } from '../application/next-study.js';
 import { z } from 'zod';
 import {
   type ToolDefinition,
@@ -5,7 +6,7 @@ import {
   ToolPermissions,
   ToolLocations,
 } from '@lexdistill/tool-core';
-import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { ok, err, isOk, type Result, BusinessError } from '@lexdistill/shared';
 import type { MistakeEntry } from '@lexdistill/learner-core';
 import type { LearnerRepository } from '@lexdistill/learner-core';
 
@@ -30,13 +31,17 @@ export class MistakesListTool implements ToolDefinition<MistakesListInput, Mista
   public readonly permission = ToolPermissions.READ;
   public readonly schema = MistakesListInputSchema;
 
-  constructor(private readonly learnerRepo: LearnerRepository) {}
+  constructor(private readonly learnerRepo: LearnerRepository & Partial<StudyCoachRepository>) {}
 
   public async execute(
     input: MistakesListInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<MistakeEntry[], BusinessError>> {
-    void _context;
+    if (input.userId !== context.userId) {
+      return err(new BusinessError('E_TOOL_INPUT', '工具参数与当前学习账号不符。', 'VALIDATION', false));
+    }
+    const bridge = this.learnerRepo.studyBridge?.(context.userId);
+    if (bridge) return bridge.mistakes(context.userId, input.language, input.resolved, input.limit);
     const result = await this.learnerRepo.getMistakes(input.userId, {
       ...(input.resolved !== undefined ? { resolved: input.resolved } : {}),
       ...(input.language ? { language: input.language } : {}),

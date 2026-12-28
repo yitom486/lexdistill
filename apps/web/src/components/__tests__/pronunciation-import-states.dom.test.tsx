@@ -510,14 +510,14 @@ it('PDF回执：行内词条、防连击、失败保选择与切课迟到隔离'
   let fail = false, dismissed = 0;
   let release!: () => void;
   let gate: Promise<void> | null = new Promise(resolve => { release = resolve; });
-  const payloads: Array<{ front: string }> = [];
+  const payloads: Array<{ id?: string; front: string; language?: string }> = [];
   const selection = { selectedText: '選句', popupPosition: { x: 0, y: 0 }, wordDetail: null,
     handleMouseUp: noop, dismissSelection: () => { dismissed++; } };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = makeFetch(() => Response.json([])).fetchFn;
   const client = makeClient();
   function Harness({ lessonId }: { lessonId: string }) {
-    hook = usePdfReaderActions({ book, lesson: { ...book.lessons[0]!, id: lessonId }, selection, positionKey: book.id,
+    hook = usePdfReaderActions({ userId: 'student_web_01', book, lesson: { ...book.lessons[0]!, id: lessonId }, selection, positionKey: book.id,
       onAskAiTutor: noop, onAddCard: async card => { payloads.push(card); if (gate) await gate; if (fail) throw new Error('card failure'); } });
     return <p>{hook.cardsPending ? 'saving' : 'idle'}</p>;
   }
@@ -539,6 +539,12 @@ it('PDF回执：行内词条、防连击、失败保选择与切课迟到隔离'
     await act(async () => { await hook.handleAddSelectedToCards(); });
     expect(dismissed).toBe(1);
     expect(payloads[2]!.front).toBe('選句');
+    expect(payloads[1]!.id).toBeTruthy();
+    expect(payloads[2]!.id).toBe(payloads[1]!.id);
+    expect(payloads[2]!.id).not.toBe(payloads[0]!.id);
+    expect(payloads[2]!.language).toBe(book.language?.toLowerCase());
+    await act(async () => { await hook.handleAddSelectedToCards(); });
+    expect(payloads[3]!.id).not.toBe(payloads[2]!.id);
   } finally {
     await act(async () => { dom!.root.unmount(); }); client.clear(); globalThis.fetch = originalFetch;
   }

@@ -182,6 +182,14 @@ export const BankSubjectiveAnswerResultSchema = z.object({
   persistedToDb: z.literal(true),
 }).strict();
 export type BankSubjectiveAnswerResult = z.infer<typeof BankSubjectiveAnswerResultSchema>;
+// Explicit model grading either settles a matching normalized score or withholds private feedback.
+export const SettledBankGradeSchema = BankSubjectiveAnswerResultSchema.refine((row) =>
+  row.status === 'GRADED'
+    ? row.grading !== undefined && row.score === row.grading.score / 100 &&
+      row.isCorrect === (row.grading.score >= 80) && row.gradingError === undefined
+    : row.status === 'GRADING_FAILED' && !!row.gradingError && row.isCorrect === undefined &&
+      row.grading === undefined && row.score === undefined
+);
 export interface BankSubmissionRecord {
   submissionId: string; taskId: string; paperId: string; questionId: string;
   answerType: string; userAnswer: string;

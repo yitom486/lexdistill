@@ -41,7 +41,14 @@ export const TextbookPipelineJobSnapshotSchema = z.object({
   concurrency: z.number().int().positive().optional(),
   model: z.string().optional(),
   error: z.string().optional(),
-  startedAt: z.string(),
-  finishedAt: z.string().optional(),
+  startedAt: z.string().datetime(),
+  finishedAt: z.string().datetime().optional(),
+}).refine(job => {
+  const terminal = job.status !== 'running';
+  return job.status !== 'idle' && job.totalLessons > 0 &&
+    job.doneLessons <= job.totalLessons && job.doneLessons === job.successfulLessons + job.failedLessons.length &&
+    new Set(job.failedLessons.map(entry => entry.lessonId)).size === job.failedLessons.length &&
+    (job.status !== 'done' || (job.successfulLessons === job.totalLessons && !job.error)) &&
+    terminal === (job.finishedAt !== undefined);
 });
 export type TextbookPipelineJobSnapshot = z.infer<typeof TextbookPipelineJobSnapshotSchema>;

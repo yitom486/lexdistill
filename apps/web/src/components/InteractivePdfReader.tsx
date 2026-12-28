@@ -5,12 +5,14 @@ import type { TextbookBook, TextbookLesson } from '../models/textbook.js';
 import { usePdfReaderActions } from './pdf-reader/usePdfReaderActions.js';
 import { useSelectionLookup } from './pdf-reader/useSelectionLookup.js';
 import { useReadingProgress } from './pdf-reader/useReadingProgress.js';
+import { Button } from './ui/button.js';
 import { PdfReaderToolbar } from './pdf-reader/PdfReaderToolbar.js';
 import { SelectionLookupPopover } from './pdf-reader/SelectionLookupPopover.js';
 import { PdfPageView } from './pdf-reader/PdfPageView.js';
 import { StructuredLessonView } from './pdf-reader/StructuredLessonView.js';
 
 interface InteractivePdfReaderProps {
+  userId: string;
   book: TextbookBook;
   lesson: TextbookLesson;
   onAddCard: (card: { front: string; back: string; category: string; prompt: string }) => Promise<unknown>;
@@ -23,6 +25,7 @@ interface InteractivePdfReaderProps {
  * 工具栏、悬浮岛与两种排版视图下沉 pdf-reader/ 子模块。
  */
 export function InteractivePdfReader({
+  userId,
   book,
   lesson,
   onAddCard,
@@ -35,6 +38,7 @@ export function InteractivePdfReader({
   const totalPages = 3;
 
   const { viewMode, setViewMode, currentPage, setCurrentPage, positionKey } = useReadingProgress({
+    userId,
     book,
     lesson,
     totalPages,
@@ -42,8 +46,8 @@ export function InteractivePdfReader({
   const selection = useSelectionLookup({ lesson, contextKey: book.documentId ?? book.id });
   const { selectedText, popupPosition, wordDetail } = selection;
 
-  const actions = usePdfReaderActions({ book, lesson, selection, positionKey, onAddCard, onAskAiTutor });
-  const { annotationsList, collectPending, handleCollectSentence, handleAddVocabToCards, handleAddSelectedToCards, handleSaveAnnotation, handleAskTutorForSelection, handleLookupSelection } = actions;
+  const actions = usePdfReaderActions({ userId, book, lesson, selection, positionKey, onAddCard, onAskAiTutor });
+  const { collectPending, handleCollectSentence, handleAddVocabToCards, handleAddSelectedToCards, handleSaveAnnotation, handleAskTutorForSelection, handleLookupSelection } = actions;
   const structuredAvailable = Boolean(lesson.content || lesson.learningContent);
   const showZoom = !structuredAvailable && viewMode === 'PDF_PAGE';
 
@@ -59,10 +63,13 @@ export function InteractivePdfReader({
         onZoomIn={() => setZoomLevel((z) => Math.min(z + 10, 130))}
         onZoomOut={() => setZoomLevel((z) => Math.max(z - 10, 80))}
         showZoom={showZoom}
-        annotationsCount={actions.annotationsQuery.data === undefined ? undefined : annotationsList.length}
+        annotationsCount={actions.annotationsQuery.data}
         onStartQuiz={() => onStartLessonQuiz(lesson.id, lesson.title)}
       />
-      {actions.annotationsQuery.isError && <p role="alert" className="text-xs text-ink-ghost">批注更新失败，已读取批注仍保留。</p>}
+      {actions.annotationsQuery.isError && <div role="alert" className="text-xs text-ink-ghost">
+        {actions.annotationsQuery.data === undefined ? '批注数量读取失败。' : '刷新失败，保留上次的批注数量。'}
+        <Button size="sm" variant="outline" onClick={() => void actions.annotationsQuery.refetch()}>重新读取批注数量</Button>
+      </div>}
 
       {/* 核心阅读视口容器（自有划选浮层：全局查词浮层不抢） */}
       <div

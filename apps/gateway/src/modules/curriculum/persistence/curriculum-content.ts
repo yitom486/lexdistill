@@ -357,7 +357,8 @@ export async function listReadingSets(
           topic: row.topic || '综合',
           difficulty: (row.difficulty ?? 2) as 1 | 2 | 3 | 4 | 5,
           language: itemLang,
-          sourceLabel: sample?.sourceLabel ?? (local ? '本地练习' :
+          sourceLabel: sample?.sourceLabel ?? (local
+            ? (row.sourceKindDetail === 'local_template' && row.sourcePublisher || '本地练习') :
             summary ? (row.newsPublisher ?? '新闻') + ' · RSS 摘要' : row.sourcePublisher || '来源未标注'),
           sourceUrl: sample ? undefined : row.sourceUrl ?? undefined,
           body: row.content,

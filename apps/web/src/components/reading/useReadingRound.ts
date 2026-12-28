@@ -8,7 +8,7 @@ import { useSubmitReadingPracticeMutation } from '../../queries/reading-news-que
 import { fireSuccessConfetti } from '../magicui/index.js';
 
 export function useReadingRound(set: ReadingPassageSet | undefined, userId: string, scope: string) {
-  const submit = useSubmitReadingPracticeMutation(userId);
+  const submit = useSubmitReadingPracticeMutation(userId, set);
   // 同篇重新拉取时仍以本轮开始时的轮次提交，不能因后台刷新追加一轮。
   const store = useMemo(() => createReadingRound(scope, set), [scope]);
   const current = useRef(store);

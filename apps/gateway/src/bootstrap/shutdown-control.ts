@@ -50,7 +50,9 @@ interface GatewayResources {
 }
 
 /** Stop accepting work first. A failed cleanup must not skip the remaining owners. */
-export async function shutdownGateway(stopListening: () => void | Promise<void>, gateway: GatewayResources) {
+export async function shutdownGateway(stopListening: () => void | Promise<void>, gateway: GatewayResources,
+  generation?: { shutdown(): Promise<void> }
+) {
   const failures: unknown[] = [];
   const attempt = async (release: () => void | Promise<void>) => {
     try {
@@ -65,6 +67,7 @@ export async function shutdownGateway(stopListening: () => void | Promise<void>,
     Promise.all([
       attempt(() => gateway.activeTurns.shutdown()),
       attempt(() => gateway.assessmentTurns?.shutdown()),
+      attempt(() => generation?.shutdown()),
     ]).then(() => attempt(() => gateway.acpAdapterPool.closeAll())),
   ]);
   await attempt(() => gateway.telemetry.shutdown());
@@ -75,7 +78,7 @@ export interface ShutdownInput {
   on(event: 'data', listener: (chunk: unknown) => void): unknown;
 }
 
-// ASCII control frames share stdin. Discard oversized lines in full, without
+// UTF-8 control frames share stdin. Discard oversized lines in full, without
 // dropping the following shutdown or acknowledgement in the same chunk.
 export function createShutdownCommandParser(onShutdown: () => void, onReview?: (line: string) => void) {
   let buffer = '';
@@ -87,7 +90,10 @@ export function createShutdownCommandParser(onShutdown: () => void, onReview?: (
         : chunk instanceof Uint8Array ? decoder.decode(chunk, { stream: true }) : '';
       const pieces = text.split('\n');
       for (const [index, piece] of pieces.entries()) {
-        if (buffer.length + piece.length > 2048) discard = true;
+        // A checkpoint can list hundreds of committed chapter IDs.
+        const prefix = buffer.length >= 8 ? buffer : buffer + piece.slice(0, 8);
+        const limit = prefix.startsWith('@review ') ? 2 * 1024 * 1024 : 2048;
+        if (buffer.length + piece.length > limit) discard = true;
         if (!discard) buffer += piece;
         if (index === pieces.length - 1) break;
         const line = buffer.replace(/\r$/, '');

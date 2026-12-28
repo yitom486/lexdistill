@@ -1,4 +1,6 @@
-import { localCards, localGrade, usesLocalReview } from '../platform/local-review.js';
+import { localMistakes, localQuestions, retryMistake, saveQuestions, type RetrySnapshot } from '../platform/notebook.js';
+import { curriculumOptions } from '../platform/curriculum.js';
+import { localAddCards, localCards, localGrade, localMarkCardStudied, usesLocalReview } from '../platform/local-review.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
 import type { FsrsState } from '@lexdistill/learner-core';
@@ -12,7 +14,7 @@ import type {
 } from '../models/learning.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import { normalizeTrackLanguage } from '../learning/learning-shell.js';
+import { normalizeTrackLanguage, type TrackLanguage } from '../learning/learning-shell.js';
 import { readVocabularyResponse } from './vocabulary.js';
 
 /** P1-2 拆分：卡片 / 错题 / 题库组（自 原聚合层 逐行平移，仅改 import）。 */
@@ -109,40 +111,51 @@ export function useCardsQuery(userIdOverride?: string, langOverride?: string) {
   });
 }
 
-/** 追加 / 批量追加闪卡并经由 Hono RPC 持久化到 Gateway */
+type NewCard = StudyCardItem & { language?: TrackLanguage };
+
+/** 默认桌面档案按批写入，其余入口沿用 HTTP。 */
 export function useAddCardsMutation(userIdOverride?: string) {
   const profileUserId = useUserProfileStore(state => state.profile.userId);
   const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
   const queryClient = useQueryClient();
-  const language = normalizeTrackLanguage(useUserProfileStore(state => state.profile.targetLanguage));
-
+  const profileLanguage = normalizeTrackLanguage(useUserProfileStore(state => state.profile.targetLanguage));
+  const local = usesLocalReview(userId);
   return useMutation({
-    mutationFn: async (cards: StudyCardItem[]) => {
-        const payload = cards.map((c) => ({
-          id: c.id,
-          userId,
-          language,
-          type: c.type === 'VOCAB' ? 'VOCABULARY' as const : c.type === 'CONFUSION' ? 'CONFUSION_PAIR' as const : c.type,
-          front: c.frontWord,
-          back: c.backMeaning,
-          ...(c.reading ? { phonetic: c.reading } : {}),
-          ...(c.sourceEntryId ? { sourceEntryId: c.sourceEntryId } : {}),
-          ...(c.vocabularyId ? { vocabularyId: c.vocabularyId } : {}),
-          partOfSpeech: c.pos,
-          examples: c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : [],
-          tags: [c.tag].filter(Boolean),
-        }));
+    networkMode: local ? 'always' : 'online',
+    retry: false,
+    mutationFn: async (cards: NewCard[]) => {
+      const language = cards[0]?.language ?? profileLanguage;
+      if (cards.some(card => (card.language ?? profileLanguage) !== language)) {
+        throw new Error('请按语种分别加入复习。');
+      }
+      const payload = cards.map((c) => ({
+        id: c.id,
+        type: c.type === 'VOCAB' ? 'VOCABULARY' as const : c.type === 'CONFUSION' ? 'CONFUSION_PAIR' as const : c.type,
+        front: c.frontWord,
+        back: c.backMeaning,
+        ...(c.reading ? { phonetic: c.reading } : {}),
+        ...(c.sourceEntryId ? { sourceEntryId: c.sourceEntryId } : {}),
+        ...(c.vocabularyId ? { vocabularyId: c.vocabularyId } : {}),
+        partOfSpeech: c.pos,
+        examples: c.exampleJp ? [{ text: c.exampleJp, ...(c.exampleZh ? { translation: c.exampleZh } : {}) }] : [],
+        tags: [c.tag].filter(Boolean),
+      }));
+      if (local) {
+        await localAddCards(language, payload);
+      } else {
         const response = await apiClient.api.cards[':userId'].$post({
           param: { userId },
-          json: payload,
+          json: payload.map(card => ({ ...card, userId, language })),
         });
         await readVocabularyResponse(response);
+      }
       return cards;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.VOCABULARY });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
+    onSuccess: async cards => {
+      const language = cards[0]?.language ?? profileLanguage;
+      const keys = [QUERY_KEYS.CARDS, QUERY_KEYS.VOCABULARY, QUERY_KEYS.DAILY_PLAN, QUERY_KEYS.WORDLISTS, QUERY_KEYS.LEARNING_ANALYSIS,
+        ...(local ? [['desktop', 'local-review', language]] : [])];
+      await Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
     },
   });
 }
@@ -208,6 +221,7 @@ export function useUpdateCardMutation(userIdOverride?: string) {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LEARNING_ANALYSIS });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
     },
   });
@@ -215,10 +229,11 @@ export function useUpdateCardMutation(userIdOverride?: string) {
 
 /** 教材生词 → StudyCardItem */
 export function vocabToStudyCard(
-  vocab: { id?: string; front: string; back: string; category: string; prompt: string },
+  vocab: { id?: string; language?: TrackLanguage; front: string; back: string; category: string; prompt: string },
   idx = 0
-): StudyCardItem {
+): NewCard {
   return {
+    ...(vocab.language ? { language: vocab.language } : {}),
     id: vocab.id ?? `card_tb_${Date.now()}_${idx}`,
     type: 'VOCAB',
     frontWord: vocab.front,
@@ -234,16 +249,21 @@ export function vocabToStudyCard(
   };
 }
 
-/**
- * 错题本查询 (依托 Gateway，带语种作用域隔离)
- */
-export function useMistakesQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+function useNotebookScope(userIdOverride?: string, langOverride?: string) {
+  const profile = useUserProfileStore(s => s.profile);
+  const userId = userIdOverride || profile.userId || DEFAULT_USER_ID;
+  const targetLanguage = normalizeTrackLanguage(langOverride?.toLowerCase() || profile.targetLanguage);
+  return { userId, targetLanguage, local: usesLocalReview(userId) };
+}
+
+export function useMistakesQuery(userIdOverride?: string, langOverride?: string) {
+  const { userId, targetLanguage, local } = useNotebookScope(userIdOverride, langOverride);
 
   return useQuery<MistakeNotebookItem[]>({
+    ...(local ? curriculumOptions : {}),
     queryKey: [...QUERY_KEYS.MISTAKES, userId, targetLanguage],
     queryFn: async () => {
+      if (local) return localMistakes(targetLanguage);
       const url = `${GATEWAY_BASE_URL}/api/mistakes/${userId}?lang=${targetLanguage}`;
       let res: Response;
       try {
@@ -282,14 +302,15 @@ export function useMistakesQuery(userId = DEFAULT_USER_ID, langOverride?: string
   });
 }
 
-/** 错题两连对攻克状态更新 (Hono RPC 持久化至 SQLite) */
-export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
+/** 错题两连对攻克状态更新 */
+export function useUpdateMistakeMutation(userIdOverride?: string, langOverride?: string) {
   const queryClient = useQueryClient();
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(profileLang);
+  const { userId, targetLanguage, local } = useNotebookScope(userIdOverride, langOverride);
 
   return useMutation({
-    mutationFn: async (payload: { mistakeId: string; isCorrect: boolean }) => {
+    ...(local ? curriculumOptions : {}),
+    mutationFn: async (payload: { mistakeId: string; isCorrect: boolean; snapshot?: RetrySnapshot }) => {
+      if (local) return retryMistake(targetLanguage, payload.mistakeId, payload.snapshot);
       const response = await fetch(
         `${GATEWAY_BASE_URL}/api/mistakes/${encodeURIComponent(userId)}/retry/${encodeURIComponent(payload.mistakeId)}`,
         {
@@ -313,11 +334,16 @@ export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
       }
       return {
         mistakeId: payload.mistakeId,
+        isCorrect: payload.isCorrect,
         consecutiveCorrect: result.consecutiveCorrect ?? 0,
         isResolved: Boolean(result.isResolved),
       };
     },
-    onSuccess: ({ mistakeId, consecutiveCorrect, isResolved }) => {
+    onError: () => {
+      if (local) void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.MISTAKES, userId, targetLanguage] });
+    },
+    onSuccess: (result) => {
+      const { mistakeId, consecutiveCorrect, isResolved } = result;
       queryClient.setQueryData<MistakeNotebookItem[]>([
         ...QUERY_KEYS.MISTAKES,
         userId,
@@ -327,6 +353,7 @@ export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
           if (m.id !== mistakeId) return m;
           return {
             ...m,
+            ...("retryCount" in result ? { retryCount: result.retryCount } : {}),
             consecutiveCorrect,
             isResolved,
           };
@@ -336,61 +363,65 @@ export function useUpdateMistakeMutation(userId = DEFAULT_USER_ID) {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.ACTIVITY_HISTORY });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LEARNING_ANALYSIS });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
     },
   });
 }
 
-/**
- * 自适应题库查询 (依托 Gateway，带语种作用域隔离)
- */
-export function useQuestionsQuery(userId = DEFAULT_USER_ID, langOverride?: string) {
-  const profileLang = useUserProfileStore((s) => s.profile.targetLanguage);
-  const targetLanguage = normalizeTrackLanguage(langOverride || profileLang);
+function questionItems(dynamicQuestions: Record<string, unknown>[]): QuizQuestionItem[] {
+  return dynamicQuestions.filter(q =>
+    ['MULTIPLE_CHOICE', 'FILL_IN_BLANK', 'SENTENCE_REORDER', 'CHOICE', 'FILL_BLANK', 'REORDER'].includes(rowStr(q, 'type'))
+  ).map((q) => {
+    const optionList = Array.isArray(q.options)
+      ? q.options.map((opt: unknown, i: number) => {
+          if (typeof opt === 'string') {
+            return { key: String.fromCharCode(65 + i), text: opt };
+          }
+          const obj = (opt ?? {}) as Record<string, unknown>;
+          return {
+            ...(typeof opt === 'object' && opt !== null ? opt : {}),
+            key: rowStr(obj, 'key', String.fromCharCode(65 + i)),
+            text: rowStr(obj, 'text'),
+          };
+        })
+      : undefined;
+    const chunkList: string[] | undefined = Array.isArray(q.chunks) ? q.chunks
+      : toUiQuizType(rowStr(q, 'type')) === 'REORDER' ? rowStr(q, 'content').split(/\s+/).filter(Boolean) : undefined;
+    const reading = GeneratedQuestionSchema.shape.reading.safeParse(q.reading);
+    return {
+      id: rowStr(q, 'id'),
+      type: toUiQuizType(rowStr(q, 'type') || 'MULTIPLE_CHOICE'),
+      category: rowStr(q, 'category') || 'AI 靶向攻坚',
+      prompt: rowStr(q, 'prompt') || '选择最恰当的选项：',
+      content: rowStr(q, 'content'),
+      ...(optionList ? { options: optionList } : {}),
+      ...(chunkList ? { chunks: chunkList } : {}),
+      ...(reading.success && reading.data ? { reading: reading.data } : {}),
+      correctAnswer: rowStr(q, 'correctAnswer'),
+      explanation: rowStr(q, 'explanation'),
+      testedSkill:
+        rowStr(q, 'testedSkillId') || rowStr(q, 'testedSkill') || 'adaptive_skill',
+    };
+  });
+}
+
+
+export function useQuestionsQuery(userIdOverride?: string, langOverride?: string) {
+  const { userId, targetLanguage, local } = useNotebookScope(userIdOverride, langOverride);
 
   return useQuery<QuizQuestionItem[]>({
+    ...(local ? curriculumOptions : {}),
     queryKey: [...QUERY_KEYS.QUESTIONS, userId, targetLanguage],
     queryFn: async () => {
+      if (local) return questionItems(await localQuestions(targetLanguage));
       try {
         const url = `${GATEWAY_BASE_URL}/api/questions/${userId}?lang=${targetLanguage}`;
         const res = await fetch(url);
         if (res.ok) {
           const dynamicQuestions = (await res.json()) as unknown;
           if (Array.isArray(dynamicQuestions)) {
-            return (dynamicQuestions as Array<Record<string, unknown>>).filter(q =>
-              ['MULTIPLE_CHOICE', 'FILL_IN_BLANK', 'SENTENCE_REORDER', 'CHOICE', 'FILL_BLANK', 'REORDER'].includes(rowStr(q, 'type'))
-            ).map((q) => {
-              const optionList = Array.isArray(q.options)
-                ? q.options.map((opt: unknown, i: number) => {
-                    if (typeof opt === 'string') {
-                      return { key: String.fromCharCode(65 + i), text: opt };
-                    }
-                    const obj = (opt ?? {}) as Record<string, unknown>;
-                    return {
-                      ...(typeof opt === 'object' && opt !== null ? opt : {}),
-                      key: rowStr(obj, 'key', String.fromCharCode(65 + i)),
-                      text: rowStr(obj, 'text'),
-                    };
-                  })
-                : undefined;
-              const chunkList: string[] | undefined = Array.isArray(q.chunks) ? q.chunks
-                : toUiQuizType(rowStr(q, 'type')) === 'REORDER' ? rowStr(q, 'content').split(/\s+/).filter(Boolean) : undefined;
-              const reading = GeneratedQuestionSchema.shape.reading.safeParse(q.reading);
-              return {
-                id: rowStr(q, 'id'),
-                type: toUiQuizType(rowStr(q, 'type') || 'MULTIPLE_CHOICE'),
-                category: rowStr(q, 'category') || 'AI 靶向攻坚',
-                prompt: rowStr(q, 'prompt') || '选择最恰当的选项：',
-                content: rowStr(q, 'content'),
-                ...(optionList ? { options: optionList } : {}),
-                ...(chunkList ? { chunks: chunkList } : {}),
-                ...(reading.success && reading.data ? { reading: reading.data } : {}),
-                correctAnswer: rowStr(q, 'correctAnswer'),
-                explanation: rowStr(q, 'explanation'),
-                testedSkill:
-                  rowStr(q, 'testedSkillId') || rowStr(q, 'testedSkill') || 'adaptive_skill',
-              };
-            });
+            return questionItems(dynamicQuestions);
           }
         }
       } catch (e) {
@@ -403,49 +434,42 @@ export function useQuestionsQuery(userId = DEFAULT_USER_ID, langOverride?: strin
   });
 }
 
-/** 前置插入自适应题目并经由 Hono RPC 持久化到 SQLite */
-export function usePrependQuestionMutation(userId = DEFAULT_USER_ID) {
+/** 保存用户指定的课内题目。自适应列表按学习进度重新筛选。 */
+export function usePrependQuestionMutation(userIdOverride?: string, langOverride?: string) {
   const queryClient = useQueryClient();
+  const { userId, targetLanguage, local } = useNotebookScope(userIdOverride, langOverride);
 
   return useMutation({
-    mutationFn: async (question: QuizQuestionItem) => {
+    ...(local ? curriculumOptions : {}),
+    mutationFn: async (input: QuizQuestionItem | QuizQuestionItem[]) => {
+      const questions = Array.isArray(input) ? input : [input];
+      if (local) return saveQuestions(targetLanguage, questions);
       const response = await apiClient.api.questions[':userId'].$post({
-          param: { userId },
-          json: {
-            id: question.id,
-            userId,
-            type: question.type,
-            category: question.category,
-            prompt: question.prompt,
-            content: question.content,
-            options: question.options,
-            chunks: question.chunks,
-            correctAnswer: question.correctAnswer,
-            explanation: question.explanation,
-            testedSkillId: question.testedSkill,
-            difficulty: 3,
-            createdAt: new Date().toISOString(),
-          },
-        });
-      if (!response.ok) {
-        throw new Error('保存自适应题目失败');
-      }
-      return question;
+        param: { userId },
+        json: questions.map(question => ({
+          ...question, userId, language: targetLanguage, testedSkillId: question.testedSkill,
+          difficulty: question.difficultyTier ?? 3, createdAt: new Date().toISOString(),
+        })),
+      });
+      if (!response.ok) throw new Error('保存自适应题目失败');
     },
-    onSuccess: (question) => {
-      queryClient.setQueryData<QuizQuestionItem[]>([...QUERY_KEYS.QUESTIONS, userId], (prev = []) => [
-        question,
-        ...prev,
-      ]);
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.QUESTIONS, userId, targetLanguage] });
     },
   });
 }
 
 /** 标记讲透（M2 学习门；幂等，成功后失效卡片库）。 */
-export function useMarkCardStudiedMutation(userId = DEFAULT_USER_ID) {
+export function useMarkCardStudiedMutation(language: TrackLanguage, userIdOverride?: string) {
+  const profileUserId = useUserProfileStore(state => state.profile.userId);
+  const userId = userIdOverride || profileUserId || DEFAULT_USER_ID;
+  const local = usesLocalReview(userId);
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: local ? 'always' : 'online',
+    retry: false,
     mutationFn: async (cardId: string): Promise<{ cardId: string; studiedAt: string }> => {
+      if (local) return localMarkCardStudied(language, cardId);
       const res = await fetch(
         `${GATEWAY_BASE_URL}/api/cards/${encodeURIComponent(userId)}/${encodeURIComponent(cardId)}/studied`,
         { method: 'POST' }
@@ -461,8 +485,11 @@ export function useMarkCardStudiedMutation(userId = DEFAULT_USER_ID) {
       return payload as { cardId: string; studiedAt: string };
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.WORDLISTS });
+      if (local) void queryClient.invalidateQueries({ queryKey: ['desktop', 'local-review', language] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CARDS });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.WORDLISTS });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
+      void queryClient.invalidateQueries({ queryKey: [...QUERY_KEYS.PROFILE, userId, language, 'course-route'] });
     },
     onError: (e) => {
       logger.debug('[useMarkCardStudiedMutation] failed', e);

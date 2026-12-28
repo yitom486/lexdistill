@@ -42,6 +42,22 @@ describe('term-examples（例句生成+缓存）', () => {
     repo = new DrizzleLearnerRepository(':memory:');
   });
 
+  for(const cut of ['stream','release'] as const)it('does not cache examples after an incomplete '+cut,async()=>{
+    const adapter=mockAdapter(AI_JSON);
+    const open=adapter.createSession;
+    adapter.createSession=async opts=>{
+      const result=await open(opts);
+      if(result.ok){
+        if(cut==='stream')result.value.send=async function*(){yield {type:'TEXT_DELTA',delta:AI_JSON};};
+        else result.value.close=async()=>err(new BusinessError('E_CLOSE','unconfirmed','AGENT_RUNTIME'));
+      }
+      return result;
+    };
+    const result=await repo.getTermExamples({language:'en',headword:'water',meanings:['水']},adapter);
+    expect(result).toMatchObject({ok:false,error:{code:cut==='stream'?'E_TEXT_INCOMPLETE':'E_TEXT_CLEANUP'}});
+    expect(repo.getRawDb().query('SELECT count(*) n FROM term_examples').get()).toEqual({n:0});
+  });
+
   it('接地：例句必须包含目标词，无关句子丢弃，最多 2 条', async () => {
     const res = await generateTermExamples(mockAdapter(AI_JSON), {
       language: 'en',

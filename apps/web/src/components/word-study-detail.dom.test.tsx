@@ -39,6 +39,8 @@ it('单词卡片可展开学习详情：意思/用法/例句；无用法的旧�
   ] })).ok).toBe(true);
   repo.getRawDb().query("UPDATE global_vocabulary SET learning_json=?, learning_version=1 WHERE word='学校'").run(
     JSON.stringify({ explanation: '学校是上学的地方。', scenarios: [{ title: '问路', dialogue: [{ speaker: 'A', text: '学校はどこですか。', translation: '学校在哪里？' }], note: '问路时用。' }], pitfalls: ['学校≠学院'], quiz: { prompt: '用学校造一个问路的句子', answer: '学校はどこですか。' }, source: 'AI' }));
+  repo.getRawDb().run("UPDATE textbook_vocabulary SET learning_json=?, learning_version=1 WHERE vocabulary_id IN (SELECT id FROM global_vocabulary WHERE word='学校')",
+    [JSON.stringify({ explanation: '本课搭配动词「行く」。', source: 'AI' })]);
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => app.request(new Request(input, init)),
     { preconnect: originalFetch.preconnect });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
@@ -58,6 +60,8 @@ it('单词卡片可展开学习详情：意思/用法/例句；无用法的旧�
     expect(detail.textContent).toContain('学校へ行く');
     expect(detail.textContent).toContain('学校へ行きます。');
     expect(detail.textContent).toContain('学校是上学的地方。');
+    expect(detail.textContent).toContain('本课搭配动词「行く」。');
+    expect(detail.textContent).toContain('详情教材 · 第一课');
     expect(detail.textContent).toContain('问路');
     expect(detail.textContent).toContain('学校≠学院');
     expect(detail.textContent).toContain('用学校造一个问路的句子');

@@ -1,4 +1,20 @@
-import { ReadingCheckSkill, type AssessmentProvenance } from '@lexdistill/protocol';
+import { ReadingCheckSkill, type BlindState, type AssessmentProvenance } from '@lexdistill/protocol';
+
+export const modeName = { check: '英语阅读小测', practice: '题库练习', exam: '模拟考试' };
+
+export function blindSummary(state: BlindState, reference: string) {
+  switch (state.verdict) {
+    case 'agree': return '盲答选 ' + state.answer + '，与参考答案一致。仍请核对题意和依据。';
+    case 'disagree': return '盲答选 ' + state.answer + '，与参考答案 ' + reference + ' 不一致。暂不收录。';
+    case 'mismatch': return '盲答提示选项类型与题意可能不符。暂不收录。';
+    case 'ambiguous': return '盲答提示可能有多个合理答案。暂不收录。';
+    case 'unsupported': return '盲答未找到有依据的答案。暂不收录。';
+    case 'running': return '盲答进行中，请稍后刷新。';
+    case 'failed': return '盲答失败，未取得有效结论。可重新确认后再试。';
+    case 'cancelled': return '盲答已取消，未核验。可自行审核。';
+    case 'unconfirmed': return '停止状态未确认，本题暂不收录。请核对模型运行状态。';
+  }
+}
 
 const topics = new Map([
   ['en.grammar.article', '冠词'], ['en.grammar.connector', '连接词'], ['en.grammar.inversion', '倒装句'],

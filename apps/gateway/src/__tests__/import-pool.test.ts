@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pdfImportAdapter } from '../infrastructure/acp/import-pool.js';
-import { runIsolatedText } from '../modules/learning-progress/application/isolated-text.js';
+import { runIsolatedText } from '../infrastructure/acp/isolated-text.js';
 
 function setup(mode: string) {
   const dir = mkdtempSync(join(tmpdir(), 'lex-pool-test-'));

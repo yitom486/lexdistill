@@ -99,13 +99,15 @@ export function* reviewTargets(rows: Iterable<CoachEvidence>) {
   if (prior && progress) yield summarize(prior, progress);
 }
 
+export const reviewCalendar = () => new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
 export function reviewOutlook(rows: Iterable<CoachEvidence>, now: number) {
   const evaluation = { targets: 0, tested: 0, matched: 0, unverified: 0, first_match: 0, repeated: 0,
     missed: 0, slipped: 0, stalled: 0, recovered: 0 };
   const due: Review[] = [];
   const upcoming: Review[] = [];
   const counts = new Map<string, number>();
-  const calendar = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const calendar = reviewCalendar();
   let dueCount = 0, upcomingCount = 0, laterCount = 0;
   let nextLaterAt: string | null = null;
   const byDate = (a: Review, b: Review) => a.dueAt.localeCompare(b.dueAt);

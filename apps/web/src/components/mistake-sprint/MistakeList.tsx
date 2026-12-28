@@ -17,7 +17,7 @@ interface MistakeListProps {
   onFilterChange: (v: MistakeFilterState) => void;
   selectedTag: string;
   onSelectTag: (tag: string) => void;
-  onOpenTutor: (context: AiTutorContext) => void;
+  onOpenTutor?: ((context: AiTutorContext) => void) | undefined;
 }
 
 /** 错题列表检索与分类归因视图（纯展示）：筛选器 + 错题卡片流。 */
@@ -121,7 +121,7 @@ export function MistakeList({
                   )}
                 </div>
 
-                <Button
+                {onOpenTutor && <Button
                   variant="ghost"
                   size="sm"
                   onClick={() =>
@@ -137,7 +137,7 @@ export function MistakeList({
                 >
                   <Bot className="w-3.5 h-3.5" />
                   <span>AI 错因深度诊断</span>
-                </Button>
+                </Button>}
               </div>
 
               <div className="text-sm font-medium text-ink font-serif">

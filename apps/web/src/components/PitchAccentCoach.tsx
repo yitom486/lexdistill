@@ -21,7 +21,7 @@ interface PitchAccentCoachProps {
 
 /**
  * 声调教练：编排容器（数据 + 布局），绘制/录音/报告/词表下沉子模块。
- * 词表唯一来源：Gateway curriculum.pitch；失败/空由空状态显式呈现。
+ * 词表来自课程声调基准，失败和空列表分别呈现。
  */
 export function PitchAccentCoach({ onOpenTutor }: PitchAccentCoachProps) {
   const pitchQuery = usePitchLexiconQuery();

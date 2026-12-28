@@ -9,7 +9,7 @@ import { formatBusinessErrorResponse } from '../../../errors/http-error-handler.
 import { CoachPreviews } from '../application/coach-previews.js';
 import { checkGroup, identifyExercise, resolveHeading } from '../application/printed-answer.js';
 import { previewPrintedPage } from '../application/printed-page.js';
-import { runIsolatedText } from '../application/isolated-text.js';
+import { runIsolatedText } from '../../../infrastructure/acp/isolated-text.js';
 import { evidenceHash } from '../persistence/evidence-hash.js';
 import { modelHost } from './assessment-model.js';
 
@@ -60,7 +60,7 @@ export function createPrintedAnswerRoutes(deps: Dependencies) {
     const text = await deps.server.assessmentTurns.run('printed:'+basis,c.req.raw.signal,async signal => {
       const host = modelHost(deps.server,signal,deps.pdfImportAdapter);
       return runIsolatedText({
-        userId, signal, select:() => host.select(model), model:model.modelId, effort:model.effort ?? undefined,
+        userId, signal, select:setup => host.select(model,setup), model:model.modelId, effort:model.effort ?? undefined,
         attachments:(nextPng ? [png,nextPng] : [png]).map((data,i) => ({
           png:Buffer.from(data,'base64'),label:'PDF p.'+(page+i),
         })),
@@ -81,11 +81,14 @@ export function createPrintedAnswerRoutes(deps: Dependencies) {
     const input = await body(c,PrintedConfirmSchema);
     const { basis,ref,target,fingerprint } = await context(userId,input);
     const { page,endPage,groupHint,result,model,token } = input.draft;
-    verify(receipts.take(basis,token),evidenceHash(page,endPage,groupHint,result,model));
+    // The database compares the original exercise again and accepts a single write.
+    // Keep the draft receipt until the save succeeds so a retry never needs another model call.
+    verify(receipts.revision(basis,token),evidenceHash(page,endPage,groupHint,result,model));
     const saved = await deps.repo.confirmPrintedKey(userId,ref,basis,{
-      ...checkGroup(target,result,groupHint),page,endPage,fingerprint,runtime:model.runtimeId,model:model.modelId,confirmedAt:new Date().toISOString(),
-    });
+      ...checkGroup(target,result,groupHint),page,...(endPage === undefined ? {} : {endPage}),fingerprint,runtime:model.runtimeId,model:model.modelId,confirmedAt:new Date().toISOString(),
+    }, {lesson:target.lesson,group:resolveHeading(target,groupHint),first:target.first,count:target.count});
     if (!saved.ok) throw saved.error;
+    receipts.revoke(basis,token);
     return c.json(saved.value);
   });
 }

@@ -23,16 +23,25 @@ describe('AcpConversationLedger', () => {
     });
     // 重复登记返回 false（调用方据此决定是否前置会话身份）。
     expect(second).toBe(false);
-    ledger.recordTurn('acp-1', { user: '6.1 是什么', agent: '新模型', source: 'agent' });
+    const createdAt = Date.UTC(2026, 10, 2, 13, 47, 22, 307);
+    ledger.recordTurn('acp-1', { user: '6.1 是什么', agent: '新模型', source: 'agent' }, { at: createdAt });
     const listed = ledger.listConversations();
     expect(listed.length).toBe(1);
     expect(listed[0]).toMatchObject({ id: 'acp-1', ephemeral: false });
     expect(typeof listed[0]!.preview).toBe('string');
     const items = ledger.getTranscriptItems('acp-1');
     expect(items).toEqual([
-      { turnId: 'acp-1:t0', type: 'user_message', text: '6.1 是什么' },
-      { turnId: 'acp-1:t1', type: 'assistant_message', text: '新模型' },
+      { turnId: 'acp-1:t0', type: 'user_message', createdAt, text: '6.1 是什么' },
+      { turnId: 'acp-1:t1', type: 'assistant_message', createdAt, text: '新模型' },
     ]);
+  });
+
+  it('旧回合缺少有效记录时间时不补入当前时间', () => {
+    const ledger = new AcpConversationLedger(memoryAcpLedgerBackend());
+    ledger.recordSessionCreated({ acpSessionId: 'legacy', userId: 'u', lane: 'coach', runtimeId: 'opencode' });
+    ledger.recordTurn('legacy', { user: '旧提问', agent: '' }, { at: 0 });
+    expect(ledger.getTranscriptItems('legacy')?.[0]).not.toHaveProperty('createdAt');
+    expect(ledger.coachTurns('legacy', 'u')[0]).not.toHaveProperty('createdAt');
   });
 
   it('改名/归档：归档后不再列出，回放仍可取', () => {

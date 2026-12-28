@@ -23,7 +23,7 @@ export const SUBJECTIVE_BATCH_MAX_COUNT = 20;
 export const SUBJECTIVE_BATCH_MAX_CHARS = 5000;
 
 /** 客观题块（默认 AUTO_IMMEDIATE，不应配 AI 批改） */
-const OBJECTIVE_KINDS: ReadonlySet<PracticeBlockKind> = new Set([
+export const OBJECTIVE_KINDS: ReadonlySet<PracticeBlockKind> = new Set([
   'VOCAB_REVIEW',
   'VOCAB_NEW',
   'QUIZ',
@@ -31,13 +31,13 @@ const OBJECTIVE_KINDS: ReadonlySet<PracticeBlockKind> = new Set([
 ]);
 
 /** 必须人工/AI 批改的主观题块（不应配 AUTO_IMMEDIATE） */
-const SUBJECTIVE_KINDS: ReadonlySet<PracticeBlockKind> = new Set([
+export const SUBJECTIVE_KINDS: ReadonlySet<PracticeBlockKind> = new Set([
   'TRANSLATION',
   'WRITING',
 ]);
 
 /** 仅词汇类块允许指定 vocabularySource */
-const VOCAB_KINDS: ReadonlySet<PracticeBlockKind> = new Set(['VOCAB_REVIEW', 'VOCAB_NEW']);
+export const VOCAB_KINDS: ReadonlySet<PracticeBlockKind> = new Set(['VOCAB_REVIEW', 'VOCAB_NEW']);
 
 const KIND_SET = new Set<string>([
   'VOCAB_REVIEW',

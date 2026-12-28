@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { choiceConflict } from '../modules/learning-progress/assessment/choice-quality.js';
+import { choiceConflict } from '@lexdistill/learning';
 import { modelFixture, testModelChoice } from './assessment-model-fixture.js';
 import { cases } from './evaluation/questions.js';
 

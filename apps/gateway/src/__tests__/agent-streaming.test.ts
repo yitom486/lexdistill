@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { afterEach, describe, it, expect, beforeEach } from 'bun:test';
 import { memoryAcpLedgerBackend } from '../runtime/acp-history/acp-conversation-ledger.js';
 import { GatewayServer } from '../runtime/gateway-runtime.js';
 import { DrizzleLearnerRepository } from '../infrastructure/drizzle-learner-repository.js';
@@ -56,22 +56,32 @@ function makeStreamingMockAdapter(): AgentAdapter {
   } as unknown as AgentAdapter;
 }
 
+function openConnection(server: GatewayServer, userId = 'student_web_01') {
+  const connected = server.sessionManager.createSession(userId, 'ja', 'N3');
+  if (!connected.ok) throw connected.error;
+  return connected.value.id;
+}
+
 describe('AI Native Agent Streaming & Parameterized Tools', () => {
   let server: GatewayServer;
   let repo: DrizzleLearnerRepository;
 
   beforeEach(() => {
     repo = new DrizzleLearnerRepository(':memory:');
-    server = new GatewayServer(repo);
+    server = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
+  });
+
+  afterEach(async () => {
+    await server.activeTurns.shutdown();
+    repo.getRawDb().close();
   });
 
   it('should stream agent turn with AGENT_TURN_START, AGENT_TEXT_DELTA, and AGENT_TURN_COMPLETED', async () => {
-    const server = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const emittedEvents: WsEnvelope[] = [];
     const envelope: WsEnvelope = {
       version: '1.0',
       id: 'env_stream_test',
-      sessionId: 'sess_user_test',
+      sessionId: openConnection(server),
       type: WsEventTypes.CLIENT_TURN_SEND,
       payload: {
         userId: 'student_web_01',
@@ -128,12 +138,11 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
   });
 
   it('助词查询进入 ACP，不被旧课程快查截获', async () => {
-    const gateway = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const events: WsEnvelope[] = [];
-    const res = await gateway.handleClientMessage({
+    const res = await server.handleClientMessage({
       version: '1.0',
       id: 'env_lite_miss',
-      sessionId: 'sess_lite_miss',
+      sessionId: openConnection(server),
       type: WsEventTypes.CLIENT_TURN_SEND,
       payload: { userId: 'student_web_01', input: '助词之间有哪些细微区别？', intent: 'EXPLAIN' },
       timestamp: Date.now(),
@@ -144,9 +153,8 @@ describe('AI Native Agent Streaming & Parameterized Tools', () => {
   });
 
   it('should allow CLIENT_TURN_INTERRUPT to halt streaming generation', async () => {
-    const server = new GatewayServer(repo, makeStreamingMockAdapter(), memoryAcpLedgerBackend());
     const emittedEvents: WsEnvelope[] = [];
-    const sessionId = 'sess_interrupt_test';
+    const sessionId = openConnection(server);
 
     const envelope: WsEnvelope = {
       version: '1.0',
@@ -384,7 +392,7 @@ describe('Agent turn ownership', () => {
       });
     };
     const gateway = new GatewayServer(undefined, adapter, memoryAcpLedgerBackend());
-    const envelope = { id: 'early', version: '1.0' as const, sessionId: 'early', timestamp: Date.now() };
+    const envelope = { id: 'early', version: '1.0' as const, sessionId: openConnection(gateway), timestamp: Date.now() };
     const turn = gateway.handleClientMessage({ ...envelope, type: WsEventTypes.CLIENT_TURN_SEND, payload: { input: 'go' } });
     await opening.promise;
     const result = gateway.handleClientMessage({ ...envelope, type: WsEventTypes.CLIENT_TURN_INTERRUPT, payload: {} });
@@ -483,16 +491,30 @@ describe('Agent thread restoration', () => {
       return result;
     };
     const gateway = new GatewayServer(undefined, adapter, memoryAcpLedgerBackend());
-    const send = (threadId?: string) => gateway.handleClientMessage({
+    const sessionId = openConnection(gateway, 'u');
+    const send = (threadId?: string, connection = sessionId) => gateway.handleClientMessage({
       id: crypto.randomUUID(), version: '1.0', type: WsEventTypes.CLIENT_TURN_SEND,
-      sessionId: 'isolated', timestamp: Date.now(),
+      sessionId: connection, timestamp: Date.now(),
       payload: {
         userId: 'u', input: 'go', contextSnapshot: { userIntentHint: 'FREE_COACH' },
         agentOptions: { threadId },
       },
     });
-    return { gateway, ledger: gateway.acpLedger, openings, releases, send };
+    return { gateway, ledger: gateway.acpLedger, openings, releases, send, sessionId };
   }
+
+  it('rejects an unbound connection before creating a provider session or reading learning data', async () => {
+    const { gateway, openings, send } = fixture();
+    try {
+      let reads = 0;
+      const build = gateway.contextBuilder.buildTurnSnapshot.bind(gateway.contextBuilder);
+      gateway.contextBuilder.buildTurnSnapshot = (...args) => { reads++; return build(...args); };
+      expect(await send(undefined, 'unknown')).toMatchObject({ ok: false, error: { code: 'E_SESSION_NOT_FOUND' } });
+      expect({ reads, opens: openings.length }).toEqual({ reads: 0, opens: 0 });
+    } finally {
+      await gateway.activeTurns.shutdown();
+    }
+  });
 
   it('checks the effective lane, runtime and owner before opening a thread', async () => {
     const { gateway, ledger, openings, send } = fixture();
@@ -515,7 +537,7 @@ describe('Agent thread restoration', () => {
   });
 
   it('never reassigns an existing transcript when the adapter returns a colliding thread', async () => {
-    const { gateway, ledger, releases, send } = fixture();
+    const { gateway, ledger, releases, send, sessionId } = fixture();
     const id = 'mock-thread-stream';
     ledger.recordSessionCreated({ acpSessionId: id, userId: 'other', lane: 'coach', runtimeId: 'codex-native' });
     ledger.recordTurn(id, { user: 'before', agent: 'original', source: 'agent' });
@@ -524,7 +546,7 @@ describe('Agent thread restoration', () => {
       expect((await send()).ok).toBe(false);
       expect(ledger.getTranscriptItems(id)).toEqual(before);
       expect(releases).toEqual([{ preserveThread: true }]);
-      expect(gateway.sessionManager.getAgentSession('isolated', 'coach') ?? null).toBeNull();
+      expect(gateway.sessionManager.getAgentSession(sessionId, 'coach') ?? null).toBeNull();
     } finally {
       await gateway.activeTurns.shutdown();
     }

@@ -25,7 +25,11 @@ export function createDictionaryRoutes(deps: GatewayDeps<DictionaryRepository & 
     try {
       const parsed = DailyPickRequestSchema.safeParse(await c.req.json());
       if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '请选择有效的词库、数量与出词方式', 'VALIDATION'));
-      const result = await pickDailyWords(deps.repo, c.req.param('userId'), parsed.data.lang, parsed.data);
+      const id = c.req.param('userId');
+      const bridge = deps.repo.dictionaryBridge(id);
+      const result = bridge
+        ? await bridge.dailyPick(parsed.data)
+        : await pickDailyWords(deps.repo, id, parsed.data.lang, parsed.data);
       if (!result.ok) return formatBusinessErrorResponse(c, result.error);
       if (result.value.locked) {
         const shaped = formatLockedPayload({ words: [], pick: result.value.pick, locked: result.value.locked });
@@ -43,9 +47,12 @@ export function createDictionaryRoutes(deps: GatewayDeps<DictionaryRepository & 
     } catch (cause) { return formatBusinessErrorResponse(c, cause, 'collectVocabulary'); }
   })
   // 词典包默认不预装；客户端可先查询状态，再由用户显式触发一次下载与 SQLite 导入。
-  .get('/api/dictionary/packages', (c) =>
-    c.json({ packages: deps.repo.listDictionaryPackages() })
-  )
+  .get('/api/dictionary/packages', async (c) => {
+    const result = await deps.repo.dictionaryPackages();
+    return isOk(result)
+      ? c.json({ packages: result.value })
+      : formatBusinessErrorResponse(c, result.error, 'dictionaryPackages');
+  })
   .post('/api/dictionary/packages/:packageId/install', async (c) => {
     const packageId = c.req.param('packageId');
     let task = dictionaryInstallTasks.get(packageId);
@@ -203,7 +210,8 @@ export function createDictionaryRoutes(deps: GatewayDeps<DictionaryRepository & 
           .filter((m) => m)
           .slice(0, 4),
       },
-      deps.server.resolveAgentAdapter(runtimeId)
+      deps.server.resolveAgentAdapter(runtimeId),
+      c.req.raw.signal
     );
     if (isOk(res)) return c.json({ examples: res.value });
     return formatBusinessErrorResponse(c, res.error, 'termExamples');

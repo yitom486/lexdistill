@@ -72,7 +72,7 @@ it.skipIf(!pair && !cancel && mode !== 'chapter')('native Luna verifies chapter 
     }
     const start = Date.now();
     const result = await executeTextbookPipeline(repo, input);
-    const stats = await repo.getTextbookAssetStats(input.documentId);
+    const stats = await repo.getTextbookAssetStats(input.documentId, input.userId);
     const lesson = stats.ok && stats.value.lessonDetails[0];
     console.info('live chapter', { ms: Date.now() - start, discoveries, calls, deletions,
       outcome: result.ok ? result.value.task.status : result.error.code,
@@ -87,7 +87,7 @@ it.skipIf(!pair && !cancel && mode !== 'chapter')('native Luna verifies chapter 
       repo = new DrizzleLearnerRepository(dbPath);
       expect(repo.getRawDb().query('SELECT state, attempts FROM textbook_chapter_requests').all())
         .toEqual([{ state: 'settled', attempts: 1 }]);
-      const after = await repo.getTextbookAssetStats(input.documentId);
+      const after = await repo.getTextbookAssetStats(input.documentId, input.userId);
       expect(after.ok && after.value.lessonDetails.every(row => row.status !== 'ready' &&
         !row.vocabCount && !row.grammarCount && !row.exerciseCount && !row.hasPassage)).toBe(true);
       return;
@@ -117,7 +117,7 @@ it.skipIf(!pair && !cancel && mode !== 'chapter')('native Luna verifies chapter 
     expect(again.ok && again.value.allLessonsReady).toBe(true);
     expect(calls).toHaveLength(count);
     expect(discoveries).toBe(expected);
-    const after = await repo.getTextbookAssetStats(input.documentId);
+    const after = await repo.getTextbookAssetStats(input.documentId, input.userId);
     expect(after.ok && after.value.lessonDetails).toEqual(stats.ok && stats.value.lessonDetails);
     expect(deletions).toEqual(input.lessonJobs.map(() => 200));
   } finally {

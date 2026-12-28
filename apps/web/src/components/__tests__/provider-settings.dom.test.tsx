@@ -31,6 +31,10 @@ it('自定义供应商：未配置显示入口；保存走 POST，Key 不回显'
   dom = await setupDom(true);
   const doc = dom.dom.window.document;
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
+  const stale=['agent','runtime-options','custom','previous'];
+  const untouched=['agent','runtime-options','other','current'];
+  client.setQueryData(stale,{models:['old']});
+  client.setQueryData(untouched,{models:['other']});
   await act(async () => dom!.root.render(
     <QueryClientProvider client={client!}><ProviderSettingsSection /></QueryClientProvider>,
   ));
@@ -58,4 +62,6 @@ it('自定义供应商：未配置显示入口；保存走 POST，Key 不回显'
   expect(protocol).toBe('responses');
   expect(doc.body.textContent).toContain('Responses API');
   expect(calls.some(call => call.url.endsWith('/api/agent/provider') && call.method === 'POST')).toBe(true);
+  await waitFor(()=>client!.getQueryData(stale)===undefined);
+  expect(client.getQueryData<{models:string[]}>(untouched)).toEqual({models:['other']});
 });

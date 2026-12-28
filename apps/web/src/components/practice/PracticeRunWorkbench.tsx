@@ -2,7 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { Loader2, Sparkles } from 'lucide-react';
 import { Button } from '../ui/button.js';
-import { Badge } from '../ui/badge.js';
+import { AssemblyShortages } from './AssemblyShortages.js';
+import { PracticeSummary } from './PracticeSummary.js';
 import { PracticeRunner, type PracticeRunnerItem } from './PracticeRunner.js';
 import { useStudySessionStore } from '../../stores/useStudySessionStore.js';
 import { useLessonStore } from '../../stores/useLessonStore.js';
@@ -13,24 +14,26 @@ import { useAssemblePracticeRunMutation, usePracticeRunItemsQuery, usePracticeRu
 
 interface PracticeRunWorkbenchProps {
   runId: string;
+  placement?: boolean;
   userId: string;
   language: 'en' | 'ja' | 'ko';
   onCompleted?: () => void;
   onExit?: () => void;
 }
 
-export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onExit }: PracticeRunWorkbenchProps) {
-  const assemble = useAssemblePracticeRunMutation(userId);
-  const itemsQuery = usePracticeRunItemsQuery(runId, userId);
-  const runQuery = usePracticeRunQuery(runId, userId);
+export function PracticeRunWorkbench({ runId, userId, language, placement, onCompleted, onExit }: PracticeRunWorkbenchProps) {
+  const assemble = useAssemblePracticeRunMutation(userId, language, placement);
+  const itemsQuery = usePracticeRunItemsQuery(runId, userId, language);
+  const runQuery = usePracticeRunQuery(runId, userId, language);
 
   // 进入时若尚无题目，自动装配一次：订阅查询 settled 状态，
   // 区分“失败/空数组”，且每个 runId 只自动尝试一次；失败后由用户手动重试。
   const assembleAttempted = useRef<string | null>(null);
-  const itemsSettled = itemsQuery.isSuccess || itemsQuery.isError;
+  const canAssemble = runQuery.isSuccess && runQuery.data.run?.status === 'IN_PROGRESS'
+    && itemsQuery.isSuccess && !itemsQuery.isFetching && !runQuery.isFetching;
   const itemsCount = itemsQuery.data?.length ?? 0;
   const shouldAutoAssemble =
-    Boolean(runId) && itemsSettled && !itemsQuery.isError && itemsCount === 0 &&
+    Boolean(runId) && canAssemble && itemsCount === 0 &&
     assembleAttempted.current !== runId && !assemble.isPending;
   useEffect(() => {
     if (!shouldAutoAssemble) return;
@@ -38,7 +41,7 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
     assemble.mutate(runId, {
         onSuccess: (data) => {
           const skipped = data.skippedBlocks ?? [];
-          if (skipped.length === 0) {
+          if (data.totalItems === data.run.blocks.reduce((sum, block) => sum + block.count, 0)) {
             toast.success('已装配练习题目');
           } else if (skipped.some((b) => b.reason === 'NEED_STUDY')) {
             // M2 学习门：新词没讲透，一个都不给，先去讲透。
@@ -48,8 +51,8 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
             toast.warning('这类题的讲义还没学完：点「去学语法讲义」，学完自动解锁', {
               duration: 6000,
             });
-          } else {
-            toast.warning(`已装配题目，但 ${skipped.length} 个练习块暂无可用题被跳过`);
+          } else if (data.totalItems > 0) {
+            toast.warning(`题量不足，本次共组到 ${data.totalItems} 题`);
           }
         },
         onError: (e) => toast.error('装配题目失败：' + e.message),
@@ -65,7 +68,7 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
 
   const attempts = runQuery.data?.attempts ?? [];
   const runStatus = runQuery.data?.run?.status;
-  const summaryQuery = usePracticeRunSummaryQuery(runStatus === 'COMPLETED' ? runId : null, userId);
+  const summaryQuery = usePracticeRunSummaryQuery(runStatus === 'COMPLETED' ? runId : null, userId, language);
 
   if (assemble.isPending || itemsQuery.isLoading || runQuery.isLoading) {
     return (
@@ -88,7 +91,7 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
     );
   }
 
-  if (runQuery.isError) {
+  if (runQuery.isError && (!runQuery.data || !items.length)) {
     return (
       <div className="flex flex-col items-center gap-3 py-12 text-ink-slate-500">
         <span className="text-sm">运行记录加载失败：{(runQuery.error as Error).message}</span>
@@ -100,7 +103,16 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
     );
   }
 
-  if (items.length === 0) {
+  if (!runStatus || runStatus === 'ABANDONED' || (runStatus === 'GRADING' && !items.length)) {
+    return (
+      <div className="space-y-2">
+        <p>{runStatus === 'GRADING' ? '正在批改练习' : '本次练习已结束或不可用'}</p>
+        {onExit && <Button variant="ghost" size="sm" onClick={onExit}>返回计划</Button>}
+      </div>
+    );
+  }
+
+  if (!items.length && runStatus === 'IN_PROGRESS') {
     const assembleFailed = assemble.isError;
     const needStudy = (assemble.data?.skippedBlocks ?? []).some((b) => b.reason === 'NEED_STUDY');
     const needLesson = (assemble.data?.skippedBlocks ?? []).some(
@@ -116,7 +128,9 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
               ? '新词还没讲透，一个都没放进练习池。先去生词闪卡把它们学透再回来。'
               : needLesson
                 ? '这类题的讲义还没学完：先花 2 分钟学完讲义，学完自动解锁，再回来练。'
-                : '该运行暂无可用题目（可能练习块暂无可用题）。'}
+                : assemble.data?.skippedBlocks?.some(b => b.reason === 'LEVEL_GATE')
+                  ? '暂无适合当前等级的题目，请先完成当前阶段的学习。'
+                  : '该运行暂无可用题目（可能练习块暂无可用题）。'}
         </span>
         <div className="flex gap-2">
           {needStudy ? (
@@ -142,9 +156,9 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
             <Button
               variant="outline"
               size="sm"
-              disabled={assemble.isPending}
+              disabled={!canAssemble || assemble.isPending}
               onClick={() => {
-                assembleAttempted.current = null;
+                assembleAttempted.current = runId;
                 assemble.mutate(runId);
               }}
             >
@@ -193,36 +207,7 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
           <h2 className="text-sm font-semibold">练习复盘</h2>
           {onExit && <Button variant="ghost" size="sm" onClick={onExit}>返回计划</Button>}
         </div>
-        <div className="rounded-md border border-line-slate-200-slate-700 p-4">
-          <div className="mb-2 flex items-center gap-2">
-            <Badge variant={s.source === 'ai' ? 'default' : 'secondary'}>{s.source === 'ai' ? 'AI 汇总' : '本地规则汇总'}</Badge>
-            <span className="text-xs text-ink-slate-500">{s.generatedAt}</span>
-          </div>
-          <p className="text-sm">{s.summary}</p>
-          <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-ink-slate-600-slate-300">
-            <span>已提交 {s.submittedCount}/{s.totalItems}</span>
-            <span>已批改 {s.gradedCount}</span>
-            <span>正确 {s.correctCount}</span>
-            <span>平均分 {s.averageScore}</span>
-          </div>
-          {s.commonIssues.length > 0 && (
-            <div className="mt-3">
-              <h4 className="text-xs font-semibold">共性问题</h4>
-              <ul className="ml-4 list-disc text-xs text-ink-slate-600-slate-300">
-                {s.commonIssues.map((iss) => <li key={iss}>{iss}</li>)}
-              </ul>
-            </div>
-          )}
-          <div className="mt-3">
-            <h4 className="text-xs font-semibold">下次建议</h4>
-            <ul className="ml-4 list-disc text-xs text-ink-slate-600-slate-300">
-              {s.nextPlanSuggestions.map((sg, i) => <li key={i}>{sg}</li>)}
-            </ul>
-          </div>
-          {s.failureReason && (
-            <p className="mt-3 text-xs text-tone-amber-600">模型不可用已回退本地规则：{s.failureReason}</p>
-          )}
-        </div>
+        <PracticeSummary report={s} />
       </div>
     );
   }
@@ -233,8 +218,16 @@ export function PracticeRunWorkbench({ runId, userId, language, onCompleted, onE
         <h2 className="text-sm font-semibold">练习运行</h2>
         {onExit && <Button variant="ghost" size="sm" onClick={onExit}>返回计划</Button>}
       </div>
+      {runQuery.isError && (
+        <div role="alert" className="flex items-center gap-2 text-sm">
+          进度刷新失败，当前显示上次记录。{runQuery.error.message}
+          <Button size="sm" variant="outline" onClick={() => void runQuery.refetch()}>重新读取进度</Button>
+        </div>
+      )}
+      {runQuery.data?.run && <AssemblyShortages run={runQuery.data.run} items={items} skipped={assemble.data?.skippedBlocks} />}
       <PracticeRunner
         key={`${userId}:${runId}`}
+        placement={placement}
         runId={runId}
         userId={userId}
         items={items}

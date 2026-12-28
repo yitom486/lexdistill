@@ -43,6 +43,9 @@ export function isExamGoal(goal: StudyGoal) {
   return goal !== 'DAILY_CONVERSATION' && goal !== 'INTEREST_BASIC';
 }
 
+// Playback duration is measured in milliseconds and stored in minutes.
+const studyMinutes = z.number().finite().nonnegative();
+
 const goalFields = {
   conversationGoal: z.boolean().optional(),
   examTargetScore: z.number().finite().min(0).nullable().optional(),
@@ -67,7 +70,7 @@ export const LearnerLanguageProfileSchema = z.object({
   dailyGoalNewWords: z.number().int().min(0).max(50),
   /** null = 按词汇门自动定级；非空 = 用户限定的等级集合 */
   wordLevelFilter: z.array(JlptLevelSchema).max(5).nullable(),
-  totalStudyMinutes: z.number().int().min(0),
+  totalStudyMinutes: studyMinutes,
   totalCardsReviewed: z.number().int().min(0),
   totalQuizzesAnswered: z.number().int().min(0),
   updatedAt: z.string(),
@@ -91,7 +94,7 @@ export const LearnerProfileSchema = z.object({
   dailyGoalCards: z.number().int().min(1),
   dailyGoalNewWords: z.number().int().min(0).max(50),
   wordLevelFilter: z.array(JlptLevelSchema).max(5).nullable(),
-  totalStudyMinutes: z.number().int().min(0),
+  totalStudyMinutes: studyMinutes,
   totalCardsReviewed: z.number().int().min(0),
   totalQuizzesAnswered: z.number().int().min(0),
   updatedAt: z.string(),
@@ -119,7 +122,7 @@ export const DailyTaskProgressSchema = z.object({
   dailyGoalQuizzes: z.number().int().min(1),
   cardsReviewedCount: z.number().int().min(0),
   dailyGoalCards: z.number().int().min(1),
-  listeningMinutes: z.number().int().min(0),
+  listeningMinutes: studyMinutes,
   mistakesResolvedCount: z.number().int().min(0),
   readingCount: z.number().int().min(0).default(0),
   isGoalCompleted: z.boolean(),
@@ -134,7 +137,7 @@ export const RecordDailyActivitySchema = z.object({
   userId: z.string(),
   quizzes: z.number().int().min(0).optional(),
   cards: z.number().int().min(0).optional(),
-  listeningMinutes: z.number().int().min(0).optional(),
+  listeningMinutes: studyMinutes.optional(),
   mistakesResolved: z.number().int().min(0).optional(),
   reading: z.number().int().min(0).optional(),
   date: z.string().optional(),

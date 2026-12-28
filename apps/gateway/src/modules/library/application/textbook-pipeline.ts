@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import type { AgentAdapter, AgentPoolDriver } from '@lexdistill/agent-runtime';
-import { canonicalizeTocEntries, planTextbookTasks, validateTocPageOrder, TextbookPipelineSettingsSchema, type TextbookPipelineSettings, type TocEntry, type TextbookModelActivity } from '@lexdistill/document-model';
+import { canonicalizeTocEntries, planTextbookTasks, validateTocPageOrder, TextbookPipelineSettingsSchema, type TextbookPipelineSettings, type TocEntry, type TextbookExtractionTask, type TextbookModelActivity } from '@lexdistill/document-model';
 import { BusinessError, ok, err, generateId, translateToBusinessError, logger, type Result } from '@lexdistill/shared';
 import type { ImportTask } from '@lexdistill/storage-sqlite';
-import type { ContentRepository } from '../ports.js';
+import type { ContentRepository, FinishTextbookImport } from '../ports.js';
 import { type BatchExtractionProgress, type LessonStage } from './lesson-batch-extractor.js';
 import { PdfChapterQueue } from './pdf-import/pdf-chapter-queue.js';
 import { ChapterReader } from '../tools/chapter-reader.js';
@@ -14,12 +14,18 @@ import { ImportMonitor } from './import-monitor.js';
 import type { TelemetryTimelineStore } from '../../../infrastructure/telemetry/telemetry-store.js';
 import type { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
 import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
-import { bootAgentpoolChapters, runAgentpoolWorkers, closeAgentpoolChapters } from './agentpool-textbook-runner.js';
+import { type AgentpoolRunInput, bootAgentpoolChapters, runAgentpoolWorkers, closeAgentpoolChapters } from './agentpool-textbook-runner.js';
+
+export interface TextbookPlan {
+  toc: readonly (TocEntry & {sortOrder:number})[];
+  tasks: TextbookExtractionTask<TocEntry>[];
+}
 
 export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings> {
   userId: string; documentId?: string | undefined; title: string;
   language?: string | undefined; filename?: string | undefined;
   tocEntries: readonly TocEntry[];
+  preparedPlan?: TextbookPlan;
   lessonJobs?: Array<{ lessonId: string; text: string }> | undefined;
   pdf?: Uint8Array | undefined;
   forceOverwrite?: boolean | undefined;
@@ -31,6 +37,7 @@ export interface TextbookPipelineInput extends Partial<TextbookPipelineSettings>
   onProgress?: ((progress: BatchExtractionProgress) => void) | undefined; signal?: AbortSignal | undefined;
   /** 教材 ACP 会话执行所需：MCP 注册表（与 HTTP 挂载共用实例）与网关自寻址。缺省即本轮不执行模型提炼。 */
   mcpRegistry?: TextbookMcpRegistry | undefined;
+  openChapterDriver?: AgentpoolRunInput['openChapterDriver'];
   gatewayBaseUrl?: string | undefined;
   /** 测试注入：池驱动、遥测存储与确定性 scope 脚本；生产经路由装配注入。 */
   telemetryStore?: TelemetryTimelineStore | undefined;
@@ -53,33 +60,64 @@ export function textbookDocumentId(input: TextbookPipelineInput) {
 }
 
 const activeImports = new WeakMap<ContentRepository, Set<string>>();
+function reserveImport(repo: ContentRepository, documentId: string) {
+  const active = activeImports.get(repo) ?? new Set<string>();
+  activeImports.set(repo, active);
+  active.add(documentId);
+  return () => active.delete(documentId);
+}
+
+// The desktop write crosses a process boundary. Keep the document reserved until the receipt arrives.
+export async function abandonIdleChapter(repo: ContentRepository, attempt: Parameters<ContentRepository['abandonChapterRequest']>[0]) {
+  if (isImportActive(repo, attempt.documentId)) {
+    return err(new BusinessError('E_IMPORT_ACTIVE', '教材任务仍在运行。', 'VALIDATION'));
+  }
+  const release = reserveImport(repo, attempt.documentId);
+  try { return await repo.abandonChapterRequest(attempt); }
+  finally { release(); }
+}
+
 export function isImportActive(repo: ContentRepository, documentId: string) {
   return activeImports.get(repo)?.has(documentId) ?? false;
 }
 
 /** 调度器拥有阶段重试；模型发送、输入生产、校验提交和存储各自分工。 */
+export function prepareTextbookPlan(entries: readonly TocEntry[]): Result<TextbookPlan, BusinessError> {
+  const valid = validateTocPageOrder(entries);
+  if (!valid.ok) return valid;
+  const toc = Object.freeze(canonicalizeTocEntries(entries).map(entry => Object.freeze({ ...entry })));
+  const planned = planTextbookTasks(toc);
+  return planned.ok ? ok({ toc, tasks: planned.value }) : planned;
+}
+
 export async function executeTextbookPipeline(repo: ContentRepository, input: TextbookPipelineInput): Promise<Result<TextbookPipelineOutput, BusinessError>> {
   const settings = TextbookPipelineSettingsSchema.safeParse(input);
   if (!settings.success) return err(new BusinessError('E_INVALID_INPUT', '教材提取配置尚未就绪', 'VALIDATION'));
   const config = settings.data;
-  const validatedToc = validateTocPageOrder(input.tocEntries);
-  if (!validatedToc.ok) return validatedToc;
+  const planned = input.preparedPlan ? ok(input.preparedPlan) : prepareTextbookPlan(input.tocEntries);
+  if (!planned.ok) return planned;
+  const { toc, tasks } = planned.value;
   const documentId = textbookDocumentId(input);
   if (isImportActive(repo, documentId)) return err(new BusinessError('E_IMPORT_ACTIVE', '教材正在提取，请等待本次处理结束。', 'AGENT_RUNTIME'));
   const monitor = new ImportMonitor(input.telemetryStore, input.userId, input.traceId ?? generateId('import'), { documentId, ...(input.jobId ? { jobId: input.jobId } : {}) });
-  const toc = Object.freeze(canonicalizeTocEntries(input.tocEntries).map(entry => Object.freeze({ ...entry })));
-  const planned = planTextbookTasks(toc);
-  if (!planned.ok) return planned;
-  const tasks = planned.value;
   const controller = new AbortController();
   const cancel = () => controller.abort();
   input.signal?.addEventListener('abort', cancel, { once: true });
   if (input.signal?.aborted) controller.abort();
-  let task: ImportTask | undefined;
+  let checkpoint: Pick<FinishTextbookImport, 'userId' | 'documentId' | 'taskId' | 'inputVersion'> | undefined;
   const errors: TextbookPipelineOutput['errors'] = [];
   let successful = 0, completed = 0;
   const lessons = tasks.map(task => task.root);
   const byId = new Map(tasks.map(entry => [entry.root.id, entry]));
+  const readStats = async () => {
+    const result = await repo.getTextbookAssetStats(documentId, input.userId);
+    if (!result.ok) throw result.error;
+    const { lessonDetails } = result.value;
+    if (lessonDetails.length !== lessons.length || lessonDetails.some((row, i) => row.lessonId !== lessons[i]?.id)) {
+      throw new BusinessError('E_TEXTBOOK_READ', '已保存的章节清单与本次任务不一致，请重新核对目录。', 'DATABASE');
+    }
+    return result.value;
+  };
   let slices: PdfChapterQueue | undefined;
   const emptyStats = { vocabCount: 0, grammarCount: 0, exerciseCount: 0, hasPassage: false };
   let workspace: PdfTaskWorkspace | undefined;
@@ -93,9 +131,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     });
   };
   const fail = (lessonId: string, error: BusinessError) => { completed++; errors.push({ lessonId, error: error.userMessage }); emit(lessonId, 'failed', emptyStats, error.userMessage); };
-  const active = activeImports.get(repo) ?? new Set<string>();
-  activeImports.set(repo, active);
-  active.add(documentId);
+  const release = reserveImport(repo, documentId);
   try {
     monitor.record('task', 'started', { title: input.title, directory: toc, settings: config, model: input.model ?? null, effort: input.effort ?? null });
     if (controller.signal.aborted) throw new BusinessError('E_CANCELLED', '教材提取已取消', 'TOOL_EXECUTION');
@@ -107,13 +143,13 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
       filename: input.filename ?? `${input.title}.pdf`, sourceFingerprint, inputVersion, chapterIds: lessons.map(lesson => lesson.id),
     });
     if (!opened.ok) return opened;
-    task = opened.value.task;
+    const { task } = opened.value;
+    checkpoint = { userId: input.userId, documentId, taskId: task.id, inputVersion };
     monitor.record('directory', 'saved_outline', opened.value.outline);
-    const existing = await repo.getTextbookAssetStats(documentId);
-    if (!existing.ok) throw existing.error;
-    const details = new Map(existing.value.lessonDetails.map(item => [item.lessonId, item]));
+    const existing = await readStats();
+    const details = new Map(existing.lessonDetails.map(item => [item.lessonId, item]));
     const committed = new Set(opened.value.committed);
-    const ready = new Set(existing.value.lessonDetails.filter(item =>
+    const ready = new Set(existing.lessonDetails.filter(item =>
       item.status === 'ready' && (!input.forceOverwrite || committed.has(item.lessonId))).map(item => item.lessonId));
     if (opened.value.committed.some(id => !ready.has(id))) {
       throw new BusinessError('E_CHAPTER_RECEIPT', '章节提交记录与学习内容不一致，已停止提取。', 'DATABASE');
@@ -132,6 +168,7 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
       const boot = input.mcpRegistry && input.gatewayBaseUrl
         ? bootAgentpoolChapters({
           registry: input.mcpRegistry,
+          openChapterDriver:input.openChapterDriver,
           gatewayBaseUrl: input.gatewayBaseUrl,
           userId: input.userId,
           documentId,
@@ -242,10 +279,9 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     }
     if (driverCloseFailed) throw new BusinessError('E_AGENTPOOL_CLOSE', '会话池未确认关闭，已保存章节保留。', 'AGENT_RUNTIME');
     if (controller.signal.aborted) throw new BusinessError('E_CANCELLED', '教材提取已取消，已保存章节保留', 'TOOL_EXECUTION');
-    const stats = await repo.getTextbookAssetStats(documentId);
-    if (!stats.ok) throw stats.error;
-    const allLessonsReady = errors.length === 0 && stats.value.lessons > 0 && stats.value.readyLessons === stats.value.lessons;
-    const updated = await repo.updateImportTask(task.id, { status: allLessonsReady ? 'done' : 'failed', documentId, lessons: successful, ...(errors.length ? { error: errors.map(item => `${item.lessonId}: ${item.error}`).join('; ') } : {}) });
+    const stats = await readStats();
+    const allLessonsReady = errors.length === 0 && stats.lessons > 0 && stats.readyLessons === stats.lessons;
+    const updated = await repo.finishTextbookImport({ ...checkpoint, status: allLessonsReady ? 'done' : 'failed', lessons: successful, ...(errors.length ? { error: errors.map(item => `${item.lessonId}: ${item.error}`).join('; ') } : {}) });
     // Keep the processing task recoverable if its final checkpoint failed after a chapter commit.
     if (!updated.ok) {
       monitor.record('task', 'error', { code: updated.error.code, message: updated.error.userMessage });
@@ -254,13 +290,20 @@ export async function executeTextbookPipeline(repo: ContentRepository, input: Te
     return ok({ task: updated.value, documentId, title: input.title, lessonCount: lessons.length, allLessonsReady, successfulLessons: successful, failedLessons: errors.length, errors });
   } catch (cause) {
     const error = cause instanceof BusinessError ? cause : translateToBusinessError(cause, { category: 'TOOL_EXECUTION', fallbackMessage: '教材处理失败，已保存章节保留' });
-    if (task) await repo.updateImportTask(task.id, { status: 'failed', documentId, error: error.userMessage });
+    // Keep the original input version and retry budget for reconciliation.
+    if (checkpoint && error.code !== 'E_LESSON_UNCONFIRMED' && error.code !== 'E_TEXTBOOK_READ') {
+      const closed = await repo.finishTextbookImport({ ...checkpoint, status: 'failed', error: error.userMessage });
+      if (!closed.ok) {
+        monitor.record('task', 'error', { code: closed.error.code, message: closed.error.userMessage });
+        return closed;
+      }
+    }
     monitor.record('task', 'error', { code: error.code, message: error.userMessage });
     return err(error);
   } finally {
     controller.abort();
     await slices?.close();
-    active.delete(documentId);
+    release();
     if (driverCloseFailed) {
       logger.error('会话池关闭未完成，保留本次临时 PDF 目录待查');
       monitor.record('task', 'error', { code: 'E_AGENTPOOL_CLOSE', message: '会话池关闭未完成，临时文件已保留待查' });

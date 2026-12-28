@@ -1,13 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { HangulItem, HangulScriptType, KanaItem } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
+import { detectTauri } from '../platform/capabilities.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { curriculumOptions, localKana, localHangul, localKanaQueue } from '../platform/curriculum.js';
+import { recordDrill, kanaWords, hangulWords } from '../platform/drills.js';
 import { apiClient } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 
 export function useCurriculumKanaQuery(type?: string) {
+  const local = detectTauri();
   return useQuery<KanaItem[]>({
+    ...(local ? curriculumOptions : {}),
     queryKey: [...QUERY_KEYS.KANA, type ?? 'ALL'],
     queryFn: async () => {
+      if (local) return localKana(type);
       try {
         const res = await apiClient.api.curriculum.kana.$get({
           query: type ? { type } : {},
@@ -38,7 +45,7 @@ interface AdaptiveKanaQueueQueryOptions {
   enabled?: boolean;
 }
 
-/** 读取由 Gateway 按用户逐项 FSRS 状态排好的本轮假名题目。 */
+/** 按用户逐项 FSRS 状态读取本轮假名题目。 */
 export function useAdaptiveKanaQueueQuery(
   options: AdaptiveKanaQueueQueryOptions = {},
   userId = DEFAULT_USER_ID
@@ -47,11 +54,17 @@ export function useAdaptiveKanaQueueQuery(
   const scriptType = options.scriptType ?? 'HIRAGANA';
   const limit = options.limit ?? 10;
   const round = options.round ?? 0;
+  const local = usesLocalReview(userId);
 
   return useQuery<KanaItem[]>({
-    queryKey: [...QUERY_KEYS.KANA_ADAPTIVE, userId, types.join(','), scriptType, limit, round, options.kanaIds?.join(',') ?? 'ALL'],
+    ...(local ? curriculumOptions : {}),
+    queryKey: [...QUERY_KEYS.KANA_ADAPTIVE, userId, types, scriptType, limit, round, options.kanaIds ?? null],
     enabled: options.enabled ?? true,
     queryFn: async () => {
+      if (local) return localKanaQueue({
+        types: [...types], scriptType, limit,
+        ...(options.kanaIds && { kanaIds: [...options.kanaIds] }),
+      });
       try {
         const res = await apiClient.api.curriculum.kana.queue[':userId'].$get({
           param: { userId },
@@ -76,16 +89,34 @@ export function useAdaptiveKanaQueueQuery(
   });
 }
 
-/** 提交假名练习结果并回写画像 (Hono RPC) */
+function useDrillUpdates(userId: string) {
+  const client = useQueryClient();
+  return () => {
+    for (const queryKey of [QUERY_KEYS.PROFILE, QUERY_KEYS.DAILY_PLAN, QUERY_KEYS.DAILY_TASK, QUERY_KEYS.ACTIVITY_HISTORY]) {
+      void client.invalidateQueries({ queryKey });
+    }
+    // Keep the current round stable until the next queue is read.
+    void client.invalidateQueries({ queryKey: [...QUERY_KEYS.KANA_ADAPTIVE, userId], refetchType: 'none' });
+  };
+}
+
+/** 提交假名练习结果并回写画像。 */
 export function useKanaPracticeMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
+  const onSuccess = useDrillUpdates(userId);
 
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (payload: {
       kanaId: string;
       isCorrect: boolean;
+      requestId?: string;
       scriptType?: 'HIRAGANA' | 'KATAKANA' | 'ROMAJI';
     }) => {
+      if (local) return recordDrill('ja', {
+        itemId: payload.kanaId, scriptType: payload.scriptType ?? 'HIRAGANA',
+        requestId: payload.requestId ?? crypto.randomUUID(), isCorrect: payload.isCorrect,
+      });
       try {
         const res = await apiClient.api.curriculum.kana.practice[':userId'].$post({
           param: { userId },
@@ -103,19 +134,18 @@ export function useKanaPracticeMutation(userId = DEFAULT_USER_ID) {
       }
       throw new Error('假名练习保存失败，请重试。');
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_PLAN });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DAILY_TASK });
-    },
+    onSuccess,
   });
 }
 
 /** 谚文字母全表查询 (Hono RPC，课程底座长效缓存 30 分钟) */
 export function useCurriculumHangulQuery(type?: string) {
+  const local = detectTauri();
   return useQuery<HangulItem[]>({
+    ...(local ? curriculumOptions : {}),
     queryKey: [...QUERY_KEYS.HANGUL, type ?? 'ALL'],
     queryFn: async () => {
+      if (local) return localHangul(type);
       // R09c：失败直接抛出（调用方区分加载中/读取失败/成功空）；key/重试/staleTime 不变
       let res: { ok: boolean; status: number; json: () => Promise<unknown> };
       try {
@@ -141,16 +171,23 @@ export function useCurriculumHangulQuery(type?: string) {
   });
 }
 
-/** 提交谚文练习结果并回写画像 (Hono RPC) */
+/** 提交谚文练习结果并回写画像。 */
 export function useHangulPracticeMutation(userId = DEFAULT_USER_ID) {
-  const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
+  const onSuccess = useDrillUpdates(userId);
 
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (payload: {
       hangulId: string;
       isCorrect: boolean;
+      requestId?: string;
       scriptType?: HangulScriptType;
     }) => {
+      if (local) return recordDrill('ko', {
+        itemId: payload.hangulId, scriptType: payload.scriptType ?? 'CONSONANT',
+        requestId: payload.requestId ?? crypto.randomUUID(), isCorrect: payload.isCorrect,
+      });
       // R09c：回写失败直接抛出，不伪装成功；调用方统计失败并在战报中如实说明
       let res: { ok: boolean; status: number; json: () => Promise<unknown> };
       try {
@@ -172,9 +209,7 @@ export function useHangulPracticeMutation(userId = DEFAULT_USER_ID) {
       }
       return (await res.json()) as { success: boolean };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE });
-    },
+    onSuccess,
   });
 }
 
@@ -192,10 +227,13 @@ export type KanaWordItem = {
   sourceLabel: string;
 };
 
-/** 调用 Gateway learning.content 生成假名单词（听写/词义巩固，系统随机出题）。 */
+/** 从本地词典抽取假名单词，供听写或词义巩固。 */
 export function useGenerateKanaWordsMutation(userId = DEFAULT_USER_ID) {
+  const local = usesLocalReview(userId);
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (payload?: { count?: number; script?: 'HIRAGANA' | 'KATAKANA' }) => {
+      if (local) return kanaWords(payload?.count || 8, payload?.script);
       const res = await apiClient.api.learning.content[':userId'].$post({
         param: { userId },
         json: {
@@ -226,8 +264,11 @@ export interface HangulWordItem {
 
 /** 调用 Gateway learning.content 生成韩语单词（词池=已安装韩语词典包，未安装抛错由 UI 显式引导）。 */
 export function useGenerateHangulWordsMutation(userId = DEFAULT_USER_ID) {
+  const local = usesLocalReview(userId);
   return useMutation({
+    ...(local ? curriculumOptions : {}),
     mutationFn: async (payload?: { count?: number }) => {
+      if (local) return hangulWords(payload?.count || 8);
       const res = await apiClient.api.learning.content[':userId'].$post({
         param: { userId },
         json: {

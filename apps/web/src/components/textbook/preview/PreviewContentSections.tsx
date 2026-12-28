@@ -29,7 +29,7 @@ export function PreviewMaterial({ text }: { text: string }) {
 
 export function PreviewVocabulary({ content, showTranslation, language, explain, scope = {}, temporary = true }: Props & { scope?: VocabularyScope; temporary?: boolean }) {
   const query = useVocabularyQuery(language, scope, !temporary);
-  const collect = useCollectVocabularyMutation();
+  const collect = useCollectVocabularyMutation(language);
   return <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{content.vocabulary.map(word => {
     const saved = query.data?.find(entry => entry.id === word.vocabularyId)?.collected ?? false;
     return <article key={word.id} className={panel}>

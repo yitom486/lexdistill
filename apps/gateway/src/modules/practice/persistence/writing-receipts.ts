@@ -2,10 +2,12 @@ import { QuizGradingResultSchema, type QuizGradingResult, type TargetLanguageCod
 import type { MistakeEntry } from '@lexdistill/learner-core';
 import { fingerprintCanonical } from '@lexdistill/storage-sqlite';
 import { BusinessError } from '@lexdistill/shared';
+import type { DesktopStudy } from '../../../infrastructure/desktop-study-plan.js';
 import type { RepoDeps } from '../../../infrastructure/persistence/repo-context.js';
 
 type Row = { fingerprint: string; grade_json: string | null; completed: number };
-type Grader = { skillId: string; modelId: string; gradedAt: string; rubricVersion: 'textbook-grade-v1' };
+export type WritingInput = Readonly<Record<string, string | undefined>> & { questionId: string; userSubmission: string };
+export type Grader = { skillId: string; modelId: string; gradedAt: string; rubricVersion: 'textbook-grade-v1' };
 type GradeContext = {
   user_id: string; request_id: string; language: string; skill_id: string;
   graded_at: string; model_id: string; rubric_version: string; integrity_hash: string;
@@ -35,6 +37,7 @@ export class WritingReceipts {
   constructor(
     private readonly sqlite: RepoDeps['sqlite'],
     private readonly insertMistake: (mistake: MistakeEntry, language: string) => void,
+    private readonly native?: (userId: string) => DesktopStudy['grading'] | undefined,
   ) {}
 
   // Expose only the metadata needed for practice history. Never export an answer or feedback.
@@ -54,7 +57,9 @@ export class WritingReceipts {
     });
   }
 
-  forSubmission(userId: string, requestId: string, language: string, input: unknown) {
+  forSubmission(userId: string, requestId: string, language: TargetLanguageCode, input: WritingInput) {
+    const bridge = this.native?.(userId);
+    if (bridge) return bridge.writing(requestId, language, input);
     const { sqlite } = this;
     const fingerprint = fingerprintCanonical({ language, input });
     const key = [userId, requestId, fingerprint] as const;

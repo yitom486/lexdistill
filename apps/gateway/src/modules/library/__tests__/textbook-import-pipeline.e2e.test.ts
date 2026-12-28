@@ -73,7 +73,7 @@ describe('教材简单内容工具 → 实际 SQLite → 查询回执', () => {
     function requiredExercise() { return { items: [{ type: 'CHOICE', prompt: '方向助词？', options: ['へ', 'を'], answer: 'へ', difficultyTier: 1, difficultyReason: '单一助词识别' }] }; }
     const result = await env.repo.executeTextbookPipeline({ userId: 'owner', documentId: 'book', title: '发音', tocEntries: [{ id: 'intro', title: '发音', level: 'section', startPage: 1 }, { id: 'child', parentId: 'intro', title: '小目录', level: 'section', startPage: 1 }], lessonJobs: [{ lessonId: 'intro', text: '长音' }], poolSize: 1, modelRetries: 0, ...harness.extra });
     expect(result.ok && result.value.allLessonsReady).toBe(true);
-    const slots = await env.repo.listTextbookLessonSlots('book'); expect(slots.ok && slots.value.map(item => item.lessonId)).toEqual(['intro']);
+    const slots = await env.repo.listTextbookLessonSlots('book', 'owner'); expect(slots.ok && slots.value.map(item => item.lessonId)).toEqual(['intro']);
     expect(harness.driver.asks[0]).toContain('  - 小目录');
   });
   it('多个内容批次追加顺序、完全相同的重试不重复写，跨用户和章节写入被拒绝', async () => {

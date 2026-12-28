@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { detectTauri } from '../platform/capabilities.js';
 import { LoaderCircle } from 'lucide-react';
 import { Button } from './ui/button.js';
 import {
@@ -33,12 +33,13 @@ interface AnkiTemplateWorkbenchProps {
 /**
  * 卡片模板工作台（设置页入口）：容器只做状态编排与领域命令，
  * 编辑列与预览列为纯展示子组件。
- * 左：模板编辑器（字段菜单点插 + 校验）＋右：实时预览（Gateway 渲染，沙箱 iframe，模板 JS 永不执行）。
+ * 左：模板编辑器（字段菜单点插 + 校验）＋右：实时预览（桌面本地或 Gateway 渲染，沙箱 iframe，模板 JS 永不执行）。
  * 保存/恢复走领域命令；同一渲染链路供 flashcards.render Tool 复用。
  */
 export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbenchProps) {
   const isConnected = useGatewayStore((s) => s.isConnected);
-  const formatsQuery = useCardFormatsQuery(open);
+  const available = detectTauri() || isConnected;
+  const formatsQuery = useCardFormatsQuery(open && available);
   const formats = useMemo(() => formatsQuery.data?.formats ?? [], [formatsQuery.data]);
   const saveFormat = useSaveCardFormatMutation();
   const resetFormat = useResetCardFormatMutation();
@@ -76,7 +77,8 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
 
   // 草稿变更防抖预览（只渲染不入库）。
   useEffect(() => {
-    if (!open || !selected) return;
+    preview.reset();
+    if (!open || !available || !selected || !loadedKey) return;
     let fields: Record<string, string>;
     try {
       const parsed: unknown = JSON.parse(fieldsJson);
@@ -100,7 +102,7 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
     }, 500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, fieldsJson, front, back, css, name, selectedId]);
+  }, [open, available, loadedKey, fieldsJson, front, back, css, name, selectedId]);
 
   const setByField = (field: TemplateEditorField, value: string) => {
     if (field === 'fields') setFieldsJson(value);
@@ -138,36 +140,31 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
       }
       fields = parsed as Record<string, string>;
     } catch {
-      toast.error('字段映射 JSON 不正确，无法保存。');
+      setFieldsError('字段映射 JSON 不正确，无法保存。');
       return;
     }
     sound.playClick();
+    resetFormat.reset();
     saveFormat.mutate(
       { ...selected, name: name.trim() || selected.name, fields, frontTemplate: front, backTemplate: back, css },
-      {
-        onSuccess: (r) => {
-          applyFormat(r.format);
-          toast.success(`模板已保存：${r.format.name}`);
-        },
-        onError: (e) => toast.error(e instanceof Error ? e.message : '模板保存失败。'),
-      }
+      { onSuccess: (r) => applyFormat(r.format) }
     );
   };
 
   const handleReset = () => {
     if (!selected) return;
     sound.playClick();
-    resetFormat.mutate(selected.id, {
-      onSuccess: (r) => {
-        applyFormat(r.format);
-        toast.success('已恢复内置模板。');
-      },
-      onError: (e) => toast.error(e instanceof Error ? e.message : '恢复内置模板失败。'),
-    });
+    saveFormat.reset();
+    resetFormat.mutate(selected, { onSuccess: (r) => applyFormat(r.format) });
   };
 
-  const previewDoc = preview.data
-    ? `<!doctype html><html><head><meta charset="utf-8"><style>${preview.data.format.css}</style></head><body><div class="card">${preview.data.rendered.frontHtml}</div><div class="card" style="margin-top:12px">${preview.data.rendered.backHtml}</div></body></html>`
+  const writeError = saveFormat.error ?? resetFormat.error;
+  const clearFeedback = () => {
+    if (!saveFormat.isPending) saveFormat.reset();
+    if (!resetFormat.isPending) resetFormat.reset();
+  };
+  const previewDoc = preview.data && !fieldsError
+    ? `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>${preview.data.format.css}</style></head><body><div class="card">${preview.data.rendered.frontHtml}</div><div class="card" style="margin-top:12px">${preview.data.rendered.backHtml}</div></body></html>`
     : '';
 
   return (
@@ -179,7 +176,7 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
             字段模板决定 Anki 字段内容（单大括号），正反面模板决定卡片呈现（双大括号）。保存前右侧实时预览，所见即导出所得。
           </DialogDescription>
         </DialogHeader>
-        {!isConnected ? (
+        {!available ? (
           <p className="text-xs text-ink-stone-500">网关未连接，模板工作台需要网关渲染支持。</p>
         ) : formatsQuery.isLoading ? (
           <p className="flex items-center gap-2 text-xs text-ink-stone-500">
@@ -187,7 +184,7 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
           </p>
         ) : formatsQuery.isError ? (
           <div className="text-xs text-ink-stone-500 space-y-2">
-            <p>模板列表读取失败，请检查网关后重试。</p>
+            <p>模板列表读取失败。{formatsQuery.error.message}</p>
             <Button type="button" size="sm" variant="outline" onClick={() => void formatsQuery.refetch()} className="gap-1 text-xs">
               重新读取
             </Button>
@@ -196,32 +193,37 @@ export function AnkiTemplateWorkbench({ open, onOpenChange }: AnkiTemplateWorkbe
           <p className="text-xs text-ink-stone-500">暂无可用模板。</p>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            <AnkiTemplateEditor
-              formats={formats}
-              selectedId={selected.id}
-              onSelectId={setSelectedId}
-              selectedName={selected.name}
-              name={name}
-              onNameChange={setName}
-              fieldsJson={fieldsJson}
-              onFieldsChange={setFieldsJson}
-              fieldsError={fieldsError}
-              front={front}
-              onFrontChange={setFront}
-              frontRef={frontRef}
-              back={back}
-              onBackChange={setBack}
-              css={css}
-              onCssChange={setCss}
-              onAreaFocus={(_field, area) => {
-                lastAreaRef.current = area;
-              }}
-              onInsertMarker={insertMarker}
-              onSave={handleSave}
-              onReset={handleReset}
-              savePending={saveFormat.isPending}
-              resetPending={resetFormat.isPending}
-            />
+            <div onChangeCapture={clearFeedback} className="min-w-0 space-y-2">
+              <AnkiTemplateEditor
+                formats={formats}
+                selectedId={selected.id}
+                onSelectId={id => { clearFeedback(); setSelectedId(id); }}
+                selectedName={selected.name}
+                name={name}
+                onNameChange={setName}
+                fieldsJson={fieldsJson}
+                onFieldsChange={setFieldsJson}
+                fieldsError={fieldsError}
+                front={front}
+                onFrontChange={setFront}
+                frontRef={frontRef}
+                back={back}
+                onBackChange={setBack}
+                css={css}
+                onCssChange={setCss}
+                onAreaFocus={(_field, area) => {
+                  lastAreaRef.current = area;
+                }}
+                onInsertMarker={insertMarker}
+                onSave={handleSave}
+                onReset={handleReset}
+                savePending={saveFormat.isPending}
+                resetPending={resetFormat.isPending}
+              />
+              {writeError && <p role="alert" className="text-sm text-ink">{writeError.message}</p>}
+              {saveFormat.isSuccess && <p role="status" className="text-sm text-ink">模板已保存</p>}
+              {resetFormat.isSuccess && <p role="status" className="text-sm text-ink">已恢复内置模板</p>}
+            </div>
             <AnkiTemplatePreview
               sampleHeadword={SAMPLE_ENTRY.headword}
               previewPending={preview.isPending}

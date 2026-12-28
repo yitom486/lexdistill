@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { logger } from '@lexdistill/shared';
-import { TocEntrySchema } from '@lexdistill/document-model';
+import { TocEntrySchema, planTextbookTasks } from '@lexdistill/document-model';
 import { apiClient, GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { GatewayRequestError, readGatewayUserMessage } from '../lib/gateway-error.js';
 import { tocCandidatesFromEntries, type TocRecognitionCandidate } from '../lib/toc-recognition.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { textbookRequest } from '../platform/textbook-request.js';
 import { fetchPdfGateway } from './textbook-gateway.js';
 
 export interface RawDocumentSummary {
@@ -48,23 +50,65 @@ const LessonSlotsResponseSchema = z.object({ slots: z.array(z.object({
   tocEntries: z.array(TocEntrySchema).min(1).optional(),
 })) });
 
+async function gatewaySlots(userId: string, documentId: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetchPdfGateway(
+    `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-lessons/${encodeURIComponent(documentId)}`,
+    { signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) }
+  );
+  const payload: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new GatewayRequestError(readGatewayUserMessage(payload, '教材目录读取失败，请重试'));
+  return payload;
+}
+
 export function useTextbookLessonSlotsQuery(documentId: string | undefined, userId = DEFAULT_USER_ID) {
+  const local = usesLocalReview(userId);
   return useQuery<TextbookLessonSlotItem[]>({
+    ...(local && { networkMode: 'always', retry: false } as const),
     queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, documentId ?? '', 'slots'],
     enabled: Boolean(documentId),
     queryFn: async ({ signal }) => {
       if (!documentId) return [];
-      const res = await fetchPdfGateway(
-        `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-lessons/${encodeURIComponent(documentId)}`,
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) }
-      );
-      const payload: unknown = await res.json().catch(() => null);
-      if (!res.ok) throw new GatewayRequestError(readGatewayUserMessage(payload, '教材目录读取失败，请重试'));
+      const payload = local
+        ? await textbookRequest({ kind: 'slots', documentId })
+        : await gatewaySlots(userId, documentId, signal);
       const parsed = LessonSlotsResponseSchema.safeParse(payload);
-      if (!parsed.success) throw new GatewayRequestError('教材目录数据不完整，请重新检测');
+      if (!parsed.success || parsed.data.slots.some(slot => slot.documentId !== documentId)) {
+        throw new GatewayRequestError('教材目录与当前文档不符或数据不完整，请重新检测');
+      }
       return parsed.data.slots.map(({ tocEntries, ...slot }) => ({ ...slot, ...(tocEntries ? { tocEntries } : {}) }));
     },
     staleTime: 1000 * 60 * 2,
+  });
+}
+
+const progressTask = z.object({
+  lessonId: z.string().min(1), title: z.string().min(1), status: z.enum(['pending', 'ready', 'failed']),
+  startPage: z.number().int().positive().nullable(), endPage: z.number().int().positive().nullable(),
+}).strict();
+type ProgressTask = Pick<TextbookLessonSlotItem, 'lessonId' | 'title' | 'startPage' | 'endPage' | 'status'>;
+
+export function useTextbookProgressQuery(documentId: string, userId: string, jobId: string) {
+  const local = usesLocalReview(userId);
+  return useQuery<ProgressTask[]>({
+    ...(local && { networkMode: 'always', retry: false } as const),
+    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, documentId, 'progress', jobId],
+    enabled: !!documentId && !!jobId,
+    queryFn: async ({ signal }) => {
+      if (local) {
+        const result = z.object({documentId: z.literal(documentId), tasks: progressTask.array()}).strict()
+          .safeParse(await textbookRequest({kind:'importProgress',documentId}));
+        if (!result.success || new Set(result.data.tasks.map(t => t.lessonId)).size !== result.data.tasks.length) {
+          throw new GatewayRequestError('章节进度与当前教材不符或数据不完整。');
+        }
+        return result.data.tasks;
+      }
+      const { slots } = LessonSlotsResponseSchema.parse(await gatewaySlots(userId, documentId, signal));
+      if (slots.some(row => row.documentId !== documentId)) throw new GatewayRequestError('章节进度与当前教材不符。');
+      if (!slots.length) return [];
+      const tasks = planTextbookTasks(slots.map(slot => ({ ...slot, id:slot.lessonId, level:slot.kind })));
+      if (!tasks.ok) throw tasks.error;
+      return tasks.value.map(t => t.root);
+    },
   });
 }
 

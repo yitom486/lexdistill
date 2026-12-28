@@ -7,8 +7,8 @@ export function modelHost(server: GatewayDeps['server'], signal: AbortSignal,
   importAdapter?: GatewayDeps['pdfImportAdapter']): AssessmentModelHost {
   return {
     signal,
-    async select({ runtimeId, modelId, effort }: AssessmentModel) {
-      const options = await server.getRuntimeOptions(runtimeId, modelId);
+    async select({ runtimeId, modelId, effort }: AssessmentModel,setup=signal) {
+      const options = await server.getRuntimeOptions(runtimeId, modelId,setup);
       if (options.error || !options.models.some(m => m.value === modelId)) {
         throw new BusinessError('E_ASSESSMENT_MODEL', '无法确认所选模型可用，请检查运行时与模型。', 'VALIDATION');
       }

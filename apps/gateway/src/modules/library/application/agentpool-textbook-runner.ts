@@ -15,7 +15,7 @@ import { readChapterImages } from './pdf-import/chapter-images.js';
 import type { AgentPoolLease } from '@lexdistill/agent-runtime';
 import type { TextbookLessonStage, TextbookModelActivity } from '@lexdistill/document-model';
 import type { AgentPoolDriver } from '@lexdistill/agent-runtime';
-import { AcpChapterDriver } from '../../../infrastructure/acp/chapter-driver.js';
+import { AcpChapterDriver, type ChapterConfig } from '../../../infrastructure/acp/chapter-driver.js';
 import { TextbookMcpRegistry } from '../mcp/textbook-mcp-server.js';
 import type { McpChapterScope } from '../mcp/textbook-mcp-scope.js';
 import { buildLessonExtractionPrompt } from './prompts/lesson-extraction-prompt.js';
@@ -25,6 +25,7 @@ import type { CommitLessonKnowledgeOutput } from '../ports.js';
 
 export interface AgentpoolRunInput {
   registry: TextbookMcpRegistry;
+  openChapterDriver?: ((config:ChapterConfig)=>Promise<AgentPoolDriver>) | undefined;
   gatewayBaseUrl: string;
   userId: string;
   documentId: string;
@@ -84,7 +85,7 @@ export interface AgentpoolBoot {
 
 type AgentpoolBootInput = Pick<AgentpoolRunInput,
   'registry' | 'gatewayBaseUrl' | 'userId' | 'documentId' | 'workingDirectory' |
-  'model' | 'effort' | 'runtimeId'> & {
+  'model' | 'effort' | 'runtimeId' | 'openChapterDriver'> & {
   driver?: AgentPoolDriver;
 };
 
@@ -95,7 +96,8 @@ type AgentpoolBootInput = Pick<AgentpoolRunInput,
 export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCount: number): Promise<AgentpoolBoot> {
   const { taskToken, workerPaths } = input.registry.createTask(input.userId, input.documentId, workerCount);
   try {
-    const driver = input.driver ?? (await AcpChapterDriver.open({
+    const open=input.openChapterDriver??AcpChapterDriver.open;
+    const driver = input.driver ?? (await open({
       cwd: input.workingDirectory,
       ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
       ...(input.model ? { model: input.model } : {}),
@@ -114,13 +116,16 @@ export async function bootAgentpoolChapters(input: AgentpoolBootInput, workerCou
   }
 }
 
-// A terminal rate limit applies to this import only. Already dispatched turns own their receipts.
+// Stop new work on a rate limit, failed read or uncertain write. Already
+// dispatched turns still own their receipts and finish before the pool closes.
 class ChapterDispatch {
   leaseError?: BusinessError;
   blocked?: BusinessError;
 
   observe(error: BusinessError) {
-    if (error.code === 'E_ACP_RATE_LIMIT') this.blocked ??= error;
+    if (error.code === 'E_ACP_RATE_LIMIT' || error.code === 'E_ACP_PROVIDER_FAILED') this.blocked ??= error;
+    if (error.code === 'E_TEXTBOOK_READ' && this.blocked?.code !== 'E_LESSON_UNCONFIRMED') this.blocked = error;
+    if (error.code === 'E_LESSON_UNCONFIRMED') this.blocked = error;
   }
 
   check() {
@@ -161,6 +166,7 @@ export async function runAgentpoolWorkers(input: AgentpoolRunInput, boot: Agentp
     for (let index = 0; index < input.jobs.length; index++) {
       if (!attempted[index]) input.fail(input.jobs[index]!.lessonId, dispatch.blocked ?? dispatch.leaseError ?? new BusinessError('E_AGENTPOOL_LEASE', '无可用会话执行本章', 'AGENT_RUNTIME'));
     }
+    if (dispatch.blocked?.code === 'E_LESSON_UNCONFIRMED' || dispatch.blocked?.code === 'E_TEXTBOOK_READ') throw dispatch.blocked;
   } finally {
     input.signal.removeEventListener('abort', abortAll);
     abortAll();
@@ -331,6 +337,17 @@ async function runChapter(
       input.monitor?.record('model', 'retry', { message: lastError?.userMessage ?? '应用发起新轮重试', code: lastError?.code ?? 'E_RETRY' },
         { nodeId: job.lessonId, sessionId, attemptId: scope.assignment.assignmentId });
     }
+    // A read failure must surface before the first tool call, request claim or paid turn.
+    if (input.importTaskId) {
+      const prepared = await scope.submission.prepare();
+      if (!prepared.ok || input.signal.aborted || dispatch.blocked) {
+        scope.revoke();
+        if (!prepared.ok) dispatch.observe(prepared.error);
+        dispatch.check();
+        if (!prepared.ok) throw prepared.error;
+        return;
+      }
+    }
     await input.onChapterScope?.(scope, job, attempt);
     if (input.signal.aborted || dispatch.blocked) {
       scope.revoke();
@@ -342,6 +359,22 @@ async function runChapter(
       [...(inventory ? ['inventory_pages'] : []), ...(job.reader ? TEXTBOOK_MCP_READ_TOOLS : ['inspect_saved_content']), ...TEXTBOOK_MCP_WRITE_TOOLS],
       lastError ? `${lastError.userMessage}${lastError.category === 'VALIDATION' && lastError.internalDetails ? `\n具体校验问题：${JSON.stringify(lastError.internalDetails)}` : ''}` : undefined,
     )}\n\n${EXTRACTION_CLOSING}`;
+    if (driver.prepare) {
+      try {
+        await driver.prepare(lease, prompt, pages, input.signal);
+      } catch(cause) {
+        scope.revoke();
+        const error = chapterFailure(cause);
+        dispatch.observe(error);
+        if(!input.signal.aborted) input.fail(job.lessonId,error);
+        return 'retire';
+      }
+      if (input.signal.aborted || dispatch.blocked) {
+        scope.revoke();
+        dispatch.check();
+        return;
+      }
+    }
     repairBuffer = undefined;
     const request = input.importTaskId ? {
       userId: input.userId, documentId: input.documentId, chapterId: job.lessonId,
@@ -494,6 +527,12 @@ async function runChapter(
         }
         lastError = saved.error;
       }
+    }
+    // The host may already have committed. Never settle or redispatch this
+    // attempt until the authoritative checkpoint has been read again.
+    if (lastError.code === 'E_LESSON_UNCONFIRMED') {
+      dispatch.observe(lastError);
+      throw lastError;
     }
     await settle();
     if (lastError.category !== 'VALIDATION' || !lastError.retryable) break;

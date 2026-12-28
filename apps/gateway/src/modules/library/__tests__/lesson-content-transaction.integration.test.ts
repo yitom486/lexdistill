@@ -200,7 +200,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
         expect(result.ok).toBe(false);
         for (const table of ['textbook_knowledge', 'textbook_vocabulary', 'global_vocabulary', 'textbook_fts'])
           expect(db.query(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
-        const stats = await env.repo.getTextbookAssetStats('book'); expect(stats.ok && stats.value.readyLessons).toBe(0);
+        const stats = await env.repo.getTextbookAssetStats('book', 'owner'); expect(stats.ok && stats.value.readyLessons).toBe(0);
         db.run('DROP TRIGGER reject_ready');
       }
       return result;
@@ -250,7 +250,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
     const result = await env.repo.executeTextbookPipeline({ ...input(), ...harness.extra });
     expect(result.ok && result.value.failedLessons).toBe(1);
     expect(env.repo.getRawDb().query('SELECT count(*) AS n FROM global_vocabulary').get()).toEqual({ n: 0 });
-    const stats = await env.repo.getTextbookAssetStats('book'); expect(stats.ok && stats.value.readyLessons).toBe(0);
+    const stats = await env.repo.getTextbookAssetStats('book', 'owner'); expect(stats.ok && stats.value.readyLessons).toBe(0);
   });
 
   it('同一调用幂等且不接受冲突内容；只查询不能算本轮提交，关闭 AI 练习不能绕过', async () => {
@@ -294,7 +294,7 @@ describe('agentpool 课程 CRUD 暂存与整课事务', () => {
     const result = await env.repo.executeTextbookPipeline({ ...input(), forceOverwrite: true, ...harnessInjection(env.repo, failing).extra });
     expect(result.ok && result.value.allLessonsReady).toBe(false);
     expect(db.query('SELECT * FROM textbook_articles').all()).toEqual(snapshot);
-    const stats = await env.repo.getTextbookAssetStats('book'); expect(stats.ok && stats.value.readyLessons).toBe(1);
+    const stats = await env.repo.getTextbookAssetStats('book', 'owner'); expect(stats.ok && stats.value.readyLessons).toBe(1);
     const success = new Map<string, ChapterScript>([['a', async (scope) => {
       expect(items(await scope.submission.execute('articles', { action: 'read' }, 'rpc-s1'))).toEqual([]);
       expect((await scope.submission.execute('articles', { items: [{ text: '新版本正文' }] }, 'rpc-s2')).ok).toBe(true);

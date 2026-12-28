@@ -3,15 +3,41 @@
 use super::{
     Error, Schedule,
     cards::{Language, reader},
-    changed, timestamp,
+    changed, timestamp, writer,
 };
 use lexdistill_core::fsrs::Card;
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use std::{fs, io, path::Path, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrepareError {
+    #[error("{0}")]
+    Lesson(&'static str),
+    #[error("{0}")]
+    Checkpoint(&'static str),
+    #[error("{0}")]
+    Outline(&'static str),
+    #[error("{0}")]
+    Placement(String),
+    #[error("{0}")]
+    TextImport(&'static str),
+    #[error("lesson has no eligible questions")]
+    EmptyLesson,
+    #[error("invalid question file")]
+    QuestionFormat,
+    #[error("invalid question CSV headers")]
+    QuestionHeader,
+    #[error("invalid number of questions")]
+    QuestionCount,
+    #[error("duplicate excerpt")]
+    DuplicateExcerpt,
+    #[error("material already used")]
+    KnownMaterial,
+    #[error("submission does not match the saved paper or receipt")]
+    BankAnswer,
+    #[error("saved audio unavailable or invalid")]
+    SavedAudio,
     #[error("unexpected migration history")]
     Version,
     #[error("invalid catalog")]
@@ -27,7 +53,24 @@ pub enum PrepareError {
 #[derive(Deserialize)]
 pub struct Catalog {
     migrations: Vec<Migration>,
+    pub(super) evidence: super::evidence::Resources,
+    pub(super) assembly: serde_json::Value,
+    pub(super) gates: std::collections::HashMap<String, super::notebook::Gate>,
+    pub(super) planning: super::planning::Resources,
+    pub(super) wordlists: super::wordlists::Wordlists,
     starters: Starters,
+    pub(super) curriculum: super::curriculum::Curriculum,
+    pub(super) morphology: lexdistill_core::morphology::Rules,
+    #[serde(default, rename = "cardFormats")]
+    pub(super) card_formats: Vec<super::card_formats::Format>,
+    #[cfg(feature = "apkg")]
+    #[serde(default, rename = "apkgMarkers")]
+    pub(super) apkg_markers: std::collections::HashMap<String, String>,
+    pub(super) pitch: Vec<super::pitch::Entry>,
+    #[serde(default, rename = "dictionaryLabels")]
+    pub(super) dictionary_labels:
+        std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+    pub(super) dictionaries: Vec<super::dictionary_packages::Manifest>,
 }
 #[derive(Deserialize)]
 struct Migration {
@@ -56,6 +99,35 @@ struct Seed {
 }
 
 impl Catalog {
+    pub(super) fn checked_write<T>(
+        &self,
+        path: &Path,
+        user: &str,
+        op: impl FnOnce(&Transaction<'_>) -> Result<T, Error>,
+    ) -> Result<T, PrepareError> {
+        self.checked_transaction(path, user, |tx| Ok(op(tx)?))
+    }
+
+    pub(super) fn checked_transaction<T>(
+        &self,
+        path: &Path,
+        user: &str,
+        op: impl FnOnce(&Transaction<'_>) -> Result<T, PrepareError>,
+    ) -> Result<T, PrepareError> {
+        if user.trim().is_empty() || user.encode_utf16().count() > 64 {
+            return Err(Error::Invalid.into());
+        }
+        if !std::fs::symlink_metadata(path)?.is_file() {
+            return Err(PrepareError::Version);
+        }
+        let mut db = writer(path)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.check(&tx)?;
+        let result = op(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Only pass embedded build output. Never accept SQL from the UI.
     pub fn decode(bytes: &[u8]) -> Result<Self, PrepareError> {
         let catalog: Self = serde_json::from_slice(bytes).map_err(|_| PrepareError::Catalog)?;
@@ -70,7 +142,7 @@ impl Catalog {
         }
         Ok(catalog)
     }
-    fn check(&self, db: &Connection) -> Result<(), PrepareError> {
+    pub(super) fn check(&self, db: &Connection) -> Result<(), PrepareError> {
         let mut q = db
             .prepare("SELECT version,name FROM schema_migrations ORDER BY version")
             .map_err(|_| PrepareError::Version)?;
@@ -86,19 +158,42 @@ impl Catalog {
         }
         Ok(())
     }
-    fn seed(
+    fn missing_starters(
+        &self,
+        db: &Connection,
+        user: &str,
+        language: Language,
+    ) -> rusqlite::Result<&[Seed]> {
+        let seeds = match language {
+            Language::Ja => &self.starters.ja,
+            Language::En => &self.starters.en,
+            Language::Ko => return Ok(&[]),
+        };
+        if matches!(user, "student_web_01" | "default_user") && empty(db, user, language)? {
+            Ok(seeds)
+        } else {
+            Ok(&[])
+        }
+    }
+
+    pub(super) fn starter_due(
+        &self,
+        db: &Connection,
+        user: &str,
+        language: Language,
+    ) -> rusqlite::Result<u32> {
+        Ok(self.missing_starters(db, user, language)?.len().min(200) as u32)
+    }
+
+    pub(super) fn seed(
         &self,
         db: &Connection,
         user: &str,
         language: Language,
         now: i64,
     ) -> Result<(), PrepareError> {
-        let seeds = match language {
-            Language::Ja => &self.starters.ja,
-            Language::En => &self.starters.en,
-            Language::Ko => return Ok(()),
-        };
-        if !matches!(user, "student_web_01" | "default_user") || !empty(db, user, language)? {
+        let seeds = self.missing_starters(db, user, language)?;
+        if seeds.is_empty() {
             return Ok(());
         }
         let state = serde_json::to_string(&Schedule::from_card(Card::new(now))?)
@@ -150,6 +245,8 @@ impl Catalog {
                 params![m.version, m.name, applied],
             )?;
         }
+        self.wordlists.seed(&tx, &applied)?;
+        self.seed_readings(&tx, &applied)?;
         for language in [Language::En, Language::Ja] {
             self.seed(&tx, user, language, now)?;
         }
@@ -163,7 +260,7 @@ impl Catalog {
         }
     }
 
-    fn checked_reader(&self, path: &Path) -> Result<Connection, PrepareError> {
+    pub(super) fn checked_reader(&self, path: &Path) -> Result<Connection, PrepareError> {
         if !fs::symlink_metadata(path)?.is_file() {
             return Err(PrepareError::Version);
         }

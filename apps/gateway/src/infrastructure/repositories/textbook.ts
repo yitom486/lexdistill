@@ -10,16 +10,31 @@ import {
   textbookExerciseHistory,
 } from '@lexdistill/storage-sqlite';
 import type { TextbookGradeAudit } from '@lexdistill/learner-core';
+import type { DesktopStudy } from '../desktop-study-plan.js';
+import type { VerifiedLayout } from '../desktop-printed.js';
 import type { RepoDeps } from '../persistence/repo-context.js';
 
 import { runCommand } from './command.js';
 
-export function createTextbookRepository(deps: RepoDeps) {
+export function createTextbookRepository(
+  deps: RepoDeps,
+  native: (userId: string) => DesktopStudy['printed'] | undefined
+) {
   return {
     readPrintedContext(userId: string, ref: PrintedRef) {
+      const bridge = native(userId);
+      if (bridge) return bridge.read(ref);
       return runCommand(() => readPrintedContext(deps.db, userId, ref));
     },
-    confirmPrintedKey(userId: string, ref: PrintedRef, basis: string, key: PrintedKey) {
+    confirmPrintedKey(
+      userId: string,
+      ref: PrintedRef,
+      basis: string,
+      key: PrintedKey,
+      layout: VerifiedLayout
+    ) {
+      const bridge = native(userId);
+      if (bridge) return bridge.confirm(ref, basis, key, layout);
       return runCommand(() => confirmPrintedKey(deps.db, userId, ref, basis, key));
     },
     prepareTextbookAttempt(userId: string, input: SubmitTextbookExercise) {

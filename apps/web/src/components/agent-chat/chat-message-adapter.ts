@@ -21,18 +21,16 @@ export function adaptLexMessagesToYitom(
 } {
   const messages: YitomChatMessage[] = [];
   let pendingPermission: AgentApprovalPending | null = null;
-  const now = Date.now();
-
-  for (let i = 0; i < lexMessages.length; i++) {
-    const m = lexMessages[i];
-    if (!m) continue;
+  for (const m of lexMessages) {
+    // chat-ui omits the clock for undated messages.
+    const createdAt = m.createdAt ?? 0;
 
     if (m.role === 'user') {
       messages.push({
         id: m.id,
         role: 'user',
         text: stripTranscriptNoise(m.text),
-        createdAt: now - (lexMessages.length - i) * 1000,
+        createdAt,
       });
       continue;
     }
@@ -42,7 +40,7 @@ export function adaptLexMessagesToYitom(
         id: m.id,
         role: 'system',
         text: m.text,
-        createdAt: now - (lexMessages.length - i) * 1000,
+        createdAt,
       });
       continue;
     }
@@ -73,14 +71,13 @@ export function adaptLexMessagesToYitom(
           id: m.id,
           role: 'system',
           text: `[审批结果] ${m.approval.action}：${statusText}`,
-          createdAt: now - (lexMessages.length - i) * 1000,
+          createdAt,
         });
       }
       continue;
     }
 
     // assistant 消息拆解为 thought -> tools -> agent
-    const baseTime = now - (lexMessages.length - i) * 1000;
 
     // 1. 思考过程 (thought)
     if (m.reasoning && m.reasoning.trim()) {
@@ -89,7 +86,7 @@ export function adaptLexMessagesToYitom(
         role: 'thought',
         text: m.reasoning.trim(),
         streaming: Boolean(m.streaming && !m.text.trim()),
-        createdAt: baseTime,
+        createdAt,
       });
     }
 
@@ -108,7 +105,7 @@ export function adaptLexMessagesToYitom(
               ? call.arguments
               : JSON.stringify(call.arguments, null, 2),
           text: '',
-          createdAt: baseTime + 1,
+          createdAt,
         });
       }
     }
@@ -121,7 +118,7 @@ export function adaptLexMessagesToYitom(
         role: 'agent',
         text: m.text,
         streaming: Boolean(m.streaming),
-        createdAt: baseTime + 2,
+        createdAt,
       });
     }
   }

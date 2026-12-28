@@ -8,13 +8,14 @@ import {
   type Result,
   translateToBusinessError,
 } from '@lexdistill/shared';
-import type {
-  TextbookPipelineJobSnapshot,
-} from '@lexdistill/protocol';
+import type { TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
 import type { ContentRepository } from '../ports.js';
-import { planTextbookTasks } from '@lexdistill/document-model';
+import type { DesktopStudy } from '../../../infrastructure/desktop-study-plan.js';
+import { desktopOwner } from '../../../infrastructure/desktop-owner.js';
 import {
-  executeTextbookPipeline, textbookDocumentId,
+  executeTextbookPipeline,
+  textbookDocumentId,
+  prepareTextbookPlan,
   type TextbookPipelineInput,
 } from './textbook-pipeline.js';
 
@@ -23,6 +24,7 @@ export type StartPipelineJobInput = TextbookPipelineInput;
 interface RunningPipelineJob {
   snapshot: TextbookPipelineJobSnapshot;
   controller: AbortController;
+  lessonIds: string[];
   promise: Promise<void>;
   listeners: Set<(snapshot: TextbookPipelineJobSnapshot) => void>;
 }
@@ -38,15 +40,58 @@ interface RunningPipelineJob {
  */
 export class TextbookPipelineJobRegistry {
   private readonly jobs = new Map<string, RunningPipelineJob>();
+  private stopping = false;
+
+  public native?: DesktopStudy['importJobs'];
+
+  public async prepare(input: StartPipelineJobInput) {
+    if (!this.native || input.userId !== desktopOwner) return input;
+    const documentId = textbookDocumentId(input);
+    const preparedPlan = await this.native.plan(documentId, input.language ?? 'ja', input.tocEntries);
+    return { ...input, documentId, preparedPlan };
+  }
+
+  public async authorize(
+    userId: string,
+    jobId: string,
+    intent: 'read' | 'watch' | 'cancel',
+    snapshot = this.get(jobId)
+  ) {
+    const job = this.jobs.get(jobId);
+    if (
+      !job ||
+      !snapshot ||
+      job.snapshot.userId !== userId ||
+      snapshot.userId !== userId ||
+      snapshot.jobId !== jobId ||
+      snapshot.documentId !== job.snapshot.documentId
+    ) {
+      throw new BusinessError('E_NOT_FOUND', '未找到指定的提炼任务', 'LEARNER_STATE');
+    }
+    const abort =
+      this.native && userId === desktopOwner
+        ? await this.native.access(snapshot, job.lessonIds, intent)
+        : intent === 'cancel' && snapshot.status === 'running';
+    return { snapshot, abort };
+  }
 
   public start(
     repo: ContentRepository,
     input: StartPipelineJobInput
   ): Result<TextbookPipelineJobSnapshot, BusinessError> {
+    if (this.stopping) {
+      return err(
+        new BusinessError('E_PIPELINE_CLOSING', '正在关闭导入服务，请重新打开应用后继续。', 'TOOL_EXECUTION')
+      );
+    }
     // 0. 防重复提交：若同文档已有正在运行的任务，直接返回该任务快照
     const documentId = textbookDocumentId(input);
     for (const job of this.jobs.values()) {
-      if (job.snapshot.documentId === documentId && job.snapshot.userId === input.userId && job.snapshot.status === 'running') {
+      if (
+        job.snapshot.documentId === documentId &&
+        job.snapshot.userId === input.userId &&
+        job.snapshot.status === 'running'
+      ) {
         return ok({ ...job.snapshot, failedLessons: [...job.snapshot.failedLessons] });
       }
     }
@@ -54,9 +99,10 @@ export class TextbookPipelineJobRegistry {
     const jobId = generateId('pipejob');
     const traceId = input.traceId ?? generateId('import');
     const now = new Date().toISOString();
-    const planned = planTextbookTasks(input.tocEntries);
+    const planned = input.preparedPlan ? ok(input.preparedPlan) : prepareTextbookPlan(input.tocEntries);
     if (!planned.ok) return planned;
-    const totalLessons = planned.value.length;
+    const lessonIds = planned.value.tasks.map((task) => task.root.id);
+    const totalLessons = lessonIds.length;
 
     const snapshot: TextbookPipelineJobSnapshot = {
       jobId,
@@ -82,10 +128,13 @@ export class TextbookPipelineJobRegistry {
       snapshot,
       controller,
       listeners,
+      lessonIds,
       promise: this.runPipeline(repo, snapshot, controller.signal, {
         ...input,
+        preparedPlan: planned.value,
         documentId,
-        traceId, jobId,
+        traceId,
+        jobId,
       }),
     };
 
@@ -110,7 +159,7 @@ export class TextbookPipelineJobRegistry {
     return null;
   }
 
-  public cancel(jobId: string): Result<TextbookPipelineJobSnapshot, BusinessError> {
+  public async cancel(jobId: string): Promise<Result<TextbookPipelineJobSnapshot, BusinessError>> {
     const job = this.jobs.get(jobId);
     if (!job) {
       return err(new BusinessError('E_NOT_FOUND', '未找到指定的提炼任务', 'LEARNER_STATE'));
@@ -118,24 +167,21 @@ export class TextbookPipelineJobRegistry {
     if (job.snapshot.status !== 'running') {
       return ok({ ...job.snapshot, failedLessons: [...job.snapshot.failedLessons] });
     }
+    // Keep the document reserved until all leases and the final checkpoint settle.
     job.controller.abort();
-    job.snapshot.status = 'cancelled';
-    job.snapshot.finishedAt = new Date().toISOString();
-    this.broadcast(jobId);
+    await job.promise;
     return ok({ ...job.snapshot, failedLessons: [...job.snapshot.failedLessons] });
   }
 
   /** 网关退出先取消任务并等待原生批次/会话释放；检查点是已提交章节。 */
   public async shutdown(): Promise<void> {
+    this.stopping = true;
     const jobs = [...this.jobs.values()];
-    for (const job of jobs) if (job.snapshot.status === 'running') this.cancel(job.snapshot.jobId);
-    await Promise.allSettled(jobs.map(job => job.promise));
+    for (const job of jobs) if (job.snapshot.status === 'running') job.controller.abort();
+    await Promise.allSettled(jobs.map((job) => job.promise));
   }
 
-  public subscribe(
-    jobId: string,
-    listener: (snapshot: TextbookPipelineJobSnapshot) => void
-  ): () => void {
+  public subscribe(jobId: string, listener: (snapshot: TextbookPipelineJobSnapshot) => void): () => void {
     const job = this.jobs.get(jobId);
     if (!job) {
       return () => {};
@@ -183,18 +229,23 @@ export class TextbookPipelineJobRegistry {
           snapshot.currentLessonId = prog.lessonId;
           snapshot.currentStage = prog.stage;
           snapshot.lessonStages = { ...snapshot.lessonStages, [prog.lessonId]: prog.stage };
-          if (prog.modelActivity) snapshot.lessonActivities = { ...snapshot.lessonActivities, [prog.lessonId]: prog.modelActivity };
+          if (prog.modelActivity)
+            snapshot.lessonActivities = { ...snapshot.lessonActivities, [prog.lessonId]: prog.modelActivity };
           const currentEntry = input.tocEntries.find((e) => e.id === prog.lessonId);
           snapshot.currentLessonTitle = currentEntry?.title ?? prog.lessonId;
           snapshot.successfulLessons = prog.successfulCount ?? snapshot.successfulLessons;
           if (prog.error) {
-            snapshot.failedLessons.push({ lessonId: prog.lessonId, title: currentEntry?.title ?? prog.lessonId, error: prog.error });
+            snapshot.failedLessons.push({
+              lessonId: prog.lessonId,
+              title: currentEntry?.title ?? prog.lessonId,
+              error: prog.error,
+            });
           }
           this.broadcast(snapshot.jobId);
         },
       });
 
-      if (signal.aborted) {
+      if (!pipelineRes.ok && pipelineRes.error.code === 'E_CANCELLED' && signal.aborted) {
         snapshot.status = 'cancelled';
         snapshot.finishedAt = new Date().toISOString();
         this.broadcast(snapshot.jobId);
@@ -227,12 +278,11 @@ export class TextbookPipelineJobRegistry {
       }
       this.broadcast(snapshot.jobId);
     } catch (cause) {
-      if (signal.aborted) {
-        snapshot.status = 'cancelled';
-      } else {
-        snapshot.status = 'failed';
-        snapshot.error = translateToBusinessError(cause, { category: 'AGENT_RUNTIME', fallbackMessage: '教材提炼中断，请查看已保存内容后重试' }).userMessage;
-      }
+      snapshot.status = 'failed';
+      snapshot.error = translateToBusinessError(cause, {
+        category: 'AGENT_RUNTIME',
+        fallbackMessage: '教材提炼中断，请查看已保存内容后重试',
+      }).userMessage;
       snapshot.finishedAt = new Date().toISOString();
       this.broadcast(snapshot.jobId);
     }

@@ -7,7 +7,7 @@ function choice(question: ReadingQuestion, key: string) {
 }
 
 export function ReadingRecap({ set, userId }: { set: ReadingPassageSet; userId: string }) {
-  const mutation = useReadingReviewMutation(userId);
+  const mutation = useReadingReviewMutation(userId, set);
   const { lastAttempt, review } = set;
   if (!lastAttempt) return null;
   const original = review && set.questions[review.index];

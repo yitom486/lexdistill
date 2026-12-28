@@ -35,5 +35,16 @@ for (const [date, language, kinds] of [
     cases.push({ now, input: { language, date, kind, expectedCount }, saved: DailyTaskProgressSchema.parse(saved.value) });
   }
 }
+for (const [language, durationMs] of [['en',15000],['en',60000],['ja',7500],['ko',22500]] as const) {
+  const date = '2028-03-03';
+  const now: number = Date.parse(date + 'T12:00:00Z') + cases.length * 1000;
+  setSystemTime(new Date(now));
+  const before = await repo.getDailyTaskProgress(user, date, language);
+  if (!before.ok) throw before.error;
+  const saved = await repo.recordDailyActivity(user, { language, date, listeningMinutes:durationMs / 60000 });
+  if (!saved.ok) throw saved.error;
+  const input = { language, date, kind:'listening', expectedMinutes:before.value.listeningMinutes, durationMs };
+  cases.push({now, input, saved:DailyTaskProgressSchema.parse(saved.value)});
+}
 await Bun.write(result, JSON.stringify(cases));
 db.close();

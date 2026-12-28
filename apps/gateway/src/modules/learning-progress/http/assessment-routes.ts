@@ -56,7 +56,7 @@ export function createAssessmentRoutes(deps: Dependencies) {
     .post('/:userId/:lang/focus-preview', async c => {
       const service = session(c);
       const focus = await body(c, FocusTargetSchema);
-      const { context, revision } = service.focusSnapshot(focus);
+      const { context, revision } = await service.previewFocus(focus);
       const preview = previews.issue(service.requestKey('focus'), revision);
       return c.json(FocusPreviewSchema.parse({
         userId: c.req.param('userId'), language: c.req.param('lang'), focus, context, ...preview,
@@ -70,7 +70,7 @@ export function createAssessmentRoutes(deps: Dependencies) {
     .post('/:userId/:lang/coach-preview', async c => {
       const service = session(c);
       const { paperId } = await body(c, CoachPreviewRequestSchema);
-      const { context, revision } = service.coachSnapshot(paperId);
+      const { context, revision } = await service.previewCoach(paperId);
       const preview = previews.issue(service.requestKey('coach'), revision);
       return c.json(CoachPreviewSchema.parse({
         userId: c.req.param('userId'), language: c.req.param('lang'), paperId, context, ...preview,

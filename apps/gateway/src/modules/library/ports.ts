@@ -1,9 +1,10 @@
 import type { Result, BusinessError } from '@lexdistill/shared';
 import type { AdaptiveKanaQueueOptions } from '@lexdistill/learner-core';
 import type {
-  DocumentItem,
+  DocumentItem, TextbookInspectionResult,
   Flashcard,
   AnnotationItem,
+  GeneratedQuestion,
   KanaItem,
   HangulItem,
   HangulScriptType,
@@ -12,7 +13,7 @@ import type {
   SubmitReadingPractice,
 } from '@lexdistill/protocol';
 import type { ChapterAttempt, TextbookImportPlan, TextbookCheckpoint, TextbookScope } from '@lexdistill/storage-sqlite';
-import type { PendingChapter, TextbookLearningContent, TextbookContentChange } from '@lexdistill/document-model';
+import type { SavedTextbookContent, PendingChapter, TextbookLearningContent, TextbookContentChange } from '@lexdistill/document-model';
 import type { ImportTask, ImportTaskStatus } from '@lexdistill/storage-sqlite';
 import type {
   DocumentImportInput,
@@ -34,6 +35,13 @@ import type {
   TextbookPipelineOutput,
 } from './application/textbook-pipeline.js';
 
+export type FinishTextbookImport = Pick<TextbookImportPlan, 'userId' | 'documentId' | 'inputVersion'> & {
+  taskId: string;
+  status: 'done' | 'failed';
+  lessons?: number;
+  error?: string;
+};
+
 /**
  * M1-2 内容（content）领域仓储能力契约（文档/教材/课程底座/导入任务）。
  *
@@ -43,9 +51,17 @@ import type {
  *   所有权归属 M5 再定，本契约暂不收录。
  */
 export interface ContentRepository {
+  quizQuestions(scope: TextbookScope, count: number): Promise<Result<{
+    bookTitle: string; lessonTitle: string; questions: GeneratedQuestion[];
+  }, BusinessError>>;
+  requireOwnedDocument(userId: string, documentId: string): Promise<Result<void, BusinessError>>;
+  readSavedTextbookChapter(scope: TextbookScope): Promise<Result<SavedTextbookContent, BusinessError>>;
+  inspectTextbookFingerprint(userId: string, fingerprint: string): Promise<Result<TextbookInspectionResult, BusinessError>>;
+  findTextbookIdByFingerprint(userId: string, fingerprint: string): Promise<Result<string | null, BusinessError>>;
   readTextbookChapter(scope: TextbookScope): Promise<Result<TextbookLearningContent, BusinessError>>;
   pendingChapterRequests(userId: string, documentId: string): Promise<Result<PendingChapter[], BusinessError>>;
-  abandonChapterRequest(attempt: ChapterAttempt): Promise<Result<void, BusinessError>>;
+  abandonChapterRequest(attempt: ChapterAttempt & { acceptDuplicateCost: true }): Promise<Result<void, BusinessError>>;
+  finishTextbookImport(input: FinishTextbookImport): Promise<Result<ImportTask, BusinessError>>;
   openTextbookImport(input: TextbookImportPlan): Promise<Result<TextbookCheckpoint, BusinessError>>;
   transitionChapterRequest(attempt: ChapterAttempt, change: { state: 'pending'; maxAttempts: number } | { state: 'settled' }): Promise<Result<void, BusinessError>>;
   commitTextbookLesson(scope: TextbookScope | ChapterAttempt, changes: readonly TextbookContentChange[]): Promise<Result<CommitLessonKnowledgeOutput, BusinessError>>;
@@ -56,10 +72,10 @@ export interface ContentRepository {
     input: SeedTocSkeletonInput
   ): Promise<Result<SavedTocSkeleton, BusinessError>>;
   listTextbookLessonSlots(
-    documentId: string
+    documentId: string, userId: string
   ): Promise<Result<TextbookLessonSlotItem[], BusinessError>>;
   getTextbookAssetStats(
-    documentId: string
+    documentId: string, userId: string
   ): Promise<Result<TextbookAssetStats, BusinessError>>;
   getDocumentById(id: string): Promise<Result<DocumentItem | null, BusinessError>>;
   saveDocument(doc: DocumentItem): Promise<Result<DocumentItem, BusinessError>>;
@@ -200,8 +216,21 @@ export interface StudyPoint {
   examples: { ref: string; quote: string }[];
 }
 
+export interface StudyDocument {
+  documentId: string;
+  language: string | undefined;
+}
+
+export interface StudyWindow extends StudySource {
+  clippedStart: boolean;
+  clippedEnd: boolean;
+}
+
 export interface StudySourceRepository {
-  studyPoints(userId: string, filter: StudySourceFilter, query?: string): StudyPoint[];
-  studyCatalog(userId: string, filter: StudySourceFilter): StudyCatalogItem[];
-  studySources(userId: string, filter: StudySourceFilter, query: string, exact?: boolean): StudySource[];
+  studyPoints(userId: string, filter: StudySourceFilter, query?: string): Promise<Result<StudyPoint[], BusinessError>>;
+  studyWindows(userId: string, filter: StudySourceFilter, query: string): Promise<Result<StudyWindow[], BusinessError>>;
+  studyCatalog(userId: string, filter: StudySourceFilter): Promise<Result<StudyCatalogItem[], BusinessError>>;
+  studySlice(userId: string, input: StudyDocument & { start: number; end: number }): Promise<Result<string, BusinessError>>;
+  studyAnnotations(userId: string, input: StudyDocument & { limit: number; offset: number }): Promise<Result<AnnotationItem[], BusinessError>>;
+  studySources(userId: string, filter: StudySourceFilter, query: string, exact?: boolean): Promise<Result<StudySource[], BusinessError>>;
 }

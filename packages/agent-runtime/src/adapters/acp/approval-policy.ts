@@ -6,6 +6,7 @@ function keyFor(payload: AcpPermissionPayload): string | undefined {
   if (payload.mcpToolName) {
     return payload.rememberReadOnlyTool ? JSON.stringify(['read', payload.mcpToolName]) : undefined;
   }
+  if (payload.nativeScope) return JSON.stringify(['native', payload.nativeScope]);
   const params = payload.params;
   const call = params?.['toolCall'];
   if (!call || typeof call !== 'object' || Array.isArray(call)) return;
@@ -22,12 +23,12 @@ export class ApprovalPolicy {
   private readonly allowed = new Set<string>();
   constructor(private readonly mode: string | undefined) {}
 
-  evaluate(payload: AcpPermissionPayload) {
+  evaluate(payload: AcpPermissionPayload, trustedRead = false) {
     const ordinary = (!payload.kind || payload.kind === 'permission')
       && !payload.nonAutoApprovable && !payload.securityWarning;
     const key = ordinary ? keyFor(payload) : undefined;
     return {
-      automatic: ordinary && (!this.mode || this.mode === 'never' || (!!key && this.allowed.has(key))),
+      automatic: ordinary && (trustedRead || !this.mode || this.mode === 'never' || (!!key && this.allowed.has(key))),
       confirmed: (decision: string) => {
         if (!key || payload.signal?.aborted || this.allowed.size >= 128) return;
         if (decision === 'acceptForSession' || (decision === 'accept' && this.mode === 'session')) {

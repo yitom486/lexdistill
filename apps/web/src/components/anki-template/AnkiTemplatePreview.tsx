@@ -10,7 +10,7 @@ interface AnkiTemplatePreviewProps {
 
 /**
  * 模板实时预览列（纯展示）：渲染中、沙箱预览、模板问题、预览失败。
- * 预览数据由容器经网关渲染得到；模板脚本永不执行（sandbox iframe）。
+ * 容器提供渲染结果；模板脚本永不执行（sandbox iframe）。
  */
 export function AnkiTemplatePreview(props: AnkiTemplatePreviewProps) {
   return (

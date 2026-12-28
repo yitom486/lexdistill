@@ -35,5 +35,5 @@ export {
   resolveAgentFirstMessage,
 } from './adapters/index.js';
 export type {
-  AcpAdapterOptions,
+  AcpAdapterOptions, AcpClientLike, AcpSessionHandleLike, AcpPromptContentBlockLike,
 } from './adapters/index.js';

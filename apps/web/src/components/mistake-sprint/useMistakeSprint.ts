@@ -14,8 +14,8 @@ export interface SprintFeedback {
  * 错题冲刺编排：开始时快照待攻克队列，迟到回执与列表刷新不置换当前题；
  * 提交期（mutation pending）禁用输入与重复提交；答案以服务端回执为准。
  */
-export function useMistakeSprint(unresolvedMistakes: MistakeNotebookItem[]) {
-  const updateMistake = useUpdateMistakeMutation();
+export function useMistakeSprint(unresolvedMistakes: MistakeNotebookItem[], language?: string) {
+  const updateMistake = useUpdateMistakeMutation(undefined, language);
   // 同步提交锁：与 disabled + isPending 三重保护同 tick 连击
   const submittingRef = useRef(false);
   const epoch = useRef(0);
@@ -74,12 +74,17 @@ export function useMistakeSprint(unresolvedMistakes: MistakeNotebookItem[]) {
 
     setSprintFeedback({ submitted: true, isCorrect, saved: false });
     updateMistake.mutate(
-      { mistakeId: target.id, isCorrect },
+      {
+        mistakeId: target.id, isCorrect,
+        ...(target.recordedAt && target.retryCount !== undefined
+          ? { snapshot: { recordedAt: target.recordedAt, retryCount: target.retryCount, answer: trimmed } }
+          : {}),
+      },
       {
         onSuccess: (result) => {
           if (!isCurrent()) return;
-          setSprintFeedback({ submitted: true, isCorrect, saved: true });
-          if (isCorrect) {
+          setSprintFeedback({ submitted: true, isCorrect: result.isCorrect, saved: true });
+          if (result.isCorrect) {
             sound.playSuccess();
             toast.success(
               result.isResolved

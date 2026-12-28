@@ -12,8 +12,10 @@ interface Generation {
   taskId?: string;
   pending: boolean;
   saved: boolean;
+  signal: AbortSignal | undefined;
 }
 
+const revoked = () => err(new BusinessError('E_TOOL_REVOKED', '当前学习回合已结束。', 'VALIDATION', false));
 const invalid = () => err(new BusinessError('E_TASK_TARGET_INVALID', '词汇任务与当前选择不符。', 'VALIDATION'));
 
 /** One active generation per gateway lane. Only a matching successful submit proves persistence. */
@@ -24,6 +26,7 @@ export class VocabularyTurns {
 
   async generate(ctx: ToolExecutionContext, raw: unknown,
     send: (instructions: string) => Promise<Result<string, BusinessError>>): Promise<Result<string, BusinessError>> {
+    if (ctx.signal?.aborted) return revoked();
     const target = VocabularyExplanationTargetSchema.safeParse(raw);
     if (!target.success) return invalid();
     const { userId, sessionId } = ctx;
@@ -42,8 +45,9 @@ export class VocabularyTurns {
       if (!found.ok) return found;
       if (!found.value) return invalid();
     }
+    if (ctx.signal?.aborted) return revoked();
     if (this.active.has(sessionId)) return invalid();
-    const state: Generation = { userId, input, pending: false, saved: false };
+    const state: Generation = { userId, input, pending: false, saved: false, signal: ctx.signal };
     this.active.set(sessionId, state);
     try {
       const result = await send('先调用 vocabulary.learning.context，参数为 ' + JSON.stringify(input) +
@@ -58,7 +62,15 @@ export class VocabularyTurns {
 
   async read(input: VocabularyLearningContextInput, ctx: ToolExecutionContext) {
     const state = this.active.get(ctx.sessionId);
-    const read = () => getVocabularyLearningContext(this.repo, ctx.userId, input, ctx.sessionId);
+    const read = async () => {
+      if (ctx.signal?.aborted || state?.signal?.aborted) return revoked();
+      const result = await getVocabularyLearningContext(this.repo, ctx.userId, input, ctx.sessionId);
+      if (ctx.signal?.aborted || state?.signal?.aborted) {
+        if (result.ok) consumeLearningTask(result.value.task.taskId);
+        return revoked();
+      }
+      return result;
+    };
     if (!state) return read();
     const { language, vocabularyId, textbookVocabularyId } = state.input;
     if (state.pending || state.saved || ctx.userId !== state.userId ||
@@ -83,6 +95,7 @@ export class VocabularyTurns {
 
   async submit(input: VocabularyLearningSubmitInput, ctx: ToolExecutionContext) {
     const state = this.active.get(ctx.sessionId);
+    if (ctx.signal?.aborted || state?.signal?.aborted) return revoked();
     const save = () => submitVocabularyLearning(this.repo, ctx.userId, ctx.sessionId, input);
     if (!state) return save();
     if (state.pending || state.saved || ctx.userId !== state.userId ||

@@ -30,7 +30,7 @@ const PipelineRequestSchema = TextbookPipelineSettingsSchema.extend({
 export async function parsePipelineInput(
   userId: string,
   raw: unknown,
-  host: Pick<TextbookPipelineInput, 'mcpRegistry' | 'telemetryStore' | 'gatewayBaseUrl' | 'poolDriver' | 'onChapterScope'>,
+  host: Pick<TextbookPipelineInput, 'mcpRegistry' | 'telemetryStore' | 'gatewayBaseUrl' | 'openChapterDriver' | 'poolDriver' | 'onChapterScope'>,
   repo?: ContentRepository,
 ): Promise<Result<TextbookPipelineInput, BusinessError>> {
   if (!userId) return err(new BusinessError('E_INVALID_INPUT', '缺少用户标识', 'VALIDATION'));

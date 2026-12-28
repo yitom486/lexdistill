@@ -145,6 +145,19 @@ describe('encountered-terms（相遇词钥匙实体）', () => {
     expect(otherLang.value).toEqual([]);
   });
 
+  it('不同写法命中同一条目只补一条相遇，跨语种关联回退原文', async () => {
+    await repo.recordDictionarySearch('u1', 'ja', '食べます', 1, 'e_tab');
+    await repo.recordDictionarySearch('u1', 'ja', '食べる', 1, 'e_tab');
+    await repo.recordDictionarySearch('u1', 'en', 'eat', 1, 'e_tab');
+    const first = await repo.backfillEncounteredTermsFromHistory('u1', 'ja');
+    expect(first.ok && first.value).toEqual({ terms: 1, occurrences: 1 });
+    const list = await repo.listEncounteredTerms('u1', 'ja');
+    expect(list.ok && list.value[0]?.exposureCount).toBe(2);
+    await repo.backfillEncounteredTermsFromHistory('u1', 'en');
+    const english = await repo.listEncounteredTerms('u1', 'en');
+    expect(english.ok && english.value[0]?.headword).toBe('eat');
+  });
+
   it('冷启动回填：历史聚合同词、无条目用原文', async () => {
     await repo.recordDictionarySearch('u1', 'ja', '食べる', 1, 'e_tab');
     await repo.recordDictionarySearch('u1', 'ja', '食べる', 1, 'e_tab');
@@ -161,7 +174,9 @@ describe('encountered-terms（相遇词钥匙实体）', () => {
     const memo = listed.value.find((t) => t.headword === '手書きメモ');
     expect(memo?.exposureCount).toBe(1);
     // 重复回填：计数不翻倍（幂等）
-    await repo.backfillEncounteredTermsFromHistory('u1', 'ja');
+    const retry = await repo.backfillEncounteredTermsFromHistory('u1', 'ja');
+    expect(retry.ok && retry.value).toEqual({ terms: 0, occurrences: 0 });
+    expect(repo.getRawDb().query('SELECT COUNT(*) AS n FROM term_occurrences').get()).toEqual({ n: 2 });
     const relisted = await repo.listEncounteredTerms('u1', 'ja', 10);
     if (!isOk(relisted)) return;
     expect(relisted.value.find((t) => t.headword === '食べる')?.exposureCount).toBe(2);

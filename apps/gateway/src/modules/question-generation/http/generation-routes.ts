@@ -1,8 +1,7 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
 import { validator } from 'hono/validator';
 import { BusinessError, isOk } from '@lexdistill/shared';
-import { BankAnswerSubmitSchema, CreateGenerationTaskSchema, TargetLanguageSchema } from '@lexdistill/protocol';
+import { BankAnswerSubmitSchema, CreateGenerationTaskSchema, ResolveGenerationPresetSchema, TargetLanguageSchema } from '@lexdistill/protocol';
 import { listPresets, resolvePreset } from '../presets.js';
 import type { GenerationTaskService } from '../service.js';
 import type { GenerationRunManager } from '../run-manager.js';
@@ -44,7 +43,7 @@ export function createGenerationRoutes(deps: Dependencies) {
                 `${checked.warnings.join('；')}（请重选该运行时的模型）`, 'VALIDATION'));
             }
           }
-          const binding = tasksOf(deps).createTask(parsed.data);
+          const binding = await tasksOf(deps).requestTask(parsed.data);
           return c.json({ taskId: binding.taskId, binding });
         } catch (e) { return formatBusinessErrorResponse(c, e, 'createGenerationTask'); }
       })
@@ -62,19 +61,10 @@ export function createGenerationRoutes(deps: Dependencies) {
       validator('json', value => value as Record<string, unknown>),
       async c => {
         try {
-          const parsed = z.object({
-            presetId: z.string().min(1).max(80), language: z.enum(['ja', 'en', 'ko']),
-            targetLevel: z.string().min(1).max(16), modelId: z.string().min(1).max(200),
-            audio: z.object({ providerId: z.string().min(1).max(200), modelId: z.string().min(1).max(200),
-              maleVoice: z.string().min(1).max(200), femaleVoice: z.string().min(1).max(200),
-              narratorVoice: z.string().min(1).max(200), speed: z.number().min(0.5).max(2),
-              timeoutMs: z.number().int().min(100).max(120000) }).strict().optional(),
-            categoryCounts: z.record(z.string(), z.number().int().min(0).max(100)).optional(),
-            listeningModes: z.record(z.string(), z.number().int().min(0).max(100)).optional(),
-          }).strict().safeParse(await c.req.json().catch(() => null));
+          const parsed = ResolveGenerationPresetSchema.safeParse(await c.req.json().catch(() => null));
           if (!parsed.success) return formatBusinessErrorResponse(c, new BusinessError('E_INVALID_INPUT', '请提供有效的预设、等级与模型。', 'VALIDATION'));
           try {
-            return c.json(resolvePreset(parsed.data as never));
+            return c.json(resolvePreset(parsed.data));
           } catch (cause) {
             // zod 结构问题透出首条明细（如听力形式之和不等于听力题数），便于界面修正。
             // 按名识别而非 instanceof：网关与协议包可能解析到不同 zod 副本。
@@ -98,7 +88,7 @@ export function createGenerationRoutes(deps: Dependencies) {
       } catch (e) { return formatBusinessErrorResponse(c, e, 'suggestGenerationPreset'); }
     })
     .get('/api/generation/tasks/:userId/:taskId', async c => {
-      try { return c.json(tasksOf(deps).queryTask(c.req.param('userId'), c.req.param('taskId'))); }
+      try { return c.json(await tasksOf(deps).snapshot(c.req.param('userId'), c.req.param('taskId'))); }
       catch (e) { return formatBusinessErrorResponse(c, e, 'queryGenerationTask'); }
     })
     .post('/api/generation/tasks/:userId/:taskId/cancel', async c => {
@@ -111,7 +101,7 @@ export function createGenerationRoutes(deps: Dependencies) {
         try {
           const body = c.req.valid('json');
           const taskIds = Array.isArray(body.taskIds) ? body.taskIds.map(String) : [];
-          return c.json({ recovered: tasksOf(deps).recoverOrphanedTasks(c.req.param('userId'), taskIds) });
+          return c.json({ recovered: await tasksOf(deps).recover(c.req.param('userId'), taskIds) });
         } catch (e) { return formatBusinessErrorResponse(c, e, 'recoverGenerationTasks'); }
       })
     .post('/api/generation/tasks/:userId/:taskId/run', async c => {
@@ -130,7 +120,7 @@ export function createGenerationRoutes(deps: Dependencies) {
       try {
         const runs = runsOf(deps);
         if (!runs) return formatBusinessErrorResponse(c, new BusinessError('E_NOT_FOUND', '出题后台调度未启用', 'ROUTING'));
-        return c.json(runs.runState(c.req.param('userId'), c.req.param('taskId')));
+        return c.json(await runs.runState(c.req.param('userId'), c.req.param('taskId')));
       } catch (e) { return formatBusinessErrorResponse(c, e, 'queryGenerationRunState'); }
     })
     .get('/api/generation/tasks/:userId/:taskId/papers/:paperId', async c => {

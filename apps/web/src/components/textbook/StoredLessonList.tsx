@@ -4,16 +4,20 @@ import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import type { TextbookLesson } from '../../models/textbook.js';
 
+import { emptyStats, type ChapterStats, type ShelfChapter } from '../../platform/textbook-shelf.js';
+
 interface LessonListProps {
-  lessons: TextbookLesson[];
-  selectedLessonId: string;
+  lessons: ShelfChapter[];
+  current: TextbookLesson | undefined;
+  stats: Map<string, ChapterStats> | undefined;
+  selectedLessonId: string | undefined;
   onSelect: (id: string) => void;
 }
 
 /** 课次导航（纯展示）：大纲课次列表。 */
-export function StoredLessonList({ lessons, selectedLessonId, onSelect }: LessonListProps) {
+export function StoredLessonList({ lessons, stats, current, selectedLessonId, onSelect }: LessonListProps) {
   return (
-    <div className="lg:col-span-4 space-y-2">
+    <div className="space-y-2">
       <div className="flex items-center justify-between px-1 mb-2">
         <h3 className="text-sm font-bold text-ink-mute flex items-center gap-1.5">
           <Layers className="w-4 h-4 text-accent-ink" />
@@ -27,6 +31,11 @@ export function StoredLessonList({ lessons, selectedLessonId, onSelect }: Lesson
       <div className="space-y-2">
         {lessons.map((lesson) => {
           const isSelected = lesson.id === selectedLessonId;
+          const counts = stats && (stats.get(lesson.id) ?? emptyStats);
+          const reader = current?.id === lesson.id ? {
+            vocabulary: current.vocabularies.length, grammar: current.grammarPoints.length, dialogues: current.dialogues.length,
+          } : counts?.reader;
+          const totals = reader ?? counts;
           return (
             <Button
               key={lesson.id}
@@ -60,11 +69,12 @@ export function StoredLessonList({ lessons, selectedLessonId, onSelect }: Lesson
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 mt-2 text-xs text-ink-hint">
-                  <span>词汇: {lesson.vocabularies.length}</span>
-                  <span>文法: {lesson.grammarPoints.length}</span>
-                  <span>会话: {lesson.dialogues.length}</span>
-                </div>
+                {totals && <div className="flex items-center gap-3 mt-2 text-xs text-ink-hint">
+                  <span>词汇: {totals.vocabulary}</span>
+                  <span>文法: {totals.grammar}</span>
+                  {reader ? <span>会话: {reader.dialogues}</span>
+                    : counts && <span>文章: {counts.articles} · 例句: {counts.sentences}</span>}
+                </div>}
               </div>
             </Button>
           );

@@ -14,11 +14,9 @@ import type { AgentInput } from '../../contracts/context.js';
  *   工具冻结问题不存在）。
  * - MCP 工具由 Agent 直调 MCP 服务器，宿主看不到 TOOL_CALL：`submitToolResult`
  *   明确拒绝（E_ACP_MCP_DIRECT），不伪造成功。
- * - 审批走 ACP `session/request_permission`：approvalPolicy never/缺席自动放行
- *   （与当前 vocab 链路零点击行为一致）；其余策略挂起等前端决策，120s 超时
- *   自动 decline（与旧通路 APPROVAL_TIMEOUT_MS 同口径）。
- * - 中断通过 `handle.cancel()` 转发 ACP `session/cancel`（老 mock 无 cancel 时回落 E_ACP_UNSUPPORTED）；
- *   steer 仍明确拒绝（E_ACP_UNSUPPORTED）；单 adapter 只建连一次。
+ * - 普通审批按会话策略处理，警告、提问与强制确认不会被自动放行。
+ *   后台任务仅允许当前端点已核验的专用工具。
+ * - 中断需要原请求返回取消回执。会话控制按运行时能力执行。
  */
 
 export interface AcpSessionLifecycleResult {
@@ -61,6 +59,11 @@ function permissionMode(policy: string | undefined) {
 
 export interface AcpSessionHandleLike {
   readonly sessionId: string;
+  /** A detached branch is already persisted by the native runtime. */
+  forkSavedThread?: () => Promise<{ok:true;value:string} | AcpSessionFailureResult>;
+  /** Only evaluated after a live MCP endpoint validates the requested tool. */
+  isTrustedTool?: (name:string) => boolean;
+  readonly localPermissionPolicy?: true;
   /** SDK 侧已合并顶层 models 方言的 configOptions（网关用它发现真实 configId）。 */
   readonly controls?: unknown;
   readonly modes?: unknown;
@@ -95,6 +98,8 @@ export interface AcpPermissionPayload {
   params?: Record<string, unknown>;
   kind?: 'permission' | 'question' | 'elicitation';
   securityWarning?: { title?: string; message?: string };
+  /** Private reference to identical request data held by this session's worker. */
+  nativeScope?: string;
   rememberReadOnlyTool?: boolean;
   mcpToolName?: string;
   sessionId?: string;
@@ -109,11 +114,15 @@ export type AcpPermissionResolution =
   | { outcome: 'cancelled' };
 
 export interface AcpClientLike {
+  /** Native workers are independent and validate model selection while opening. */
+  readonly selectsAtOpen?: true;
   connect(): Promise<
     | { ok: true; value: unknown }
     | AcpSessionFailureResult
   >;
   createSession(options?: {
+    signal?: AbortSignal;
+    selection?: Pick<CreateSessionOptions, 'model' | 'effort' | 'ephemeral'>;
     resumeSessionId?: string | null;
     restorePolicy?: 'restore-or-create' | 'restore-only';
     mcpServers?: unknown[];
@@ -148,7 +157,7 @@ export interface AcpAdapterOptions {
   resolveMcpToken?: ((spec: unknown) => string | undefined) | undefined;
   /** 由 spec 反查 MCP 连接健康监测器（0.3.0 长会话自愈）。 */
   resolveMcpHealth?: ((spec: unknown) => unknown) | undefined;
-  waitForMcpDiscovery?: (spec: unknown) => Promise<void>;
+  waitForMcpDiscovery?: (spec: unknown, signal?: AbortSignal) => Promise<void>;
   revokeMcpServer?: ((token: string) => void | Promise<void>) | undefined;
   /**
    * 从会话 configOptions 发现真实 configId（各 Agent 命名不一：reasoning_effort /
@@ -279,8 +288,6 @@ interface PendingApproval {
   timer: ReturnType<typeof setTimeout>;
 }
 
-let approvalSeq = 0;
-
 export class AcpAgentSession implements AgentSession {
   public readonly toolSpecs?: readonly {
     name: string; businessName: string; description: string; inputSchema: Record<string, unknown>;
@@ -312,7 +319,7 @@ export class AcpAgentSession implements AgentSession {
     toolSpecs: NonNullable<AcpAgentSession['toolSpecs']>,
     approvalPolicy: string | undefined,
     private readonly mcpRevoke?: ((token: string) => void | Promise<void>) | undefined,
-    private readonly lifecycle?: { ephemeral?: boolean; onClose?: () => void; disconnectIfExclusive?: () => Promise<boolean> } | undefined,
+    private readonly lifecycle?: { ephemeral?: boolean; taskToolsOnly?: boolean; onClose?: () => void; disconnectIfExclusive?: () => Promise<boolean> } | undefined,
   ) {
     this.sessionId = sessionId;
     this.threadId = acpSessionId;
@@ -396,12 +403,20 @@ export class AcpAgentSession implements AgentSession {
       return Promise.resolve({ outcome: 'cancelled' });
     }
     if (payload.sessionId && payload.sessionId !== this.threadId) return Promise.resolve({ outcome: 'cancelled' });
-    const policy = this.policy.evaluate(payload);
+    // The adapter first checks the live MCP token. Batch jobs also require
+    // an exact tool name and never answer permission questions interactively.
+    const task = this.lifecycle?.taskToolsOnly === true;
+    if (task && (!payload.mcpToolName || !this.toolSpecs?.some(tool=>tool.name===payload.mcpToolName))) {
+      return Promise.resolve({ outcome: 'cancelled' });
+    }
+    const trusted = task || (!!payload.mcpToolName && this.handle.isTrustedTool?.(payload.mcpToolName) === true);
+    const policy = this.policy.evaluate(payload, trusted);
     if (policy.automatic) {
       return Promise.resolve({ outcome: 'selected', optionId: allowOptionId });
     }
+    if(task)return Promise.resolve({outcome:'cancelled'});
     return new Promise<AcpPermissionResolution>((resolve) => {
-      const approvalId = `acp-appr-${++approvalSeq}`;
+      const approvalId = `acp-appr-${crypto.randomUUID()}`;
       const abort = () => this.settleApproval(approvalId, 'cancel', 'interrupt');
       signal?.addEventListener('abort', abort, { once: true });
       const approval: PendingApproval = {
@@ -447,9 +462,12 @@ export class AcpAgentSession implements AgentSession {
     for (const wake of waiters) wake();
   }
 
+  get busy() { return !!this.activePrompt && !this.promptDone; }
+  get retired() { return this.stopping || !!this.closing; }
+
   public notePromptDone(): void {
     this.promptDone = true;
-    this.wake();
+    this.cancelAllApprovals();
   }
 
   private waitForActivity(): Promise<void> {
@@ -483,7 +501,8 @@ export class AcpAgentSession implements AgentSession {
     const images = promptImagesFromAttachments(input.attachments);
     // 活跃度超时（180s 空闲）＋总时长兜底（540s），兼容只认 timeoutMs 的旧桩。
     // 仅存在音频附件时构造完整 ContentBlock[]，纯文/图保持原调用形态以兼容已有桩。
-    this.activePrompt = this.handle.prompt(message, {
+    // Audio uses complete ACP blocks, which already include the prompt text.
+    this.activePrompt = this.handle.prompt(hasAudio ? '' : message, {
       idleTimeoutMs: 180_000,
       maxDurationMs: 540_000,
       timeoutMs: 540_000,
@@ -495,7 +514,7 @@ export class AcpAgentSession implements AgentSession {
       (result) => {
         if (!result.ok) {
           promptCode = result.error.code ?? promptCode;
-          promptError = promptCode.includes('TIMEOUT') ? '模型请求超时，未确认引擎已停止。' : '模型请求失败。';
+          promptError = promptCode==='E_TEXT_TOOLS' ? '本次请求不允许使用工具，结果已丢弃。' : promptCode.includes('TIMEOUT') ? '模型请求超时，未确认引擎已停止。' : '模型请求失败。';
         } else {
           const value = result.value as { text?: unknown; finalOutput?: unknown; stopReason?: unknown } | string | null | undefined;
           if (value && typeof value === 'object' && value.stopReason !== undefined && value.stopReason !== 'end_turn') {
@@ -579,8 +598,10 @@ export class AcpAgentSession implements AgentSession {
     const mode = permissionMode(policy);
     const revoked = await this.control({op:'setTrust', rules:[]});
     if (!revoked.ok) return revoked;
-    const changed = await this.control({op:'setPermissions',mode});
-    if (!changed.ok) return changed;
+    if (!this.handle.localPermissionPolicy) {
+      const changed = await this.control({op:'setPermissions',mode});
+      if (!changed.ok) return changed;
+    }
     this.approvalMode = mode;
     this.policy = new ApprovalPolicy(policy);
     return ok(undefined);
@@ -600,6 +621,12 @@ export class AcpAgentSession implements AgentSession {
       return err(toBusinessError('E_ACP_UNSUPPORTED', '请在支持分支的持久会话中操作。'));
     }
     try {
+      if (this.handle.forkSavedThread) {
+        const branch = await this.handle.forkSavedThread();
+        return branch.ok && branch.value && branch.value !== this.threadId
+          ? ok(branch.value)
+          : err(toBusinessError('E_ACP_FORK', '运行时未确认保存分支。'));
+      }
       const child = await controlSession(this.handle as unknown as Parameters<typeof controlSession>[0], {op:'fork'});
       if (child.ok && child.value.sessionId && child.value.sessionId !== this.threadId) {
         const saved = await child.value.close();
@@ -731,6 +758,10 @@ export class AcpAdapter implements AgentAdapter {
   private openingCount = 0;
   private shutdownTask?: Promise<void>;
 
+  get busy(): boolean {
+    return this.openingCount !== 0 || [...this.sessions.values()].some(session => session.busy);
+  }
+
   private checkOpen() {
     if (this.shutdownTask) throw toBusinessError('E_ACP_SHUTDOWN', '运行时已关闭。');
   }
@@ -829,7 +860,16 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   public async createSession(sessionOptions: CreateSessionOptions): Promise<Result<AgentSession, BusinessError>> {
+    const checkSetup = () => {
+      this.checkOpen();
+      if (sessionOptions.signal?.aborted) throw toBusinessError('E_TURN_STOPPING', '会话初始化已取消。');
+    };
     const resume = sessionOptions.resumeThreadId;
+    if (sessionOptions.taskToolsOnly && (!sessionOptions.ephemeral || resume ||
+        sessionOptions.discoverTools || sessionOptions.codeMode!=='off' ||
+        sessionOptions.approvalPolicy!=='on-request' || !sessionOptions.tools?.length)) {
+      return err(toBusinessError('E_ACP_CONFIG','专用任务必须使用独立的受限会话。'));
+    }
     const busy = () => err(toBusinessError('E_ACP_BUSY', '该引擎会话已由其他任务持有。'));
     if (resume && (this.opening.has(resume) || this.sessions.has(resume))) return busy();
     if (resume) this.opening.add(resume);
@@ -837,9 +877,9 @@ export class AcpAdapter implements AgentAdapter {
     let tokens: string[] = [];
     let unbound: AcpSessionHandleLike | undefined;
     try {
-      this.checkOpen();
+      checkSetup();
       const client = await this.ensureClient();
-      this.checkOpen();
+      checkSetup();
       const tools = sessionOptions.tools ?? [];
       const mcpServers = await this.options.buildMcpServers(tools, {
         userId: sessionOptions.userId,
@@ -859,8 +899,14 @@ export class AcpAdapter implements AgentAdapter {
           : sessionOptions.codeMode === 'on' || tools.length > 0
             ? 'on'
             : undefined;
-      this.checkOpen();
+      checkSetup();
       const opened = await client.createSession({
+        ...(client.selectsAtOpen && sessionOptions.signal ? {signal:sessionOptions.signal} : {}),
+        ...(client.selectsAtOpen ? {selection: {
+          ...(sessionOptions.model ? {model:sessionOptions.model} : {}),
+          ...(sessionOptions.effort ? {effort:sessionOptions.effort} : {}),
+          ephemeral: sessionOptions.ephemeral === true,
+        }} : {}),
         ...(sessionOptions.resumeThreadId
           ? { resumeSessionId: sessionOptions.resumeThreadId, suppressReplayUpdates: true }
           : {}),
@@ -874,9 +920,12 @@ export class AcpAdapter implements AgentAdapter {
         return err(toBusinessError(opened.error.code ?? 'E_ACP_SESSION', `ACP 会话建立失败：${opened.error.message}`));
       }
       const handle = opened.value;
-      if (this.sessions.has(handle.sessionId)) return busy();
+      if (this.sessions.has(handle.sessionId)) {
+        if (client.selectsAtOpen) unbound = handle;
+        return busy();
+      }
       unbound = handle;
-      this.checkOpen();
+      checkSetup();
       if (sessionOptions.restorePolicy === 'restore-only' &&
           (!resume || handle.sessionId !== resume || handle.openReport?.sessionRestored !== true)) {
         return err(toBusinessError('E_ACP_RESTORE_UNCONFIRMED', '运行时未确认恢复原会话，未发送模型请求。'));
@@ -888,9 +937,9 @@ export class AcpAdapter implements AgentAdapter {
       if (tools.length > 0 && handle.openReport?.mcpStatus === 'not_accepted') {
         setupWarnings.push('当前运行时未接受会话 MCP 工具挂载，工具调用可能不可用');
       }
-      if (mcpServers.length) await this.options.waitForMcpDiscovery?.(mcpServers[0]);
-      await AcpAdapter.configureSession(handle, sessionOptions, this.options);
-      this.checkOpen();
+      if (mcpServers.length) await this.options.waitForMcpDiscovery?.(mcpServers[0],sessionOptions.signal);
+      if (!client.selectsAtOpen) await AcpAdapter.configureSession(handle, sessionOptions, this.options);
+      checkSetup();
       const session = new AcpAgentSession(
         sessionOptions.sessionId,
         handle.sessionId,
@@ -900,6 +949,7 @@ export class AcpAdapter implements AgentAdapter {
         this.options.revokeMcpServer,
         {
           ephemeral: Boolean(sessionOptions.ephemeral),
+          taskToolsOnly: sessionOptions.taskToolsOnly === true,
           // Single-session transports may only own a process, without session/close.
           // Detach before awaiting disconnect so a new opener cannot acquire the old client.
           disconnectIfExclusive: async (): Promise<boolean> => {
@@ -925,11 +975,19 @@ export class AcpAdapter implements AgentAdapter {
       return err(cause instanceof BusinessError ? cause : toBusinessError('E_ACP_SESSION', 'ACP 会话创建异常。'));
     } finally {
       if (resume) this.opening.delete(resume);
-      await Promise.allSettled([
-        ...tokens.map(async token => this.options.revokeMcpServer?.(token)),
+      // A cancelled opener still owns its temporary handle and MCP tokens.
+      // Await both, even if one release fails, before confirming cancellation.
+      const [closed, ...revoked] = await Promise.allSettled([
         (async () => unbound?.close?.())(),
-      ]);
+        ...tokens.map(async token => this.options.revokeMcpServer?.(token)),
+      ] as const);
       this.openingCount--;
+      if (closed.status === 'rejected' || closed.value?.ok === false) {
+        return err(toBusinessError('E_ACP_CLOSE', '未确认释放尚未接入的引擎会话。'));
+      }
+      if (revoked.some(result => result.status === 'rejected')) {
+        return err(toBusinessError('E_MCP_CLEANUP', '未确认撤销会话工具。'));
+      }
     }
   }
 

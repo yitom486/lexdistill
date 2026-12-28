@@ -12,30 +12,32 @@ import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
 import { UnifiedTtsPlayer } from './UnifiedTtsPlayer.js';
 import { sound } from '../utils/audio.js';
+import type { TrackLanguage } from '../learning/learning-shell.js';
 import { useLessonStore } from '../stores/useLessonStore.js';
 import { useLessonsQuery, useCompleteLessonMutation, type LessonItem } from '../queries/lessons.js';
 import { useGenerateAdaptiveQuizMutation } from '../queries/useAgentMutations.js';
 import { usePrependQuestionMutation } from '../queries/cards-mistakes-questions.js';
+import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
-import { toUiQuizType } from '@lexdistill/protocol';
-import type { QuizQuestionItem } from '../models/learning.js';
+import { lessonQuiz as prepareLessonQuiz } from '../lib/quiz-question.js';
 
 /**
  * 语法讲义弹窗（先讲后测的学习端）：
  * - 列表模式（openSkill=null）：NEED_LESSON 指路进来，先选一篇学；
  * - 阅读模式：讲解 → 例句（跟读）→ 易错 → 学完打卡 → 课内小测（显式考点出题，不受锁限制）。
  */
-export function LessonDialog() {
+export function LessonDialog({ offlineLanguage }: { offlineLanguage?: TrackLanguage } = {}) {
   const open = useLessonStore((s) => s.open);
   const openSkill = useLessonStore((s) => s.openSkill);
   const closeLesson = useLessonStore((s) => s.closeLesson);
   const openLesson = useLessonStore((s) => s.openLesson);
-  const { data: lessons = [], isLoading } = useLessonsQuery();
-  const complete = useCompleteLessonMutation();
+  const { data: lessons = [], isLoading, isError, refetch, isFetching } = useLessonsQuery(undefined, offlineLanguage);
+  const complete = useCompleteLessonMutation(undefined, offlineLanguage);
   const generateAdaptive = useGenerateAdaptiveQuizMutation();
-  const prependQuestion = usePrependQuestionMutation();
-  const setActiveTab = useStudySessionStore((s) => s.setActiveTab);
-  const setQuestionIndex = useStudySessionStore((s) => s.setQuestionIndex);
+  const userId = useUserProfileStore(s => s.profile.userId);
+  const language = useUserProfileStore(s => s.profile.targetLanguage);
+  const prependQuestion = usePrependQuestionMutation(userId, language);
+  const presentQuiz = useStudySessionStore((s) => s.presentQuiz);
   const [quizzing, setQuizzing] = useState(false);
 
   const active: LessonItem | undefined = openSkill
@@ -45,39 +47,25 @@ export function LessonDialog() {
   // 课内小测：显式点名考点（用户明确意图，不受讲义锁限制），题目推进公共题库后切 QUIZ。
   const startLessonQuiz = async (lesson: LessonItem) => {
     sound.playClick();
+    const stillActive = () => {
+      const { profile } = useUserProfileStore.getState();
+      const dialog = useLessonStore.getState();
+      return dialog.open && dialog.openSkill === lesson.skillId &&
+        profile.userId === userId && profile.targetLanguage === language;
+    };
     setQuizzing(true);
     try {
       const reply = (await generateAdaptive.mutateAsync({
         weaknessSkillId: lesson.skillId,
+        targetLanguage: lesson.language,
         count: 2,
       })) as { questions?: Array<Record<string, unknown>> };
-      const raw = reply?.questions?.[0] as Record<string, unknown> | undefined;
-      if (!raw) {
-        toast.error('出题失败，请重试');
-        return;
-      }
-      const rawStr = (v: unknown): string => (typeof v === 'string' ? v : '');
-      const rawOptions = Array.isArray(raw.options)
-        ? raw.options.map((text: unknown, i: number) => ({
-            key: String.fromCharCode(65 + i),
-            text: rawStr(text),
-          }))
-        : undefined;
-      const item: QuizQuestionItem = {
-        id: rawStr(raw.id),
-        type: toUiQuizType(rawStr(raw.type) || 'MULTIPLE_CHOICE'),
-        category: `课内小测 · ${lesson.title}`,
-        prompt: rawStr(raw.prompt),
-        content: rawStr(raw.content),
-        ...(rawOptions ? { options: rawOptions } : {}),
-        correctAnswer: rawStr(raw.correctAnswer),
-        explanation: rawStr(raw.explanation),
-        testedSkill: rawStr(raw.testedSkillId),
-      };
-      prependQuestion.mutate(item);
-      setQuestionIndex(0);
+      if (!stillActive()) return;
+      const { questions, items } = prepareLessonQuiz(reply.questions, `课内小测 · ${lesson.title}`);
+      await prependQuestion.mutateAsync(items);
+      if (!stillActive()) return;
       closeLesson();
-      setActiveTab('QUIZ');
+      presentQuiz({ surface: 'quiz', questions, stepIndex: 0 });
       toast.success(`已出【${lesson.title}】小测，去做题吧`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '出题请求失败，请重试');
@@ -117,13 +105,17 @@ export function LessonDialog() {
           </DialogDescription>
         </DialogHeader>
 
+        {isError && <div role="alert" className="space-y-2 text-sm">
+          {lessons.length ? '刷新失败，以下为上次读取的讲义。' : '讲义读取失败。'}
+          <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>重新读取</Button>
+        </div>}
         {isLoading ? (
           <p className="text-xs text-ink-stone-500 py-6 text-center">讲义加载中…</p>
         ) : !active ? (
           <div className="space-y-2 py-2">
-            {lessons.length === 0 && (
+            {!isError && lessons.length === 0 && (
               <p className="text-xs text-ink-stone-500 py-6 text-center">
-                当前轨道暂无讲义，直接做题即可。
+                当前语种暂无讲义。
               </p>
             )}
             {lessons.map((l) => (
@@ -171,7 +163,7 @@ export function LessonDialog() {
 
             {active.examples.length > 0 && (
               <section className="space-y-2">
-                <h4 className="text-sm font-bold text-ink">例句跟读</h4>
+                <h4 className="text-sm font-bold text-ink">{offlineLanguage ? '例句' : '例句跟读'}</h4>
                 {active.examples.map((e, i) => (
                   <div
                     key={i}
@@ -181,7 +173,7 @@ export function LessonDialog() {
                       <p className="text-sm font-medium text-ink">
                         {e.ja}
                       </p>
-                      <UnifiedTtsPlayer text={e.ja} lang="JA" variant="inline" />
+                      {!offlineLanguage && <UnifiedTtsPlayer text={e.ja} lang="JA" variant="inline" />}
                     </div>
                     {e.reading && (
                       <p className="text-[11px] text-ink-stone-500 flex items-center gap-1">
@@ -204,6 +196,7 @@ export function LessonDialog() {
               </div>
             )}
 
+            {complete.isError && complete.variables === active.skillId && <p role="alert">{complete.error.message}</p>}
             <div className="flex flex-wrap gap-2 pt-1">
               {active.completed ? (
                 <Badge variant="emerald" className="text-xs">
@@ -220,7 +213,7 @@ export function LessonDialog() {
                   学完了，解锁这类题
                 </Button>
               )}
-              <Button
+              {!offlineLanguage && <Button
                 size="sm"
                 variant={active.completed ? 'default' : 'outline'}
                 onClick={() => void startLessonQuiz(active)}
@@ -232,7 +225,7 @@ export function LessonDialog() {
                   <Zap className="w-3.5 h-3.5 mr-1" />
                 )}
                 课内小测
-              </Button>
+              </Button>}
               <Button size="sm" variant="ghost" onClick={() => openLesson(null)}>
                 返回列表
               </Button>

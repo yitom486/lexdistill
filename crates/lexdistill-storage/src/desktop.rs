@@ -1,9 +1,36 @@
 //! Desktop review command. The host supplies the database path and UTC clock.
 //! The request cannot supply a new schedule, profile, language or activity totals.
 mod activity;
+pub mod agent;
+pub mod backfill;
+pub mod batch;
+pub mod card_drafts;
+pub mod card_formats;
 pub mod cards;
 pub mod catalog;
+pub mod coach_cards;
+pub mod coach_dictionary;
+mod collected_term;
+pub mod curriculum;
+pub mod dictionary_collection;
+pub mod dictionary_history;
+pub mod dictionary_lookup;
+pub mod dictionary_packages;
+pub mod encounters;
+pub mod evidence;
+pub mod notebook;
+mod objective;
+pub mod pitch;
+pub mod planning;
+pub mod practice;
+pub mod practice_plan;
 pub mod progress;
+pub mod skills;
+pub mod studied;
+pub mod textbooks;
+pub mod vocabulary;
+mod vocabulary_card;
+pub mod wordlists;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lexdistill_core::fsrs::{self, Card, Rating, State};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -27,6 +54,16 @@ pub struct Schedule {
     due_at: String,
 }
 
+pub(super) fn normalized(s: &str, lower: bool) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let s = s
+        .nfkc()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if lower { s.to_lowercase() } else { s }
+}
 pub(crate) fn millis(text: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()

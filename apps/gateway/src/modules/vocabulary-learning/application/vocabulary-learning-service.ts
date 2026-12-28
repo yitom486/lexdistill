@@ -1,6 +1,6 @@
-import { BusinessError, err, nowIso, ok, type Result } from '@lexdistill/shared';
+import { BusinessError, err, ok, type Result } from '@lexdistill/shared';
 import type { VocabularyEntry } from '@lexdistill/protocol';
-import type { VocabularyLearningTarget } from '@lexdistill/storage-sqlite';
+import type { SaveVocabularyLearningInput, VocabularyLearningTarget } from '@lexdistill/storage-sqlite';
 import type { VocabularyLearningContextInput, VocabularyLearningSubmitInput, VocabularyLearningSubmitOutput } from '../contracts.js';
 import { createLearningTask, getLearningTask, consumeLearningTask, TASK_TTL_MS } from './learning-tasks.js';
 
@@ -10,8 +10,8 @@ export interface VocabularyLearningRepo {
   getVocabularyById(userId: string, language: string, vocabularyId: string): Promise<Result<VocabularyEntry | undefined, BusinessError>>;
   saveVocabularyLearning(
     userId: string,
-    input: { target: VocabularyLearningTarget; content: VocabularyLearningSubmitInput['content']; sessionId?: string | undefined },
-  ): Promise<Result<{ version: number }, BusinessError>>;
+    input: Omit<SaveVocabularyLearningInput, 'userId'>,
+  ): Promise<Result<{ version: number; updatedAt: string }, BusinessError>>;
 }
 
 export interface VocabularyLearningTaskView {
@@ -41,12 +41,14 @@ export async function getVocabularyLearningContext(
   const word = found.value;
   if (!word) return err(new BusinessError('E_NOT_FOUND', '未找到当前用户的词汇', 'VALIDATION'));
   let target: VocabularyLearningTarget = { kind: 'global', vocabularyId: word.id };
+  let binding: SaveVocabularyLearningInput['target'] = target;
   if (input.textbookVocabularyId) {
-    const anchored = word.sources.some(source => source.textbookVocabularyId === input.textbookVocabularyId);
-    if (!anchored) return err(new BusinessError('E_TASK_TARGET_INVALID', '该教材词汇行不属于当前词，请用本词自己的 context 任务', 'VALIDATION'));
+    const row = word.sources.find(source => source.textbookVocabularyId === input.textbookVocabularyId);
+    if (!row) return err(new BusinessError('E_TASK_TARGET_INVALID', '该教材词汇行不属于当前词，请用本词自己的 context 任务', 'VALIDATION'));
     target = { kind: 'textbook', textbookVocabularyId: input.textbookVocabularyId };
+    binding = { ...target, vocabularyId: word.id, documentId: row.documentId, chapterId: row.chapterId };
   }
-  const task = createLearningTask(userId, sessionId, target, word.id);
+  const task = createLearningTask(userId, sessionId, binding, word.language);
   return ok({
     word,
     task: {
@@ -74,10 +76,12 @@ export async function submitVocabularyLearning(
   }
   task.saving = true;
   try {
-    const saved = await repo.saveVocabularyLearning(userId, { target: task.target, content: input.content, sessionId });
+    const saved = await repo.saveVocabularyLearning(userId, {
+      target: task.target, language: task.language, taskId: task.id, content: input.content, sessionId,
+    });
     if (!saved.ok) return err(saved.error);
     consumeLearningTask(input.taskId);
-    return ok({ version: saved.value.version, updatedAt: nowIso(), vocabularyId: task.vocabularyId });
+    return ok({ ...saved.value, vocabularyId: task.target.vocabularyId });
   } finally {
     task.saving = false;
   }

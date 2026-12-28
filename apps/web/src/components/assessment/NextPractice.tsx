@@ -1,15 +1,15 @@
 import { useMutation } from '@tanstack/react-query';
 import { NextPracticeSchema, PracticeSetSize } from '@lexdistill/protocol';
 import { PracticeOffer } from './PracticeOffer.js';
-import { assessmentRequest, scoped, type AssessmentScope } from '../../queries/assessment.js';
+import { assessmentSuggestion, scoped, type AssessmentScope } from '../../queries/assessment.js';
 import { Button } from '../ui/button.js';
 import { useAssessmentNavigation } from './useAssessmentNavigation.js';
 
-function useNextPractice(scope: AssessmentScope) {
-  const nav = useAssessmentNavigation(scope);
+function useNextPractice(scope: AssessmentScope, onOpen?: (id: string) => void) {
+  const nav = useAssessmentNavigation(scope, onOpen);
   const preview = useMutation({
     networkMode: 'always', gcTime: 0, retry: false,
-    mutationFn: async () => scoped(scope, NextPracticeSchema.parse(await assessmentRequest(scope, 'next-practice'))),
+    mutationFn: async () => scoped(scope, NextPracticeSchema.parse(await assessmentSuggestion(scope, 'next'))),
   });
   const plan = preview.data?.plan;
   const busy = preview.isPending || nav.open.isPending;
@@ -24,8 +24,8 @@ function useNextPractice(scope: AssessmentScope) {
   return { plan, busy, refresh, confirm, open: nav.open, preview };
 }
 
-export function NextPractice({ scope }: { scope: AssessmentScope }) {
-  const { plan, busy, refresh, confirm, open, preview } = useNextPractice(scope);
+export function NextPractice({ scope, onOpen }: { scope: AssessmentScope; onOpen?: (id: string) => void }) {
+  const { plan, busy, refresh, confirm, open, preview } = useNextPractice(scope, onOpen);
   return <section aria-label="下一组练习" className="space-y-3 rounded-xl bg-surface-dim p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-semibold">下一组练习</h4>
@@ -37,7 +37,7 @@ export function NextPractice({ scope }: { scope: AssessmentScope }) {
     {preview.isSuccess && !plan && <p>暂无需要推荐的分项。可以从题库自由选题。</p>}
     {plan && <>
       <PracticeOffer plan={plan} busy={busy} confirm={confirm} />
-      {open.isError && <p role="alert">{open.error.message} 请先在「我的试卷」核对，再刷新推荐。</p>}
+      {open.isError && <p role="alert">{open.error.message} 请先核对试卷记录，再刷新推荐。</p>}
     </>}
   </section>;
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { useDictionaryHistoryQuery } from '../queries/encountered-terms.js';
+import { RecentSearches } from './dictionary/RecentSearches.js';
 import { useDictionaryLookupQuery } from '../queries/dictionary-queries.js';
 import { useAnkiStatusQuery } from '../queries/anki-queries.js';
 import { useCardsQuery } from '../queries/cards-mistakes-questions.js';
@@ -106,7 +106,6 @@ export function DictionaryLookupPanel({ language, title, helper, initialQuery = 
   const { data: myCards = [] } = useCardsQuery(undefined, language);
   const unstudiedNewCount = myCards.filter((c) => c.state === 'NEW' && !c.studiedAt).length;
   const queryClient = useQueryClient();
-  const history = useDictionaryHistoryQuery(language);
   // 讲透卡展开态：新查询自动展开首条（学透再练）；手动切换后不再抢。
   const [studyId, setStudyId] = useState<string | null>(null);
   const autoStudyFor = useRef('');
@@ -139,7 +138,7 @@ export function DictionaryLookupPanel({ language, title, helper, initialQuery = 
     collectPending,
     studyPending,
     pushPending,
-  } = useDictionaryEntryActions();
+  } = useDictionaryEntryActions(language);
 
   const submitQuery = (q: string) => {
     setInput(q);
@@ -156,8 +155,8 @@ export function DictionaryLookupPanel({ language, title, helper, initialQuery = 
         setInput={setInput}
         onSubmit={submitQuery}
         lookupFetching={lookup.isFetching}
-        history={history.data ?? []}
       />
+      <RecentSearches language={language} onSelect={submitQuery} />
       {!query && showWordlist && (
         <DictionaryWordlist
           language={language}
@@ -165,7 +164,6 @@ export function DictionaryLookupPanel({ language, title, helper, initialQuery = 
           wordlistsLoading={wordlists.isLoading}
           wordlistsError={wordlists.isError}
           onRetry={() => void wordlists.refetch()}
-          collectedIds={collectedIds}
           studyId={studyId}
           setStudyId={setStudyId}
           collectEntry={collectEntry}

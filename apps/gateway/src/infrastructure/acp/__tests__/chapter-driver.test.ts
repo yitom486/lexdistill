@@ -44,7 +44,7 @@ process.stdin.on('data', chunk => {
         send({ id, error: { code: 429, message: 'private account detail' } });
         continue;
       }
-      const name = p.prompt[0].text === 'scan' ? JSON.stringify(p.prompt.slice(1)) : p.prompt[0].text === 'session' ? p.sessionId : sessions.get(p.sessionId);
+      const name = p.prompt[0].text === 'sizes' ? JSON.stringify(p.prompt.slice(1).map(block => [block.type,block.data.length,block.data.slice(0,4)])) : p.prompt[0].text === 'scan' ? JSON.stringify(p.prompt.slice(1)) : p.prompt[0].text === 'session' ? p.sessionId : sessions.get(p.sessionId);
       send({ method: 'session/update', params: { sessionId: p.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: name },
       } } });
@@ -373,3 +373,27 @@ it('sends ordered chapter image blocks to the SDK without leaking into the next 
     expect((await driver.ask(lease, 'scan')).text).toBe('[]');
   } finally { await driver.close(); }
 });
+
+it('selects the published SDK before sending an oversized scan and preserves every page',async()=>{
+  const dir=process.cwd();
+  let starts=0, releases=0;
+  const driver=await AcpChapterDriver.open({...config,model:'b',effort:'high'},async(...args)=>{
+    starts++;
+    return sdkFixture(...args);
+  },{host:{executable:dir+'/not-a-host',cwd:dir,env:{}},released:()=>{releases++}});
+  try {
+    const lease=await driver.acquire();
+    const pages=[1,2].map(n=>({png:new Uint8Array(4*1024*1024).fill(n)}));
+    expect(starts).toBe(0);
+    await driver.prepare(lease,'sizes',pages,new AbortController().signal);
+    expect(starts).toBe(1);
+    const reply=await driver.ask(lease,'sizes',pages);
+    expect(JSON.parse(reply.text)).toEqual([['image',5592408,'AQEB'],['image',5592408,'AgIC']]);
+    expect(await driver.ask(lease,'scan')).toEqual({stopReason:'end_turn',text:'[]'});
+    expect(starts).toBe(1);
+  }finally{
+    expect((await driver.close()).closeErrors).toEqual([]);
+    await driver.close();
+    expect(releases).toBe(1);
+  }
+},15000);

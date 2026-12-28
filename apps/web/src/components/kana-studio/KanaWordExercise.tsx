@@ -3,18 +3,19 @@ import { sound, speechStudio } from "../../utils/audio.js";
 import { Button } from "../ui/button.js";
 import { romajiToKana } from "../../lib/kana-input.js";
 import type { KanaStudioState } from '../../hooks/useKanaStudio.js';
-export function KanaWordExercise({ state }: {
+export function KanaWordExercise({ state, offline }: {
+    offline?: boolean;
     state: KanaStudioState;
 }) {
     const { allKana, scriptMode, drillMode, selectedOption, isAnswered, generateWords, collectEntry, wordInput, setWordInput, wordStudyDone, setWordStudyDone, currentWord, meaningOptions, handleSubmitWordInput, handleSelectMeaningOption, handleCollectWord, handleNextWord, handleRefreshWords, wordFailed } = state;
     return (<div className="text-center py-6 space-y-4">
                 {!currentWord ? (wordFailed ? (<div className="space-y-2">
-                    <p className="text-xs text-ink-stone-500">假名单词加载失败，请检查网关后重试。</p>
+                    <p className="text-xs text-ink-stone-500">{generateWords.error?.message ?? '假名单词加载失败，请重试。'}</p>
                     <Button onClick={handleRefreshWords} variant="outline" size="sm" className="gap-1.5 text-xs">重新加载</Button>
                   </div>) : (<p className="text-xs text-ink-stone-500">
                     {generateWords.isPending ? '正在从本地词典抽词…' : '暂无可用词语，请先安装日语词典包。'}
                   </p>)) : !wordStudyDone ? (<div className="space-y-4">
-                    <p className="text-xs text-ink-stone-500">先学：看读音释义、跟读两遍，再去测验</p>
+                    <p className="text-xs text-ink-stone-500">{offline ? '先看读音和释义，再去测验' : '先学：看读音释义、跟读两遍，再去测验'}</p>
                     <div className="text-6xl font-serif font-bold text-ink">
                       {currentWord.kana}
                     </div>
@@ -25,13 +26,13 @@ export function KanaWordExercise({ state }: {
                       {currentWord.meanings.join('；')}
                     </p>
                     <div className="flex items-center justify-center gap-3">
-                      <Button onClick={() => {
+                      {!offline && <Button onClick={() => {
                 sound.playClick();
                 void speechStudio.speak(currentWord.audioText || currentWord.kana, { lang: 'JA', purpose: 'preview' });
             }} variant="outline" size="sm" className="gap-1.5 text-xs">
                         <Volume2 className="w-3.5 h-3.5"/>
                         跟读
-                      </Button>
+                      </Button>}
                       <Button onClick={() => {
                 sound.playClick();
                 setWordStudyDone(true);
@@ -73,12 +74,12 @@ export function KanaWordExercise({ state }: {
                     <div className="text-6xl font-serif font-bold text-ink">
                       {currentWord.kana}
                     </div>
-                    <button onClick={() => {
+                    {!offline && <button onClick={() => {
                 sound.playClick();
                 void speechStudio.speak(currentWord.audioText || currentWord.kana, { lang: 'JA', purpose: 'preview' });
             }} className="text-xs text-accent-ink hover:underline">
                       播放发音
-                    </button>
+                    </button>}
                     <div className="grid grid-cols-1 gap-3 pt-2 max-w-md mx-auto">
                       {meaningOptions.map((opt, idx) => {
                 const correct = currentWord.meanings[0] ?? '';
@@ -106,7 +107,8 @@ export function KanaWordExercise({ state }: {
                   </div>)}
 
                 {/* 单词作答后操作区：转生词卡 / 换一批 / 下一词 */}
-                {isAnswered && (<div className="flex items-center justify-center gap-3 pt-4">
+                {currentWord && state.practiceMutation.isError && <p role="alert">{state.practiceMutation.error.message}</p>}
+                {isAnswered && !state.practiceMutation.isPending && (<div className="flex items-center justify-center gap-3 pt-4">
                     <Button onClick={handleCollectWord} disabled={collectEntry.isPending} variant="outline" size="sm" className="gap-1.5 text-xs text-accent-ink-strong">
                       <BookOpen className="w-3.5 h-3.5"/>
                       转生词卡

@@ -3,6 +3,12 @@ import type { ToolDefinition } from '@lexdistill/tool-core';
 import type { Result, BusinessError } from '@lexdistill/shared';
 
 export interface CreateSessionOptions {
+  /** Stops setup before any user message is sent. A live prompt uses interrupt(). */
+  signal?: AbortSignal;
+  /** Internal, unattended job. Only this ephemeral session's verified MCP tools may run. */
+  taskToolsOnly?: true;
+  /** Preflight estimate for one isolated page group, including transport overhead. */
+  imageInput?: {bytes:number;images:number};
   sessionId: string;
   userId: string;
   systemPrompt?: string;

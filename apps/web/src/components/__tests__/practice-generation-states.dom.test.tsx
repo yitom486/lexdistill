@@ -781,6 +781,16 @@ it('出题任务：列表失败可重试；取消期禁用重复提交', async (
     let cancelRelease!: () => void;
     let cancelGate: Promise<void> | null = null;
     const cancelPosts: number[] = [];
+    const snapshot = {
+      binding: { taskId: 't1', userId: 'u1', sessionId: 'session', turnId: 'turn' },
+      expiresAt: new Date(Date.now() + 60000).toISOString(), isExpired: false,
+      blueprint: null, objective: null, papers: [], audio: [],
+      runLimits: { maxModelRounds: 10, maxRepairAttempts: 2, maxDurationMs: 120000 },
+      usage: { usedQuestions: 0, usedPapers: 0, usedAudio: 0, usedAudioAttempts: 0 },
+      config: { language: 'ja', targetLevel: 'N5', modelId: 'test', promptVersion: 'v1', maxQuestions: 1,
+        maxPapers: 1, maxPaperItems: 1, maxAudio: 0, maxAudioAttempts: 0, maxDifficultyTier: 1,
+        allowedAnswerTypes: ['SHORT_ANSWER'], categoryLimits: { GRAMMAR: 1 }, textbookScopes: [] },
+    };
     let cancelled = false;
     const { fetchFn, calls } = makeFetch(async (url, init) => {
       if (url.includes('/api/agent/')) return Response.json({ runtimes: [], models: [] });
@@ -788,11 +798,11 @@ it('出题任务：列表失败可重试；取消期禁用重复提交', async (
         cancelPosts.push(1);
         if (cancelGate) await cancelGate;
         cancelled = true;
-        return Response.json({ taskId: 't1', status: 'CANCELLED', papers: [], config: { language: 'ja', targetLevel: 'N5' }, usage: { usedQuestions: 0 } });
+        return Response.json({ ...snapshot, status: 'CANCELLED' });
       }
-      if (url.includes('/run-state')) return Response.json({ running: !cancelled, last: null });
+      if (url.includes('/run-state')) return Response.json({ taskId: 't1', status: cancelled ? 'CANCELLED' : 'ACTIVE', running: !cancelled, last: null });
       if (url.includes('/api/generation/tasks/') && url.includes('/t1') && (!init?.method || init.method === 'GET')) {
-        return Response.json({ taskId: 't1', status: cancelled ? 'CANCELLED' : 'ACTIVE', papers: [], config: { language: 'ja', targetLevel: 'N5' }, usage: { usedQuestions: 0 } });
+        return Response.json({ ...snapshot, status: cancelled ? 'CANCELLED' : 'ACTIVE' });
       }
       if (url.includes('/api/generation/tasks/')) {
         if (listMode === 'hold') await gate;
@@ -867,7 +877,7 @@ it('试卷作答：客观题连击只提交一次，空答案给内联错误', a
     });
     globalThis.fetch = fetchFn;
     const client = makeClient();
-    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><BankPaperView userId="u1" taskId="t1" paperId="p1" /></QueryClientProvider>); });
+    await act(async () => { dom!.root.render(<QueryClientProvider client={client}><BankPaperView language="ja" userId="u1" taskId="t1" paperId="p1" /></QueryClientProvider>); });
     await waitFor(() => !!doc.body.textContent?.includes('She ___ a student.'));
     // 空答案提交：内联错误，不发请求
     await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '提交') as HTMLButtonElement).click(); });
@@ -890,7 +900,7 @@ it('试卷作答：客观题连击只提交一次，空答案给内联错误', a
   }
 }, 60000);
 
-it('计划面板：AI 建议只预填不自动生效，模板校验诚实', async () => {
+it('计划面板：学习建议只预填不自动生效，模板校验诚实', async () => {
   await freshDom();
   const toasts: string[] = [];
   mockInfra(toasts);
@@ -910,7 +920,7 @@ it('计划面板：AI 建议只预填不自动生效，模板校验诚实', asyn
     await act(async () => { dom!.root.render(<QueryClientProvider client={client}><PracticePlanPanel userId="u1" language="ja" /></QueryClientProvider>); });
     await waitFor(() => !!doc.body.textContent?.includes('还没有练习计划'));
     // AI 建议只打开编辑器预填，不直接写入模板列表
-    await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === 'AI 建议') as HTMLButtonElement).click(); });
+    await act(async () => { ([...doc.querySelectorAll('button')].find((b) => b.textContent === '学习建议') as HTMLButtonElement).click(); });
     await waitFor(() => !!doc.querySelector('[role="dialog"]'));
     // 建议只预填到名称输入框（input 值不在 textContent 中，断言真实值）
     await waitFor(() => (doc.querySelector('input[aria-label="模板名称"]') as HTMLInputElement)?.value === 'AI 建议计划');

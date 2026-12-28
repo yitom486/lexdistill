@@ -6,6 +6,7 @@ import {
   ToolLocations,
 } from '@lexdistill/tool-core';
 import { ok, isOk, type Result, type BusinessError } from '@lexdistill/shared';
+import { cardToolError } from './card-tool-context.js';
 import type { FlashcardsRepository } from '../ports.js';
 import type {
   CardDraft,
@@ -56,20 +57,11 @@ export class FlashcardsDraftProposeTool
 
   public async execute(
     input: FlashcardsDraftProposeInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<CardDraft[], BusinessError>> {
-    void _context;
-    const withUser: ProposeCardDraftInput[] = input.drafts.map((d) => ({
-      userId: input.userId,
-      language: d.language,
-      headword: d.headword,
-      meanings: d.meanings,
-      source: d.source,
-      ...(d.reading !== undefined ? { reading: d.reading } : {}),
-      ...(d.partOfSpeech !== undefined ? { partOfSpeech: d.partOfSpeech } : {}),
-      ...(d.sourceRef !== undefined ? { sourceRef: d.sourceRef } : {}),
-      ...(d.selectionContextId !== undefined ? { selectionContextId: d.selectionContextId } : {}),
-    }));
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
+    const withUser: ProposeCardDraftInput[] = input.drafts.map(draft => ({ ...draft, userId: context.userId }));
     return this.learnerRepo.proposeCardDrafts(withUser);
   }
 }
@@ -97,9 +89,10 @@ export class FlashcardsDraftsListTool
 
   public async execute(
     input: FlashcardsDraftsListInput,
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<CardDraft[], BusinessError>> {
-    void _context;
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
     const result = await this.learnerRepo.listCardDrafts(
       input.userId,
       input.language ?? 'ja',
@@ -132,9 +125,10 @@ export class FlashcardsDraftAcceptTool
 
   public async execute(
     input: { userId: string; draftId: string },
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<{ draft: CardDraft; cardId: string }, BusinessError>> {
-    void _context;
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
     return this.learnerRepo.acceptCardDraft(input.userId, input.draftId);
   }
 }
@@ -158,9 +152,10 @@ export class FlashcardsDraftDismissTool
 
   public async execute(
     input: { userId: string; draftId: string },
-    _context: ToolExecutionContext
+    context: ToolExecutionContext
   ): Promise<Result<CardDraft, BusinessError>> {
-    void _context;
+    const rejected = cardToolError(input.userId, context);
+    if (rejected) return rejected;
     return this.learnerRepo.dismissCardDraft(input.userId, input.draftId);
   }
 }

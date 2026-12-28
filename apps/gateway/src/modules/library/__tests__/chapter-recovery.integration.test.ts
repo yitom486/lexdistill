@@ -70,6 +70,31 @@ const input = {
 const endpoint = '/api/documents/owner/textbook-pending/book';
 const post = (body: object) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+it('blocks a second abandonment and a new dispatch until the host confirms the first write', async () => {
+  const repo = new DrizzleLearnerRepository(':memory:');
+  const routes = createPdfImportRoutes({ repo } as GatewayDeps);
+  const started = deferred(), release = deferred();
+  let calls = 0;
+  repo.abandonChapterRequest = async () => {
+    if (++calls === 1) { started.resolve(); await release.promise; }
+    return { ok: true, value: undefined };
+  };
+  const abandon = () => routes.request(endpoint + '/abandon', post({
+    taskId: 'task', chapterId: 'a', attemptId: 'one', acceptDuplicateCost: true,
+  }));
+  const first = abandon();
+  try {
+    await started.promise;
+    expect((await abandon()).ok).toBe(false);
+    expect(calls).toBe(1);
+    const next = await repo.executeTextbookPipeline(input);
+    expect(!next.ok && next.error.code).toBe('E_IMPORT_ACTIVE');
+    release.resolve();
+    expect((await first).ok).toBe(true);
+    expect((await abandon()).ok).toBe(true);
+  } finally { release.resolve(); await first; repo.getRawDb().close(); }
+});
+
 it('isolates pending requests and requires an explicit, exact acknowledgement after the worker exits', async () => {
   const repo = new DrizzleLearnerRepository(':memory:');
   const routes = createPdfImportRoutes({ repo } as GatewayDeps);

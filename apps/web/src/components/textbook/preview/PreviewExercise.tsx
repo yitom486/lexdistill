@@ -1,3 +1,4 @@
+import { exerciseNames } from './exercise-names.js';
 import { PrintedAnswerReview } from './PrintedAnswerReview.js';
 import type { StudyActions } from './study-view.js';
 import { useRef, useState } from 'react';
@@ -15,12 +16,7 @@ import { usePreferencesStore } from '../../../stores/usePreferencesStore.js';
 import { ExerciseGradingFeedback } from './ExerciseGradingFeedback.js';
 
 type Exercise = TextbookLearningContent['exercises'][number];
-export const exerciseNames: Record<Exercise['type'], string> = {
-  CHOICE: '单选', MULTI_CHOICE: '多选', FILL_BLANK: '填空', TRANSLATION: '翻译',
-  ORDERING: '排序', MATCHING: '配对', SHORT_ANSWER: '简答', WRITING: '写作',
-};
-
-export function PreviewExercise({ exercise, index, scope, temporary = true, ask }: Pick<StudyActions, 'ask'> & { exercise: Exercise; index: number; scope?: Omit<ExerciseSnapshot, 'exercise'> | undefined; temporary?: boolean }) {
+export function PreviewExercise({ exercise, index, scope, temporary = true, offlineOwner, ask }: Pick<StudyActions, 'ask'> & { exercise: Exercise; index: number; scope?: Omit<ExerciseSnapshot, 'exercise'> | undefined; temporary?: boolean; offlineOwner?: string | undefined }) {
   const [answers, setAnswers] = useState<string[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [pairs, setPairs] = useState<Record<number, string>>({});
@@ -28,9 +24,10 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
   const [previous, setPrevious] = useState<TextbookExerciseAttempt>();
   const lastRequest = useRef<SubmitTextbookExercise | undefined>(undefined);
   const startedAt = useRef<number | undefined>(undefined);
-  const mutation = useTextbookExerciseMutation(scope?.documentId ?? '', scope?.chapterId ?? '');
   const preferences = usePreferencesStore();
   const subjective = ['TRANSLATION', 'SHORT_ANSWER', 'WRITING'].includes(exercise.type);
+  const mutation = useTextbookExerciseMutation(scope?.documentId ?? '', scope?.chapterId ?? '',
+    !temporary && !subjective && scope ? { exercise, language: scope.language } : undefined, offlineOwner);
   const strings = Array.isArray(exercise.answer)
     ? exercise.answer.filter((answer): answer is string => typeof answer === 'string') : exercise.answer ? [exercise.answer] : [];
   const slotLabel = (i:number) => exercise.printedKey ? '原题 '+exercise.printedKey.slots[i]?.number : '第 '+(i+1)+' 空';
@@ -74,6 +71,7 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
     : exercise.type === 'ORDERING' ? '依次选择词块；点击已排列的词块可以撤回。'
     : exercise.type === 'MATCHING' ? '为左侧各项选择对应项。'
     : exercise.type === 'FILL_BLANK' ? `按题干空格的顺序填写${inputCount > 1 ? ` ${inputCount} 个答案` : '答案'}。`
+    : subjective && offlineOwner ? '可对照参考答案，离线不进行 AI 批改。'
     : subjective ? '写出你的表达，不要求与参考答案逐字一致。可主动请求 AI 批改，或只对照参考。'
     : '选择一个答案。';
 
@@ -81,7 +79,7 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
     return <article className="space-y-4 rounded-2xl border border-line-soft bg-paper-soft p-6" aria-label={`练习 ${index+1}：填空`}>
       <Badge variant="outline">原书填空 · 待核对</Badge>
       <h3 className="whitespace-pre-wrap font-medium leading-7">{exercise.prompt}</h3>
-      {scope && <PrintedAnswerReview exerciseRef={{documentId:scope.documentId, chapterId:scope.chapterId, exerciseId:exercise.id}} />}
+      {offlineOwner ? <p>请在完整模式核对原书答案。</p> : scope && <PrintedAnswerReview exerciseRef={{documentId:scope.documentId, chapterId:scope.chapterId, exerciseId:exercise.id}} />}
     </article>;
   }
   return <article className="rounded-2xl border border-line-soft bg-paper-soft p-6" aria-label={`练习 ${index + 1}：${exerciseNames[exercise.type]}`} onFocusCapture={() => { if (startedAt.current === undefined && !submitted) startedAt.current = Date.now(); }}>
@@ -133,7 +131,7 @@ export function PreviewExercise({ exercise, index, scope, temporary = true, ask 
     </div>}
     <div className="mt-5 flex items-center gap-3">
       <Button disabled={!hasInput || submitted || mutation.isPending} onClick={() => { if (!subjective && !temporary) submit(); else setSubmitted(true); }}><Check className="h-4 w-4" />{subjective ? '对照参考答案' : '检查答案'}</Button>
-      {subjective && scope && <Button variant="amber" disabled={!hasInput || mutation.isPending || !preferences.coachModelId || !!mutation.data || mutation.isError} onClick={() => submit()}>{mutation.isPending ? 'AI 批改中…' : '请求 AI 批改'}</Button>}
+      {subjective && !offlineOwner && scope && <Button variant="amber" disabled={!hasInput || mutation.isPending || !preferences.coachModelId || !!mutation.data || mutation.isError} onClick={() => submit()}>{mutation.isPending ? 'AI 批改中…' : '请求 AI 批改'}</Button>}
       {submitted && <Button variant="ghost" disabled={mutation.isPending} onClick={reset}><RotateCcw className="h-4 w-4" />{previous && !temporary ? '修改后再答' : '重新作答'}</Button>}
       {previous && !temporary && <Button variant="ghost" disabled={mutation.isPending} onClick={() => { reset(); setPrevious(undefined); }}>开始新一轮练习</Button>}
     </div>

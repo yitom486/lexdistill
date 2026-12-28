@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { logger } from '@lexdistill/shared';
-import type { TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
+import { TextbookPipelineJobSnapshotSchema, type TextbookPipelineJobSnapshot } from '@lexdistill/protocol';
 import type { TextbookPipelineSettings, TocEntry } from '@lexdistill/document-model';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import {
@@ -16,6 +16,15 @@ import { sound } from '../utils/audio.js';
 import { toast } from 'sonner';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { usePipelineJobStore } from '../stores/usePipelineJobStore.js';
+
+function verifiedJob(payload: unknown, userId: string, jobId?: string, documentId?: string) {
+  const result = TextbookPipelineJobSnapshotSchema.safeParse(payload);
+  if (!result.success || !result.data.jobId || !result.data.documentId || result.data.userId !== userId
+    || (jobId && result.data.jobId !== jobId) || (documentId && result.data.documentId !== documentId)) {
+    throw new GatewayRequestError('无法核对当前档案的教材提炼任务。');
+  }
+  return result.data;
+}
 
 export interface StartPipelineJobVars extends Partial<TextbookPipelineSettings> {
   smartToken?: string;
@@ -63,7 +72,7 @@ export async function requestStartPipelineJob(
     body: JSON.stringify(vars),
     signal: AbortSignal.timeout(60_000),
   });
-  const payload = (await res.json().catch(() => null)) as TextbookPipelineJobSnapshot | null;
+  const payload: unknown = await res.json().catch(() => null);
   if ((res.status !== 202 && !res.ok) || !payload) {
     throw new GatewayRequestError(
       readGatewayUserMessage(payload, `启动教材提炼流水线失败（HTTP ${res.status}）`),
@@ -73,7 +82,7 @@ export async function requestStartPipelineJob(
       }
     );
   }
-  return payload;
+  return verifiedJob(payload, userId, undefined, vars.documentId);
 }
 
 /**
@@ -88,7 +97,7 @@ export async function requestCancelPipelineJob(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   });
-  const payload = (await res.json().catch(() => null)) as TextbookPipelineJobSnapshot | null;
+  const payload: unknown = await res.json().catch(() => null);
   if (!res.ok || !payload) {
     throw new GatewayRequestError(
       readGatewayUserMessage(payload, `中止教材提炼任务失败（HTTP ${res.status}）`),
@@ -98,7 +107,9 @@ export async function requestCancelPipelineJob(
       }
     );
   }
-  return payload;
+  const snapshot = verifiedJob(payload, userId, jobId);
+  if (snapshot.status === 'running') throw new GatewayRequestError('尚未确认提炼任务已停止。');
+  return snapshot;
 }
 
 /**
@@ -111,7 +122,7 @@ export async function requestPipelineJob(
   const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-pipeline-jobs/${encodeURIComponent(jobId)}`;
   const res = await fetchPdfGateway(url);
   if (res.status === 404) return null;
-  const payload = (await res.json().catch(() => null)) as TextbookPipelineJobSnapshot | null;
+  const payload: unknown = await res.json().catch(() => null);
   if (!res.ok || !payload) {
     throw new GatewayRequestError(
       readGatewayUserMessage(payload, `获取任务状态失败（HTTP ${res.status}）`),
@@ -121,7 +132,7 @@ export async function requestPipelineJob(
       }
     );
   }
-  return payload;
+  return verifiedJob(payload, userId, jobId);
 }
 
 export function useStartPipelineJobMutation(userId = DEFAULT_USER_ID) {
@@ -144,8 +155,11 @@ export function useCancelPipelineJobMutation(userId = DEFAULT_USER_ID) {
   return useMutation({
     mutationFn: (jobId: string) => requestCancelPipelineJob(userId, jobId),
     onSuccess: (snapshot) => {
+      if (usePipelineJobStore.getState().activeJobId !== snapshot.jobId) return;
       setActiveJob(snapshot);
-      toast.info(`已中止《${snapshot.title}》的提炼`);
+      if (snapshot.status === 'cancelled') toast.info(`已中止《${snapshot.title}》的提炼`);
+      else if (snapshot.status === 'done') toast.info(`《${snapshot.title}》已提炼完成`);
+      else toast.error(snapshot.error || '未确认停止，请核对任务状态。');
     },
     onError: (e) => {
       logger.debug('[useCancelPipelineJobMutation] failed', e);
@@ -169,66 +183,66 @@ export function usePipelineJobSubscription(userId = DEFAULT_USER_ID) {
     let es: EventSource | null = null;
     let isDisposed = false;
 
-    // 先做一次快照查询拉平初始状态
-    requestPipelineJob(userId, activeJobId).then((snapshot) => {
-      if (isDisposed || !snapshot) return;
-      setActiveJob(snapshot);
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-
-      // 若已经处于终止状态，无需挂载长连
-      if (snapshot.status !== 'running') {
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
-        return;
+    const current = () => !isDisposed && usePipelineJobStore.getState().activeJobId === activeJobId;
+    let received = 0;
+    const accept = (updated: TextbookPipelineJobSnapshot, initial = false) => {
+      if (!current()) return;
+      const active = usePipelineJobStore.getState().activeJob;
+      const previous = active?.jobId === activeJobId && active.userId === userId ? active : undefined;
+      if (previous && (previous.documentId !== updated.documentId || previous.startedAt !== updated.startedAt ||
+        previous.totalLessons !== updated.totalLessons || previous.doneLessons > updated.doneLessons ||
+        previous.successfulLessons > updated.successfulLessons || previous.failedLessons.length > updated.failedLessons.length)) return;
+      const terminal = updated.status !== 'running';
+      if (previous && previous.status !== 'running' && previous.status !== updated.status) return;
+      received++;
+      setActiveJob(updated);
+      // The first stage follows creation of the outline. Model activity alone
+      // does not change the saved chapters.
+      if (initial || terminal || !previous || (!previous.currentStage && updated.currentStage)
+        || previous.doneLessons !== updated.doneLessons || previous.successfulLessons !== updated.successfulLessons) {
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
       }
+      if (!terminal) return;
+      es?.close();
+      isDisposed = true;
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
+      if (initial || previous?.status !== 'running') return;
+      if (updated.status === 'done') {
+        sound.playCorrect();
+        toast.success(`教材《${updated.title}》目录内的 ${updated.successfulLessons} 个部分已保存`);
+      } else if (updated.status === 'failed') {
+        sound.playMistake();
+        toast.error(`教材《${updated.title}》提炼失败：${updated.error || '部分课次提取异常'}`);
+      } else if (updated.status === 'cancelled') {
+        toast.info(`教材《${updated.title}》提炼已中止`);
+      }
+    };
 
-      // 建立 SSE 订阅通道
-      const sseUrl = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-pipeline-jobs/${encodeURIComponent(activeJobId)}/events`;
-      es = new EventSource(sseUrl);
-
-      const handleEvent = (event: MessageEvent) => {
-        try {
-          const updated = JSON.parse(event.data) as TextbookPipelineJobSnapshot;
-          const currentStoreJob = usePipelineJobStore.getState().activeJob;
-          setActiveJob(updated);
-          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-          if (updated.status !== 'running') {
-            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
+    const refresh = async (initial: boolean) => {
+      const before = received;
+      try {
+        const snapshot = await requestPipelineJob(userId, activeJobId);
+        if (!current() || received !== before || !snapshot) return;
+        accept(snapshot, initial);
+        if (!initial || !current() || before === received) return;
+        const url = `${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-pipeline-jobs/${encodeURIComponent(activeJobId)}/events`;
+        es = new EventSource(url);
+        const handleEvent = (event: MessageEvent) => {
+          if (!current()) return;
+          try {
+            accept(verifiedJob(JSON.parse(event.data), userId, activeJobId));
+          } catch (err) {
+            logger.debug('[usePipelineJobSubscription] Invalid event', err);
           }
-
-          // 跃迁到终态时的通知与音效反馈
-          if (currentStoreJob?.status === 'running') {
-            if (updated.status === 'done') {
-              sound.playCorrect();
-              toast.success(`教材《${updated.title}》目录内的 ${updated.successfulLessons} 个部分已保存`);
-              queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
-              queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
-            } else if (updated.status === 'failed') {
-              sound.playMistake();
-              toast.error(`教材《${updated.title}》提炼失败：${updated.error || '部分课次提取异常'}`);
-            } else if (updated.status === 'cancelled') {
-              toast.info(`教材《${updated.title}》提炼已中止`);
-            }
-          }
-
-          if (updated.status !== 'running') {
-            es?.close();
-          }
-        } catch (err) {
-          logger.debug('[usePipelineJobSubscription] Failed to parse SSE event data', err);
-        }
-      };
-
-      es.addEventListener('pipeline.progress', handleEvent);
-      es.addEventListener('pipeline.snapshot', handleEvent);
-      es.onerror = () => {
-        // SSE 断开时尝试拉一次快照更新终态
-        if (!isDisposed) {
-          requestPipelineJob(userId, activeJobId).then((s) => {
-            if (s && !isDisposed) setActiveJob(s);
-          });
-        }
-      };
-    });
+        };
+        es.addEventListener('pipeline.progress', handleEvent);
+        es.addEventListener('pipeline.snapshot', handleEvent);
+        es.onerror = () => { if (current()) void refresh(false); };
+      } catch (err) {
+        if (current()) logger.debug('[usePipelineJobSubscription] Snapshot unavailable', err);
+      }
+    };
+    void refresh(true);
 
     return () => {
       isDisposed = true;

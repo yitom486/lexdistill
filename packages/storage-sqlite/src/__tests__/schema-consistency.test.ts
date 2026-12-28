@@ -113,6 +113,8 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         { version: 13, name: 'textbook-printed-key' },
         { version: 14, name: 'coach-cloze' },
         { version: 15, name: 'coach-practice' },
+        { version: 16, name: 'alphabet-practice-receipts' },
+        { version: 17, name: 'coach-progress-receipts' },
       ]);
     } finally {
       fresh.close();
@@ -151,6 +153,8 @@ describe('storage-sqlite v1-clean-baseline consistency', () => {
         old.run('DROP TABLE ' + table);
       }
       old.run('ALTER TABLE textbook_exercise_items DROP COLUMN printed_key_json');
+      old.run('DROP TABLE coach_progress_receipts');
+      old.run('DROP TABLE alphabet_practice_receipts');
       old.run('DROP TABLE coach_cloze');
       old.run('DROP TABLE writing_receipts');
       old.run('DROP TABLE exam_attempts');

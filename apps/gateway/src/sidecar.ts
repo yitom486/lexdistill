@@ -16,24 +16,36 @@ import {
   attachShutdownSignals,
   attachShutdownStdin,
   createShutdownController,
-  shutdownGateway,
 } from './bootstrap/shutdown-control.js';
 
 // Engine children must not open a database, listen on a port or consume gateway shutdown messages.
 if (process.argv[2] === '--acp-engine') {
   require('@yitom/acp-client/sidecar');
 } else {
+  const host = process.env.LEXDISTILL_AGENT_HOST;
+  delete process.env.LEXDISTILL_AGENT_HOST;
   const key = process.env.LEXDISTILL_REVIEW_PIPE;
   delete process.env.LEXDISTILL_REVIEW_PIPE;
   const pipe = key === undefined ? undefined : desktopReviewPipe(key, line => process.stdout.write(line));
-  const { startGatewayServer, gatewayServer, drizzleRepo } = await import('./index.js');
+  const { startGatewayServer, stopGatewayServer, gatewayServer, drizzleRepo } = await import('./index.js');
   if (pipe) {
+    if (host !== undefined) gatewayServer.acpAdapterPool.attachNativeHost(host);
+    gatewayServer.nativeAgent = pipe.agent(gatewayServer.acpLedger);
+    gatewayServer.nativeDirectory = pipe.study.directory;
+    drizzleRepo.nativeStudy = pipe.study;
+    gatewayServer.pipelineJobs.native = pipe.study.importJobs;
+    drizzleRepo.nativeCards = pipe.cards;
+    drizzleRepo.nativeDictionary = pipe.dictionary;
     drizzleRepo.nativeReview = pipe.grade;
+    drizzleRepo.nativeChapter = pipe.chapter;
+    drizzleRepo.nativeLesson = pipe.lesson;
+    drizzleRepo.nativeTextbooks = pipe.textbooks;
+    drizzleRepo.nativeCheckpoints = pipe.checkpoints;
     process.stdin.once('end', pipe.close);
   }
   const listener = startGatewayServer();
   const shutdown = createShutdownController({
-    stop: close => shutdownGateway(() => listener.stop(close), gatewayServer),
+    stop: close => stopGatewayServer(listener, close),
     exit: (code) => process.exit(code),
     reportError: (error) => {
       console.error(`[gateway] 网关退出失败：${error instanceof Error ? error.message : String(error)}`);

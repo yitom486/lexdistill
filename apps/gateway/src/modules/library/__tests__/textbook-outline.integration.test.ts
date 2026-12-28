@@ -56,7 +56,7 @@ describe('独立目录保存：HTTP → SQLite → 文件指纹检测 → 正文
       expect(state.matchedDocument?.readyLessonCount).toBe(0);
       expect(state.matchedDocument?.lineCount).toBe(0); expect(state.matchedDocument?.vocabCount).toBe(0);
       expect(state.matchedDocument?.grammarCount).toBe(0); expect(state.matchedDocument?.exerciseCount).toBe(0);
-      const slots = await repo.listTextbookLessonSlots(saved.documentId);
+      const slots = await repo.listTextbookLessonSlots(saved.documentId, 'owner');
       if (!slots.ok) throw slots.error;
       expect(slots.value.map(slot => [slot.startPage, slot.status, slot.hasPassage])).toEqual([[1, 'pending', false], [2, 'pending', false]]);
       const repeated = SaveTextbookOutlineResultSchema.parse(await (await save(app)).json());
@@ -102,12 +102,12 @@ describe('独立目录保存：HTTP → SQLite → 文件指纹检测 → 正文
       const repeated = await save(app, { ...input, tocEntries: entries.map(entry => ({ ...entry, id: `new-${entry.id}` })) });
       expect(repeated.status).toBe(200);
       expect(SaveTextbookOutlineResultSchema.parse(await repeated.json()).entries.map(entry => entry.id)).toEqual(['l1', 'l2']);
-      const before = await repo.getTextbookAssetStats(saved.documentId);
+      const before = await repo.getTextbookAssetStats(saved.documentId, 'owner');
       if (!before.ok) throw before.error;
       expect(before.value.readyLessons).toBe(2); expect(before.value.lines).toBe(2);
       const rejected = await save(app, { ...input, tocEntries: [entries[0]] });
       expect(rejected.ok).toBe(false); expect(JSON.stringify(await rejected.json())).toContain('E_TOC_SLOT_CONFLICT');
-      expect(await repo.getTextbookAssetStats(saved.documentId)).toEqual(before);
+      expect(await repo.getTextbookAssetStats(saved.documentId, 'owner')).toEqual(before);
     } finally { repo.getRawDb().close(); }
   });
 });

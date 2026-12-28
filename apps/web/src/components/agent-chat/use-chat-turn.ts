@@ -135,6 +135,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
     setBusy,
     setAgentTurnHealth,
     recordAgentTurnCompletion,
+    coachThreadId,
     setCoachThreadId,
     queryClient,
     coachApprovalPolicy,
@@ -149,6 +150,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
         return;
       }
       if (!text && !audio) return;
+      const createdAt = Date.now();
 
       // 生成中：注入 turn/steer，不新开一轮
       if (busy) {
@@ -159,19 +161,19 @@ export function useChatTurn(deps: ChatTurnDeps) {
         const accepted = await gateway.steerTurn(text, 'coach');
         if (epoch !== turnEpochRef.current) return;
         setMessages(prev => [...prev, accepted
-          ? { id: `steer_${Date.now()}`, role: 'user', text: `↗ ${text}` }
-          : { id: `steer_failed_${Date.now()}`, role: 'system', text: `追加未获确认，可检查本轮回复后排队发送。原文　${text}` }]);
+          ? { id: `steer_${createdAt}`, createdAt, role: 'user', text: `↗ ${text}` }
+          : { id: `steer_failed_${createdAt}`, createdAt, role: 'system', text: `追加未获确认，可检查本轮回复后排队发送。原文　${text}` }]);
         return;
       }
 
       sound.playClick();
       setInput('');
-      const userId = `u_${Date.now()}`;
-      const aiId = `a_${Date.now()}`;
+      const userId = `u_${createdAt}`;
+      const aiId = `a_${createdAt}`;
       setMessages((prev) => [
         ...prev,
-        { id: userId, role: 'user', text: audio ? '【原音】' + text : text },
-        { id: aiId, role: 'assistant', text: '', reasoning: '', streaming: true, toolCalls: [] },
+        { id: userId, createdAt, role: 'user', text: audio ? '【原音】' + text : text },
+        { id: aiId, createdAt, role: 'assistant', text: '', reasoning: '', streaming: true, toolCalls: [] },
       ]);
       setBusy(true);
       setAgentTurnHealth({ state: 'running' });
@@ -204,17 +206,19 @@ export function useChatTurn(deps: ChatTurnDeps) {
           ...(coachModelId ? { model: coachModelId } : {}),
           ...(coachEffort ? { effort: coachEffort } : {}),
           ...(coachApprovalPolicy ? { approvalPolicy: coachApprovalPolicy } : {}),
-          ...(coachThreadId ? { threadId: coachThreadId } : {}),
+          ...(coachThreadId ? { threadId: coachThreadId } : { fresh: true }),
           runtimeId,
         },
         ...stream,
         onApprovalRequest: (info) => {
           if (!isCurrent()) return;
+          const requestedAt = Date.now();
           setMessages((prev) => [
             ...prev,
             {
               id: `appr_${info.approvalId}`,
               role: 'approval',
+              createdAt: requestedAt,
               text: info.description,
               approval: {
                 approvalId: info.approvalId,
@@ -253,7 +257,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
             });
           }
           setMessages((prev) => data.restoredItems
-            ? [...mapThreadItemsToBubbles(data.restoredItems), { id: aiId, role: 'system', text: data.finalOutput }]
+            ? [...mapThreadItemsToBubbles(data.restoredItems), { id: aiId, createdAt, role: 'system', text: data.finalOutput }]
             : prev.map((m) => {
               if (m.id !== aiId) return m;
               const next: ChatMessage = {
@@ -271,7 +275,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
           if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
             queueTimerRef.current = setTimeout(() => {
               queueTimerRef.current = null;
-              if (turnEpochRef.current === finishedEpoch) startQueuedTurn();
+              if (turnEpochRef.current === finishedEpoch) startQueuedTurn(undefined, data.threadId);
             }, 80);
           }
         },

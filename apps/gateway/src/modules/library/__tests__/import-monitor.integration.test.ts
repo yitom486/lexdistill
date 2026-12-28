@@ -53,6 +53,11 @@ describe('导入监视：实际会话工具 → OTel 遥测库事件 → Gateway
     const page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
     expect(page.events.length).toBeGreaterThan(20);
     expect(page.events.every(event => !('detail' in event))).toBe(true);
+    const active = '/api/documents/owner/textbook-pending/monitored-book/active';
+    const state = await flow.app.request(active);
+    expect(state.status).toBe(200);
+    expect(await state.json()).toEqual({ active: false });
+    expect((await flow.app.request(active.replace('/owner/', '/foreign/'))).status).toBe(404);
     const bindings = page.events.filter(event => event.name === 'bound');
     expect(new Set(bindings.map(event => event.sessionId)).size).toBe(2);
     for (const binding of bindings) {
@@ -103,7 +108,7 @@ describe('导入监视：实际会话工具 → OTel 遥测库事件 → Gateway
     expect(flow.result.ok && flow.result.value.allLessonsReady).toBe(true);
     const page = ImportEventPageSchema.parse(await (await flow.app.request(base)).json());
     expect(page.warning).toContain('记录不完整');
-    const stats = await repo.getTextbookAssetStats('monitored-book');
+    const stats = await repo.getTextbookAssetStats('monitored-book', 'owner');
     expect(stats.ok && stats.value.readyLessons).toBe(2);
   });
   it('失败类事件在列表中自带详情，成功路径保持轻量', async () => {

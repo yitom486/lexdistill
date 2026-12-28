@@ -5,7 +5,12 @@ import { ObjectiveQuizQuestion } from './ObjectiveQuizQuestion.js';
 import type { QuizQuestionItem } from '../../models/learning.js';
 import type { AiTutorContext } from '../AiTutorDrawer.js';
 
-export function QuizRound({ questions, language, onOpenTutor }: { questions: QuizQuestionItem[]; language: 'en' | 'ja' | 'ko'; onOpenTutor: (context: AiTutorContext) => void }) {
+export function QuizRound({ questions, language, onOpenTutor, offline = false }: {
+  questions: QuizQuestionItem[];
+  language: 'en' | 'ja' | 'ko';
+  onOpenTutor?: (context: AiTutorContext) => void;
+  offline?: boolean;
+}) {
   const [index, setIndex] = useState(0);
   const [score, setScore] = useState(0);
   const [complete, setComplete] = useState(false);
@@ -17,7 +22,7 @@ export function QuizRound({ questions, language, onOpenTutor }: { questions: Qui
     <Button variant="outline" onClick={() => { setIndex(0); setScore(0); setComplete(false); setRound(value => value + 1); }}><RotateCcw className="h-4 w-4" />再练一轮</Button>
   </section>;
   return question ? <ObjectiveQuizQuestion key={`${round}:${question.id}:${index}`} question={question} language={language}
-    position={index + 1} total={questions.length} onOpenTutor={onOpenTutor}
+    position={index + 1} total={questions.length} onOpenTutor={onOpenTutor} offline={offline}
     onRecorded={correct => setScore(value => value + Number(correct))}
     onNext={() => index + 1 < questions.length ? setIndex(index + 1) : setComplete(true)} /> : null;
 }

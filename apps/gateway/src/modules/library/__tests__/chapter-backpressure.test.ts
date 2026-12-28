@@ -4,8 +4,9 @@ import { DrizzleLearnerRepository } from '../../../infrastructure/drizzle-learne
 import { harnessInjection, stubPoolDriver } from './agentpool-pipeline-harness.js';
 import { deferred, submitRequired } from './textbook-pipeline-fixtures.js';
 
+for (const [code, message] of [['E_ACP_RATE_LIMIT','运行时已限流'], ['E_ACP_PROVIDER_FAILED','模型报告失败']] as const)
 for (const mode of ['in-flight', 'preparing', 'repair'] as const) {
-  it('stops new chapter dispatches on a shared rate limit while another worker is ' + mode, async () => {
+  it('stops new chapter dispatches on ' + code + ' while another worker is ' + mode, async () => {
     const repo = new DrizzleLearnerRepository(':memory:');
     const both = deferred(),
       limited = deferred();
@@ -16,7 +17,7 @@ for (const mode of ['in-flight', 'preparing', 'repair'] as const) {
         asks.push(lease.agentIndex);
         if (lease.agentIndex === 0) {
           await both.promise;
-          throw new BusinessError('E_ACP_RATE_LIMIT', '运行时已限流', 'AGENT_RUNTIME');
+          throw new BusinessError(code, message, 'AGENT_RUNTIME');
         }
         both.resolve();
         await limited.promise;
@@ -61,7 +62,7 @@ for (const mode of ['in-flight', 'preparing', 'repair'] as const) {
       expect(result.ok && result.value.task.status).toBe('failed');
       expect(asks).toEqual(mode === 'preparing' ? [0] : [0, 1]);
       expect(result.ok && result.value.successfulLessons).toBe(mode === 'in-flight' ? 1 : 0);
-      expect(result.ok && result.value.errors.every(item => item.error.includes('限流'))).toBe(true);
+      expect(result.ok && result.value.errors.every(item => item.error.includes(message))).toBe(true);
       const rows = repo
         .getRawDb()
         .query('SELECT state,attempts FROM textbook_chapter_requests ORDER BY chapter_id')

@@ -14,6 +14,24 @@ const PERMISSION = {
   allowOptionId: 'allow-once',
 };
 
+// Real ACP prompts wait for the permission response before returning their terminal result.
+function awaitingPermission(mode: string, trusted = false) {
+  let done: (() => void) | undefined;
+  const session = new AcpAgentSession('s1', HANDLE.sessionId, {
+    ...HANDLE,
+    isTrustedTool: () => trusted,
+    async prompt() {
+      await new Promise<void>(resolve => { done = resolve; });
+      return HANDLE.prompt();
+    },
+  }, [], mode);
+  async function request(input: AcpPermissionPayload) {
+    try { return await session.requestPermission(input); }
+    finally { done?.(); }
+  }
+  return { session, request };
+}
+
 function makeSession(approvalPolicy?: string) {
   return new AcpAgentSession('s1', 'acp-sess-1', HANDLE, [], approvalPolicy);
 }
@@ -71,6 +89,33 @@ describe('AcpAgentSession send 文本回吐', () => {
 });
 
 describe('AcpAgentSession approval', () => {
+  it('revokes undecided requests at the prompt boundary before any later approval can grant trust', async () => {
+    const finish = Promise.withResolvers<void>();
+    const session = new AcpAgentSession('s', HANDLE.sessionId, {
+      ...HANDLE,
+      prompt: async () => { await finish.promise; return HANDLE.prompt(); },
+    }, [], 'on-request');
+    const stream = session.send({ message: 'one' })[Symbol.asyncIterator]();
+    const first = stream.next();
+    const pending = session.requestPermission({
+      ...PERMISSION, rememberReadOnlyTool: true, mcpToolName: 'dictionary.lookup',
+    });
+    const approval = (await first).value;
+    expect(approval.type).toBe('APPROVAL_REQUESTED');
+    const late = session.requestPermission(PERMISSION);
+    finish.resolve();
+    const tail: AgentEvent[] = [];
+    for (let event = await stream.next(); !event.done; event = await stream.next()) tail.push(event.value);
+    try {
+      expect((await session.submitApproval(approval.approvalId, 'acceptForSession')).ok).toBe(false);
+      expect(await pending).toEqual({outcome: 'cancelled'});
+      expect(await late).toEqual({outcome: 'cancelled'});
+      expect(tail).toContainEqual({ type:'APPROVAL_RESOLVED', approvalId:approval.approvalId, decision:'cancel', reason:'interrupt' });
+      expect(tail.at(-1)?.type).toBe('COMPLETED');
+      expect(await Array.fromAsync(session.send({message:'two'}))).toMatchObject([{type:'COMPLETED'}]);
+    } finally { await session.close(); }
+  });
+
   it('never/缺席自动放行，不产生 APPROVAL_REQUESTED', async () => {
     for (const policy of [undefined, 'never'] as const) {
       const session = makeSession(policy);
@@ -82,11 +127,11 @@ describe('AcpAgentSession approval', () => {
   });
 
   it('SDK 明示需要人工审批时不自动放行，撤销后拒绝迟到决策', async () => {
-    const session = makeSession('never');
+    const { session, request } = awaitingPermission('never');
     const controller = new AbortController();
     const stream = session.send({ message: 'hi' })[Symbol.asyncIterator]();
     const first = stream.next();
-    const pending = session.requestPermission({
+    const pending = request({
       ...PERMISSION, nonAutoApprovable: true, signal: controller.signal,
     });
     try {
@@ -112,7 +157,7 @@ describe('AcpAgentSession approval', () => {
   });
 
   it('显式策略挂起等决策：REQUESTED→submit→RESOLVED', async () => {
-    const session = makeSession('on-request');
+    const { session, request } = awaitingPermission('on-request');
     const events: AgentEvent[] = [];
     const consumer = (async () => {
       for await (const event of session.send({ message: 'hi' })) {
@@ -124,7 +169,7 @@ describe('AcpAgentSession approval', () => {
         if (event.type === 'COMPLETED') break;
       }
     })();
-    const decided = await session.requestPermission(PERMISSION);
+    const decided = await request(PERMISSION);
     await consumer;
     expect(decided).toEqual({ outcome: 'selected', optionId: 'allow-once' });
     expect(events.some(e => e.type === 'APPROVAL_REQUESTED')).toBe(true);
@@ -285,10 +330,12 @@ describe('AcpAgentSession approval', () => {
 
   it('audioAttachments 在 send 时组装含 text 与 audio 的 ACP blocks', async () => {
     let seenOptions: Record<string, unknown> | undefined;
+    let initialText: string | undefined;
     const blockHandle = {
       ...HANDLE,
       capabilities: { audioPromptSupport: 'supported' as const },
       prompt: async (_text: string, options?: Record<string, unknown>) => {
+        initialText = _text;
         seenOptions = options;
         return { ok: true as const, value: 'OK' };
       },
@@ -300,6 +347,7 @@ describe('AcpAgentSession approval', () => {
     })) {
       if (event.type === 'COMPLETED') break;
     }
+    expect(initialText).toBe('');
     expect(seenOptions?.['blocks']).toEqual([
       { type: 'text', text: 'check audio' },
       { type: 'audio', mimeType: 'audio/wav', data: Buffer.from([1, 2, 3]).toString('base64') },
@@ -337,6 +385,25 @@ describe('ACP cancellation proof', () => {
       await session.close();
     });
   }
+
+  it('restricts a temporary job to its exact registered tool, without approving engine actions or warnings',async()=>{
+    const name='library.propose_toc';
+    const decisions:AcpPermissionResolution[]=[];
+    const session=new AcpAgentSession('job',HANDLE.sessionId,{...HANDLE,
+      async prompt(){
+        await Promise.resolve();
+        for(const payload of [
+          {},{mcpToolName:'unknown'},{mcpToolName:name,securityWarning:{message:'review'}},
+          {mcpToolName:name,nonAutoApprovable:true},{mcpToolName:name},
+        ])decisions.push(await session.requestPermission({...PERMISSION,...payload}));
+        return HANDLE.prompt();
+      },
+    },[{name,businessName:name,description:'test',inputSchema:{}}],'never',undefined,{ephemeral:true,taskToolsOnly:true});
+    for await (const ev of session.send({message:'test'})){
+      if(ev.type==='APPROVAL_REQUESTED')throw new Error('no interactive prompts in a background job');
+    }
+    expect(decisions.map(d=>d.outcome)).toEqual(['cancelled','cancelled','cancelled','cancelled','selected']);
+  });
 
   it('requires a release receipt and rejects permissions before the first prompt', async () => {
     const session = makeSession('never');
@@ -389,6 +456,33 @@ describe('ACP cancellation proof', () => {
     expect(calls.sort()).toEqual(['close', 'token']);
   });
 
+  for (const stage of ['close','revoke'] as const) it('preserves failed '+stage+' when late setup is cancelled',async()=>{
+    const controller=new AbortController();
+    const calls:string[]=[];
+    const adapter=new AcpAdapter({
+      createClient:()=>({
+        connect:async()=>({ok:true,value:{}}),
+        createSession:async()=>{
+          controller.abort();
+          return {ok:true,value:{...HANDLE,close:async()=>{
+            calls.push('close');
+            if(stage==='close')return {ok:false as const,error:{code:'TEST',message:'private'}};
+            return {ok:true as const};
+          }}};
+        },
+        disconnect:async()=>{},
+      }),
+      buildMcpServers:()=>[{}],resolveMcpToken:()=>'token',
+      revokeMcpServer:token=>{calls.push(token);if(stage==='revoke')throw new Error('private');},
+    });
+    try{
+      const result=await adapter.createSession({userId:'u',sessionId:'s',signal:controller.signal});
+      expect(result).toMatchObject({ok:false,error:{code:stage==='close'?'E_ACP_CLOSE':'E_MCP_CLEANUP'}});
+      expect(String(!result.ok && result.error.message)).not.toContain('private');
+      expect(calls.sort()).toEqual(['close','token']);
+    }finally{await adapter.shutdown();}
+  });
+
   it('revokes the bridge if opening fails', async () => {
     const revoked: string[] = [];
     const adapter = new AcpAdapter({
@@ -423,7 +517,7 @@ it('rechecks support before every audio send and never substitutes a text-only r
 });
 
 it('会话审批只复用相同工具与参数，带警告的请求每次都询问', async () => {
-  const session = makeSession('session');
+  const { session, request } = awaitingPermission('session');
   const asks: string[] = [];
   async function run(path: string, securityWarning?: { message: string }) {
     const consume = (async () => {
@@ -433,7 +527,7 @@ it('会话审批只复用相同工具与参数，带警告的请求每次都询�
         await session.submitApproval(event.approvalId, 'accept');
       }
     })();
-    const outcome = await session.requestPermission({
+    const outcome = await request({
       ...PERMISSION, ...(securityWarning ? { securityWarning } : {}),
       params: { toolCall: { name: 'read', toolCallId: crypto.randomUUID(), rawInput: { path } } },
     });
@@ -447,15 +541,29 @@ it('会话审批只复用相同工具与参数，带警告的请求每次都询�
   expect(asks).toEqual(['a', 'b', 'a']);
 });
 
+it('does not automatically trust a security warning, a question, or a mandatory confirmation', async () => {
+  for (const extra of [{kind:'question' as const}, {securityWarning:{message:'risk'}}, {nonAutoApprovable:true}]) {
+    const {session,request}=awaitingPermission('on-request',true);
+    const stream=(async()=>{
+      for await (const event of session.send({message:'test'})) {
+        if (event.type==='APPROVAL_REQUESTED') await session.submitApproval(event.approvalId,'decline');
+      }
+    })();
+    const result=await request({...PERMISSION,mcpToolName:'dictionary.lookup', ...extra});
+    await stream;
+    expect(result.outcome).toBe('cancelled');
+  }
+});
+
 it('自动审批不代答问题，也不跳过安全警告', async () => {
   for (const extra of [{kind: 'question' as const}, {securityWarning: {message: 'risk'}}]) {
-    const session = makeSession('never');
+    const { session, request } = awaitingPermission('never');
     const consume = (async () => {
       for await (const event of session.send({message:'test'})) {
         if (event.type === 'APPROVAL_REQUESTED') await session.submitApproval(event.approvalId, 'decline');
       }
     })();
-    const result = await session.requestPermission({...PERMISSION, ...extra});
+    const result = await request({...PERMISSION, ...extra});
     await consume;
     expect(result.outcome).toBe('cancelled');
   }

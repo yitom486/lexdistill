@@ -6,12 +6,19 @@ import type { useImportForm } from './useImportForm.js';
 type Form = ReturnType<typeof useImportForm>;
 
 export function MaterialLibrary({ source }: { source: Form }) {
+  const { archive, busy, loadVersion, form } = source;
+  return <ArchiveList archive={archive} busy={busy} loadVersion={loadVersion} hasText={!!form.text} />;
+}
+
+export function ArchiveList({ archive: { catalog, load }, busy, loadVersion, hasText = false, readOnly = false }: {
+  archive: Form['archive']; busy: boolean; loadVersion: (id: string) => void; hasText?: boolean; readOnly?: boolean;
+}) {
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(5);
-  const { archive: { catalog, load }, busy, loadVersion, form } = source;
   if (catalog.isError) return <p role="alert">无法读取原文库。<Button variant="ghost" onClick={() => void catalog.refetch()}>重试</Button></p>;
   if (catalog.isPending) return <p role="status">正在读取原文库…</p>;
-  if (!catalog.data.items.length) return null;
+  if (!catalog.data.items.length) return readOnly ? <p role="status">暂无归档原文。</p> : null;
+  const action = readOnly ? '查看原文' : '载入';
   const needle = search.trim().toLowerCase();
   const rows = catalog.data.items.filter(item => [item.label, item.category, item.url].some(v => v?.toLowerCase().includes(needle)));
   return <section className="space-y-2 rounded-xl bg-surface-dim p-4" aria-label="本机原文库">
@@ -25,14 +32,15 @@ export function MaterialLibrary({ source }: { source: Form }) {
           <p className="font-medium">{item.label} · 第 {item.revision} 版</p>
           <p className="break-all text-xs text-ink-muted">{item.category} · {item.createdAt.slice(0,10)} {item.url}</p>
         </div>
-        <Button variant="outline" size="sm" disabled={busy || !!form.text}
-          aria-label={'载入 ' + item.label + ' 第 ' + item.revision + ' 版'} onClick={() => loadVersion(item.id)}>载入</Button>
+        <Button variant="outline" size="sm" disabled={busy || hasText}
+          aria-label={action + ' ' + item.label + ' 第 ' + item.revision + ' 版'} onClick={() => loadVersion(item.id)}>{action}</Button>
       </li>)}
     </ul>
     {rows.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 10)}>显示更多版本</Button>}
-    {form.text && <p className="text-xs text-ink-muted">切换版本前，请先保存需要的修改并清空本次输入。</p>}
+    {hasText && <p className="text-xs text-ink-muted">切换版本前，请先保存需要的修改并清空本次输入。</p>}
     {load.isError && <p role="alert" className="text-sm text-destructive">{load.error.message}</p>}
-    {load.isSuccess && <p role="status" className="text-sm text-accent-ink">已载入第 {load.data.revision} 版</p>}
+    {load.isPending && <p role="status">正在读取原文…</p>}
+    {!readOnly && load.isSuccess && <p role="status" className="text-sm text-accent-ink">已载入第 {load.data.revision} 版</p>}
   </section>;
 }
 

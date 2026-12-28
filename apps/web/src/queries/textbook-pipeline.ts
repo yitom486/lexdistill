@@ -23,6 +23,10 @@ import {
 } from '@lexdistill/protocol';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { fetchPdfGateway } from './textbook-gateway.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { curriculumOptions } from '../platform/curriculum.js';
+import { localInspectTextbook } from '../platform/textbook-inspection.js';
+import { saveLocalOutline } from '../platform/textbook-outline.js';
 
 export type { TextbookInspectionResult, TextbookInspectionDocSummary };
 
@@ -128,7 +132,16 @@ export interface InspectTextbookImportVars {
   filePath: string;
 }
 
-export async function requestInspectTextbookImport({ userId = DEFAULT_USER_ID, filename, filePath }: InspectTextbookImportVars, signal?: AbortSignal): Promise<TextbookInspectionResult> {
+export async function requestInspectTextbookImport(vars: InspectTextbookImportVars, signal?: AbortSignal): Promise<TextbookInspectionResult> {
+  return (await inspectWithId(vars, signal)).data;
+}
+
+async function inspectWithId({ userId = DEFAULT_USER_ID, filename, filePath }: InspectTextbookImportVars, signal?: AbortSignal):
+  Promise<{ data: TextbookInspectionResult; inspectionId?: string }> {
+  if (usesLocalReview(userId)) {
+    if (!filename.trim() || !filePath.trim()) throw new GatewayRequestError('请先选择本地 PDF 教材');
+    return localInspectTextbook(filePath, signal);
+  }
   const res = await fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/inspect-import`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename, filePath }),
@@ -140,25 +153,30 @@ export async function requestInspectTextbookImport({ userId = DEFAULT_USER_ID, f
   }
   const parsed = TextbookInspectionResultSchema.safeParse(payload);
   if (!parsed.success) throw new GatewayRequestError('教材检测结果不完整，请重启网关后重试', { code: 'E_INSPECT_FAILED' });
-  return parsed.data;
+  return { data: parsed.data };
 }
 
 export function useTextbookImportInspectionQuery(vars: InspectTextbookImportVars | undefined) {
   return useQuery({
     queryKey: [...QUERY_KEYS.TEXTBOOKS, vars?.userId ?? DEFAULT_USER_ID, 'inspection', vars?.filePath ?? '', vars?.filename ?? ''],
+    ...(usesLocalReview(vars?.userId ?? DEFAULT_USER_ID) && curriculumOptions),
     enabled: Boolean(vars?.filename),
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (!vars) throw new GatewayRequestError('请先选择教材文件');
-      return requestInspectTextbookImport(vars, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+      const { data, inspectionId } = await inspectWithId(vars, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+      return { ...data, inspectionId };
     },
     staleTime: 0,
   });
 }
 
-export function useSaveTextbookOutlineMutation(userId = DEFAULT_USER_ID) {
+export function useSaveTextbookOutlineMutation(userId = DEFAULT_USER_ID, inspectionId?: string) {
   const queryClient = useQueryClient();
+  const local = usesLocalReview(userId);
   return useMutation({
+    ...(local && curriculumOptions),
     mutationFn: async (vars: SaveTextbookOutlineRequest) => {
+      if (local) return saveLocalOutline(vars, inspectionId);
       const response = await fetchPdfGateway(`${GATEWAY_BASE_URL}/api/documents/${encodeURIComponent(userId)}/textbook-outline`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(vars.traceId ? { 'X-Textbook-Trace': vars.traceId } : {}) }, body: JSON.stringify(vars),
         signal: AbortSignal.timeout(60_000),
@@ -167,9 +185,13 @@ export function useSaveTextbookOutlineMutation(userId = DEFAULT_USER_ID) {
       if (!response.ok) throw new GatewayRequestError(readGatewayUserMessage(payload, '目录保存失败，请重试'), { code: readGatewayErrorCode(payload) });
       const parsed = SaveTextbookOutlineResultSchema.safeParse(payload);
       if (!parsed.success) throw new GatewayRequestError('目录保存回执不完整，请重新检测');
-      return parsed.data;
+      return { ...parsed.data, warning: null };
     },
-    onSuccess: () => {
+    onSuccess: (saved, vars) => {
+      if (local) {
+        void queryClient.invalidateQueries({ queryKey: ['saved-import-history', userId, saved.documentId] });
+        if (vars.traceId) void queryClient.invalidateQueries({ queryKey: ['textbook-import-monitor', userId, vars.traceId], exact: true });
+      }
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TEXTBOOKS });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.DOCUMENTS });
     },

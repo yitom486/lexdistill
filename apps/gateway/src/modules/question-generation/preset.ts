@@ -1,4 +1,4 @@
-import { GenerationBlueprintSchema, GenerationConfigSchema,
+import { GenerationBlueprintSchema, GenerationConfigSchema, GenerationPresetPolicy,
   type BankCategory, type GenerationBlueprint, type GenerationConfig, type GenerationListeningMode } from '@lexdistill/protocol';
 
 /**
@@ -29,7 +29,9 @@ export function buildQuickPracticePreset(input: QuickPracticePresetInput): {
     modelId: input.modelId, promptVersion: 'quick-practice-v1',
     maxQuestions: 8, categoryLimits: { ...CATEGORY_COUNTS },
     allowedAnswerTypes: ['MULTIPLE_CHOICE', 'FILL_BLANK', 'REORDER', 'SHORT_ANSWER', 'TRANSLATION', 'WRITING'],
-    maxDifficultyTier: 3, maxAudio: 3, maxAudioAttempts: 9, maxPapers: 1, maxPaperItems: 8,
+    maxDifficultyTier: GenerationPresetPolicy.maxDifficultyTier, maxAudio: CATEGORY_COUNTS.LISTENING,
+    maxAudioAttempts: CATEGORY_COUNTS.LISTENING * GenerationPresetPolicy.audioAttemptsPerItem,
+    maxPapers: GenerationPresetPolicy.maxPapers, maxPaperItems: blueprint.totalItems,
     textbookScopes: [], audio: { ...input.audio },
   });
   return { config, blueprint,
