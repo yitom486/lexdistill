@@ -159,12 +159,17 @@ fn summarize(history: &[Value]) -> Result<Value, Error> {
         let timeline: Vec<_> = stats.days.into_iter().map(|(date, (samples, total))| {
             json!({"date": date, "samples": samples, "averageScore": total / samples as f64})
         }).collect();
+        let average_time_spent_ms = if stats.timed == 0 {
+            None
+        } else {
+            Some(stats.duration / stats.timed as f64)
+        };
         summaries.push(json!({
             "chapterId": chapter, "chapterTitle": stats.title, "type": kind, "difficultyTier": tier,
             "submissionKind": submission, "model": model, "adapter": adapter, "rubricVersion": rubric,
             "samples": stats.samples, "averageScore": stats.sum / stats.samples as f64,
             "fullMarkRate": stats.full as f64 / stats.samples as f64,
-            "averageTimeSpentMs": (stats.timed > 0).then(|| stats.duration / stats.timed as f64),
+            "averageTimeSpentMs": average_time_spent_ms,
             "timeline": timeline
         }));
     }

@@ -128,7 +128,11 @@ pub fn summarize(practices: impl IntoIterator<Item = Practice>) -> Option<Eviden
         attempts,
         correct,
         observed_skill_count,
-        accuracy: (attempts > 0).then(|| correct as f64 / attempts as f64),
+        accuracy: if attempts == 0 {
+            None
+        } else {
+            Some(correct as f64 / attempts as f64)
+        },
     })
 }
 
