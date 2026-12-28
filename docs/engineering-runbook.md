@@ -208,7 +208,12 @@ bun apps/gateway/src/modules/library/__tests__/chapter-soak.ts 240 3 3000
 
 ## 桌面版本发布
 
-在 GitHub Actions 的 **Publish LexDistill** 手动运行时选择 `master`，填写已存在的稳定版标签，例如 `v0.3.0`。平台构建始终检出该标签的提交。补发时不移动标签。首次操作建议先用默认的 `verify` 检查草稿。
+**首次发布。** 推送 `vX.Y.Z` 标签会触发 **Publish LexDistill**。只准备版本时，提交版本文件和更新说明，保留待发布的提交 SHA，先不推送标签。
+
+- 如果尚未提交新版本号，确认发布后，在已同步且工作区干净的 `master` 运行 `bun run release -- X.Y.Z`。脚本同步版本和锁文件，执行本地检查，提交版本改动并原子推送主分支和标签。
+- 如果版本号、锁文件和更新说明已提交，重复执行上面的命令会因没有版本变更而停止。核对目标提交属于 `origin/master`、版本与更新说明相符、同一 SHA 的主分支 CI 已通过、本地及远端均无同名标签。确认发布后，在该 SHA 上创建附注标签 `vX.Y.Z`，仅向 `origin` 推送该标签。
+
+**核验与补发。** 在 GitHub Actions 手动运行 **Publish LexDistill** 时选择 `master`，填写已存在的稳定版标签，例如 `v0.3.0`。构建始终检出该标签的提交。补发时不移动标签。有草稿或已上传的文件时，建议先用默认的 `verify` 检查。
 
 | operation | 行为 |
 | --- | --- |
