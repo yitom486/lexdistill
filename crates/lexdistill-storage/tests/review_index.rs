@@ -210,3 +210,65 @@ fn index_install_error_rolls_back_the_whole_grade() {
         0
     );
 }
+
+#[test]
+fn competing_first_grades_only_advance_the_card_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("race.db");
+    let catalog = store(&path);
+    let db = Connection::open(&path).unwrap();
+    remove(&db);
+    let input = rating(&first(&catalog, &path));
+    let barrier = std::sync::Barrier::new(2);
+    let grade = || {
+        barrier.wait();
+        catalog.review_grade(&path, OWNER, &input, NOW)
+    };
+    let outcomes = std::thread::scope(|scope| {
+        let other = scope.spawn(grade);
+        [grade(), other.join().unwrap()]
+    });
+    assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
+    assert!(
+        outcomes
+            .iter()
+            .any(|r| matches!(r, Err(PrepareError::Storage(Error::Stale))))
+    );
+    assert!(indexed(&db));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM review_schedule_events", [], |r| r
+            .get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn busy_commit_rolls_back_first_grade_and_index_before_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("busy.db");
+    let catalog = store(&path);
+    let mut db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "journal_mode", "DELETE").unwrap();
+    remove(&db);
+    let before = first(&catalog, &path);
+    let input = rating(&before);
+    // Hold a read snapshot. BEGIN IMMEDIATE can run, but COMMIT needs an exclusive lock.
+    let reader = db.transaction().unwrap();
+    assert!(!indexed(&reader));
+    assert!(matches!(
+        catalog.review_grade(&path, OWNER, &input, NOW),
+        Err(PrepareError::Sql(e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+    ));
+    reader.commit().unwrap();
+    assert!(!indexed(&db));
+    assert_eq!(first(&catalog, &path), before);
+    catalog.review_grade(&path, OWNER, &input, NOW).unwrap();
+    assert!(indexed(&db));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM review_schedule_events", [], |r| r
+            .get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+}

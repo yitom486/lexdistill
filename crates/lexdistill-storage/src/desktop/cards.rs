@@ -197,7 +197,7 @@ fn first_due(
     language: Language,
     now: &str,
 ) -> Result<Page, Error> {
-    let scoped = due::scoped(tx, MissingDate::Invalid)?;
+    let scoped = due::scoped(tx)?;
     let (total, due_count, invalid, next_due_at_ms, first_id): (_, u32, bool, _, Option<String>) =
         tx.query_row(
             &format!("WITH scoped AS ({scoped})
@@ -235,7 +235,7 @@ pub(super) fn page_in(
     }
     // Parse each schedule once. Sort only keys, then read the requested card bodies.
     // Keep the summary even when the page is empty or its offset is past the end.
-    let scoped = due::scoped(tx, MissingDate::Invalid)?;
+    let scoped = due::scoped(tx)?;
     let mut stmt = tx.prepare(
         &format!("WITH scoped AS MATERIALIZED ({scoped}), summary AS (
             SELECT count(*) AS total,count(*) FILTER (WHERE due<=julianday(?3)) AS due_count,
