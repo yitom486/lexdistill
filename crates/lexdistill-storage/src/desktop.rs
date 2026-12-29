@@ -16,6 +16,7 @@ pub mod dictionary_collection;
 pub mod dictionary_history;
 pub mod dictionary_lookup;
 pub mod dictionary_packages;
+mod due;
 pub mod encounters;
 pub mod evidence;
 pub mod notebook;
@@ -33,7 +34,7 @@ mod vocabulary_card;
 pub mod wordlists;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lexdistill_core::fsrs::{self, Card, Rating, State};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use std::{path::Path, time::Duration};
 
@@ -144,6 +145,41 @@ fn writer(path: &Path) -> Result<Connection, Error> {
 
 /// Atomically grade an existing card. A stale request never advances its state.
 pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Error> {
+    if review.user_id.trim().is_empty()
+        || review.card_id.trim().is_empty()
+        || review.expected_due_at.is_empty()
+    {
+        return Err(Error::Invalid);
+    }
+    let mut db = writer(path)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let output = grade(&tx, review, now_ms)?;
+    due::install(&tx)?;
+    tx.commit()?;
+    Ok(output)
+}
+
+impl catalog::Catalog {
+    /// Atomically grade an existing card. A stale request never advances its state.
+    pub fn review_grade(
+        &self,
+        path: &Path,
+        owner: &str,
+        review: &Review,
+        now_ms: i64,
+    ) -> Result<Schedule, catalog::PrepareError> {
+        if review.user_id != owner {
+            return Err(Error::Invalid.into());
+        }
+        self.checked_write(path, owner, |tx| {
+            let schedule = grade(tx, review, now_ms)?;
+            due::install(tx)?;
+            Ok(schedule)
+        })
+    }
+}
+
+fn grade(tx: &Transaction<'_>, review: &Review, now_ms: i64) -> Result<Schedule, Error> {
     let Review {
         user_id,
         card_id,
@@ -151,13 +187,11 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
         expected_due_at,
         expected_reps,
     } = review;
-    if user_id.trim().is_empty() || card_id.trim().is_empty() || expected_due_at.is_empty() {
+    if card_id.trim().is_empty() || expected_due_at.is_empty() {
         return Err(Error::Invalid);
     }
     let now = DateTime::<Utc>::from_timestamp_millis(now_ms).ok_or(Error::Invalid)?;
     let iso = timestamp(now_ms)?;
-    let mut db = writer(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (language, raw, valid): (String, String, bool) = tx
         .query_row(
             "SELECT c.language, c.fsrs, c.vocabulary_id IS NULL OR
@@ -198,7 +232,7 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
        ],
     )?)?;
     activity::record(
-        &tx,
+        tx,
         user_id,
         &language,
         now.date_naive(),
@@ -206,6 +240,5 @@ pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Err
         activity::Kind::Cards,
         None,
     )?;
-    tx.commit()?;
     Ok(output)
 }

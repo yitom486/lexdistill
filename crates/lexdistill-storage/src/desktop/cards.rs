@@ -1,5 +1,10 @@
 //! Desktop card reads. A page and its counts share one SQLite snapshot.
-use super::{Error, Schedule, timestamp};
+use super::{
+    Error, Schedule,
+    catalog::{Catalog, PrepareError},
+    due::{self, MissingDate},
+    timestamp,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
@@ -36,6 +41,16 @@ pub struct PageRequest {
     pub due_only: bool,
     pub limit: u32,
     pub offset: u32,
+}
+
+impl PageRequest {
+    // Validate before bootstrap or starter seeding can change the store.
+    pub(super) fn validate(&self, user: &str, now_ms: i64) -> Result<String, Error> {
+        if !(1..=500).contains(&self.limit) || user.trim().is_empty() {
+            return Err(Error::Invalid);
+        }
+        timestamp(now_ms)
+    }
 }
 
 #[derive(Serialize)]
@@ -86,13 +101,13 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Card, Error> {
         row.get::<_, Option<String>>(field)
             .map(|s| s.filter(|v| !v.is_empty()))
     };
+    let text = |field: &str| row.get_ref(field)?.as_str().map_err(|_| Error::Invalid);
     let kind: String = row.get("type")?;
     let kind = match kind.as_str() {
         "GRAMMAR" | "SENTENCE" | "CONFUSION_PAIR" => kind,
         _ => "VOCABULARY".into(),
     };
-    let fsrs: Schedule =
-        serde_json::from_str(&row.get::<_, String>("fsrs")?).map_err(|_| Error::Invalid)?;
+    let fsrs: Schedule = serde_json::from_str(text("fsrs")?).map_err(|_| Error::Invalid)?;
     fsrs.as_card().ok_or(Error::Invalid)?;
     Ok(Card {
         id: row.get("id")?,
@@ -101,9 +116,9 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Card, Error> {
         kind,
         front: row.get("front")?,
         back: row.get("back")?,
-        tags: serde_json::from_str(&row.get::<_, String>("tags")?).map_err(|_| Error::Invalid)?,
+        tags: serde_json::from_str(text("tags")?).map_err(|_| Error::Invalid)?,
         fsrs,
-        examples: serde_json::from_str(&row.get::<_, String>("examples_json")?).unwrap_or_default(),
+        examples: serde_json::from_str(text("examples_json")?).unwrap_or_default(),
         phonetic: optional("phonetic")?,
         audio_url: optional("audio_url")?,
         source_entry_id: optional("source_entry_id")?,
@@ -133,27 +148,6 @@ pub(super) fn get_in(db: &Connection, user: &str, id: &str) -> Result<Card, Erro
     .ok_or(Error::NotFound)?
 }
 
-fn counts(
-    db: &Connection,
-    user: &str,
-    language: Language,
-    now: &str,
-) -> Result<(u32, u32, Option<i64>), Error> {
-    let (total, due, invalid, next): (u32, u32, u32, Option<i64>) = db.query_row(
-        "WITH scoped AS (SELECT julianday(json_extract(fsrs,'$.dueAt')) AS due
-         FROM flashcards WHERE user_id=?1 AND language=?2)
-         SELECT count(*),count(*) FILTER (WHERE due<=julianday(?3)),count(*) FILTER (WHERE due IS NULL),
-         CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER)
-         FROM scoped",
-        params![user, language.code(), now],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
-    if invalid > 0 {
-        return Err(Error::Invalid);
-    }
-    Ok((total, due, next))
-}
-
 pub fn count_due(path: &Path, user: &str, language: Language, now_ms: i64) -> Result<u32, Error> {
     count_in(&reader(path)?, user, language, now_ms)
 }
@@ -164,30 +158,98 @@ pub(super) fn count_in(
     language: Language,
     now_ms: i64,
 ) -> Result<u32, Error> {
-    Ok(counts(db, user, language, &timestamp(now_ms)?)?.1)
+    due::count(
+        db,
+        user,
+        language,
+        &timestamp(now_ms)?,
+        MissingDate::Invalid,
+    )
+}
+
+impl Catalog {
+    pub fn review_page(
+        &self,
+        path: &Path,
+        user: &str,
+        request: PageRequest,
+        now_ms: i64,
+    ) -> Result<Page, PrepareError> {
+        let now = request.validate(user, now_ms)?;
+        self.read_prepared(path, user, request.language, now_ms, |tx| {
+            page_in(tx, user, request, &now)
+        })
+    }
 }
 
 pub fn page(path: &Path, user: &str, request: PageRequest, now_ms: i64) -> Result<Page, Error> {
+    let now = request.validate(user, now_ms)?;
     let mut db = reader(path)?;
-    page_in(&db.transaction()?, user, request, now_ms)
+    page_in(&db.transaction()?, user, request, &now)
+}
+
+// The review screen needs the smallest due ID plus counts. Stream the aggregate
+// instead of storing every card ID and deadline just to sort one result.
+// LIMIT -1 OFFSET 0 prevents SQLite from inlining and re-evaluating the JSON expression.
+fn first_due(
+    tx: &rusqlite::Transaction<'_>,
+    user: &str,
+    language: Language,
+    now: &str,
+) -> Result<Page, Error> {
+    let scoped = due::scoped(tx, MissingDate::Invalid)?;
+    let (total, due_count, invalid, next_due_at_ms, first_id): (_, u32, bool, _, Option<String>) =
+        tx.query_row(
+            &format!("WITH scoped AS ({scoped})
+             SELECT count(*),count(*) FILTER (WHERE due<=julianday(?3)),
+                    count(due)<>count(*) OR count(id)<>count(*),
+                    CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER),
+                    min(id) FILTER (WHERE due<=julianday(?3))
+             FROM scoped"),
+            params![user, language.code(), now],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        )?;
+    if invalid {
+        return Err(Error::Invalid);
+    }
+    let cards = match first_id {
+        Some(id) => vec![get_in(tx, user, &id)?],
+        None => vec![],
+    };
+    Ok(Page {
+        total,
+        due_count,
+        next_due_at_ms,
+        cards,
+    })
 }
 
 pub(super) fn page_in(
     tx: &rusqlite::Transaction<'_>,
     user: &str,
     request: PageRequest,
-    now_ms: i64,
+    now: &str,
 ) -> Result<Page, Error> {
-    if !(1..=500).contains(&request.limit) || user.trim().is_empty() {
-        return Err(Error::Invalid);
+    if request.due_only && request.limit == 1 && request.offset == 0 {
+        return first_due(tx, user, request.language, now);
     }
-    let now = timestamp(now_ms)?;
-    let (total, due_count, next_due_at_ms) = counts(tx, user, request.language, &now)?;
+    // Parse each schedule once. Sort only keys, then read the requested card bodies.
+    // Keep the summary even when the page is empty or its offset is past the end.
+    let scoped = due::scoped(tx, MissingDate::Invalid)?;
     let mut stmt = tx.prepare(
-        "WITH scoped AS (
-        SELECT *,julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?3) AS is_due
-        FROM flashcards WHERE user_id=?1 AND language=?2)
-        SELECT * FROM scoped WHERE NOT ?4 OR is_due ORDER BY is_due DESC,id LIMIT ?5 OFFSET ?6",
+        &format!("WITH scoped AS MATERIALIZED ({scoped}), summary AS (
+            SELECT count(*) AS total,count(*) FILTER (WHERE due<=julianday(?3)) AS due_count,
+                   count(due)<>count(*) AS invalid,
+                   CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER) AS next_ms
+            FROM scoped
+         ), picked AS (
+            SELECT rid,id,due<=julianday(?3) AS is_due FROM scoped
+            WHERE NOT ?4 OR due<=julianday(?3)
+            ORDER BY is_due DESC,id LIMIT ?5 OFFSET ?6
+         )
+         SELECT summary.*,picked.rid,c.* FROM summary
+         LEFT JOIN picked ON true LEFT JOIN flashcards c ON c.rowid=picked.rid
+         ORDER BY picked.is_due DESC,picked.id"),
     )?;
     let mut rows = stmt.query(params![
         user,
@@ -197,9 +259,24 @@ pub(super) fn page_in(
         request.limit,
         request.offset
     ])?;
+    let first = rows.next()?.ok_or(Error::Invalid)?;
+    if first.get::<_, bool>("invalid")? {
+        return Err(Error::Invalid);
+    }
+    let total: u32 = first.get("total")?;
+    let due_count = first.get("due_count")?;
+    let next_due_at_ms = first.get("next_ms")?;
     let mut cards = Vec::new();
-    while let Some(row) = rows.next()? {
-        cards.push(decode(row)?)
+    if first.get::<_, Option<i64>>("rid")?.is_some() {
+        cards.reserve(
+            request.limit.min(
+                (if request.due_only { due_count } else { total }).saturating_sub(request.offset),
+            ) as usize,
+        );
+        cards.push(decode(first)?);
+        while let Some(row) = rows.next()? {
+            cards.push(decode(row)?);
+        }
     }
     Ok(Page {
         cards,

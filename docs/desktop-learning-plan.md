@@ -548,6 +548,7 @@
 | AP17 | GitHub CI 通过 | AP16 | 2026-12-17 Codex，[候选提交 e141ca9](https://github.com/yitom486/lexdistill/commit/e141ca942431453cc05d2ba5372e051df0b1b050) 的 [CI #10](https://github.com/yitom486/lexdistill/actions/runs/50084545405) 已通过，未发布。 |
 | AP18 | 发布暂停，保留草稿 | AP17 | 2026-12-17 Codex，v0.3.0 对齐许可证和工作区版本，验证后通过标签发布。 |
 | AP19 | 本地已验证，待 GitHub 复核 | AP18 | 2026-12-18 Codex，按主分支提交复用 CI、并行构建、按平台补发，保留完整版本更新入口。 |
+| RT27 | 到期索引已接入存储层 | — | 新库默认建立。旧库读取不建索引，在首次成功评分或批量导卡时建立，保留原 17 条迁移与原有索引。 |
 
 ### 交接记录
 
@@ -555,6 +556,7 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-29 / Codex / RT27 | 复习分页与分析共用到期日期逻辑。索引覆盖常规日期，旧格式仍从原始数据读取。索引创建失败时评分与事件一同回滚。 | Linux 本地 Rust 格式与 Clippy 通过。基于 030ac5d 的独立快照 48 通过、128 忽略，含备份恢复、边界日期、跨账号和写入回滚。迁移工作区另测 80 通过、16 忽略。未操作用户库或发布。 | 验证旧库并发评分与锁等待回滚，测量大库的到期计数。 |
 | 2026-12-27 / Codex / RC225–227 | [单课读取](../crates/lexdistill-storage/src/desktop/textbooks/reading.rs)校验课次 ID，只展开所选课次。精读直接使用已校验的页码和小节。进度页只读课次 ID、标题、起止页和状态，编辑目录保留完整内容。无待确认请求时只核对归属。 | `cargo test --locked -p lexdistill-storage --test textbooks -- --include-ignored` 9 项和 `bun test textbook-import-flow.dom` 17 项通过。复现模型阶段变化导致进度查询从 1 次变为 2 次，改为仅首次、目录建立、章节结果变化和终态刷新。错误档案、错书、重复课次、迟到推送和读取重试均有测试。 | 完整模式的任务状态和实时消息仍由 Gateway 提供。保留现有存储格式和数据库版本。 |
 | 2026-12-27 / Codex / RC228 | [Rust 学习资料读取](../crates/lexdistill-storage/src/desktop/textbooks/study.rs)与[私有管道](../apps/gateway/src/infrastructure/desktop-textbooks.ts)复用本机阅读位置和组题规则。资料工具只返回筛选的文档摘要、最多 2,000 个 UTF-16 单元或一页本人批注。 | `bun test` 网关专项 34 项通过。实际 Rust 宿主联测最初将公共课当成私有课，收到 422。补入独立私有样本后，公共课缺语料返回 422，其他人的私有课返回 404。源码 HTTP 与 MCP、严格脚本检查均通过。 | Rust 单独取题不写入队列。HTTP 入口沿用既有收题流程。独立 Gateway 和其他档案保留原路径。 |
 | 2026-12-27 / Codex / RC230–231 | [Rust 检索](../crates/lexdistill-storage/src/desktop/textbooks/study_search.rs)按账号、语种、来源和文档读取最新正文、文章、句子及知识点。普通检索保留 SQLite 字面匹配，引文逐字核对，同课例句最多 3 条，禁止读取习题作为原文。 | 初测 Rust 不认识 studySearch，Gateway 未发送请求。补齐操作后，缺语种在反序列化阶段被拒绝。测试连接读不到未提交的编辑，改用独立库提交样本修改。教材 9 项通过，含通配符、跨课、私有资料、公共课、截断、分页及过期引文。 | 不变更存储格式和全文索引。查询会读取范围内的原文，超大书库的延迟仍需单独测量。 |

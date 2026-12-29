@@ -73,14 +73,16 @@ impl Content {
         }
         if let Some(id) = &self.vocabulary_id
             && (self.kind != "VOCABULARY"
-                || !tx.prepare("SELECT 1 FROM global_vocabulary WHERE id=?1 AND user_id=?2 AND language=?3")?
+                || !tx.prepare_cached("SELECT 1 FROM global_vocabulary WHERE id=?1 AND user_id=?2 AND language=?3")?
                     .exists(params![id, user, lang])?)
         {
             return Err(Error::Invalid);
         }
         if let Some(id) = &self.source_entry_id
             && !tx
-                .prepare("SELECT 1 FROM local_dictionary_entries WHERE id=?1 AND language=?2")?
+                .prepare_cached(
+                    "SELECT 1 FROM local_dictionary_entries WHERE id=?1 AND language=?2",
+                )?
                 .exists(params![id, lang])?
         {
             return Err(Error::Invalid);
@@ -102,24 +104,21 @@ impl Content {
                    OR flashcards.vocabulary_id=excluded.vocabulary_id)
               AND (excluded.source_entry_id IS NULL OR flashcards.source_entry_id IS NULL
                    OR flashcards.source_entry_id=excluded.source_entry_id)";
-        changed(tx.execute(
-            sql,
-            params![
-                self.id,
-                user,
-                lang,
-                self.kind,
-                self.front,
-                self.back,
-                self.phonetic,
-                self.part_of_speech,
-                self.source_entry_id,
-                self.vocabulary_id,
-                serde_json::to_string(&self.tags).map_err(|_| Error::Invalid)?,
-                serde_json::to_string(&self.examples).map_err(|_| Error::Invalid)?,
-                schedule
-            ],
-        )?)
+        changed(tx.prepare_cached(sql)?.execute(params![
+            self.id,
+            user,
+            lang,
+            self.kind,
+            self.front,
+            self.back,
+            self.phonetic,
+            self.part_of_speech,
+            self.source_entry_id,
+            self.vocabulary_id,
+            serde_json::to_string(&self.tags).map_err(|_| Error::Invalid)?,
+            serde_json::to_string(&self.examples).map_err(|_| Error::Invalid)?,
+            schedule
+        ])?)
     }
 }
 
@@ -132,7 +131,7 @@ impl Catalog {
         cards: Vec<Content>,
         now_ms: i64,
     ) -> Result<Receipt, PrepareError> {
-        let mut ids = HashSet::new();
+        let mut ids = HashSet::with_capacity(cards.len());
         if cards.is_empty() || cards.iter().any(|card| !ids.insert(&card.id)) {
             return Err(Error::Invalid.into());
         }
@@ -141,6 +140,7 @@ impl Catalog {
             for card in &cards {
                 card.save(tx, user, language.code(), &schedule)?;
             }
+            super::due::install(tx)?;
             Ok(Receipt {
                 user_id: user.into(),
                 language,

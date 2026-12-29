@@ -1,6 +1,9 @@
 //! Passive reports use one UTC instant and one SQLite snapshot, with no model or card seeding.
 use super::{DailyTask, Error, Language, timestamp, with_activity, with_profile};
-use crate::desktop::skills;
+use crate::desktop::{
+    due::{self, MissingDate},
+    skills,
+};
 use rusqlite::{Transaction, params};
 use serde::Serialize;
 use std::path::Path;
@@ -59,18 +62,7 @@ pub(super) fn counts(
     lang: Language,
     now: &str,
 ) -> Result<(u32, u32), Error> {
-    let (due, invalid): (u32, u32) = tx.query_row(
-        "WITH cards AS (SELECT json_extract(fsrs,'$.dueAt') AS due
-         FROM flashcards WHERE user_id=?1 AND language=?2)
-         SELECT count(*) FILTER (WHERE due IS NULL OR due='' OR julianday(due)<=julianday(?3)),
-                count(*) FILTER (WHERE due IS NOT NULL AND due!='' AND julianday(due) IS NULL)
-         FROM cards",
-        params![user, lang.code(), now],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if invalid != 0 {
-        return Err(Error::Invalid);
-    }
+    let due = due::count(tx, user, lang, now, MissingDate::DueNow)?;
     let (mistakes, invalid): (u32,u32) = tx.query_row(
         "SELECT count(*),count(*) FILTER (WHERE NOT json_valid(question) OR NOT json_valid(last_grading))
          FROM mistakes WHERE user_id=?1 AND language=?2 AND is_resolved=0",

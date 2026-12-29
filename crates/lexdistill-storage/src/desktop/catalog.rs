@@ -8,7 +8,7 @@ use super::{
 use lexdistill_core::fsrs::Card;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
-use std::{fs, io, path::Path, time::Duration};
+use std::{fs, io, path::Path};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrepareError {
@@ -198,6 +198,9 @@ impl Catalog {
         }
         let state = serde_json::to_string(&Schedule::from_card(Card::new(now))?)
             .map_err(|_| PrepareError::Catalog)?;
+        let mut insert = db.prepare("INSERT INTO flashcards
+                (id,user_id,language,type,front,back,phonetic,audio_url,tags,fsrs,part_of_speech,examples_json)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
         for seed in seeds {
             let id = if user == "student_web_01" {
                 seed.id.clone()
@@ -212,11 +215,20 @@ impl Catalog {
                     translation: seed.example_zh.clone(),
                 })
                 .collect::<Vec<_>>();
-            changed(db.execute("INSERT INTO flashcards
-                (id,user_id,language,type,front,back,phonetic,audio_url,tags,fsrs,part_of_speech,examples_json)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-                params![id,user,language.code(),seed.kind,seed.front,seed.back,seed.phonetic,seed.audio_url,
-                    serde_json::json!(seed.tags).to_string(),state,seed.tags.get(1),serde_json::json!(examples).to_string()])?)?;
+            changed(insert.execute(params![
+                id,
+                user,
+                language.code(),
+                seed.kind,
+                seed.front,
+                seed.back,
+                seed.phonetic,
+                seed.audio_url,
+                serde_json::to_string(&seed.tags).map_err(|_| PrepareError::Catalog)?,
+                state,
+                seed.tags.get(1),
+                serde_json::to_string(&examples).map_err(|_| PrepareError::Catalog)?
+            ])?)?;
         }
         Ok(())
     }
@@ -245,6 +257,7 @@ impl Catalog {
                 params![m.version, m.name, applied],
             )?;
         }
+        super::due::install(&tx)?;
         self.wordlists.seed(&tx, &applied)?;
         self.seed_readings(&tx, &applied)?;
         for language in [Language::En, Language::Ja] {
@@ -260,11 +273,29 @@ impl Catalog {
         }
     }
 
-    pub(super) fn checked_reader(&self, path: &Path) -> Result<Connection, PrepareError> {
+    fn open_reader(path: &Path) -> Result<Connection, PrepareError> {
         if !fs::symlink_metadata(path)?.is_file() {
             return Err(PrepareError::Version);
         }
-        let db = reader(path)?;
+        Ok(reader(path)?)
+    }
+
+    /// Check migrations in the same read snapshot as the operation.
+    pub(super) fn checked_read<T>(
+        &self,
+        path: &Path,
+        op: impl FnOnce(&Transaction<'_>) -> Result<T, PrepareError>,
+    ) -> Result<T, PrepareError> {
+        let mut db = Self::open_reader(path)?;
+        let tx = db.transaction()?;
+        self.check(&tx)?;
+        let result = op(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub(super) fn checked_reader(&self, path: &Path) -> Result<Connection, PrepareError> {
+        let db = Self::open_reader(path)?;
         self.check(&db)?;
         Ok(db)
     }
@@ -273,10 +304,25 @@ impl Catalog {
         self.checked_reader(path).map(drop)
     }
 
-    fn open_store(&self, path: &Path, user: &str, now: i64) -> Result<Connection, PrepareError> {
+    pub(super) fn ensure_exists(
+        &self,
+        path: &Path,
+        user: &str,
+        now: i64,
+    ) -> Result<(), PrepareError> {
         if !path.try_exists()? {
             self.create(path, user, now)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn open_store(
+        &self,
+        path: &Path,
+        user: &str,
+        now: i64,
+    ) -> Result<Connection, PrepareError> {
+        self.ensure_exists(path, user, now)?;
         self.checked_reader(path)
     }
 
@@ -291,21 +337,30 @@ impl Catalog {
         lang: Language,
         now: i64,
     ) -> Result<(), PrepareError> {
-        let db = self.open_store(path, user, now)?;
-        if lang == Language::Ko
-            || !matches!(user, "student_web_01" | "default_user")
-            || !empty(&db, user, lang)?
-        {
-            return Ok(());
+        self.read_prepared(path, user, lang, now, |_| Ok(()))
+    }
+
+    pub(super) fn read_prepared<T>(
+        &self,
+        path: &Path,
+        user: &str,
+        lang: Language,
+        now: i64,
+        read: impl Fn(&Transaction<'_>) -> Result<T, Error>,
+    ) -> Result<T, PrepareError> {
+        self.ensure_exists(path, user, now)?;
+        let result = self.checked_read(path, |tx| {
+            if self.missing_starters(tx, user, lang)?.is_empty() {
+                return Ok(Some(read(tx)?));
+            }
+            Ok(None)
+        })?;
+        if let Some(result) = result {
+            return Ok(result);
         }
-        drop(db);
-        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        db.busy_timeout(Duration::from_millis(1500))?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.check(&tx)?;
-        self.seed(&tx, user, lang, now)?;
-        tx.commit()?;
-        Ok(())
+        // End the read snapshot before acquiring the writer and rechecking emptiness.
+        self.checked_transaction(path, user, |tx| self.seed(tx, user, lang, now))?;
+        self.checked_read(path, |tx| Ok(read(tx)?))
     }
 }
 

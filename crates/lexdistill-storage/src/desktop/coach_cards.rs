@@ -6,9 +6,7 @@ use super::{
     cards::{self, Language, PageRequest},
     catalog::{Catalog, PrepareError},
     progress::active,
-    timestamp,
 };
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -82,19 +80,20 @@ impl Catalog {
                     limit,
                     offset: 0,
                 };
-                let page = cards::page_in(&tx, user, req, ms)?;
+                let now = req.validate(user, ms)?;
+                let page = cards::page_in(&tx, user, req, &now)?;
                 // An empty due queue does not mean an empty deck. Match the existing
                 // starter policy and recheck emptiness under the writer lock.
                 let page = if page.total == 0 && self.starter_due(&tx, user, language)? > 0 {
                     tx.commit()?;
                     self.checked_transaction(path, user, |tx| {
                         self.seed(tx, user, language, ms)?;
-                        Ok(cards::page_in(tx, user, req, ms)?)
+                        Ok(cards::page_in(tx, user, req, &now)?)
                     })?
                 } else {
                     page
                 };
-                json!({"action":"list","language":language,"dueOnly":due_only,"limit":limit,"asOf":timestamp(ms)?,"cards":page.cards})
+                json!({"action":"list","language":language,"dueOnly":due_only,"limit":limit,"asOf":now,"cards":page.cards})
             }
             Query::Count { language } => {
                 let total = cards::count_in(&self.checked_reader(path)?, user, language, ms)?;
@@ -105,17 +104,7 @@ impl Catalog {
                 json!({"action":"get","card":card})
             }
             Query::Studied { card_id } => {
-                let code = self
-                    .checked_reader(path)?
-                    .query_row(
-                        "SELECT language FROM flashcards WHERE id=?1 AND user_id=?2",
-                        [&card_id, user],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .ok_or(Error::NotFound)?;
-                let receipt =
-                    self.mark_card_studied(path, user, Language::parse(&code)?, &card_id, ms)?;
+                let receipt = self.mark_studied(path, user, None, &card_id, ms)?;
                 json!({"action":"studied","receipt":receipt})
             }
             Query::Preview { request } => {
