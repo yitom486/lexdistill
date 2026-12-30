@@ -47,7 +47,8 @@ Description: LexDistill GPUI desktop trial with an independent learning profile
  Run lexdistill-native --check-desktop and --prepare-desktop before first
  launch to try a snapshot. Changes are not synchronized to the original app.
 CONTROL
-dpkg-deb --root-owner-group --threads-max=1 -Zxz -z6 -Sextreme --build "$tree" "$stage/$name"
+# Jammy rejects --threads-max. Newer dpkg-deb reads the same limit from the environment.
+DPKG_DEB_THREADS_MAX=1 dpkg-deb --root-owner-group -Zxz -z6 -Sextreme --build "$tree" "$stage/$name"
 dpkg-deb --extract "$stage/$name" "$stage/verify"
 diff -r "$tree/usr" "$stage/verify/usr"
 test -x "$stage/verify/usr/bin/lexdistill-native"
