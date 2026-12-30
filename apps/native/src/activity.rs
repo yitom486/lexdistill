@@ -32,13 +32,14 @@ pub fn plan(path: &Path, lang: Language) -> Result<List, String> {
         done: bool,
     }
     let plan: Plan = project(curriculum::daily_plan(path, lang, None)?)?;
-    let summary = format!(
+    let scheduled = crate::plan::templates::scheduled(path, lang, &plan.plan_date)?;
+    let mut summary = format!(
         "{}   ·   已完成 {} / {} 项",
         plan.plan_date,
         plan.completed_count,
         plan.steps.len()
     );
-    let rows = plan
+    let mut rows: Vec<_> = plan
         .steps
         .into_iter()
         .map(|step| {
@@ -92,6 +93,10 @@ pub fn plan(path: &Path, lang: Language) -> Result<List, String> {
             }
         })
         .collect();
+    if !scheduled.is_empty() {
+        summary.push_str(&format!("   ·   另有 {} 个排程模板", scheduled.len()));
+        rows.extend(scheduled);
+    }
     Ok(List::new(summary, "今天没有待办事项。", rows))
 }
 
@@ -258,36 +263,4 @@ pub fn items(path: &Path, lang: Language, id: &str) -> Result<List, String> {
 struct Question {
     prompt: String,
     content: String,
-}
-
-pub fn records(path: &Path, lang: Language) -> Result<List, String> {
-    #[derive(Deserialize)]
-    struct History {
-        observations: usize,
-        entries: Vec<Entry>,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Entry {
-        day: String,
-        skill_id: String,
-        total: u64,
-        correct: Option<u64>,
-    }
-    let history: History = project(&curriculum::practice_history(path, lang, 0)?["data"])?;
-    let rows = history
-        .entries
-        .into_iter()
-        .map(|e| {
-            Row::new(e.day, e.skill_id).note(e.correct.map_or_else(
-                || format!("{} 题", e.total),
-                |c| format!("答对 {c} / {}", e.total),
-            ))
-        })
-        .collect();
-    Ok(List::new(
-        format!("最近 10 条   ·   共 {} 条练习记录", history.observations),
-        "还没有练习记录。",
-        rows,
-    ))
 }

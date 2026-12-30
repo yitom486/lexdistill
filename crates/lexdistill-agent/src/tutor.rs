@@ -4,6 +4,8 @@ mod stream;
 pub use history::History;
 pub use stream::{Change, Updates};
 mod scan;
+mod single;
+pub use single::{IsolatedError, TextReply, isolated_text};
 mod tools;
 mod transport;
 pub use scan::transcribe;
@@ -50,7 +52,7 @@ pub enum Mode {
 }
 enum Request {
     Send(String),
-    Scan(String, Vec<String>),
+    Isolated(String, Vec<String>),
     Stop(Uuid),
 }
 

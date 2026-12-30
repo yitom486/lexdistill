@@ -1,4 +1,5 @@
 //! A route belongs to exactly one language. Only the native host knows about GPUI.
+use crate::assessment::suggestions::evidence::{Page as EvidencePage, Position};
 use crate::{activity, books, profile, reading, study, words};
 use lexdistill_runtime::{curriculum, practice, review};
 use lexdistill_storage::desktop::card_formats::apkg::ImportControl;
@@ -112,10 +113,29 @@ pub enum Route {
     Mistake(String),
     Passage(String),
     Papers(String),
+    Templates,
+    Template(Option<String>),
+    DeleteTemplate(Arc<serde_json::Value>),
     Run(String),
     RunItem(String, String),
+    Syllabus(Option<Arc<crate::assessment::syllabus::Spec>>),
+    Coverage(Arc<crate::assessment::syllabus::Spec>),
+    FillGaps(Arc<crate::assessment::syllabus::Spec>, String),
+    Materials,
+    Material(Option<Arc<crate::assessment::materials::Heading>>),
+    EditMaterial(Arc<crate::assessment::materials::Draft>),
+    CheckMaterial(Arc<crate::assessment::materials::Draft>),
+    Blind(String),
+    Pending,
+    Inspect(String),
     QuestionImport,
     QuestionPreview(PathBuf, crate::question_file::Rights),
+    Suggestions,
+    NextPractice,
+    ReadingReport,
+    Evidence(EvidencePage),
+    Focus(Position),
+    ReviewAnswer(Position, EvidencePage),
     PaperHistory,
     Paper(String),
     Lesson(String),
@@ -123,7 +143,15 @@ pub enum Route {
     Directory(books::Title),
     Chapter(books::Title, String),
     NewCard,
+    Anki,
+    AnkiCards,
+    AnkiFormat(String),
+    AnkiPreview(String, String),
+    Formats,
+    Format(String),
+    ResetFormat(String, u32),
     ImportText,
+    Scan,
 }
 
 impl Route {
@@ -136,25 +164,69 @@ impl Route {
             Self::Passage(_) => Panel::Reading,
             Self::Question(_) => Panel::Questions,
             Self::Mistake(_) => Panel::Mistakes,
-            Self::Run(_) | Self::RunItem(..) => Panel::Plans,
-            Self::QuestionImport
+            Self::Run(_)
+            | Self::RunItem(..)
+            | Self::Templates
+            | Self::Template(_)
+            | Self::DeleteTemplate(_) => Panel::Plans,
+            Self::Evidence(EvidencePage::Records(_))
+            | Self::ReviewAnswer(_, EvidencePage::Records(_)) => Panel::Records,
+            Self::Evidence(_)
+            | Self::Focus(_)
+            | Self::ReviewAnswer(..)
+            | Self::Syllabus(_)
+            | Self::Coverage(_)
+            | Self::FillGaps(..)
+            | Self::Materials
+            | Self::Material(_)
+            | Self::EditMaterial(_)
+            | Self::CheckMaterial(_)
+            | Self::Blind(_)
+            | Self::Pending
+            | Self::Inspect(_)
+            | Self::QuestionImport
             | Self::QuestionPreview(..)
+            | Self::Suggestions
+            | Self::NextPractice
+            | Self::ReadingReport
             | Self::PaperHistory
             | Self::Paper(_) => Panel::Assessments,
             Self::Papers(_) => Panel::Generation,
             Self::Lesson(_) => Panel::Lessons,
             Self::Collection(_) => Panel::Practice,
             Self::NewCard => Panel::Review,
-            Self::Directory(_) | Self::Chapter(..) | Self::ImportText => Panel::Books,
+            Self::Anki
+            | Self::AnkiCards
+            | Self::AnkiFormat(_)
+            | Self::AnkiPreview(..)
+            | Self::Formats
+            | Self::Format(_)
+            | Self::ResetFormat(..) => Panel::Vocabulary,
+            Self::Directory(_) | Self::Chapter(..) | Self::ImportText | Self::Scan => Panel::Books,
         }
     }
     pub fn parent(&self) -> Option<Self> {
         match self {
             Self::Main(_) | Self::Search(_) => None,
+            Self::Format(_) | Self::ResetFormat(..) => Some(Self::Formats),
+            Self::AnkiFormat(_) => Some(Self::AnkiCards),
+            Self::AnkiPreview(id, _) => Some(Self::AnkiFormat(id.clone())),
+            Self::AnkiCards => Some(Self::Anki),
             Self::Unit(..) => Some(Self::Main(Panel::Plan)),
+            Self::DeleteTemplate(_) | Self::Template(Some(_)) => Some(Self::Templates),
             Self::RunItem(run, _) => Some(Self::Run(run.clone())),
             Self::QuestionPreview(..) => Some(Self::QuestionImport),
             Self::Paper(_) => Some(Self::PaperHistory),
+            Self::Evidence(EvidencePage::Records(_)) => None,
+            Self::Focus(_) => Some(Self::Evidence(EvidencePage::Stages)),
+            Self::ReviewAnswer(_, page) => Some(Self::Evidence(*page)),
+            Self::NextPractice | Self::ReadingReport | Self::Evidence(_) => Some(Self::Suggestions),
+            Self::FillGaps(spec, _) => Some(Self::Coverage(spec.clone())),
+            Self::Coverage(spec) => Some(Self::Syllabus(Some(spec.clone()))),
+            Self::Material(_) | Self::EditMaterial(_) => Some(Self::Materials),
+            Self::CheckMaterial(draft) => Some(Self::EditMaterial(draft.clone())),
+            Self::Blind(id) => Some(Self::Inspect(id.clone())),
+            Self::Inspect(_) => Some(Self::Pending),
             Self::Letter(_) => Some(Self::Alphabet),
             Self::Chapter(book, _) => Some(Self::Directory(book.clone())),
             _ => Some(Self::Main(self.panel())),
@@ -213,6 +285,7 @@ pub const PAGE: usize = 16;
 pub struct List {
     // Some when the database has already filtered and paged the result.
     pub counts: Option<lexdistill_storage::desktop::vocabulary::page::Counts>,
+    pub page_size: usize,
     pub description: String,
     pub empty: &'static str,
     pub rows: Vec<Row>,
@@ -225,6 +298,7 @@ impl List {
     pub fn new(description: impl Into<String>, empty: &'static str, rows: Vec<Row>) -> Self {
         Self {
             counts: None,
+            page_size: PAGE,
             description: description.into(),
             empty,
             rows,
@@ -234,10 +308,17 @@ impl List {
 
 pub enum Content {
     Review(study::Queue),
+    Anki(lexdistill_storage::desktop::card_formats::anki::Settings),
+    Format(Box<lexdistill_storage::desktop::card_formats::Format>),
+    Scan,
+    Material(Option<Arc<crate::assessment::materials::Draft>>),
+    Consent(Arc<lexdistill_storage::desktop::evidence::QuestionPreview>),
     List(List),
     Settings(profile::Settings),
     Passage(reading::Passage),
     Paper(crate::assessment::Paper),
+    Syllabus(Vec<crate::assessment::syllabus::Slot>),
+    Template(Box<crate::plan::templates::Draft>),
     Exercise(crate::exercise::Exercise),
     Form,
 }
@@ -287,13 +368,57 @@ pub fn load(
         Route::Main(Panel::Books) => Content::List(books::shelf(path, lang)?),
         Route::Directory(book) => Content::List(books::directory(path, lang, book)?),
         Route::Chapter(book, node) => Content::List(books::chapter(path, lang, book, node)?),
+        Route::Templates => Content::List(crate::plan::templates::manage(path, lang)?),
+        Route::Template(id) => Content::Template(Box::new(crate::plan::templates::open(
+            path,
+            lang,
+            id.as_deref(),
+        )?)),
+        Route::DeleteTemplate(t) => Content::List(crate::plan::templates::deletion(t)?),
         Route::Run(id) => Content::List(crate::plan::detail(path, lang, id)?),
         Route::RunItem(run, item) => {
             Content::Exercise(crate::plan::open_item(path, lang, run, item)?)
         }
+        Route::Syllabus(_) => Content::Syllabus(crate::assessment::syllabus::options(path, lang)?),
+        Route::Coverage(spec) => {
+            Content::List(crate::assessment::syllabus::coverage(path, lang, spec)?)
+        }
+        Route::FillGaps(spec, token) => Content::Consent(Arc::new(
+            crate::assessment::syllabus::supplement(path, lang, spec, token)?,
+        )),
+        Route::Materials => Content::List(crate::assessment::materials::library(path, lang)?),
+        Route::Material(h) => Content::Material(
+            h.as_ref()
+                .map(|h| crate::assessment::materials::load(path, lang, h).map(Arc::new))
+                .transpose()?,
+        ),
+        Route::EditMaterial(d) if d.lang == lang => Content::Material(Some(d.clone())),
+        Route::EditMaterial(_) => return Err("原文与当前语种不符。".into()),
+        Route::CheckMaterial(d) => Content::Consent(Arc::new(d.preview(path, lang)?)),
+        Route::Blind(id) => Content::Consent(Arc::new(crate::assessment::materials::blind(
+            path, lang, id,
+        )?)),
+        Route::Pending => Content::List(crate::assessment::review::library(path, lang)?),
+        Route::Inspect(id) => Content::List(crate::assessment::review::inspect(path, lang, id)?),
         Route::QuestionImport => Content::List(crate::question_file::sources()),
         Route::QuestionPreview(file, rights) => {
             Content::List(crate::question_file::preview(path, lang, file, *rights)?)
+        }
+        Route::Suggestions => {
+            Content::List(crate::assessment::suggestions::suggestions(path, lang)?)
+        }
+        Route::NextPractice => Content::List(crate::assessment::suggestions::next(path, lang)?),
+        Route::ReadingReport => Content::List(crate::assessment::suggestions::report(path, lang)?),
+        Route::Evidence(page) => Content::List(page.load(path, lang)?),
+        Route::Focus(target) => Content::Consent(Arc::new(
+            crate::assessment::suggestions::evidence::focus::preview(path, lang, target)?,
+        )),
+        Route::ReviewAnswer(target, _) => {
+            let paper = crate::assessment::read(path, lang, &target.paper_id)?;
+            if paper.review.is_none() || target.ordinal >= paper.items.len() {
+                return Err("原题位置已经变化，请重新读取作答依据。".into());
+            }
+            Content::Paper(paper)
         }
         Route::PaperHistory => Content::List(crate::assessment::history(path, lang)?),
         Route::Paper(id) => Content::Paper(crate::assessment::read(path, lang, id)?),
@@ -307,7 +432,19 @@ pub fn load(
         Route::Main(Panel::Questions) => Content::List(crate::exercise::bank(path, lang)?),
         Route::Question(id) => Content::Exercise(crate::exercise::question(path, lang, id)?),
         Route::Mistake(id) => Content::Exercise(crate::exercise::retry(path, lang, id)?),
-        Route::Main(Panel::Records) => Content::List(activity::records(path, lang)?),
+        Route::Main(Panel::Records) => Content::List(EvidencePage::Records(page).load(path, lang)?),
+        Route::Anki => Content::Anki(lexdistill_runtime::anki::read_settings(path)?),
+        Route::AnkiCards => Content::List(crate::anki::connect::cards(path, lang, page)?),
+        Route::AnkiFormat(id) => Content::List(crate::anki::formats::list(path, Some(id))?),
+        Route::AnkiPreview(card, format) => {
+            Content::List(crate::anki::connect::preview(path, lang, card, format)?)
+        }
+        Route::Formats => Content::List(crate::anki::formats::list(path, None)?),
+        Route::Format(id) => Content::Format(Box::new(crate::anki::formats::get(path, id)?)),
+        Route::ResetFormat(id, v) => {
+            Content::List(crate::anki::formats::reset_prompt(path, id, *v)?)
+        }
+        Route::Scan => Content::Scan,
         Route::NewCard | Route::ImportText => Content::Form,
     };
     Ok(Loaded { progress, content })
@@ -316,6 +453,12 @@ pub fn load(
 #[derive(Clone)]
 pub enum Action {
     Open(Route),
+    PushAnki(Arc<lexdistill_runtime::anki::push::Confirmation>),
+    ResetFormat(String, u32),
+    Assemble(Arc<crate::assessment::syllabus::Assembly>),
+    Recommended(Arc<crate::assessment::suggestions::Start>),
+    Decide(Arc<crate::assessment::review::Decision>),
+    Template(Arc<crate::plan::templates::Edit>),
     Run(crate::plan::Command),
     Pick(String),
     ChooseBank(crate::question_file::Rights),
@@ -334,6 +477,7 @@ pub enum Action {
 }
 
 pub enum Write {
+    Archive(Box<crate::assessment::materials::Draft>),
     Grade(Review),
     SaveDraft(crate::exercise::Exercise, String),
     OpenPaper(crate::assessment::Open),
@@ -341,7 +485,10 @@ pub enum Write {
     Row(Action),
     AddCard(String, String, String),
     Import(String, String, String),
+    Anki(crate::anki::connect::Command),
+    Format(Box<lexdistill_storage::desktop::card_formats::Format>),
     BookFile(PathBuf, String),
+    Scan(books::scan::Selection, Vec<String>),
     ExportAnki(PathBuf),
     ImportAnki(Arc<crate::anki::Package>, Option<String>, ImportControl),
     Exercise(crate::exercise::Exercise, String, String),
@@ -353,6 +500,7 @@ impl Write {
     pub fn commit(self, path: &Path, lang: Language) -> Result<(String, Option<Route>), String> {
         use crate::study::project;
         let message: Result<String, String> = match self {
+            Self::Archive(draft) => return Ok((draft.save(path, lang)?, Some(Route::Materials))),
             Self::OpenPaper(request) => {
                 let id = request.execute(path, lang)?;
                 return Ok(("试卷已打开。".into(), Some(Route::Paper(id))));
@@ -369,6 +517,20 @@ impl Write {
             }
             Self::Exercise(item, id, answer) => item.submit(path, lang, &id, &answer),
             Self::Reading(answers) => answers.submit(path, lang),
+            Self::Scan(sel, pages) => {
+                return Ok((
+                    sel.save(path, lang, pages)?,
+                    Some(Route::Main(Panel::Books)),
+                ));
+            }
+            Self::Anki(cmd) => return cmd.run(path, lang),
+            Self::Format(draft) => {
+                let saved = lexdistill_runtime::card_formats::save_card_format(path, *draft)?;
+                return Ok((
+                    format!("已保存「{}」 · v{}", saved.name, saved.template_version),
+                    Some(Route::Formats),
+                ));
+            }
             Self::BookFile(file, id) => books::import_file(path, &file, id),
             Self::ExportAnki(file) => crate::anki::export(path, lang, file),
             Self::ImportAnki(pkg, selected, control) => pkg.import(path, lang, selected, control),
@@ -382,6 +544,29 @@ impl Write {
             }
             Self::Row(action) => {
                 let message = match action {
+                    Action::PushAnki(note) => {
+                        return crate::anki::connect::Command::Send(note).run(path, lang);
+                    }
+                    Action::ResetFormat(id, v) => {
+                        lexdistill_runtime::card_formats::reset_card_format(path, id, v)?;
+                        return Ok(("已恢复内置模板。".into(), Some(Route::Formats)));
+                    }
+                    Action::Decide(d) => return d.commit(path, lang),
+                    Action::Recommended(plan) => {
+                        return Ok((
+                            "已打开试卷。".into(),
+                            Some(Route::Paper(plan.execute(path, lang)?)),
+                        ));
+                    }
+                    Action::Assemble(spec) => {
+                        return Ok((
+                            "已按大纲组卷。".into(),
+                            Some(Route::Paper(spec.execute(path, lang)?)),
+                        ));
+                    }
+                    Action::Template(edit) => {
+                        return Ok((edit.commit(path, lang)?, Some(Route::Templates)));
+                    }
                     Action::Run(command) => {
                         let (notice, route) = command.execute(path, lang)?;
                         return Ok((notice, Some(route)));

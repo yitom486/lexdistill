@@ -1,8 +1,14 @@
 //! Local application services. The host selects storage, threading and transport.
 #![forbid(unsafe_code)]
+#[cfg(feature = "anki")]
+pub mod anki;
+#[cfg(feature = "tutor")]
+pub mod assessment;
 pub mod card_formats;
 pub mod curriculum;
 pub mod imports;
+#[cfg(feature = "documents")]
+pub mod pdf_worker;
 pub mod pipe;
 pub mod practice;
 pub mod review;
@@ -17,6 +23,21 @@ use lexdistill_storage::desktop::catalog::{Catalog, PrepareError};
 use std::io::Read;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+// Cargo unifies reqwest features. With Anki's HTTPS support enabled, even
+// a plain HTTP speech client needs a provider before its first build.
+#[cfg(any(feature = "anki", feature = "speech"))]
+fn local_client() -> reqwest::ClientBuilder {
+    #[cfg(feature = "anki")]
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Use the same provider as the existing desktop host.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+}
 
 pub const OWNER: &str = "student_web_01";
 

@@ -51,6 +51,22 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 bash scripts/check-native-agent.sh
 ```
 
+### Linux 原生客户端试用
+
+GPUI 试用版与现有桌面版可以并存。正式安装和自动更新仍使用原客户端。试用包的命令是 `lexdistill-native`，源码运行可用 `cargo run --locked --manifest-path apps/native/Cargo.toml --` 替代该命令。
+
+希望沿用旧版学习记录时，先结束旧客户端里正在进行的操作。**首次打开试用版前**，在终端依次执行下面三条命令。
+
+```sh
+lexdistill-native --check-desktop
+lexdistill-native --prepare-desktop
+lexdistill-native
+```
+
+第一条检查临时副本并清理。第二条从 `com.lexdistill.desktop` 复制学习库到新的 `com.lexdistill.native` 目录，在副本内升级并沿用主语种。已有试用目录会阻止覆盖。可以在第二、三条命令后都加 `--data-dir 新目录`，指定同一个尚未使用的路径。直接打开试用版会使用独立档案。
+
+**两边的学习进度不会同步。** 长期 AI 对话、登录凭据和界面偏好保留在原客户端。切回时关闭试用版，从应用菜单打开原来的 LexDistill。若试用版出现黑屏，可从它的菜单操作选择“使用软件 OpenGL 打开”。
+
 ## 发布与自动更新
 
 准备版本时，用 `bun run release:sync -- X.Y.Z` 同步工作区、Tauri、Cargo、锁文件和更新说明。提交到 `master` 会运行 CI。**推送正式标签 `vX.Y.Z` 会触发公开发布。** 首次发布和补发步骤见[发布操作手册](docs/engineering-runbook.md#桌面版本发布)。

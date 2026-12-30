@@ -13,7 +13,7 @@ pub(super) struct Item {
     pub(super) revision: u64,
     pub(super) state: String,
 }
-fn choice(key: &str, count: usize) -> Result<(), Error> {
+pub(super) fn choice(key: &str, count: usize) -> Result<(), Error> {
     check(key.len() == 1 && (b'A'..b'A' + count as u8).contains(&key.as_bytes()[0]))
 }
 pub(super) fn answer_text(value: &str, lower: bool) -> String {
@@ -100,7 +100,7 @@ fn source_key(source: &Value, external: &str) -> Result<String, Error> {
     })
 }
 
-// New imports and first-use bundled materials share version and origin identities.
+// Never attach an AI draft to an already approved or previously excluded version.
 pub(super) fn register(
     rules: &Resources,
     db: &rusqlite::Transaction<'_>,
@@ -115,10 +115,11 @@ pub(super) fn register(
     let at = timestamp(now)?;
     rules.validate("provenance", provenance)?;
     let source_json = provenance.to_string();
+    let pending = provenance["kind"] == "ai";
     let mut insert = db.prepare(
         "INSERT INTO assessment_versions
         (id,user_id,language,item_key,material_key,skill_id,content_json,state,created_at)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,'approved',?8) ON CONFLICT(id) DO NOTHING",
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?9,?8) ON CONFLICT(id) DO NOTHING",
     )?;
     let mut existing=db.prepare("SELECT content_json FROM assessment_versions
         WHERE id=?1 AND user_id=?2 AND language=?3 AND item_key=?4 AND material_key=?5 AND skill_id=?6 AND state='approved'")?;
@@ -143,9 +144,11 @@ pub(super) fn register(
             keys.material,
             skill,
             keys.content.to_string(),
-            at
+            at,
+            if pending { "pending" } else { "approved" }
         ])? == 0
         {
+            check(!pending)?;
             let raw = existing.query_row(
                 params![keys.version, user, code, keys.item, keys.material, skill],
                 |r| r.get(0),

@@ -1,4 +1,4 @@
-use super::push::{push, Push};
+use super::push::{Push, push};
 use super::*;
 use std::path::PathBuf;
 
@@ -50,8 +50,8 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Instant,
@@ -303,11 +303,13 @@ fn duplicate_preflight_prevents_synthesis_and_upload() {
     run(async {
         let payload =
             serde_json::from_value(json!({"cardId":"item","tts":{"provider":"local"}})).unwrap();
-        assert!(push(path.clone(), payload, Some(tts.port))
-            .await
-            .err()
-            .unwrap()
-            .contains("重复"));
+        assert!(
+            push(path.clone(), payload, Some(tts.port))
+                .await
+                .err()
+                .unwrap()
+                .contains("重复")
+        );
     });
     assert!(tts.calls.lock().unwrap().is_empty());
     assert_eq!(
@@ -405,14 +407,16 @@ fn settings_rollback_and_no_network_for_tampered_endpoints() {
     let server = Server::start(success);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("CREATE TRIGGER change_settings AFTER INSERT ON anki_settings BEGIN UPDATE anki_settings SET enabled=0; END;").unwrap();
-    assert!(save_settings(
-        &path,
-        Patch {
-            enabled: Some(true),
-            endpoint: Some(server.url.clone())
-        }
-    )
-    .is_err());
+    assert!(
+        save_settings(
+            &path,
+            Patch {
+                enabled: Some(true),
+                endpoint: Some(server.url.clone())
+            }
+        )
+        .is_err()
+    );
     assert_eq!(read_settings(&path).unwrap().endpoint, DEFAULT_ENDPOINT);
     db.execute_batch("DROP TRIGGER change_settings; INSERT INTO anki_settings VALUES ('default',1,'http://example.invalid','bad')").unwrap();
     assert!(read_settings(&path).is_err());
@@ -446,4 +450,55 @@ fn audio_with_distinct_content_does_not_overwrite_another_cards_media() {
         let second = get("dictionary-shared-prefix-12345-2").await.unwrap();
         assert_ne!(first.name, second.name);
     });
+}
+
+#[test]
+fn confirming_a_note_rechecks_language_target_and_payload_before_network() {
+    use super::push::Confirmation;
+    use lexdistill_storage::desktop::cards::Language::{En, Ja};
+    let (_tmp, path) = fixture();
+    seed(&path);
+    let server = Server::start(success);
+    let configure = |endpoint: String| {
+        save_settings(
+            &path,
+            Patch {
+                enabled: Some(true),
+                endpoint: Some(endpoint),
+            },
+        )
+        .unwrap()
+    };
+    configure(server.url.clone());
+    let preview = |lang| Confirmation::preview(&path, lang, "item", "study-basic");
+    assert!(preview(En).is_err());
+    let initial = preview(Ja).unwrap();
+    run(async {
+        assert!(initial.send(path.clone(), En).await.is_err());
+        configure(format!("{}/changed", server.url));
+        assert!(initial.send(path.clone(), Ja).await.is_err());
+        configure(server.url.clone());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE local_dictionary_entries SET headword='飲む' WHERE id='src'",
+            [],
+        )
+        .unwrap();
+        assert!(initial.send(path.clone(), Ja).await.is_err());
+        assert!(server.calls.lock().unwrap().is_empty());
+        assert_eq!(
+            preview(Ja)
+                .unwrap()
+                .send(path.clone(), Ja)
+                .await
+                .unwrap()
+                .note_id,
+            987
+        );
+    });
+    let log = server.calls.lock().unwrap();
+    assert_eq!(
+        log.last().unwrap()["params"]["note"]["fields"]["Expression"],
+        "飲む"
+    );
 }

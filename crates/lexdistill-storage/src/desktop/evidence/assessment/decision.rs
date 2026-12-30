@@ -11,24 +11,18 @@ pub(super) fn review(
 ) -> Result<Value, Error> {
     rules.validate("reviewQuestion", &input)?;
     let id = text(&input["versionId"])?;
-    let mut selected = None;
-    library::current(rules, db, user, lang, |q, _| {
-        if selected.is_none() && q.kind == "ai" && q.version == id {
-            selected = Some(q);
-        }
-        Ok(())
-    })?;
-    let item = selected.ok_or(Error::Invalid)?;
-    check(!item.source["evidence"].is_null())?;
-    let mut states = HashMap::from([(id.to_owned(), Value::Null)]);
-    library::blind_states(rules, db, user, lang, now, &mut states)?;
-    let blind = &states[id];
+    let (item, blind) = library::ai_version(rules, db, user, lang, id, now)?;
     if blind["verdict"] == "running" {
         return Err(Error::Stale);
     }
     if input["action"] == "approve" {
         check(blind.is_null() || blind["verdict"] == "agree" || blind["verdict"] == "cancelled")?;
-        check(rules.draft_rules.conflict(&item, lang)?.is_none())?;
+        check(
+            rules
+                .draft_rules
+                .conflict(&item.content, &item.source["evidence"], lang)?
+                .is_none(),
+        )?;
     }
     write(rules, db, user, lang, &item, &input, now)
 }

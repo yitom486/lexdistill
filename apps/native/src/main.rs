@@ -7,6 +7,7 @@ mod anki;
 mod assessment;
 mod books;
 mod exercise;
+mod launch;
 mod plan;
 mod practice;
 mod preferences;
@@ -24,6 +25,15 @@ mod workspace;
 use gpui_kit::*;
 use preferences::Preferences;
 
+// Only called on a GPUI background thread for bounded, one-shot services.
+fn on_worker<T>(job: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "无法启动本地任务。".to_string())?
+        .block_on(job)
+}
+
 fn main() -> Result<(), String> {
     if matches!(
         std::env::args_os()
@@ -32,19 +42,25 @@ fn main() -> Result<(), String> {
             .and_then(std::ffi::OsStr::to_str),
         Some("--help" | "-h")
     ) {
-        println!(
-            "LexDistill 原生预览\n用法：lexdistill-native [--data-dir 预览数据目录]\n默认使用独立的 com.lexdistill.native 学习目录。"
-        );
+        println!("{}", launch::HELP);
         return Ok(());
     }
     // Worker processes must not open a window or select a learning profile.
+    if let Some(success) = lexdistill_runtime::pdf_worker::run_if_requested() {
+        if !success {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--agent-stdio")) {
         if !lexdistill_agent::run_stdio() {
             std::process::exit(1);
         }
         return Ok(());
     }
-    let dir = preferences::directory()?;
+    let Some(dir) = launch::directory()? else {
+        return Ok(());
+    };
     let prefs = Preferences::load(&dir)?;
     gpui_kit::application()
         .with_assets(ui::icons::Icons)
@@ -61,7 +77,7 @@ fn main() -> Result<(), String> {
             let options = WindowOptions {
                 app_id: Some("com.lexdistill.native".into()),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("LexDistill · 原生预览".into()),
+                    title: Some("LexDistill · 原生试用（独立档案）".into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

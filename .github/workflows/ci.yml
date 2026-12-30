@@ -48,12 +48,18 @@ jobs:
             echo "Keep the native backend independent of TypeScript and Bun."
             exit 1
           fi
-          cargo test --locked -p lexdistill-runtime --features documents,speech,tutor
+          # A combined build can hide a missing feature behind another service.
+          for feature in '' epub speech anki documents tutor; do
+            echo "Checking runtime with ${feature:-no optional features}"
+            cargo check --locked -p lexdistill-runtime --lib --no-default-features --features "$feature"
+          done
+          cargo test --locked -p lexdistill-runtime --features anki,documents,speech,tutor
 
   native-preview:
     name: Native GPUI desktop and offline interactions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Keep the preview on the same glibc baseline as the Linux desktop.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/native
@@ -68,7 +74,9 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libvulkan-dev libwayland-dev libasound2-dev libssl-dev
+          sudo apt-get install -y binutils xz-utils clang libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libasound2-dev libssl-dev \
+            xvfb xauth python3-pil libegl1 libegl-mesa0 libgl1-mesa-dri fonts-noto-cjk desktop-file-utils
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: apps/native
@@ -84,6 +92,32 @@ jobs:
           cargo clippy --locked --all-targets --features ui-tests,frame-profiler -- -D warnings
           cargo test --locked --features ui-tests
           cargo build --locked
+      - name: Package and verify the independent GPUI trial
+        id: optimized
+        # Publishing may reuse a successful master run for the same commit.
+        if: github.ref == 'refs/heads/master' || inputs.checkout_sha || github.event_name == 'workflow_dispatch'
+        run: |
+          cargo build --locked --release
+          binary=target/release/lexdistill-native
+          bash ../../scripts/package-native-linux.sh "$binary" target/trial
+          deb=(target/trial/lexdistill-native-preview_*_amd64.deb)
+          test "${#deb[@]}" -eq 1
+          dpkg-deb --extract "${deb[0]}" target/trial-extracted
+          raw=$(stat -c %s "$binary")
+          packaged=$(stat -c %s "${deb[0]}")
+          echo "GPUI Linux x64 trial · $raw bytes executable · $packaged bytes DEB" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check glibc and first paint on Xvfb with Mesa OpenGL
+        # Jammy's software Vulkan driver can create a window but present black frames.
+        env:
+          VK_ICD_FILENAMES: /dev/null
+          VK_DRIVER_FILES: /dev/null
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+        run: |
+          bash ../../scripts/check-native-linux.sh target/debug/lexdistill-native
+          if [[ "${{ steps.optimized.outcome }}" == success ]]; then
+            bash ../../scripts/check-native-linux.sh target/trial-extracted/usr/bin/lexdistill-native
+          fi
       - name: Verify GPUI Agent against the official Codex test peer
         working-directory: .
         run: bash scripts/check-native-agent.sh --gpui

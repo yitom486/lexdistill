@@ -32,10 +32,19 @@ impl Scope {
 
 impl StudyApp {
     pub(super) fn select_page(&mut self, scope: Scope, page: usize, cx: &mut Context<Self>) {
+        if let Route::Evidence(current) = self.route
+            && let Some(next) = current.at(page)
+        {
+            self.open(Route::Evidence(next), cx);
+            return;
+        }
         self.scope = scope;
         self.page = page;
         self.scroll.set_offset(Point::default());
-        if matches!(self.route, Route::Main(Panel::Vocabulary)) {
+        if matches!(
+            self.route,
+            Route::Main(Panel::Vocabulary | Panel::Records) | Route::AnkiCards
+        ) {
             self.run(self.route.clone(), None, None, cx);
         } else {
             cx.notify();
@@ -112,6 +121,8 @@ impl StudyApp {
                             Action::Run(crate::plan::Command::Start { template: None, .. })
                         ) {
                             "practice-quick".into()
+                        } else if matches!(&action, Action::Open(Route::Blind(_))) {
+                            "blind-check".into()
                         } else {
                             ("row", i + index * count).into()
                         };

@@ -166,14 +166,25 @@ pub(super) fn preview(
                 .collect::<Result<Vec<_>, _>>()?
         );
     }
+    ensure_new(rules, db, user, lang, &keys)?;
+    let token = hash(("material-v1", user, lang, &material))?;
+    let result = json!({"userId":user,"language":lang,"material":material,"token":token});
+    rules.validate("materialPreview", &result)?;
+    Ok(result)
+}
+
+pub(super) fn ensure_new(
+    rules: &Resources,
+    db: &Connection,
+    user: &str,
+    lang: Language,
+    keys: &HashSet<String>,
+) -> Result<(), PrepareError> {
     let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM assessment_versions
         WHERE user_id=?1 AND language=?2 AND state!='excluded' AND material_key IN (SELECT value FROM json_each(?3)))",
         params![user,lang.code(),json!(keys).to_string()],|r|r.get(0))?;
     if exists || (lang == Language::En && keys.iter().any(|key| rules.checks.contains_key(key))) {
         return Err(PrepareError::KnownMaterial);
     }
-    let token = hash(("material-v1", user, lang, &material))?;
-    let result = json!({"userId":user,"language":lang,"material":material,"token":token});
-    rules.validate("materialPreview", &result)?;
-    Ok(result)
+    Ok(())
 }

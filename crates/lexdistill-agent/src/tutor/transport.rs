@@ -106,11 +106,13 @@ async fn converse(
     settings: (Option<String>, Option<String>),
     mut input: mpsc::Receiver<Request>,
     state: &Shared,
-    first: (String, Vec<String>),
+    first: (String, Option<Vec<String>>),
     mcp: Option<String>,
     history: Option<&super::History>,
-) -> Result<()> {
-    let (mut question, mut images) = first;
+) -> Result<Option<String>> {
+    let (mut question, payload) = first;
+    let isolated = payload.is_some();
+    let mut images = payload.unwrap_or_default();
     let scan = !images.is_empty();
     let resume = history.and_then(|h| h.session());
     peer.send(
@@ -134,7 +136,7 @@ async fn converse(
         // Do not send a queued follow-up if its stop arrived before dispatch.
         if state.read().phase == Phase::Stopping {
             if !matches!(input.recv().await, Some(Request::Stop(_))) {
-                return Ok(());
+                return Ok(None);
             }
             let mut view = state.edit();
             view.turns.last_mut().ok_or(BAD)?.cancelled = true;
@@ -165,7 +167,7 @@ async fn converse(
                     _ = &mut deadline => return Err(TIMEOUT),
                     request = input.recv() => {
                         match request {
-                            None => return Ok(()),
+                            None => return Ok(None),
                             Some(Request::Stop(id)) if !cancelling && state.read().turns.last().is_some_and(|t| t.id==id) => {
                                 cancelling = true;
                                 deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(12));
@@ -223,8 +225,8 @@ async fn converse(
             }
             turn += 2;
         }
-        if scan {
-            return Ok(());
+        if isolated {
+            return Ok(opened["model"].as_str().map(str::to_owned));
         }
         loop {
             let next = tokio::select! {
@@ -237,8 +239,8 @@ async fn converse(
                     break;
                 }
                 Some(Request::Stop(_)) => continue,
-                Some(Request::Scan(..)) => return Err(BAD),
-                None => return Ok(()),
+                Some(Request::Isolated(..)) => return Err(BAD),
+                None => return Ok(None),
             }
         }
     }
@@ -251,15 +253,13 @@ pub(super) async fn run(
     mut input: mpsc::Receiver<Request>,
     state: &Shared,
     mode: super::Mode,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let first = match input.recv().await {
-        Some(Request::Send(question)) => (question, Vec::new()),
-        Some(Request::Scan(question, images))
-            if matches!(mode, super::Mode::Temporary) && !images.is_empty() =>
-        {
-            (question, images)
+        Some(Request::Send(question)) => (question, None),
+        Some(Request::Isolated(question, images)) if matches!(mode, super::Mode::Temporary) => {
+            (question, Some(images))
         }
-        _ => return Ok(()),
+        _ => return Ok(None),
     };
     let mut servers = tokio::task::JoinSet::new();
     let (mcp, history) = match mode {

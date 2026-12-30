@@ -71,11 +71,7 @@ impl Tutors {
                 p.state = Snapshot::default();
             });
         }
-        self.visible = language.map(|lang| match lang {
-            Language::En => 0,
-            Language::Ja => 1,
-            Language::Ko => 2,
-        });
+        self.visible = language.map(super::slot);
         if let Some(next) = self.selected() {
             next.update(cx, |p, cx| {
                 p.visible = true;

@@ -50,15 +50,19 @@ fn visible(v: &Value) -> Result<String, Error> {
 }
 
 impl DraftRules {
-    pub(super) fn conflict(&self, item: &Item, lang: Language) -> Result<Option<String>, Error> {
+    pub(super) fn conflict(
+        &self,
+        q: &Value,
+        evidence: &Value,
+        lang: Language,
+    ) -> Result<Option<String>, Error> {
         static LETTER_OR_NUMBER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]").unwrap());
-        let q = &item.content;
         let prompt = visible(&q["prompt"])?;
         if prompt.is_empty() {
             return Ok(Some("题干没有可见文字。".into()));
         }
-        let quote = &item.source["evidence"]["quote"];
+        let quote = &evidence["quote"];
         if !quote.is_null() && !LETTER_OR_NUMBER.is_match(&visible(quote)?) {
             return Ok(Some("引用缺少可核对的文字或数字。".into()));
         }

@@ -3,7 +3,7 @@ use lexdistill_runtime::curriculum;
 use lexdistill_storage::desktop::evidence::{AssessmentRead, AssessmentWrite};
 use serde_json::json;
 
-fn seed(db: &std::path::Path) {
+pub(super) fn seed(db: &std::path::Path) {
     let file = json!({"format":"csv","label":"课堂练习","rights":"original","url":null,
       "text":"id,language,type,skillId,prompt,answer,explanation,A,B\nq1,en,choice,en.vocab,Which one means 水?,A,Water 表示水。,Water,Milk\nq2,en,fill,en.vocab,I drink ___.,water,water 是水。,,"});
     let preview = curriculum::assessment(

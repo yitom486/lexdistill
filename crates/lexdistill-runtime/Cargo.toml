@@ -6,26 +6,34 @@ publish = false
 license = "Apache-2.0"
 
 [features]
-tutor = ["dep:lexdistill-agent", "dep:tempfile", "uuid/serde"]
+tutor = ["tokio/sync", "dep:lexdistill-agent", "dep:tempfile", "uuid/v4", "uuid/serde"]
 epub = ["lexdistill-storage/epub"]
-documents = ["epub", "lexdistill-storage/documents", "dep:hayro", "dep:image", "dep:base64"]
+documents = [
+    "epub", "lexdistill-storage/documents", "dep:hayro", "dep:image", "dep:base64",
+    "tokio/process", "tokio/io-util", "tokio/time", "tokio/sync", "tokio/macros",
+]
+anki = ["dep:tokio", "reqwest/rustls-no-provider", "dep:rustls", "dep:base64", "dep:sha2"]
 speech = ["dep:reqwest","dep:hound"]
 
 [dependencies]
+tokio = { version = "1", features = ["rt"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring"],optional=true }
+sha2 = { version = "=0.10.9", optional = true }
 lexdistill-agent = { path = "../lexdistill-agent", optional = true }
 tempfile = { version = "3", optional = true }
 hayro = { version = "=0.10.0", optional = true }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"], optional = true }
-base64 = { version = "=0.22.1", optional = true }
-reqwest = { version = "0.13",default-features=false,features=["stream"],optional=true }
+base64 = { version = "=0.23.1", optional = true }
+reqwest = { version = "0.13", default-features = false, optional = true }
 hound = { version = "=3.5.1",optional=true }
 lexdistill-storage = { path = "../lexdistill-storage" }
 flate2 = "=1.1.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = "1"
 
 [dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
 lopdf = { version = "=0.48.0", default-features = false }
 tokio = {version="1",features=["rt","macros","net","io-util","time"]}
 tempfile = "3"

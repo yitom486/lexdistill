@@ -1,4 +1,8 @@
 //! The assessment service owns frozen papers, revisions and answer disclosure.
+pub mod materials;
+pub mod review;
+pub mod suggestions;
+pub mod syllabus;
 use crate::{
     exercise::checked,
     workspace::{Action, List, Route, Row},
@@ -37,6 +41,16 @@ struct Origin {
 #[derive(Deserialize)]
 struct Source {
     label: String,
+    kind: String,
+}
+
+// Match the web host's short AI label. All writes still use full origin IDs.
+fn question_label(kind: &str, origin: &str, external: &str) -> String {
+    if kind == "ai" {
+        format!("AI 题 {}", origin.chars().take(8).collect::<String>())
+    } else {
+        external.to_owned()
+    }
 }
 
 pub const LIMIT: usize = 50;
@@ -63,7 +77,11 @@ pub fn library(path: &Path, lang: Language) -> Result<List, String> {
         };
         let row = Row::new(
             format!("{}   ·   {kind}", item.level.as_deref().unwrap_or("未标级")),
-            format!("{}   ·   {}", source.provenance.label, source.external_id),
+            format!(
+                "{}   ·   {}",
+                source.provenance.label,
+                question_label(&source.provenance.kind, &source.id, &source.external_id)
+            ),
         )
         .note(format!(
             "{}   ·   {state}   ·   练习 {} 次",
@@ -129,7 +147,11 @@ pub fn history(path: &Path, lang: Language) -> Result<List, String> {
     Ok(List::new("当前语种的练习与考试记录", "还没有试卷。", rows))
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Question {
+    pub version_id: String,
+    pub state: String,
+    pub source: String,
     pub prompt: String,
     pub passage: Option<String>,
     pub options: Option<Vec<String>>,
@@ -171,6 +193,7 @@ pub struct Paper {
     language: Language,
     user_id: String,
     pub mode: Mode,
+    pub syllabus: Option<syllabus::Spec>,
     count: usize,
     status: String,
     revision: u64,
@@ -278,27 +301,45 @@ impl Open {
             }
             input["origins"] = json!(self.origins);
         }
-        #[derive(Deserialize)]
-        struct Receipt {
-            paper: Paper,
-            request: serde_json::Value,
-        }
-        let r: Receipt = checked(
-            api::assessment_write(
-                path,
-                lang,
-                Write::Open {
-                    input: input.clone(),
-                },
-            )?,
-            lang,
-        )?;
-        r.paper.verify(lang, &r.paper.id)?;
-        if r.request != input || r.paper.mode != self.mode {
-            return Err("组卷回执与请求不符，请查看试卷记录。".into());
-        }
-        Ok(r.paper.id)
+        open_request(path, lang, self.mode, input)
     }
+}
+
+fn open_request(
+    path: &Path,
+    lang: Language,
+    mode: Mode,
+    input: serde_json::Value,
+) -> Result<String, String> {
+    commit_open(
+        path,
+        lang,
+        mode,
+        &input,
+        Write::Open {
+            input: input.clone(),
+        },
+    )
+}
+
+fn commit_open(
+    path: &Path,
+    lang: Language,
+    mode: Mode,
+    input: &serde_json::Value,
+    write: Write,
+) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Receipt {
+        paper: Paper,
+        request: serde_json::Value,
+    }
+    let r: Receipt = checked(api::assessment_write(path, lang, write)?, lang)?;
+    r.paper.verify(lang, &r.paper.id)?;
+    if &r.request != input || r.paper.mode != mode || json!(r.paper.syllabus) != input["syllabus"] {
+        return Err("组卷回执与请求不符，请查看试卷记录。".into());
+    }
+    Ok(r.paper.id)
 }
 
 pub struct Submission {

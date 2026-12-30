@@ -1,4 +1,6 @@
 //! Adapt desktop-owned file paths to the existing transactional Anki store.
+pub mod connect;
+pub mod formats;
 use crate::study::project;
 use lexdistill_runtime::{OWNER, catalog, now};
 use lexdistill_storage::desktop::{card_formats::apkg, cards::Language};

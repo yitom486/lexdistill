@@ -130,19 +130,22 @@ fn score(v: &Value) -> Value {
         json!({"correct":v["correct"],"total":v["total"]})
     }
 }
-fn focus(
+pub(super) fn focus(
     rules: &Resources,
     db: &Connection,
     user: &str,
     lang: Language,
-    target: &Value,
-    track: &Value,
+    paper_id: &str,
+    ordinal: usize,
 ) -> Result<(Value, String), Error> {
+    check(!paper_id.trim().is_empty() && ordinal < 50)?;
+    let target = json!({"paperId":paper_id,"ordinal":ordinal});
+    let track = active(db, user, lang)?;
     let mut entries = Vec::new();
     rules.assessment(db, user, lang, &mut entries)?;
     let group = groups::summarize(&entries, rules.minimum)?
         .into_iter()
-        .find(|g| g["stage"]["example"] == *target)
+        .find(|g| g["stage"]["example"] == target)
         .ok_or(Error::Stale)?;
     let task = &group["task"];
     let stage = &group["stage"];
@@ -193,13 +196,11 @@ impl Catalog {
                 ordinal,
             } => ("focus", language, paper_id, Some(ordinal)),
         };
-        check(!paper_id.trim().is_empty() && ordinal.is_none_or(|v| v < 50))?;
-        let track = active(&tx, user, lang)?;
         let (context, revision) = if let Some(i) = ordinal {
-            let target = json!({"paperId":paper_id,"ordinal":i});
-            focus(&self.evidence, &tx, user, lang, &target, &track)?
+            focus(&self.evidence, &tx, user, lang, &paper_id, i)?
         } else {
-            check(lang == Language::En)?;
+            check(lang == Language::En && !paper_id.trim().is_empty())?;
+            let track = active(&tx, user, lang)?;
             reading(&self.evidence, &tx, user, &paper_id, &track, now)?
         };
         Ok(

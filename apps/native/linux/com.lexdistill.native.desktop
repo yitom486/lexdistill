@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=LexDistill (GPUI Preview)
+Name[zh_CN]=LexDistill（原生试用）
+Comment=Study with a separate local learning profile
+Comment[zh_CN]=使用独立学习档案，试用进度不会同步到原客户端
+Exec=lexdistill-native
+Icon=com.lexdistill.native
+StartupWMClass=com.lexdistill.native
+Terminal=false
+Categories=Education;Languages;
+Actions=SoftwareRendering;
+
+[Desktop Action SoftwareRendering]
+Name=Open with software OpenGL
+Name[zh_CN]=使用软件 OpenGL 打开
+Exec=env VK_ICD_FILENAMES=/dev/null VK_DRIVER_FILES=/dev/null LIBGL_ALWAYS_SOFTWARE=1 lexdistill-native

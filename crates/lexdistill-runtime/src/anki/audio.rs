@@ -1,6 +1,6 @@
 //! Only the host-managed speech service receives TTS credentials.
 use super::post;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;

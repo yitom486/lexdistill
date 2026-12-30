@@ -190,7 +190,15 @@ mod tests {
                     .description
                     .contains("正确率 0%")
             );
-            crate::activity::records(&db, lang).unwrap();
+            let records = crate::assessment::suggestions::evidence::Page::Records(0)
+                .load(&db, lang)
+                .unwrap();
+            assert!(
+                records
+                    .rows
+                    .iter()
+                    .any(|row| row.title.contains("答对 0 /"))
+            );
             assert_eq!(
                 profile::load(&db, Some(lang))
                     .unwrap()

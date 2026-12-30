@@ -85,8 +85,36 @@ impl StudyApp {
         let title = match self.route {
             Route::NewCard => "添加卡片",
             Route::ImportText => "导入文本",
+            Route::Scan => "扫描教材",
+            Route::Anki => "Anki 设置",
+            Route::AnkiCards => "推送复习卡",
+            Route::AnkiFormat(_) => "选择笔记模板",
+            Route::AnkiPreview(..) => "核对推送",
+            Route::Formats => "卡片模板",
+            Route::Format(_) => "编辑卡片模板",
+            Route::ResetFormat(..) => "恢复内置模板",
+            Route::Syllabus(_) => "按大纲组卷",
+            Route::Coverage(_) => "大纲匹配",
+            Route::FillGaps(..) => "核对 AI 补题内容",
+            Route::Materials => "原文库",
+            Route::Material(None) => "添加原文",
+            Route::Material(Some(_)) | Route::EditMaterial(_) => "编辑原文",
+            Route::CheckMaterial(_) => "核对出题内容",
+            Route::Blind(_) => "独立盲答",
+            Route::Pending => "待审核题目",
+            Route::Inspect(_) => "审核题目",
+            Route::Templates => "管理模板",
+            Route::Template(None) => "新建练习模板",
+            Route::Template(Some(_)) => "编辑练习模板",
+            Route::DeleteTemplate(_) => "删除模板",
             Route::Run(_) => "练习进度",
             Route::RunItem(..) => "练习作答",
+            Route::Suggestions => "练习建议",
+            Route::NextPractice => "推荐下一组",
+            Route::ReadingReport => "英语阅读报告",
+            Route::Evidence(page) => page.title(),
+            Route::Focus(_) => "AI 定向练习",
+            Route::ReviewAnswer(..) => "核对原题",
             Route::PaperHistory => "试卷记录",
             Route::Paper(_) => "测评试卷",
             Route::QuestionImport => "导入测评题",
@@ -189,6 +217,7 @@ impl StudyApp {
                         ),
                 )
             })
+            .children(self.question_status(cx))
             .children(self.anki_preview(cx))
             .child(self.body(cx, compact, columns));
 

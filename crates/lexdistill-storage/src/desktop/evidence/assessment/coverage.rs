@@ -105,14 +105,40 @@ pub(super) fn canonical(raw: &Value) -> Result<Value, Error> {
     )
 }
 
-pub(super) fn coverage(
+pub(super) struct Plan {
+    pub data: Value,
+    pub slots: Vec<Value>,
+    pub waiting: bool,
+}
+
+impl Catalog {
+    /// The native editor needs both the public coverage report and the review
+    /// gate from the same snapshot. The existing IPC report stays unchanged.
+    pub fn plan_syllabus(
+        &self,
+        path: &Path,
+        user: &str,
+        lang: Language,
+        raw: &Value,
+    ) -> Result<(Value, bool), PrepareError> {
+        let mut db = self.checked_reader(path)?;
+        let tx = db.transaction()?;
+        let plan = evaluate(&self.evidence, &tx, user, lang, raw)?;
+        tx.commit()?;
+        Ok((plan.data, plan.waiting))
+    }
+}
+
+pub(super) fn evaluate(
     rules: &Resources,
     db: &Connection,
     user: &str,
     lang: Language,
-    syllabus: &Value,
-) -> Result<Value, Error> {
-    let slots = slots(syllabus, lang)?;
+    raw: &Value,
+) -> Result<Plan, Error> {
+    rules.validate("syllabus", raw)?;
+    let syllabus = canonical(raw)?;
+    let slots = slots(&syllabus, lang)?;
     let mut rows = array(&syllabus["rows"])?.to_vec();
     let mut total_points = 0;
     for row in &rows {
@@ -124,7 +150,13 @@ pub(super) fn coverage(
         WHERE i.user_id=?1 AND i.language=?2")?
         .query_map(params![user,lang.code()],|r|r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
     let mut eligible: Vec<Vec<Candidate>> = rows.iter().map(|_| Vec::new()).collect();
+    let mut pending = vec![false; rows.len()];
     library::current(rules, db, user, lang, |item, _| {
+        if item.state == "pending" && item.kind == "ai" {
+            for (i, row) in rows.iter().enumerate() {
+                pending[i] |= matches(row, &item.content);
+            }
+        }
         let seen = opened.contains(&item.material);
         if item.state == "approved" && (!seen || syllabus["materials"] == "any") {
             for (i, _) in rows
@@ -143,9 +175,16 @@ pub(super) fn coverage(
         Ok(())
     })?;
     let mut missing = 0;
-    for (row, matched) in rows.iter_mut().zip(assign(&slots, &eligible)) {
+    let mut batch = Vec::new();
+    let mut waiting = false;
+    for ((row, matched), has_pending) in rows.iter_mut().zip(assign(&slots, &eligible)).zip(pending)
+    {
         let gap = number(&row["count"])? - matched.len() as u64;
         missing += gap;
+        for _ in 0..(gap as usize).min(5 - batch.len()) {
+            waiting |= has_pending;
+            batch.push(json!({"skillId":row["skillId"], "type":row["type"], "level":row["level"]}));
+        }
         row["matches"] = Value::Array(matched);
         row["missing"] = json!(gap);
     }
@@ -153,5 +192,9 @@ pub(super) fn coverage(
     let data = json!({"userId":user,"language":lang,"rows":rows,"total":slots.len(),
         "totalPoints":total_points,"missing":missing,"token":token});
     rules.validate("coverage", &data)?;
-    Ok(data)
+    Ok(Plan {
+        data,
+        slots: batch,
+        waiting,
+    })
 }

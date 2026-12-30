@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::{List, PAGE, RowData};
+use crate::workspace::{List, RowData};
 impl StudyApp {
     pub(super) fn body(&self, cx: &Context<Self>, compact: bool, columns: usize) -> AnyElement {
         let ink = self.ink();
@@ -10,9 +10,18 @@ impl StudyApp {
                 .child("正在读取学习库…")
                 .into_any_element(),
             None => div().into_any_element(),
+            Some(Content::Anki(s)) => self.anki_settings(s, cx).into_any_element(),
+            Some(Content::Format(_)) => self.format_editor(cx).into_any_element(),
+            Some(Content::Material(_)) => self.material_editor(cx).into_any_element(),
+            Some(Content::Consent(p)) => self.question_consent(p, cx).into_any_element(),
+            Some(Content::Scan) => self.scan_editor(cx).into_any_element(),
             Some(Content::Review(q)) => self.review(q, cx, compact).into_any_element(),
             Some(Content::Settings(_) | Content::Form) => self.form(cx).into_any_element(),
             Some(Content::List(list)) => self.list(list, columns, cx).into_any_element(),
+            Some(Content::Syllabus(options)) => {
+                self.syllabus_editor(options, cx).into_any_element()
+            }
+            Some(Content::Template(_)) => self.template_editor(cx).into_any_element(),
             Some(Content::Paper(p)) => self.paper(p, cx).into_any_element(),
             Some(Content::Exercise(_)) if self.speech.editing() => {
                 self.voice_form(cx).unwrap().into_any_element()
@@ -74,18 +83,19 @@ impl StudyApp {
                 .enumerate()
                 .filter(|(_, row)| list.counts.is_some() || self.scope.includes(row))
         };
+        let page_size = list.page_size;
         let pages = list
             .counts
             .as_ref()
             .map_or_else(|| matches().count(), |c| c.matching)
-            .div_ceil(PAGE);
+            .div_ceil(page_size);
         let page = self.page.min(pages.saturating_sub(1));
         let offset = if list.counts.is_some() {
             0
         } else {
-            page * PAGE
+            page * page_size
         };
-        let rows = matches().skip(offset).take(PAGE);
+        let rows = matches().skip(offset).take(page_size);
         let paging = || {
             let go = |id: &'static str, label: &'static str, target: usize, disable: bool| {
                 Button::new(id)
@@ -110,8 +120,40 @@ impl StudyApp {
             .min_w_0()
             .flex_shrink_0()
             .gap_3()
+            .when(
+                matches!(self.route, Route::Main(Panel::Plans) | Route::Templates),
+                |c| c.child(self.template_toolbar(cx)),
+            )
+            .when(self.route == Route::Main(Panel::Vocabulary), |c| {
+                c.child(self.publishing_actions(cx))
+            })
             .when(self.route == Route::Main(Panel::Assessments), |col| {
                 col.child(self.paper_actions(cx))
+            })
+            .when(
+                matches!(self.route, Route::Pending | Route::Main(Panel::Assessments)),
+                |col| {
+                    col.when_some(
+                        self.last_syllabus[slot(self.prefs.lang)].clone(),
+                        |col, spec| {
+                            col.child(
+                                h_flex().child(
+                                    Button::new("resume-syllabus")
+                                        .small()
+                                        .ghost()
+                                        .disabled(self.busy())
+                                        .label(format!("重新检查大纲 · {}", spec.title))
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            s.open(Route::Coverage(spec.clone()), cx)
+                                        })),
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+            .when(self.route == Route::Materials, |col| {
+                col.child(self.material_actions(cx))
             })
             .when(self.fields.is_some(), |col| col.child(self.form(cx)))
             .child(
@@ -178,7 +220,9 @@ impl StudyApp {
                         .w_full()
                         .py_4()
                         .gap_4()
-                        .when(i % PAGE != 0, |r| r.border_t_1().border_color(ink.line))
+                        .when(i % page_size != 0, |r| {
+                            r.border_t_1().border_color(ink.line)
+                        })
                         .child(
                             v_flex()
                                 .flex_1()

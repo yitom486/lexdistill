@@ -24,6 +24,35 @@ fn reason(group: &Value) -> Result<&str, Error> {
     }
 }
 
+// The same evidence and clock identify a retry across refreshes and windows.
+// Include the most recent submission time (via eligibleAt) so an early attempt
+// can never be reused as the next spaced attempt.
+pub(super) fn stages(
+    rules: &Resources,
+    db: &Connection,
+    user: &str,
+    lang: Language,
+) -> Result<Value, Error> {
+    let mut entries = Vec::new();
+    rules.assessment(db, user, lang, &mut entries)?;
+    entries.sort_unstable_by(|a, b| b.day.cmp(&a.day).then(a.reference.cmp(&b.reference)));
+    let mut groups = groups::summarize(&entries, rules.minimum)?;
+    for group in &mut groups {
+        let next = &group["followUp"]["next"];
+        if next.is_null() {
+            continue;
+        }
+        let key = hash(("retry-v1", user, lang, next))?;
+        let id = format!("retry-{key}");
+        group["retry"] = if group["task"]["kind"] == "bundled" {
+            json!({"requestId":id, "mode":"check", "repeatPaperId":next["paperId"]})
+        } else {
+            json!({"requestId":id, "mode":"practice", "origins":[next["originId"]]})
+        };
+    }
+    Ok(json!({"userId":user, "language":lang, "minimum":rules.minimum, "groups":groups}))
+}
+
 fn plan(
     rules: &Resources,
     db: &Connection,

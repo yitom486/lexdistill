@@ -1,14 +1,22 @@
 mod assessment;
+mod bank;
 mod catalog;
+mod connection;
+mod formats;
 mod forms;
 pub mod icons;
 mod indicators;
 mod layout;
+mod materials;
 mod navigation;
 mod overview;
 mod panels;
 mod passage;
+mod question_tasks;
 mod review;
+mod scan;
+mod syllabus;
+mod templates;
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests;
 pub mod theme;
@@ -35,6 +43,14 @@ use lexdistill_storage::desktop::cards::Language;
 use std::{path::PathBuf, time::Duration};
 use theme::Ink;
 
+fn slot(lang: Language) -> usize {
+    match lang {
+        Language::En => 0,
+        Language::Ja => 1,
+        Language::Ko => 2,
+    }
+}
+
 struct Request {
     _pending: Task<()>,
     writing: bool,
@@ -45,6 +61,12 @@ pub struct StudyApp {
     tutor_expanded: bool,
     transfers: transfers::Transfers,
     speech: voice::Speech,
+    scans: scan::Scans,
+    question_tasks: question_tasks::Tasks,
+    material: Option<materials::Editor>,
+    model_fields: Option<question_tasks::Fields>,
+    connection: Option<connection::Form>,
+    format: Option<formats::Editor>,
     dir: PathBuf,
     prefs: Preferences,
     route: Route,
@@ -58,6 +80,9 @@ pub struct StudyApp {
     reading_focus: bool,
     fields: Option<forms::Fields>,
     answers: Vec<String>,
+    template: Option<templates::Form>,
+    syllabus: Option<syllabus::Form>,
+    last_syllabus: [Option<std::sync::Arc<crate::assessment::syllabus::Spec>>; 3],
     sheet: assessment::Sheet,
     show_results: bool,
     error: Option<String>,
@@ -78,7 +103,16 @@ impl StudyApp {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
-                if s.writing() || s.tutors.busy(cx) {
+                if s.question_tasks.busy() {
+                    s.notice =
+                        Some("测评任务尚未结束，请在对应语种的测评题库中停止或等待完成。".into());
+                    cx.notify();
+                    false
+                } else if s.scans.busy() {
+                    s.notice = Some("扫描识别尚未结束，请先在本地教材中停止或等待完成。".into());
+                    cx.notify();
+                    false
+                } else if s.writing() || s.tutors.busy(cx) {
                     s.notice = Some("正在保存学习记录，请稍后关闭窗口。".into());
                     cx.notify();
                     false
@@ -93,6 +127,12 @@ impl StudyApp {
         let mut app = Self {
             tutors,
             transfers: Default::default(),
+            scans: Default::default(),
+            question_tasks: Default::default(),
+            material: None,
+            model_fields: None,
+            connection: None,
+            format: None,
             speech: Default::default(),
             tutor_expanded: false,
             dir,
@@ -108,6 +148,9 @@ impl StudyApp {
             reading_focus: false,
             fields: None,
             answers: vec![],
+            template: None,
+            syllabus: None,
+            last_syllabus: Default::default(),
             sheet: Default::default(),
             show_results: false,
             error: None,
@@ -211,6 +254,7 @@ impl StudyApp {
         lookup_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let saving_scan = matches!(write, Some(Write::Scan(..)));
         let writing = write.is_some() || lookup_id.is_some();
         let lang = self.prefs.lang;
         let page = self.page;
@@ -264,6 +308,9 @@ impl StudyApp {
                             s.scroll = ScrollHandle::new();
                         }
                         let graded = matches!(next, Route::Passage(_)) && notice.is_some();
+                        if saving_scan {
+                            s.scans.clear(lang);
+                        }
                         s.notice = notice;
                         s.route = next;
                         if writing {
@@ -272,7 +319,16 @@ impl StudyApp {
                         s.clear_view();
                         match load {
                             Ok(view) => {
+                                if let Route::Coverage(spec) = &s.route {
+                                    s.last_syllabus[slot(lang)] = Some(spec.clone());
+                                }
                                 if let Content::Paper(p) = &view.content {
+                                    let index = match &s.route {
+                                        Route::ReviewAnswer(target, _) if !writing => {
+                                            target.ordinal
+                                        }
+                                        _ => index,
+                                    };
                                     s.setup_sheet(p, index);
                                 }
                                 if let Content::Passage(p) = &view.content {
@@ -283,6 +339,10 @@ impl StudyApp {
                                     && let Some(counts) = &list.counts
                                 {
                                     s.page = counts.index;
+                                }
+                                if let Some(message) = s.question_tasks.take_result(lang, &s.route)
+                                {
+                                    s.notice.get_or_insert(message);
                                 }
                                 s.loaded = Some(view);
                                 s.schedule_due(cx);
@@ -304,6 +364,12 @@ impl StudyApp {
     fn clear_view(&mut self) {
         self.loaded = None;
         self.fields = None;
+        self.connection = None;
+        self.format = None;
+        self.template = None;
+        self.syllabus = None;
+        self.material = None;
+        self.model_fields = None;
         self.flipped = false;
         self.answers.clear();
         self.sheet = Default::default();

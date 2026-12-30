@@ -258,6 +258,53 @@ fn tutor_resubscribe_does_not_replay_or_cancel_another_turn() {
 
 #[tokio::test]
 #[ignore = "official codex-test-server"]
+async fn isolated_stop_interrupts_one_active_turn_and_leaves_no_saved_thread() {
+    use lexdistill_agent::tutor::{IsolatedError, isolated_text};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (command, _home) = Worker::command(dir.path());
+    let (stop, cancel) = tokio::sync::watch::channel(false);
+    let log = || fs::read_to_string(dir.path().join("log")).unwrap_or_default();
+    let (outcome, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(
+            isolated_text(command, None, None, "hold".into(), cancel),
+            async {
+                while !log().contains("turn/start") {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+                stop.send_replace(true);
+            }
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(outcome, Err(IsolatedError::Cancelled)));
+    assert_eq!(log().matches("turn/start").count(), 1);
+    assert_eq!(log().matches("turn/interrupt").count(), 1);
+    assert!(!dir.path().join("saved").exists());
+}
+
+#[tokio::test]
+#[ignore = "official codex-test-server"]
+async fn isolated_text_has_one_turn_and_returns_the_confirmed_model() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (command, _home) = Worker::command(dir.path());
+    let (_stop, cancel) = tokio::sync::watch::channel(false);
+    let result =
+        lexdistill_agent::tutor::isolated_text(command, None, None, "stream".into(), cancel)
+            .await
+            .unwrap();
+    assert_eq!(result.text, "abcdef");
+    assert!(!result.model.is_empty());
+    assert!(!dir.path().join("saved").exists());
+    let log = fs::read_to_string(dir.path().join("log")).unwrap();
+    assert_eq!(log.matches("thread/start").count(), 1);
+    assert_eq!(log.matches("turn/start").count(), 1);
+}
+
+#[tokio::test]
+#[ignore = "official codex-test-server"]
 async fn live_updates_catch_up_and_finish_after_stop() {
     use lexdistill_agent::tutor::{Phase, Tutor};
     let dir = tempfile::tempdir().unwrap();

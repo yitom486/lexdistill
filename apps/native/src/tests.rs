@@ -144,4 +144,7 @@ fn an_import_without_questions_does_not_block_exercises() {
     assert_eq!(reading::list(&path, En).unwrap().rows.len(), count);
 }
 
+pub(crate) mod authoring;
+mod materials;
 mod plans;
+pub(crate) mod suggestions;

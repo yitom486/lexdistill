@@ -13,7 +13,10 @@ use super::{
     cards::Language,
     catalog::{Catalog, PrepareError},
 };
-pub use assessment::{AssessmentRead, AssessmentWrite, Preview};
+pub use assessment::{
+    AssessmentRead, AssessmentWrite, Preview, QuestionJob, QuestionPreview, QuestionRequest,
+    QuestionSource, QuestionStop,
+};
 use chrono::{DateTime, NaiveDate};
 pub use exam::Goal;
 pub use generation::{
@@ -205,6 +208,8 @@ impl Entry {
         self.seen = if repeated { "repeat" } else { "first-recorded" };
     }
 }
+pub const PRACTICE_PAGE_SIZE: usize = 10;
+
 impl Catalog {
     pub fn practice_history(
         &self,
@@ -228,7 +233,7 @@ impl Catalog {
         let input_version = hash((user, lang, &entries))?;
         let groups = groups::summarize(&entries, rules.minimum)?;
         let start = (offset as usize).min(entries.len());
-        let page = &entries[start..(start + 10).min(entries.len())];
+        let page = &entries[start..(start + PRACTICE_PAGE_SIZE).min(entries.len())];
         Ok(
             json!({"userId":user,"language":lang,"algorithmId":"practice-history","algorithmVersion":"1.6.0",
             "inputVersion":input_version,"observations":entries.len(),"entries":page,"groups":groups}),

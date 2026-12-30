@@ -1,3 +1,4 @@
+pub mod scan;
 use crate::{
     study::project,
     workspace::{Action, List, Route, Row},
@@ -135,7 +136,7 @@ pub fn shelf(path: &Path, lang: Language) -> Result<List, String> {
         .collect();
     Ok(List::new(
         "按语种显示书架，打开教材后读取目录",
-        "还没有教材。可导入 TXT、Markdown 或 EPUB 文件，也可以粘贴原文。",
+        "可导入 TXT、Markdown、EPUB、MOBI、AZW 或文字 PDF。扫描件请点「扫描识别」。",
         rows,
     ))
 }
@@ -147,22 +148,24 @@ pub fn import(path: &Path, id: String, title: String, text: String) -> Result<St
 }
 
 pub fn import_file(path: &Path, file: &Path, id: String) -> Result<String, String> {
-    use lexdistill_storage::desktop::textbooks::{EpubImport, TextImport};
-    let result = if file
+    use lexdistill_storage::desktop::textbooks::DocumentImport;
+    let book = if file
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
     {
-        imports::epub(
-            path,
-            EpubImport::from_file(file, id).map_err(|e| e.to_string())?,
-        )?
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "无法启动 PDF 提取任务。")?;
+        DocumentImport::from_pdf_file(file, id, |bytes| {
+            let (_stop, cancel) = tokio::sync::watch::channel(false);
+            runtime.block_on(lexdistill_runtime::pdf_worker::parse(bytes, None, cancel))
+        })
     } else {
-        imports::text(
-            path,
-            TextImport::from_file(file, id).map_err(|e| e.to_string())?,
-        )?
-    };
-    receipt(result)
+        DocumentImport::from_file(file, id)
+    }
+    .map_err(|e| e.to_string())?;
+    receipt(imports::document(path, book)?)
 }
 
 fn receipt(result: Value) -> Result<String, String> {

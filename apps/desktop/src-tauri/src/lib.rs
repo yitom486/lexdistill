@@ -144,10 +144,8 @@ use backup::BackupState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Private stdio workers must never initialize a window, a database or the desktop app.
-    let mode = std::env::args_os().nth(1);
-    let render = mode.as_deref() == Some(std::ffi::OsStr::new("--pdf-render-stdio"));
-    if render || mode.as_deref() == Some(std::ffi::OsStr::new("--pdf-text-stdio")) {
-        if !pdf_text::worker(render) {
+    if let Some(success) = lexdistill_runtime::pdf_worker::run_if_requested() {
+        if !success {
             std::process::exit(1);
         }
         return;
@@ -288,7 +286,7 @@ pub fn run() {
             apkg::local_cancel_apkg_import,
             apkg::local_export_apkg,
             anki::local_anki_status,
-            anki::push::local_push_anki,
+            anki::local_push_anki,
             anki::local_save_anki_settings,
             card_formats::local_card_formats,
             card_formats::local_save_card_format,

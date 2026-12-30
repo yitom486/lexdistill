@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 enum Pick {
     Book,
+    Scan,
     Anki,
     Questions(crate::question_file::Rights),
     Export,
@@ -14,6 +15,7 @@ enum Pick {
 
 enum Selection {
     Preview(Package),
+    Scan(crate::books::scan::Source),
     Questions(Route),
     Write(Write),
 }
@@ -32,6 +34,9 @@ impl StudyApp {
         cx: &mut Context<Self>,
     ) {
         self.choose_file(Pick::Questions(rights), cx)
+    }
+    pub(super) fn choose_scan(&mut self, cx: &mut Context<Self>) {
+        self.choose_file(Pick::Scan, cx);
     }
     fn choose_file(&mut self, kind: Pick, cx: &mut Context<Self>) {
         if self.busy() {
@@ -61,6 +66,8 @@ impl StudyApp {
                                 prompt: Some(
                                     if matches!(kind, Pick::Questions(_)) {
                                         "选择 CSV 或 JSON 题库"
+                                    } else if matches!(kind, Pick::Scan) {
+                                        "选择扫描或图文 PDF"
                                     } else if matches!(kind, Pick::Book) {
                                         "选择教材"
                                     } else {
@@ -95,6 +102,14 @@ impl StudyApp {
                             file, rights,
                         ))));
                     }
+                    Pick::Scan => {
+                        return Ok(Some(Selection::Scan(
+                            cx.background_spawn(
+                                async move { crate::books::scan::Source::read(&file) },
+                            )
+                            .await?,
+                        )));
+                    }
                     Pick::Book => Write::BookFile(file, workspace::new_id()),
                     Pick::Export => Write::ExportAnki(file),
                     _ => unreachable!(),
@@ -107,6 +122,7 @@ impl StudyApp {
                 s.notice = None;
                 match pick {
                     Ok(None) => {}
+                    Ok(Some(Selection::Scan(source))) => s.scans.picked(s.prefs.lang, source),
                     Ok(Some(Selection::Preview(preview))) => {
                         s.transfers = Transfers {
                             preview: Some(Arc::new(preview)),
@@ -168,10 +184,18 @@ impl StudyApp {
                 .disabled(self.busy())
                 .on_click(cx.listener(move |s, _, _, cx| s.choose_file(kind, cx)))
         };
-        let row = h_flex().gap_2();
+        let row = h_flex().gap_2().flex_wrap();
         match self.route {
             Route::Main(Panel::Books) => row
                 .child(button("import-book", "导入文件", Pick::Book))
+                .child(
+                    Button::new("scan-book")
+                        .small()
+                        .outline()
+                        .label(self.scans.label(self.prefs.lang))
+                        .disabled(self.busy())
+                        .on_click(cx.listener(|s, _, _, cx| s.open(Route::Scan, cx))),
+                )
                 .child(
                     Button::new("add")
                         .small()

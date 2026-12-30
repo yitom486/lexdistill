@@ -6,6 +6,8 @@ pub(super) use draft_quality::DraftRules;
 mod item;
 mod library;
 mod materials;
+mod model;
+pub use model::{QuestionJob, QuestionPreview, QuestionRequest, QuestionSource, QuestionStop};
 mod paper_write;
 mod preview;
 mod profile;
@@ -24,13 +26,35 @@ pub use views::AssessmentRead;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AssessmentWrite {
-    Open { input: Value },
-    Review { input: Value },
-    Evidence { id: String, input: Value },
-    Draft { id: String, input: Value },
-    Submit { id: String, input: Value },
-    Import { file: Value, token: String },
-    Archive { material: Value },
+    Open {
+        input: Value,
+    },
+    #[serde(skip)]
+    Retry {
+        input: Value,
+    },
+    Review {
+        input: Value,
+    },
+    Evidence {
+        id: String,
+        input: Value,
+    },
+    Draft {
+        id: String,
+        input: Value,
+    },
+    Submit {
+        id: String,
+        input: Value,
+    },
+    Import {
+        file: Value,
+        token: String,
+    },
+    Archive {
+        material: Value,
+    },
 }
 
 impl Catalog {
@@ -51,7 +75,10 @@ impl Catalog {
                 decision::evidence(rules, tx, user, lang, &id, input, now)
             }),
             AssessmentWrite::Open { input } => self.checked_write(path, user, |tx| {
-                paper_write::open(rules, tx, user, lang, input, now)
+                paper_write::open(rules, tx, user, lang, input, now, false)
+            }),
+            AssessmentWrite::Retry { input } => self.checked_write(path, user, |tx| {
+                paper_write::open(rules, tx, user, lang, input, now, true)
             }),
             AssessmentWrite::Draft { id, input } => self.checked_write(path, user, |tx| {
                 paper_write::answer(rules, tx, user, lang, &id, input, None)

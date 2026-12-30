@@ -38,7 +38,7 @@ fn select_origins(
         return reading_check::select(rules, db, user, request.get("repeatPaperId"), now);
     }
     if let Some(syllabus) = request.get("syllabus") {
-        let report = coverage::coverage(rules, db, user, lang, syllabus)?;
+        let report = coverage::evaluate(rules, db, user, lang, syllabus)?.data;
         if report["token"] != request["coverageToken"] || report["missing"] != 0 {
             return Err(Error::Stale);
         }
@@ -85,6 +85,7 @@ pub(super) fn open(
     lang: Language,
     input: Value,
     now: i64,
+    retry: bool,
 ) -> Result<Value, Error> {
     let request = canonical_request(rules, &input)?;
     let request_id = text(&request["requestId"])?;
@@ -102,6 +103,18 @@ pub(super) fn open(
         }
         id
     } else {
+        // A displayed miss may have been corrected or excluded in another window.
+        // Revalidate before freezing, in this same write transaction. An already
+        // frozen request above only replays the existing paper.
+        if retry {
+            let report = recommend::stages(rules, db, user, lang)?;
+            if !array(&report["groups"])?
+                .iter()
+                .any(|g| g["retry"] == request)
+            {
+                return Err(Error::Stale);
+            }
+        }
         let origins = select_origins(rules, db, user, lang, &request, now)?;
         let id = format!("paper_{}", hash((user, lang, request_id))?);
         changed(db.execute(

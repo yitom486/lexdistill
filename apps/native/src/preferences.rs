@@ -1,8 +1,7 @@
-use directories::BaseDirs;
 use lexdistill_storage::desktop::cards::Language;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Palette {
@@ -40,22 +39,6 @@ impl Default for Preferences {
             lang: Language::En,
         }
     }
-}
-
-pub fn directory() -> Result<PathBuf, String> {
-    let mut args = std::env::args_os().skip(1);
-    let path = match (args.next(), args.next(), args.next()) {
-        (None, None, None) => BaseDirs::new()
-            .ok_or("无法确定系统数据目录。")?
-            .data_dir()
-            .join("com.lexdistill.native"),
-        (Some(key), Some(path), None) if key == "--data-dir" && !path.is_empty() => {
-            PathBuf::from(path)
-        }
-        _ => return Err("用法：lexdistill-native [--data-dir 预览数据目录]".into()),
-    };
-    std::fs::create_dir_all(&path).map_err(|e| format!("无法创建学习目录：{e}"))?;
-    Ok(path)
 }
 
 impl Preferences {

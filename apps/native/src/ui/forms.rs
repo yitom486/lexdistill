@@ -10,6 +10,22 @@ pub(super) struct Fields {
 impl StudyApp {
     pub(super) fn prepare_fields(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.prepare_paper(w, cx);
+        self.prepare_scan(w, cx);
+        self.prepare_material(w, cx);
+        self.prepare_consent(w, cx);
+        self.prepare_format(w, cx);
+        self.prepare_connection(w, cx);
+        if self.syllabus.is_none()
+            && let (Route::Syllabus(spec), Some(Content::Syllabus(options))) =
+                (&self.route, self.content())
+        {
+            self.syllabus = Some(super::syllabus::Form::new(spec.as_deref(), options, w, cx));
+        }
+        if self.template.is_none()
+            && let Some(Content::Template(draft)) = self.content()
+        {
+            self.template = Some(super::templates::Form::new(draft, w, cx));
+        }
         if self.fields.is_some() || self.loaded.is_none() {
             return;
         }

@@ -2,6 +2,38 @@ use super::*;
 use indexmap::IndexMap;
 use rusqlite::Row;
 
+const CURRENT: &str = "SELECT o.id AS origin_id,o.version_id,o.source_key,o.external_id,o.revision,o.provenance_json,o.created_at,
+        v.material_key,v.item_key,v.skill_id,v.content_json,v.state FROM assessment_origins o
+        LEFT JOIN assessment_versions v ON o.version_id=v.id AND v.user_id=?1 AND v.language=?2
+        WHERE o.user_id=?1 AND o.language=?2 AND NOT EXISTS(
+            SELECT 1 FROM assessment_origins newer WHERE newer.user_id=o.user_id AND newer.language=o.language
+            AND newer.source_key=o.source_key AND newer.external_id=o.external_id AND newer.revision>o.revision)";
+const LATEST: &str = "ORDER BY o.created_at DESC,o.id DESC";
+
+// Approval and independent review must select the same origin. A single
+// decision should not deserialize the entire bank under the write lock.
+pub(super) fn ai_version(
+    rules: &Resources,
+    db: &Connection,
+    user: &str,
+    lang: Language,
+    id: &str,
+    now: i64,
+) -> Result<(Item, Value), Error> {
+    let mut query = db.prepare(&format!("{CURRENT} AND o.version_id=?3 {LATEST}"))?;
+    let mut rows = query.query(params![user, lang.code(), id])?;
+    while let Some(row) = rows.next()? {
+        let item = Item::load(rules, row, user, lang)?;
+        if item.kind == "ai" {
+            check(!item.source["evidence"].is_null())?;
+            let mut states = HashMap::from([(id.to_owned(), Value::Null)]);
+            blind_states(rules, db, user, lang, now, &mut states)?;
+            return Ok((item, states.remove(id).ok_or(Error::Invalid)?));
+        }
+    }
+    Err(Error::Stale)
+}
+
 pub(super) fn current(
     rules: &Resources,
     db: &Connection,
@@ -9,13 +41,7 @@ pub(super) fn current(
     lang: Language,
     mut accept: impl FnMut(Item, String) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut query=db.prepare("SELECT o.id AS origin_id,o.version_id,o.source_key,o.external_id,o.revision,o.provenance_json,o.created_at,
-        v.material_key,v.item_key,v.skill_id,v.content_json,v.state FROM assessment_origins o
-        LEFT JOIN assessment_versions v ON o.version_id=v.id AND v.user_id=?1 AND v.language=?2
-        WHERE o.user_id=?1 AND o.language=?2 AND NOT EXISTS(
-            SELECT 1 FROM assessment_origins newer WHERE newer.user_id=o.user_id AND newer.language=o.language
-            AND newer.source_key=o.source_key AND newer.external_id=o.external_id AND newer.revision>o.revision)
-        ORDER BY o.created_at DESC,o.id DESC")?;
+    let mut query = db.prepare(&format!("{CURRENT} {LATEST}"))?;
     let mut rows = query.query(params![user, lang.code()])?;
     while let Some(row) = rows.next()? {
         let item = Item::load(rules, row, user, lang)?;
@@ -132,7 +158,9 @@ pub(super) fn pending(
     current(rules, db, user, lang, |q, at| {
         if q.state == "pending" && q.kind == "ai" {
             states.insert(q.version.clone(), Value::Null);
-            let conflict = rules.draft_rules.conflict(&q, lang)?;
+            let conflict = rules
+                .draft_rules
+                .conflict(&q.content, &q.source["evidence"], lang)?;
             items.push(json!({"conflict":conflict,"versionId":q.version,"createdAt":at,"provenance":q.source,"content":q.content}));
         }
         Ok(())

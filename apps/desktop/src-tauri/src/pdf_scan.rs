@@ -185,9 +185,10 @@ impl Scans {
             j.phase = Phase::Rendering;
             Ok(j.stop.subscribe())
         })?;
-        let images = crate::pdf_text::parse(&bytes, Some((first, last)), stop.clone())
-            .await
-            .map_err(|e| e.error().to_string())?;
+        let images =
+            lexdistill_runtime::pdf_worker::parse(&bytes, Some((first, last)), stop.clone())
+                .await
+                .map_err(|e| e.error().to_string())?;
         drop(bytes);
         self.update(lang, id, |j| {
             if *stop.borrow() {

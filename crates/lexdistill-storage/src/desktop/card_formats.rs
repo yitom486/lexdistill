@@ -19,19 +19,19 @@ type Fields = IndexMap<String, String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Format {
-    id: String,
-    name: String,
-    entry_type: String,
+    pub id: String,
+    pub name: String,
+    pub entry_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    deck_name: Option<String>,
+    pub deck_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    model_name: Option<String>,
-    fields: Fields,
-    front_template: String,
-    back_template: String,
-    css: String,
-    template_version: u32,
-    user_modified: bool,
+    pub model_name: Option<String>,
+    pub fields: Fields,
+    pub front_template: String,
+    pub back_template: String,
+    pub css: String,
+    pub template_version: u32,
+    pub user_modified: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -140,6 +140,10 @@ impl Format {
 }
 
 impl Catalog {
+    pub fn is_builtin_format(&self, id: &str) -> bool {
+        self.builtin(id).is_some()
+    }
+
     fn builtin(&self, id: &str) -> Option<&Format> {
         self.card_formats.iter().find(|f| f.id == id)
     }

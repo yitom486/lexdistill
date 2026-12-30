@@ -1,5 +1,6 @@
 //! Commands carry the displayed run or template. The shared curriculum owns
 //! assembly, eligibility, grading, and the single transaction that awards credit.
+pub mod templates;
 use crate::{
     exercise::{Exercise, Prompt, checked},
     study::project,
@@ -108,36 +109,50 @@ enum Status {
     Abandoned,
 }
 
-#[derive(Deserialize)]
-struct Block {
-    count: usize,
+#[derive(Deserialize, serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Block {
+    id: String,
+    pub count: usize,
     kind: String,
+    grading_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<usize>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, Value>,
+}
+impl Block {
+    pub fn label(&self) -> &str {
+        self.title
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                templates::KINDS
+                    .iter()
+                    .find(|(key, _)| *key == self.kind)
+                    .map_or(self.kind.as_str(), |(_, label)| label)
+            })
+    }
 }
 
 fn describe(blocks: &[Block]) -> String {
     blocks
         .iter()
-        .map(|b| {
-            let kind = match b.kind.as_str() {
-                "QUIZ" => "综合题",
-                "READING" => "阅读",
-                "DICTATION" => "听写",
-                "TRANSLATION" => "翻译",
-                "VOCAB_NEW" => "新词",
-                "VOCAB_REVIEW" => "词汇复习",
-                "WRITING" => "写作",
-                "CLOZE" => "完形填空",
-                other => other,
-            };
-            format!(
-                "{} × {}",
-                b.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(kind),
-                b.count
-            )
-        })
+        .map(|b| format!("{} × {}", b.label(), b.count))
         .collect::<Vec<_>>()
         .join("  ·  ")
+}
+impl Status {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Status::InProgress => ("进行中", "继续练习"),
+            Status::Completed => ("已完成", "查看复盘"),
+            Status::Grading => ("批改中", "查看进度"),
+            Status::Abandoned => ("已放弃", "查看记录"),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -147,13 +162,17 @@ struct Header {
     status: Status,
     started_at: String,
     template_id: Option<String>,
+    template_revision: Option<u64>,
 }
-#[derive(Deserialize)]
-struct Template {
+#[derive(Deserialize, Clone)]
+pub struct Template {
     id: String,
-    name: String,
-    enabled: bool,
-    blocks: Vec<Block>,
+    revision: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub schedule: templates::Schedule,
 }
 
 pub fn plans(path: &Path, lang: Language) -> Result<List, String> {
@@ -171,7 +190,7 @@ pub fn plans(path: &Path, lang: Language) -> Result<List, String> {
     let mut names = HashMap::new();
     for raw in templates {
         let t: Template = project(&raw)?;
-        let row = Row::new(&t.name, describe(&t.blocks));
+        let row = Row::new(&t.name, describe(&t.blocks)).note(t.schedule.label());
         names.insert(t.id, t.name);
         rows.push(if t.enabled {
             row.action("按模板开始", Action::Run(Command::start(lang, Some(raw))))
@@ -183,12 +202,7 @@ pub fn plans(path: &Path, lang: Language) -> Result<List, String> {
         let name = run.template_id.as_ref().map_or("单次练习", |id| {
             names.get(id).map_or("历史模板", String::as_str)
         });
-        let (status, action) = match run.status {
-            Status::InProgress => ("进行中", "继续练习"),
-            Status::Completed => ("已完成", "查看复盘"),
-            Status::Grading => ("批改中", "查看进度"),
-            Status::Abandoned => ("已放弃", "查看记录"),
-        };
+        let (status, action) = run.status.labels();
         rows.push(
             Row::new(name, status)
                 .note(run.started_at)

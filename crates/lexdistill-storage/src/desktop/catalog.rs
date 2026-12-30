@@ -1,5 +1,4 @@
-//! Bootstrap only new desktop stores from the trusted build-time catalog.
-//! Migration of existing databases remains owned by the gateway.
+//! Bootstrap new stores and upgrade isolated snapshots from the trusted build-time catalog.
 use super::{
     Error, Schedule,
     cards::{Language, reader},
@@ -142,22 +141,84 @@ impl Catalog {
         }
         Ok(catalog)
     }
-    pub(super) fn check(&self, db: &Connection) -> Result<(), PrepareError> {
+    fn applied_migrations(&self, db: &Connection) -> Result<usize, PrepareError> {
         let mut q = db
             .prepare("SELECT version,name FROM schema_migrations ORDER BY version")
             .map_err(|_| PrepareError::Version)?;
         let mut rows = q.query([])?;
-        for m in &self.migrations {
-            let row = rows.next()?.ok_or(PrepareError::Version)?;
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            let m = self.migrations.get(count).ok_or(PrepareError::Version)?;
             if row.get::<_, u32>(0)? != m.version || row.get::<_, String>(1)? != m.name {
                 return Err(PrepareError::Version);
             }
+            count += 1;
         }
-        if rows.next()?.is_some() {
+        Ok(count)
+    }
+
+    pub(super) fn check(&self, db: &Connection) -> Result<(), PrepareError> {
+        if self.applied_migrations(db)? != self.migrations.len() {
             return Err(PrepareError::Version);
         }
         Ok(())
     }
+
+    fn apply_migrations(
+        &self,
+        tx: &Transaction<'_>,
+        start: usize,
+        applied: &str,
+    ) -> Result<(), PrepareError> {
+        for m in &self.migrations[start..] {
+            for sql in &m.statements {
+                tx.execute_batch(sql)?;
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations(version,name,applied_at) VALUES(?1,?2,?3)",
+                params![m.version, m.name, applied],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Only for a private, unpublished SQLite snapshot. Ordinary reads and
+    /// writes still require the exact migration history of the running app.
+    pub fn upgrade_snapshot(
+        &self,
+        path: &Path,
+        owner: &str,
+        now: i64,
+    ) -> Result<(usize, usize), PrepareError> {
+        if !fs::symlink_metadata(path)?.is_file() || owner.trim().is_empty() {
+            return Err(PrepareError::Version);
+        }
+        let mut db = writer(path)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous = self.applied_migrations(&tx)?;
+        if previous == 0 {
+            return Err(PrepareError::Version);
+        }
+        let applied = timestamp(now)?;
+        self.apply_migrations(&tx, previous, &applied)?;
+        self.check(&tx)?;
+        let active = super::progress::active(&tx, owner)?;
+        // A card-only library can predate the first opening of the profile.
+        if active.is_none()
+            && !tx
+                .prepare("SELECT 1 FROM flashcards WHERE user_id=?1 LIMIT 1")?
+                .exists([owner])?
+        {
+            return Err(Error::Invalid.into());
+        }
+        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(Error::Invalid.into());
+        }
+        super::due::install(&tx)?;
+        tx.commit()?;
+        Ok((previous, self.migrations.len()))
+    }
+
     fn missing_starters(
         &self,
         db: &Connection,
@@ -248,15 +309,7 @@ impl Catalog {
         db.pragma_update(None, "foreign_keys", true)?;
         let tx = db.transaction()?;
         let applied = timestamp(now)?;
-        for m in &self.migrations {
-            for sql in &m.statements {
-                tx.execute_batch(sql)?;
-            }
-            tx.execute(
-                "INSERT INTO schema_migrations(version,name,applied_at) VALUES(?1,?2,?3)",
-                params![m.version, m.name, applied],
-            )?;
-        }
+        self.apply_migrations(&tx, 0, &applied)?;
         super::due::install(&tx)?;
         self.wordlists.seed(&tx, &applied)?;
         self.seed_readings(&tx, &applied)?;

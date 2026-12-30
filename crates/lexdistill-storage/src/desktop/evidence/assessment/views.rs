@@ -3,19 +3,33 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AssessmentRead {
-    ImportPreview { file: Value },
+    ImportPreview {
+        file: Value,
+    },
     Profile,
     Next,
     Today,
+    #[serde(skip)]
+    Stages,
     Library,
     Materials,
-    Material { id: String },
-    Preview { material: Value },
-    Coverage { syllabus: Value },
+    Material {
+        id: String,
+    },
+    Preview {
+        material: Value,
+    },
+    Coverage {
+        syllabus: Value,
+    },
     Papers,
-    Paper { id: String },
+    Paper {
+        id: String,
+    },
     Pending,
-    Status { id: String },
+    Status {
+        id: String,
+    },
 }
 
 impl Catalog {
@@ -37,6 +51,7 @@ impl Catalog {
             }
             AssessmentRead::Profile => profile::read(rules, &tx, user, lang, now)?,
             AssessmentRead::Today => recommend::today(rules, &tx, user, lang, now)?,
+            AssessmentRead::Stages => recommend::stages(rules, &tx, user, lang)?,
             AssessmentRead::Next => recommend::next(rules, &tx, user, lang, now)?,
             AssessmentRead::Materials => materials::catalog(rules, &tx, user, lang)?,
             AssessmentRead::Material { id } => materials::detail(rules, &tx, user, lang, &id)?,
@@ -44,8 +59,7 @@ impl Catalog {
                 materials::preview(rules, &tx, user, lang, material)?
             }
             AssessmentRead::Coverage { syllabus } => {
-                rules.validate("syllabus", &syllabus)?;
-                coverage::coverage(rules, &tx, user, lang, &coverage::canonical(&syllabus)?)?
+                coverage::evaluate(rules, &tx, user, lang, &syllabus)?.data
             }
             AssessmentRead::Library => library::catalog(rules, &tx, user, lang)?,
             AssessmentRead::Pending => library::pending(rules, &tx, user, lang, now)?,

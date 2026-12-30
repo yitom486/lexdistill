@@ -1,12 +1,11 @@
-use super::audio::{synthesize, Tts};
-use super::{read_settings, Connect, OWNER, UNREACHABLE};
-use crate::learning_db_path;
-use lexdistill_runtime::catalog;
+use super::audio::{Tts, synthesize};
+use super::{Connect, OWNER, UNREACHABLE, read_settings};
+use crate::catalog;
 use lexdistill_storage::desktop::card_formats::anki::Note;
+use lexdistill_storage::desktop::cards::Language;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::path::PathBuf;
-use tauri::AppHandle;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -15,12 +14,14 @@ pub struct Push {
     format_id: Option<String>,
     deck_name: Option<String>,
     tts: Option<Tts>,
+    #[serde(skip)]
+    expected: Option<Box<Confirmation>>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
-    pub(super) note_id: u64,
+    pub note_id: u64,
     card_id: String,
     deck_name: String,
     model_name: String,
@@ -30,11 +31,6 @@ pub struct Receipt {
     pub(super) audio_skipped_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) tts_warning: Option<String>,
-}
-
-#[tauri::command]
-pub async fn local_push_anki(app: AppHandle, request: Push) -> Result<Receipt, String> {
-    push(learning_db_path(&app)?, request, None).await
 }
 
 const BAD_REPLY: &str = "Anki 返回的数据不完整，请检查插件版本。";
@@ -72,12 +68,85 @@ impl Connect {
     }
 }
 
+/// The native host shows this exact destination and ordered note before sending.
+/// Re-read both in the same task that prepares the request. A stale screen
+/// must never send new content or contact a newly configured endpoint.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Confirmation {
+    card_id: String,
+    language: Language,
+    pub endpoint: String,
+    pub deck: String,
+    pub model: String,
+    format_id: String,
+    templates: [String; 3],
+    pub fields: Vec<(String, String)>,
+    pub tags: Vec<String>,
+}
+
+impl Confirmation {
+    fn snapshot(card_id: &str, endpoint: &str, note: &Note) -> Result<Self, String> {
+        let (front, back, css) = note.template();
+        Ok(Self {
+            card_id: card_id.to_owned(),
+            language: serde_json::from_value(json!(note.language)).map_err(|_| "卡片语种无效。")?,
+            endpoint: endpoint.to_owned(),
+            deck: note.deck_name.clone(),
+            model: note.model_name.clone(),
+            format_id: note.format_id.clone(),
+            templates: [front.into(), back.into(), css.into()],
+            fields: note
+                .fields(None)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .collect(),
+            tags: note.tags.clone(),
+        })
+    }
+    pub fn preview(
+        path: &Path,
+        language: Language,
+        card_id: &str,
+        format_id: &str,
+    ) -> Result<Self, String> {
+        let settings = read_settings(path)?;
+        if !settings.enabled {
+            return Err("请先在 AnkiConnect 设置中启用推送。".into());
+        }
+        let note = catalog()?
+            .anki_note(path, OWNER, card_id, format_id)
+            .map_err(|e| e.to_string())?;
+        let data = Self::snapshot(card_id, &settings.endpoint, &note)?;
+        if data.language != language {
+            return Err("请在卡片所属语种中推送。".into());
+        }
+        Ok(data)
+    }
+    pub async fn send(&self, path: PathBuf, language: Language) -> Result<Receipt, String> {
+        if self.language != language {
+            return Err("推送语种已变化，请重新预览。".into());
+        }
+        let request = Push {
+            card_id: self.card_id.clone(),
+            format_id: Some(self.format_id.clone()),
+            deck_name: None,
+            tts: None,
+            expected: Some(Box::new(self.clone())),
+        };
+        send(path, request).await
+    }
+}
+
+pub async fn send(path: PathBuf, request: Push) -> Result<Receipt, String> {
+    push(path, request, None).await
+}
+
 pub(super) async fn push(
     path: PathBuf,
     request: Push,
     port: Option<u16>,
 ) -> Result<Receipt, String> {
-    let (settings, note, card_id, tts) = tauri::async_runtime::spawn_blocking(move || {
+    let (settings, note, card_id, tts) = tokio::task::spawn_blocking(move || {
         let settings = read_settings(&path)?;
         if !settings.enabled {
             return Err("Anki 推送未启用，请先打开推送开关。".to_string());
@@ -101,6 +170,11 @@ pub(super) async fn push(
                 return Err("Anki 牌组名称无效。".into());
             }
             note.deck_name = deck;
+        }
+        if let Some(expected) = request.expected
+            && *expected != Confirmation::snapshot(&request.card_id, &settings.endpoint, &note)?
+        {
+            return Err("设置、模板或卡片已变化，请重新预览。".into());
         }
         Ok((settings, note, request.card_id, request.tts))
     })

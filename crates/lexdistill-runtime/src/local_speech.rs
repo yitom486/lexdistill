@@ -1,5 +1,5 @@
 //! Local OpenAI-compatible synthesis. The host controls cancellation and IPC.
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::Url;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -76,9 +76,7 @@ impl Speech {
 
 pub async fn synthesize(input: Speech) -> Result<Audio, &'static str> {
     let url = input.checked_url()?;
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(Policy::none())
+    let client = crate::local_client()
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(45))
         .build()

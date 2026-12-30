@@ -1,115 +1,17 @@
 use super::*;
-use crate::assessment::{Assistance, LIMIT, Mode, Open, Paper};
+use crate::assessment::{Assistance, Paper};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 #[derive(Default)]
 pub(super) struct Sheet {
     pub selected: Vec<String>,
-    request: Option<String>,
+    pub(super) request: Option<String>,
     pub index: usize,
     assistance: Assistance,
     fill: Option<(Entity<InputState>, Subscription)>,
 }
 
 impl StudyApp {
-    pub(super) fn pick(&mut self, id: String, cx: &mut Context<Self>) {
-        if !matches!(self.route, Route::Main(Panel::Assessments)) {
-            return;
-        }
-        let selected = &mut self.sheet.selected;
-        if let Some(i) = selected.iter().position(|x| x == &id) {
-            selected.remove(i);
-        } else if selected.len() < LIMIT {
-            selected.push(id);
-        } else {
-            self.error = Some(format!("每份试卷最多选 {LIMIT} 道题。"));
-            cx.notify();
-            return;
-        }
-        self.sheet.request = None;
-        self.error = None;
-        cx.notify();
-    }
-
-    fn start_paper(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if self.busy() || self.route != Route::Main(Panel::Assessments) {
-            return;
-        }
-        let key = self.sheet.request.get_or_insert_with(workspace::new_id);
-        let suffix = match mode {
-            Mode::Practice => "practice",
-            Mode::Exam => "exam",
-            Mode::Check => "check",
-        };
-        let request = Open {
-            lang: self.prefs.lang,
-            mode,
-            origins: if mode == Mode::Check {
-                vec![]
-            } else {
-                self.sheet.selected.clone()
-            },
-            request: format!("{suffix}-{key}"),
-        };
-        self.save(Write::OpenPaper(request), cx)
-    }
-
-    pub(super) fn paper_actions(&self, cx: &Context<Self>) -> Div {
-        let n = self.sheet.selected.len();
-        let button = |id: &'static str, label: &'static str, mode: Mode| {
-            Button::new(id)
-                .small()
-                .label(label)
-                .when_else(mode == Mode::Practice, |b| b.primary(), |b| b.outline())
-                .disabled(self.busy() || (mode != Mode::Check && n == 0))
-                .on_click(cx.listener(move |s, _, _, cx| s.start_paper(mode, cx)))
-        };
-        h_flex()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(self.ink().active)
-                    .child(format!("已选 {n} / {LIMIT}")),
-            )
-            .child(button("make-practice", "自选练习", Mode::Practice))
-            .child(button("make-exam", "模拟考试", Mode::Exam))
-            .when(n > 0, |r| {
-                r.child(
-                    Button::new("clear-picked")
-                        .ghost()
-                        .small()
-                        .label("清空")
-                        .disabled(self.busy())
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.sheet = Default::default();
-                            s.error = None;
-                            cx.notify();
-                        })),
-                )
-            })
-            .when(self.prefs.lang == Language::En, |r| {
-                r.child(button("reading-check", "英语阅读检测", Mode::Check))
-            })
-            .child(
-                Button::new("question-import")
-                    .small()
-                    .outline()
-                    .label("导入题库")
-                    .disabled(self.busy())
-                    .on_click(cx.listener(|s, _, _, cx| s.open(Route::QuestionImport, cx))),
-            )
-            .child(
-                Button::new("paper-history")
-                    .small()
-                    .outline()
-                    .label("试卷记录")
-                    .disabled(self.busy())
-                    .on_click(cx.listener(|s, _, _, cx| s.open(Route::PaperHistory, cx))),
-            )
-    }
-
     pub(super) fn prepare_paper(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(Content::Paper(p)) = self.content() else {
             return;
@@ -139,6 +41,7 @@ impl StudyApp {
     pub(super) fn setup_sheet(&mut self, p: &Paper, index: usize) {
         self.answers = p.answers.clone();
         self.sheet.assistance = p.assistance;
+        self.sheet.request = Some(workspace::new_id());
         self.sheet.index = index.min(p.items.len() - 1);
     }
 
@@ -150,6 +53,22 @@ impl StudyApp {
         self.sheet.index = i;
         self.scroll.set_offset(Default::default());
         cx.notify();
+    }
+
+    fn change_evidence(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let (Some(Content::Paper(p)), Some(key)) = (self.content(), &self.sheet.request) else {
+            return;
+        };
+        match p.evidence(self.sheet.index, key) {
+            Ok(d) => self.save(Write::Row(Action::Decide(std::sync::Arc::new(d))), cx),
+            Err(e) => {
+                self.error = Some(e);
+                cx.notify();
+            }
+        }
     }
 
     fn save_paper(&mut self, submit: bool, cx: &mut Context<Self>) {
@@ -198,6 +117,15 @@ impl StudyApp {
                     )
                     .child(div().text_sm().text_color(ink.active).child(header)),
             )
+            .when_some(p.syllabus.as_ref(), |v, s| {
+                v.child(div().text_sm().text_color(ink.muted).child(format!(
+                    "{} · {}   ·   {}   ·   本题 {} 分",
+                    s.title,
+                    s.version,
+                    s.source,
+                    s.points(index).unwrap_or(1)
+                )))
+            })
             .child(h_flex().gap_1().flex_wrap().children((0..count).map(|i| {
                 Button::new(("paper-page", i))
                     .small()
@@ -305,7 +233,30 @@ impl StudyApp {
                     })),
             );
         }
-        if result.is_none() {
+        if result.is_some() {
+            let excluded = q.state == "excluded";
+            body = body.child(div().text_sm().text_color(ink.muted).child(format!(
+                "来源  {}   ·   {}",
+                q.source,
+                if excluded {
+                    "已排除，原卷成绩保留。"
+                } else {
+                    "有争议的题目可从学情统计中排除。"
+                }
+            )));
+            controls = controls.child(
+                Button::new("paper-evidence")
+                    .small()
+                    .outline()
+                    .disabled(self.busy())
+                    .label(if excluded {
+                        "恢复此题"
+                    } else {
+                        "排除此题"
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| s.change_evidence(cx))),
+            );
+        } else {
             let mut conditions = h_flex().gap_2().flex_wrap().text_sm().child("作答条件");
             for (i, mode) in [
                 Assistance::Unknown,

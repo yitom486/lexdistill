@@ -110,6 +110,7 @@ fn review_requires_reveal_and_track_changes_reset_the_face(cx: &mut TestAppConte
 
 mod appearance;
 mod learning;
+mod publishing;
 mod transfers;
 
 #[gpui_kit::test]
@@ -295,3 +296,7 @@ fn tutor_visibility_does_not_reset_or_share_a_saved_session(cx: &mut TestAppCont
 }
 
 mod sessions;
+
+mod authoring;
+mod guidance;
+mod materials;
