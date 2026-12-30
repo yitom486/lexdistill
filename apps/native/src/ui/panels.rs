@@ -1,0 +1,218 @@
+use super::*;
+use crate::workspace::{List, PAGE, RowData};
+impl StudyApp {
+    pub(super) fn body(&self, cx: &Context<Self>, compact: bool, columns: usize) -> AnyElement {
+        let ink = self.ink();
+        match self.content() {
+            None if self.busy() => div()
+                .text_color(ink.muted)
+                .text_sm()
+                .child("正在读取学习库…")
+                .into_any_element(),
+            None => div().into_any_element(),
+            Some(Content::Review(q)) => self.review(q, cx, compact).into_any_element(),
+            Some(Content::Settings(_) | Content::Form) => self.form(cx).into_any_element(),
+            Some(Content::List(list)) => self.list(list, columns, cx).into_any_element(),
+            Some(Content::Paper(p)) => self.paper(p, cx).into_any_element(),
+            Some(Content::Exercise(_)) if self.speech.editing() => {
+                self.voice_form(cx).unwrap().into_any_element()
+            }
+            Some(Content::Exercise(ex)) => v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_4()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(ex.prompt.clone()),
+                )
+                .when(!ex.text.is_empty(), |col| {
+                    col.child(div().line_height(px(24.)).child(ex.text.clone()))
+                })
+                .when(!ex.choices.is_empty(), |col| {
+                    col.child(self.exercise_choices(&ex.choices, cx))
+                })
+                .when(ex.planned().is_some_and(|p| p.dictation.is_some()), |col| {
+                    col.child(self.voice_actions(cx))
+                        .children(self.voice_message())
+                })
+                .child(self.form(cx))
+                .into_any_element(),
+            Some(Content::Passage(p)) => self.passage(p, cx).into_any_element(),
+        }
+    }
+
+    // Keep the full text accessible even when the option wraps to several lines.
+    pub(super) fn choice_row(&self, button: Button, key: &str, text: &str, selected: bool) -> Div {
+        let ink = self.ink();
+        h_flex()
+            .gap_3()
+            .items_start()
+            .rounded_lg()
+            .when(selected, |r| r.bg(ink.subtle))
+            .child(
+                button
+                    .label(key.to_owned())
+                    .accessibility_label(format!("{key}. {text}"))
+                    .when_else(selected, |b| b.primary(), |b| b.outline()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(px(28.))
+                    .child(text.to_owned()),
+            )
+    }
+
+    fn list(&self, list: &List, columns: usize, cx: &Context<Self>) -> Div {
+        let ink = self.ink();
+        let count = list.total();
+        let matches = || {
+            list.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| list.counts.is_some() || self.scope.includes(row))
+        };
+        let pages = list
+            .counts
+            .as_ref()
+            .map_or_else(|| matches().count(), |c| c.matching)
+            .div_ceil(PAGE);
+        let page = self.page.min(pages.saturating_sub(1));
+        let offset = if list.counts.is_some() {
+            0
+        } else {
+            page * PAGE
+        };
+        let rows = matches().skip(offset).take(PAGE);
+        let paging = || {
+            let go = |id: &'static str, label: &'static str, target: usize, disable: bool| {
+                Button::new(id)
+                    .outline()
+                    .small()
+                    .label(label)
+                    .disabled(self.busy() || disable)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.select_page(s.scope, target, cx);
+                    }))
+            };
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(ink.muted)
+                .child(go("prev-page", "上一页", page.saturating_sub(1), page == 0))
+                .child(format!("{} / {pages}", page + 1))
+                .child(go("next-page", "下一页", page + 1, page + 1 >= pages))
+        };
+        let mut body = v_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap_3()
+            .when(self.route == Route::Main(Panel::Assessments), |col| {
+                col.child(self.paper_actions(cx))
+            })
+            .when(self.fields.is_some(), |col| col.child(self.form(cx)))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(ink.muted)
+                            .child(list.description.clone()),
+                    )
+                    .when(pages > 1, |r| r.child(paging())),
+            );
+        if matches!(self.route, Route::Main(Panel::History | Panel::Analysis)) {
+            body = body.child(self.totals());
+        }
+        if count > 0
+            && matches!(
+                self.route,
+                Route::Main(Panel::Words | Panel::Vocabulary | Panel::Skills)
+            )
+        {
+            body = body.child(self.scopes(list, cx));
+        }
+        if pages == 0 {
+            return body.child(self.empty_list(list, cx));
+        }
+        if matches!(
+            self.route,
+            Route::Main(Panel::Words | Panel::Vocabulary) | Route::Unit(..)
+        ) && list
+            .rows
+            .iter()
+            .all(|r| matches!(r.data, RowData::Word { .. }))
+        {
+            return body.child(self.words(&rows.collect::<Vec<_>>(), count, columns, cx));
+        }
+        if matches!(
+            self.route,
+            Route::Main(
+                Panel::Plan
+                    | Panel::Lessons
+                    | Panel::Reading
+                    | Panel::Books
+                    | Panel::Skills
+                    | Panel::Analysis
+                    | Panel::History
+            )
+        ) {
+            return body.children(rows.map(|(i, row)| self.study_row(i, row, count, cx)));
+        }
+        body.child(
+            v_flex()
+                .rounded_xl()
+                .bg(ink.panel)
+                .border_1()
+                .border_color(ink.line)
+                .px_5()
+                .children(rows.map(|(i, row)| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .w_full()
+                        .py_4()
+                        .gap_4()
+                        .when(i % PAGE != 0, |r| r.border_t_1().border_color(ink.line))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .when(!row.title.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(row.title.clone()),
+                                    )
+                                })
+                                .when(!row.detail.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_sm()
+                                            .line_height(px(23.))
+                                            .child(row.detail.clone()),
+                                    )
+                                })
+                                .when(!row.note.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(ink.muted)
+                                            .child(row.note.clone()),
+                                    )
+                                }),
+                        )
+                        .when(!row.actions.is_empty(), |r| {
+                            r.child(self.entry_actions(i, row, count, cx))
+                        })
+                })),
+        )
+    }
+}

@@ -1,0 +1,48 @@
+[package]
+name = "lexdistill-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+# Native host only. Keep graphics out of the shared services and mobile builds.
+[workspace]
+
+[features]
+# Per-reply window histograms for local high-refresh measurements only.
+frame-profiler = ["gpui-kit/profiler"]
+ui-tests = ["gpui-kit/test-support"]
+
+[dependencies]
+gpui-kit = "=1.0.0"
+unicode-segmentation = "=1.14.0"
+lexdistill-core = { path = "../../crates/lexdistill-core" }
+uuid = { version = "1", features = ["v4"] }
+lexdistill-agent = { path = "../../crates/lexdistill-agent" }
+lexdistill-runtime = { path = "../../crates/lexdistill-runtime", features = ["tutor", "epub", "speech"] }
+lexdistill-storage = { path = "../../crates/lexdistill-storage", features = ["apkg"] }
+rodio = { version = "=0.23.0", default-features = false, features = ["playback", "hound"] }
+tokio = { version = "1", features = ["rt", "time", "macros", "sync"] }
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+
+[build-dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["webp"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+strip = true
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "forbid"
