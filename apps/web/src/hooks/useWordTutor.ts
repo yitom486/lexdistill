@@ -1,4 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useStore } from 'zustand';
+import { createTutorSession } from '../stores/tutor-session.js';
 import type { VocabularyExplanationTarget } from '@lexdistill/protocol';
 import { useAgentGateway } from './useAgentGateway.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
@@ -44,21 +46,31 @@ async function missingRegistryTools(wanted: readonly string[]): Promise<string[]
   return wanted.filter(name => !have.has(name));
 }
 
-/** 单词内嵌 AI 会话：流式输出逐字进组件；模型调工具落库后刷新词汇查询，内容立变。 */
-export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: () => void }) {
-  const gateway = useAgentGateway();
-  const [messages, setMessages] = useState<WordTutorMessage[]>([]);
-  const [isTyping, setIsTyping] = useState(false);
-  const idRef = useRef(0);
+function createWordSession(key: string) {
+  return { ...createTutorSession<WordTutorMessage>(key), idRef: { current: 0 } };
+}
 
-  const send = useCallback((input: string, vocabularyTarget?: VocabularyExplanationTarget) => {
+let currentWord: ReturnType<typeof createWordSession> | undefined;
+
+/** 单词内嵌 AI 会话：流式输出逐字进组件；模型调工具落库后刷新词汇查询，内容立变。 */
+export function useWordTutor(target: WordTutorTarget, binding: VocabularyExplanationTarget, options?: { onComplete?: () => void }) {
+  const gateway = useAgentGateway();
+  const profile = useUserProfileStore((state) => state.profile);
+  const runtimeId = usePreferencesStore((state) => state.agentRuntimeId);
+  const key = JSON.stringify([profile.userId, profile.targetLanguage, runtimeId,
+    'textbookVocabularyId' in binding
+      ? ['textbook', binding.textbookVocabularyId] : ['vocabulary', binding.language, binding.vocabularyId]]);
+  const session = useMemo(() => currentWord?.key === key ? currentWord : createWordSession(key), [key]);
+  const { messages, isTyping } = useStore(session.store);
+  const { idRef, setMessages, setIsTyping } = session;
+
+  const send = useCallback((input: string, generate = false) => {
     const text = input.trim();
-    if (!text || !gateway.isConnected) return false;
+    if (!text || !gateway.isConnected || session.store.getState().isTyping) return false;
     const userMsg: WordTutorMessage = { id: `wtu-${++idRef.current}`, sender: 'user', text };
     const aiMsg: WordTutorMessage = { id: `wta-${idRef.current}`, sender: 'ai', text: '', isStreaming: true };
     setMessages(previous => [...previous, userMsg, aiMsg]);
     setIsTyping(true);
-    const profile = useUserProfileStore.getState().profile;
     const prefs = usePreferencesStore.getState();
     const threadId = prefs.learningThreadId;
     const coachModelId = prefs.coachModelId;
@@ -77,7 +89,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
       },
       userIntentHint: 'EXPLAIN',
     };
-    return gateway.sendTurnStream({
+    const accepted = gateway.sendTurnStream({
       input: text,
       intent: 'EXPLAIN',
       contextSnapshot: snapshot,
@@ -89,7 +101,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
         ...(coachEffort ? { effort: coachEffort } : {}),
         // 固定任务 id（网关按中央目录解析）；tools 字面量保留作旧网关兼容。
         task: 'vocabulary.explain',
-        ...(vocabularyTarget ? { vocabularyTarget } : {}),
+        ...(generate ? { vocabularyTarget: binding } : {}),
         tools: ['vocabulary.learning.context', 'vocabulary.learning.submit', 'dictionary.lookup'],
         ...(prefs.agentRuntimeId ? { runtimeId: prefs.agentRuntimeId } : {}),
       },
@@ -103,7 +115,10 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
       },
       onComplete: (data) => {
         setIsTyping(false);
-        if (data.threadId) usePreferencesStore.getState().setLearningThreadId(data.threadId);
+        const owner = useUserProfileStore.getState().profile;
+        if (data.threadId && owner.userId === profile.userId && owner.targetLanguage === profile.targetLanguage &&
+            usePreferencesStore.getState().agentRuntimeId === runtimeId)
+          usePreferencesStore.getState().setLearningThreadId(data.threadId);
         setMessages(previous => previous.map(message => message.id === aiMsg.id
           ? { ...message, text: data.finalOutput || data.failure?.userMessage || message.text, isStreaming: false, toolCalls: (message.toolCalls ?? []).map(tool => ({ ...tool, done: true })) }
           : message));
@@ -116,11 +131,13 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
           : message));
       },
     });
-  }, [gateway, target, options?.onComplete]);
+    if (accepted) currentWord = session;
+    return accepted;
+  }, [gateway, target, binding, options?.onComplete, profile, runtimeId, session]);
 
   const stop = useCallback(() => {
-    if (isTyping) gateway.interruptTurn('learning');
-  }, [gateway, isTyping]);
+    if (session === currentWord && session.store.getState().isTyping) gateway.interruptTurn('learning');
+  }, [gateway, session]);
 
   /** 发送前预检：网关缺任务工具就地提示并拦截，不浪费模型轮次；探测失败放行（网关 fail-fast 兜底）。 */
   const ensureTaskTools = useCallback(async (wanted: readonly string[]): Promise<boolean> => {
@@ -130,7 +147,7 @@ export function useWordTutor(target: WordTutorTarget, options?: { onComplete?: (
       text: `网关缺少任务所需工具（${missing.join('、')}），请把网关更新到最新构建后重启，再重发一次。本次未发送。` };
     setMessages(previous => [...previous, aiMsg]);
     return false;
-  }, []);
+  }, [session]);
 
   return { messages, isTyping, connected: gateway.isConnected, send, stop, ensureTaskTools };
 }

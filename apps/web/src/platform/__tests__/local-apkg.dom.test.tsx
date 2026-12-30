@@ -22,7 +22,9 @@ it('本机 APKG 操作核对文件、语种和保存结果，导入后刷新复�
   const digest = 'a'.repeat(64);
   let exported = 0;
   let reads = 0;
-  const imports: unknown[] = [];
+  const imports: Record<string, unknown>[] = [];
+  let rejectImport: ((error: Error) => void) | undefined;
+  const cancellations: unknown[] = [];
   const http: string[] = [];
   const invoke = async (name: string, args: Record<string, unknown> = {}) => {
     if (name === 'gateway_connection') return null;
@@ -35,8 +37,13 @@ it('本机 APKG 操作核对文件、语种和保存结果，导入后刷新复�
     if (name === 'platform_pick_file') return endpoint;
     if (name === 'local_analyze_apkg') return { digest, fileLabel: 'legacy.apkg', noteCount: 2, cardCount: 2, decks: [{ name: 'A', noteCount: 1 }, { name: 'B', noteCount: 1 }],
       models: [], mediaFileCount: 0, mediaRefCount: 0, truncated: false };
+    if (name === 'local_cancel_apkg_import') {
+      cancellations.push(args);
+      return true;
+    }
     if (name === 'local_import_apkg') {
       imports.push(args);
+      if (imports.length === 3) return new Promise((_, reject) => { rejectImport = reject; });
       return { userId: 'student_web_01', language: 'ko', digest: imports.length === 1 ? 'b'.repeat(64) : digest, created: 1,
         skippedEmpty: 0, skippedDuplicate: 0, mediaStored: 0, mediaSkipped: 0, decks: ['A'], truncated: false };
     }
@@ -63,12 +70,13 @@ it('本机 APKG 操作核对文件、语种和保存结果，导入后刷新复�
       return Response.json({ enabled: false, connected: false, endpoint, ankiVersion: null });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('Anki 设置');
+    await see('导出 APKG');
     await click('导出 APKG');
     await see('已取消导出');
     expect(doc.body.textContent).not.toContain('已导出');
@@ -83,11 +91,24 @@ it('本机 APKG 操作核对文件、语种和保存结果，导入后刷新复�
     await act(async () => boxes[1]!.click());
     await click('导入选中牌组到生词本（ko）');
     await see('导入回执');
-    expect(imports[0]).toEqual({ request: { filePath: endpoint, language: 'ko', deckNames: ['A'], digest } });
+    expect(imports[0]).toEqual({ requestId: expect.any(String), request: { filePath: endpoint, language: 'ko', deckNames: ['A'], digest } });
     const before = reads;
     await click('导入选中牌组到生词本（ko）');
     await see('新建 1');
     expect(reads).toBeGreaterThan(before);
+    await click('导入选中牌组到生词本（ko）');
+    await see('取消导入');
+    await click('取消导入');
+    await see('正在取消…');
+    expect(cancellations).toEqual([{ requestId: imports[2]!.requestId }]);
+    expect(imports[2]!.requestId).not.toBe(imports[1]!.requestId);
+    await click('导入选中牌组到生词本（ko）');
+    expect(imports).toHaveLength(3);
+    await act(async () => rejectImport!(new Error('已取消导入。')));
+    await see('已取消导入。');
+    await click('导入选中牌组到生词本（ko）');
+    await see('新建 1');
+    expect(imports).toHaveLength(4);
     expect(http).toEqual([]);
   } finally {
     await act(async () => dom.root.render(null));

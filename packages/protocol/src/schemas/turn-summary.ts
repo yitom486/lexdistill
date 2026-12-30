@@ -66,3 +66,31 @@ export const TurnExecutionSummarySchema = z.object({
   model: z.string().optional(),
 });
 export type TurnExecutionSummary = z.infer<typeof TurnExecutionSummarySchema>;
+
+// Control ACKs and initialization also use agent.turn.completed. Only these
+// terminal payloads may settle a user request or survive a reconnect.
+export const TurnReceiptSchema = TurnExecutionSummarySchema.extend({
+  lane: z.enum(['coach', 'learning']),
+  finalOutput: z.string(),
+  contextUsage: z.object({ used: z.number().nonnegative(), size: z.number().positive() }).optional(),
+  toolWarnings: z.array(z.string()).optional(),
+}).refine(p => p.status === 'COMPLETED'
+  ? !!p.finalOutput.trim() && !p.failure && p.outcome !== 'fallback'
+  : !!p.failure && p.outcome !== 'streamed');
+
+export const ReceiptRecoverySchema = z.object({
+  token: z.string().uuid(),
+  sessionId: z.string().min(1).max(255),
+  turns: z.array(z.object({
+    turnId: z.string().min(1).max(255),
+    lane: z.enum(['coach', 'learning']),
+  }).strict()).min(1).max(2),
+}).strict();
+
+export const RecoveredTurnSchema = z.object({
+  sessionId: z.string().min(1).max(255),
+  turnId: z.string().min(1).max(255),
+  payload: TurnReceiptSchema,
+}).strict();
+export type RecoveredTurn = z.infer<typeof RecoveredTurnSchema>;
+export const RECEIPT_RECOVERY_MS = 15_000;

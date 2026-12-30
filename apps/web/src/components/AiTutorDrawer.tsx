@@ -5,7 +5,7 @@ import { sound } from '../utils/audio.js';
 import { useAgentGateway } from '../hooks/useAgentGateway.js';
 import { useStudySessionStore } from '../stores/useStudySessionStore.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
-import type { ContextSnapshot } from '@lexdistill/agent-runtime';
+import type { ContextSnapshot } from '../lib/tutor-context.js';
 import {
   buildTutorBootstrapPrompt,
   buildTutorOfflineReply,
@@ -58,6 +58,7 @@ export function AiTutorDrawer({
   }, [context, activeTab, profile.targetLanguage]);
 
   const {
+    beginQuestion,
     approval,
     messages,
     setMessages,
@@ -67,22 +68,14 @@ export function AiTutorDrawer({
     attachStreamToMessage,
     interruptStream,
     retryOfflineMessage,
-  } = useTutorStream({ gateway, buildSnapshot });
-
-  const bootstrappedRef = useRef<string | null>(null);
-  useEffect(() => () => { bootstrappedRef.current = null; }, []);
-
+  } = useTutorStream({
+    gateway, buildSnapshot,
+    sessionKey: JSON.stringify([profile.userId, normalizeTutorLanguage(profile.targetLanguage), context]),
+  });
 
   useEffect(() => {
-    // 关闭时不清 bootstrappedRef，避免再次打开同一题时重跑 bootstrap 冲掉本地气泡
-    if (!isOpen || !context) return;
-
+    if (!isOpen || !context || !beginQuestion()) return;
     const track = normalizeTutorLanguage(profile.targetLanguage);
-    const sessionKey = JSON.stringify([profile.userId, track, context]);
-    if (bootstrappedRef.current === sessionKey) return;
-    if (bootstrappedRef.current !== null) interruptStream();
-    bootstrappedRef.current = sessionKey;
-
     sound.playClick();
     setInputText('');
     setIsTyping(false);
@@ -117,7 +110,7 @@ export function AiTutorDrawer({
         retryInput: buildTutorBootstrapPrompt(track, context),
       },
     ]);
-  }, [isOpen, context, gateway.isConnected, attachStreamToMessage, profile.targetLanguage, interruptStream]);
+  }, [isOpen, context, gateway.isConnected, attachStreamToMessage, profile.targetLanguage, beginQuestion]);
 
   // 列表内粘底滚动（用户上翻后不强制拉回），容器不再全局 scrollIntoView
 

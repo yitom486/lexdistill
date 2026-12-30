@@ -1,8 +1,8 @@
 use super::{
-    Catalog, Error, Result,
+    Catalog, Error, ImportControl, Result,
     analysis::{Index, SOUND},
     archive::Package,
-    media::Media,
+    media::{Media, Staged},
 };
 use crate::desktop::{
     batch::{Content, initial_schedule},
@@ -12,7 +12,7 @@ use crate::desktop::{
 };
 use indexmap::IndexSet;
 use regex::Regex;
-use rusqlite::TransactionBehavior;
+use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -85,6 +85,7 @@ fn selected(package: &Package, req: &Import, report: &mut Imported) -> Result<Ve
     let mut processed = 0;
     let mut refs_left = 100_000usize;
     while let Some(row) = rows.next()? {
+        package.control.check()?;
         let deck = index.deck(row.get(0)?);
         if !filter.contains(deck) {
             continue;
@@ -92,6 +93,9 @@ fn selected(package: &Package, req: &Import, report: &mut Imported) -> Result<Ve
         matches.insert(deck);
         if processed == max {
             report.truncated = true;
+            if matches.len() == filter.len() {
+                break;
+            }
             continue;
         }
         processed += 1;
@@ -135,6 +139,30 @@ fn selected(package: &Package, req: &Import, report: &mut Imported) -> Result<Ve
     Ok(result)
 }
 
+fn new_cards(
+    db: &Connection,
+    user: &str,
+    notes: &[Candidate],
+    control: &ImportControl,
+) -> Result<Vec<bool>> {
+    let mut pending: HashSet<_> = notes.iter().map(|n| n.front.as_str()).collect();
+    let mut q = db.prepare("SELECT front FROM flashcards WHERE user_id=?1")?;
+    let mut rows = q.query([user])?;
+    while !pending.is_empty() {
+        control.check()?;
+        let Some(row) = rows.next()? else { break };
+        pending.remove(row.get_ref(0)?.as_str().map_err(|_| Error::Invalid)?);
+    }
+    Ok(notes
+        .iter()
+        .map(|n| pending.remove(n.front.as_str()))
+        .collect())
+}
+
+fn data_version(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+}
+
 impl Catalog {
     pub fn import_apkg(
         &self,
@@ -144,10 +172,32 @@ impl Catalog {
         req: Import,
         now_ms: i64,
     ) -> Result<Imported> {
+        self.import_apkg_controlled(
+            path,
+            user,
+            media_root,
+            req,
+            now_ms,
+            &ImportControl::default(),
+        )
+    }
+
+    pub fn import_apkg_controlled(
+        &self,
+        path: &Path,
+        user: &str,
+        media_root: &Path,
+        req: Import,
+        now_ms: i64,
+        control: &ImportControl,
+    ) -> Result<Imported> {
+        control.check()?;
         if user.trim().is_empty() || !fs::symlink_metadata(path)?.is_file() {
             return Err(Error::Invalid);
         }
-        let mut package = Package::open(&req.file_path, Some(&req.digest))?;
+        let package = Package::open(&req.file_path, Some(&req.digest), control.clone());
+        control.check()?;
+        let mut package = package?;
         let mut report = Imported {
             digest: req.digest.clone(),
             language: req.language,
@@ -160,25 +210,53 @@ impl Catalog {
             decks: Vec::new(),
             truncated: false,
         };
-        let notes = selected(&package, &req, &mut report)?;
+        let notes = selected(&package, &req, &mut report);
+        control.check()?;
+        let notes = notes?;
         let mut db = writer(path)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.check(&tx)?;
+        self.check(&db)?;
+        // Use the same connection for both version reads. No read transaction
+        // or writer lock is held while ZIP entries are decoded and synced.
+        let version = data_version(&db)?;
+        let mut fresh = new_cards(&db, user, &notes, control)?;
+        let names = notes
+            .iter()
+            .zip(&fresh)
+            .filter(|(_, new)| **new)
+            .flat_map(|(note, _)| &note.refs);
+        let mut staged = Staged::prepare(&mut package, media_root, names)?;
+        control.check()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate);
+        control.check()?;
+        let tx = tx?;
+        if data_version(&tx)? != version {
+            self.check(&tx)?;
+            let current = new_cards(&tx, user, &notes, control)?;
+            // A concurrent deletion can make an unstaged note eligible again.
+            // Never publish a partial note or silently lose its media.
+            if notes
+                .iter()
+                .zip(&fresh)
+                .zip(&current)
+                .any(|((n, was), now)| !was && *now && !n.refs.is_empty())
+            {
+                return Err(Error::CardsChanged);
+            }
+            fresh = current;
+        }
         let mut media = Media::default();
-        let mut seen = tx
-            .prepare("SELECT front FROM flashcards WHERE user_id=?1")?
-            .query_map([user], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<HashSet<_>>>()?;
         let schedule = initial_schedule(now_ms)?;
         let now = timestamp(now_ms)?;
         let mut decks = IndexSet::new();
-        for note in notes {
-            if !seen.insert(note.front.clone()) {
+        for (note, new) in notes.into_iter().zip(fresh) {
+            control.check()?;
+            if !new {
                 report.skipped_duplicate += 1;
                 continue;
             }
             for name in &note.refs {
-                if media.save(&tx, &mut package, media_root, &note.deck, name, &now)? {
+                control.check()?;
+                if media.save(&tx, &mut staged, media_root, &note.deck, name, &now)? {
                     report.media_stored += 1;
                 } else {
                     report.media_skipped += 1;
@@ -195,6 +273,7 @@ impl Catalog {
             report.created += 1;
         }
         report.decks = decks.into_iter().collect();
+        control.begin_commit()?;
         tx.commit()?;
         media.commit();
         Ok(report)

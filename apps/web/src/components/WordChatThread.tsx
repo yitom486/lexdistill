@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import 'streamdown/styles.css';
+import 'katex/dist/katex.min.css';
 import { ChatMarkdown } from '@yitom/chat-ui';
 import { Button } from './ui/button.js';
 import { getPlatform } from '../platform/capabilities.js';

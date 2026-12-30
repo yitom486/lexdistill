@@ -1,5 +1,5 @@
 import type { LearnerLevel, JlptLevel } from '@lexdistill/protocol';
-import { GATE_LEVEL_ORDER } from './skill-gate.js';
+import { LEVEL_ORDER } from './level.js';
 
 /**
  * 词汇门（与题目门同源：同一档位排序、同一阈值求值语义；输入不同而已）。
@@ -32,7 +32,7 @@ export function jlptIndex(jlpt: string | null | undefined): number {
 }
 
 export function gateLevelIndex(level: LearnerLevel): number {
-  const i = GATE_LEVEL_ORDER.indexOf(level);
+  const i = LEVEL_ORDER.indexOf(level);
   return i < 0 ? 0 : i;
 }
 

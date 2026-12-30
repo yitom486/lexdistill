@@ -11,3 +11,5 @@ apps/web/public/licenses/** text eol=lf
 *.apkg binary
 *.onnx binary
 *.db binary
+crates/lexdistill-runtime/resources/review.json.gz binary
+crates/lexdistill-runtime/resources/tts.json text eol=lf

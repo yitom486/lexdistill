@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { createTutorSession } from '../../stores/tutor-session.js';
+import { useStore } from 'zustand';
 import { toast } from 'sonner';
-import type { ContextSnapshot } from '@lexdistill/agent-runtime';
+import type { ContextSnapshot } from '../../lib/tutor-context.js';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
 import { sound } from '../../utils/audio.js';
 import type { StreamTurnOptions } from '../../lib/gateway-client.js';
@@ -26,7 +28,22 @@ export interface TutorStreamMessage {
   toolCalls?: Array<{ callId?: string; toolName: string; done?: boolean }>;
 }
 
+type Approval = Parameters<NonNullable<StreamTurnOptions['onApprovalRequest']>>[0];
+
+function createQuestionSession(key: string | undefined) {
+  return {
+    ...createTutorSession<TutorStreamMessage, Approval>(key),
+    activeStreamMsgIdRef: { current: null as string | null },
+    streamEpoch: { current: 0 },
+  };
+}
+
+// The learning lane owns one active question. A view subscribing again to the
+// same question must not submit another bootstrap prompt.
+let currentQuestion: ReturnType<typeof createQuestionSession> | undefined;
+
 interface UseTutorStreamOptions {
+  sessionKey?: string;
   gateway: Gateway;
   buildSnapshot: () => Partial<ContextSnapshot> | undefined;
 }
@@ -41,19 +58,21 @@ const PREDICTED_FOLLOWUP_SUFFIX =
  * 题目导师流引擎：消息列表/输入态/活动流 ID + 网关流式挂载。
  * 发送/重试/中断等编排留在容器，绘制下沉 ai-tutor 展示组件。
  */
-export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions) {
-  const [approvals, setApprovals] = useState<Parameters<NonNullable<StreamTurnOptions['onApprovalRequest']>>[0][]>([]);
-  const [messages, setMessages] = useState<TutorStreamMessage[]>([]);
-  const [isTyping, setIsTyping] = useState(false);
-  const activeStreamMsgIdRef = useRef<string | null>(null);
-  const streamEpoch = useRef(0);
-  const gatewayRef = useRef(gateway);
-  gatewayRef.current = gateway;
-  useEffect(() => () => {
-    streamEpoch.current++;
-    if (activeStreamMsgIdRef.current) gatewayRef.current.interruptTurn('learning');
-    activeStreamMsgIdRef.current = null;
-  }, []);
+export function useTutorStream({ gateway, buildSnapshot, sessionKey }: UseTutorStreamOptions) {
+  const session = useMemo(() =>
+    sessionKey && currentQuestion?.key === sessionKey ? currentQuestion : createQuestionSession(sessionKey),
+    [sessionKey]);
+  const { approvals, messages, isTyping } = useStore(session.store);
+  const { activeStreamMsgIdRef, streamEpoch, setApprovals, setMessages, setIsTyping } = session;
+  const beginQuestion = useCallback(() => {
+    if (currentQuestion === session) return false;
+    if (currentQuestion) {
+      currentQuestion.streamEpoch.current++;
+      if (currentQuestion.activeStreamMsgIdRef.current) gateway.interruptTurn('learning');
+    }
+    currentQuestion = session;
+    return true;
+  }, [session, gateway]);
 
   const attachStreamToMessage = useCallback(
     (aiMsgId: string, input: string, intent: 'EXPLAIN' | 'FREE_COACH' = 'EXPLAIN') => {
@@ -177,12 +196,12 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
         },
       });
     },
-    [gateway, buildSnapshot]
+    [gateway, buildSnapshot, session]
   );
 
   const interruptStream = useCallback(() => {
-    if (activeStreamMsgIdRef.current) gatewayRef.current.interruptTurn('learning');
-  }, []);
+    if (activeStreamMsgIdRef.current) gateway.interruptTurn('learning');
+  }, [gateway, session]);
 
   /** 离线兜底气泡一键重发：网关恢复后转真 AI，仍未连通则提示重连。 */
   const retryOfflineMessage = useCallback(
@@ -208,6 +227,7 @@ export function useTutorStream({ gateway, buildSnapshot }: UseTutorStreamOptions
   );
 
   return {
+    beginQuestion,
     approval: approvals[0],
     messages,
     setMessages,

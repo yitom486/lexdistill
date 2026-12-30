@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { LearningAnalysisReportSchema, LearningSuggestionSchema, type LearningAnalysisReport } from '@lexdistill/protocol';
-import { desktopVocabularyReceipt, VocabularyCollectionSchema, VocabularyScopeSchema, DailyTaskProgressSchema, FlashcardSchema, LearnerProfileSchema, TargetLanguageSchema, UpdateLearnerProfileSchema, type LearnerProfile, type CardReviewRating, type DailyPickRequest, type VocabularyScope } from '@lexdistill/protocol';
+import { DailyTaskProgressSchema, FlashcardSchema, LearnerProfileSchema, TargetLanguageSchema, UpdateLearnerProfileSchema, type LearnerProfile, type CardReviewRating } from '@lexdistill/protocol';
 import type { TrackLanguage } from '../learning/learning-shell.js';
 import { DEFAULT_USER_ID } from '../queries/query-keys.js';
 import { detectTauri } from './capabilities.js';
@@ -118,10 +117,6 @@ export function localPitchLexicon(query: string): Promise<unknown> {
   return invoke('local_pitch_lexicon', { query });
 }
 
-export function localDailyPick(request: DailyPickRequest): Promise<unknown> {
-  return invoke('local_daily_pick', { request });
-}
-
 export function localChangeCardDraft(request: Record<string, unknown>): Promise<unknown> {
   return invoke('local_change_card_draft', { request });
 }
@@ -132,10 +127,6 @@ export function localProposeCardDrafts(drafts: readonly object[]): Promise<unkno
 
 export function localCardDrafts(language: TrackLanguage): Promise<unknown> {
   return invoke('local_card_drafts', { language });
-}
-
-export function localVocabulary(language: TrackLanguage, scope: VocabularyScope): Promise<unknown> {
-  return invoke('local_vocabulary', { language, scope });
 }
 
 export function localWordlists(language: TrackLanguage): Promise<unknown> {
@@ -179,33 +170,6 @@ export function localDictionaryLookup(language: TrackLanguage, query: string): P
   return invoke('local_dictionary_lookup', { language, query });
 }
 
-export async function localCollectVocabulary(language: TrackLanguage, vocabularyId: string, scope: VocabularyScope) {
-  const parsed = VocabularyScopeSchema.safeParse(scope);
-  if (!parsed.success || !vocabularyId.trim()) throw new Error('请选择有效的词汇、教材和章节。');
-  const result = desktopVocabularyReceipt(DEFAULT_USER_ID, vocabularyId, parsed.data, language).safeParse(await invoke('local_collect_vocabulary', {
-    request: { language, vocabularyId, scope: parsed.data },
-  }));
-  if (result.success) return result.data;
-  throw new Error('收藏回执与当前请求不符，请刷新词汇库确认。');
-}
-
-const collection = VocabularyCollectionSchema.extend({ entryId: z.string() });
-export async function localCollectDictionaryEntry(language: TrackLanguage, entryId: string, requestId: string) {
-  const result = collection.safeParse(await invoke('local_collect_dictionary_entry', {
-    request: { language, entryId, requestId },
-  }));
-  if (result.success) {
-    const { card, created } = result.data;
-    // A previously collected synonym can keep the original source and an edited front.
-    if (result.data.entryId === entryId && card.userId === DEFAULT_USER_ID && card.language === language &&
-      card.type === 'VOCABULARY' && card.id.trim() && card.vocabularyId?.trim() && card.sourceEntryId?.trim() &&
-      (!created || card.sourceEntryId === entryId) && Number.isFinite(Date.parse(card.fsrs.dueAt))) {
-      return { card, created };
-    }
-  }
-  throw new Error('收藏回执与当前请求不符，请核对后重试。');
-}
-
 const studied = z.object({
   userId: z.literal(DEFAULT_USER_ID), language: TargetLanguageSchema,
   cardId: z.string().min(1), studiedAt: z.string().datetime({ offset: true }),
@@ -238,28 +202,6 @@ export function localDictionaryHistory(language: TrackLanguage, limit: number): 
 
 export function localEncounteredTerms(language: TrackLanguage, limit: number): Promise<unknown> {
   return invoke('local_encountered_terms', { language, limit });
-}
-
-const nonempty = z.string().trim().min(1);
-const localReport = LearningAnalysisReportSchema.omit({ model: true, expiresAt: true }).extend({
-  userId: z.literal(DEFAULT_USER_ID),
-  source: z.literal('local-rules'),
-  generatedAt: z.string().datetime(),
-  summary: nonempty,
-  suggestions: LearningSuggestionSchema.extend({
-    title: nonempty, detail: nonempty, skillId: nonempty.optional(),
-  }).strict().array().max(5),
-}).strict();
-
-export async function localLearningAnalysis(language: TrackLanguage): Promise<LearningAnalysisReport> {
-  const parsed = localReport.safeParse(await invoke('local_learning_analysis', { language }));
-  const prefix = language === 'ja' ? 'jp.' : language + '.';
-  if (parsed.success && parsed.data.language === language &&
-      parsed.data.suggestions.every(item => {
-        if (item.kind !== 'WEAKNESS') return item.skillId === undefined;
-        return item.skillId && (!/^(jp|en|ko)\./.test(item.skillId) || item.skillId.startsWith(prefix));
-      })) return parsed.data;
-  throw new Error('本地学习分析与当前档案或语种不符，请重新读取。');
 }
 
 export function localSkillRadar(language: TrackLanguage): Promise<unknown> {

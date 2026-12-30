@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { desktopDailyPickSchema } from '@lexdistill/learner-core';
-import { localCollectVocabulary, localDailyPick, localVocabulary, usesLocalReview } from '../platform/local-review.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { localCollectVocabulary, localDailyPick, localVocabulary } from '../platform/local-vocabulary.js';
 import { DailyPickRequestSchema, desktopVocabularySchema, DailyPickResponseSchema, type DailyPickRequest, type DailyPickResponse, VocabularyEntrySchema, VocabularyScopeSchema, VocabularyCollectionSchema, type VocabularyEntry, type VocabularyScope } from '@lexdistill/protocol';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
@@ -36,7 +37,7 @@ export function useVocabularyQuery(language?: string, scope: VocabularyScope = {
     queryKey: [...QUERY_KEYS.VOCABULARY, userId, lang, scope.documentId, scope.chapterId, local ? 'local' : 'gateway'],
     enabled,
     networkMode: local ? 'always' : 'online',
-    ...(local ? { retry: false, staleTime: 0 } : {}),
+    ...(local ? { retry: false, staleTime: 0, gcTime: 0 } : {}),
     queryFn: async () => {
       if (local) return readLocalVocabulary(lang, scope);
       const query = new URLSearchParams({ lang });

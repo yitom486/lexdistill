@@ -55,6 +55,7 @@ export class TtsStreamError extends Error {
  * voiceAuto/modelAuto 记录用户当时是否处于“自动选择”（未锁定）。
  */
 export interface TtsRequestDescriptor {
+  endpoint?: string | undefined;
   text: string;
   provider: string;
   voice: string;
@@ -75,6 +76,7 @@ export function matchTtsRequest(last: TtsRequestDescriptor | null, current: TtsR
   if (!last || !current) return false;
   if (current.text !== last.text) return false;
   if (current.provider !== last.provider) return false;
+  if (current.provider === 'local' && (current.endpoint !== last.endpoint || current.model !== last.model)) return false;
   if (current.lang !== last.lang) return false;
   if (current.rate !== last.rate) return false;
   if (current.purpose !== last.purpose) return false;

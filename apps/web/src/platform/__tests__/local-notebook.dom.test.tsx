@@ -69,10 +69,10 @@ it('错题和题库离线分语种读取，拒收错配回执，重试保存不�
       throw new Error('错题本不应访问 Gateway');
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('错题本');
     await see('错题本读取失败');

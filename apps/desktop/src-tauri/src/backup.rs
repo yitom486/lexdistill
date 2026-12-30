@@ -1,4 +1,4 @@
-use super::gateway_db_path;
+use super::learning_db_path;
 use lexdistill_storage::snapshot;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
@@ -25,7 +25,7 @@ fn backup_error(error: snapshot::Error) -> String {
 fn save(app: AppHandle) -> Result<Option<String>, String> {
     let state = app.state::<BackupState>();
     let _guard = state.0.try_lock().map_err(|_| "已有备份正在进行。")?;
-    let src = gateway_db_path(&app)?;
+    let src = learning_db_path(&app)?;
     if !src.is_file() {
         return Err("未找到学习数据库。".into());
     }

@@ -127,7 +127,7 @@ export function useImportEventDetail(userId: string, traceId: string, sequence: 
 export function useSavedTextbookContent(userId: string, documentId: string, nodeId: string, enabled: boolean) {
   const local = usesLocalReview(userId);
   return useQuery({
-    ...(local && { networkMode: 'always', retry: false } as const),
+    ...(local && { ...curriculumOptions, gcTime: 0 }),
     queryKey: ['textbook-saved-content', userId, documentId, nodeId], enabled, staleTime: 0,
     queryFn: async () => {
       if (local) {

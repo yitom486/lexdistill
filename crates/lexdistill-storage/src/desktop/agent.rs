@@ -8,6 +8,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
 mod activity;
+mod control;
+mod dispatch;
+mod finish;
 mod runtime;
 mod sessions;
 mod turn;
@@ -21,6 +24,12 @@ use sessions::{Command, Header, Scope};
     deny_unknown_fields
 )]
 pub enum Query {
+    Finish {
+        report: finish::Report,
+    },
+    Control {
+        control: control::Control,
+    },
     Status,
     CheckTrack {
         language: super::cards::Language,
@@ -53,14 +62,12 @@ impl Catalog {
         owner: &str,
         language: super::cards::Language,
     ) -> Result<(), PrepareError> {
-        let mut db = self.checked_reader(path)?;
-        let tx = db.transaction()?;
-        self.check(&tx)?;
-        if super::progress::active(&tx, owner)? != Some(language) {
-            return Err(Error::Stale.into());
-        }
-        tx.commit()?;
-        Ok(())
+        self.checked_read(path, |tx| {
+            if super::progress::active(tx, owner)? != Some(language) {
+                return Err(Error::Stale.into());
+            }
+            Ok(())
+        })
     }
     pub(super) fn agent_query(
         &self,
@@ -70,6 +77,8 @@ impl Catalog {
         now: i64,
     ) -> Result<Value, PrepareError> {
         let (action, data) = match query {
+            Query::Finish { report } => ("finish", report.settle()?),
+            Query::Control { control } => ("control", control.target()?),
             Query::Runtime { command } => ("runtime", command.resolve()?),
             Query::CheckTrack { language } => {
                 self.verify_agent_language(path, owner, language)?;
@@ -103,7 +112,7 @@ impl Catalog {
                 sessions::list(entries, owner, limit, search.as_deref(), cursor.as_deref())?,
             ),
             Query::Conversation { scope, command } => {
-                ("conversation", scope.decide(owner, command)?)
+                ("conversation", scope.decide(owner, command, now)?)
             }
         };
         Ok(json!({"operation":"studyAgent","userId":owner,"action":action,"data":data}))

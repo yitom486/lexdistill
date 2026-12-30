@@ -63,12 +63,12 @@ it('练习队列隔离档案、语种和集合，只按有效回执刷新本地�
       return Response.json(String(url).endsWith('/items') ? [item] : [{ ...collection, title: '在线集合' }]);
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const { PracticeQueueToCardsPanel } = await import('../../components/PracticeQueueToCardsPanel.js');
     const { useUserProfileStore } = await import('../../stores/useUserProfileStore.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('练习队列');
     await wait('练习集合读取失败');

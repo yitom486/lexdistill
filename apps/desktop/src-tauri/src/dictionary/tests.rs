@@ -42,7 +42,8 @@ fn builtin_parsers_and_thresholds() {
     let db = tempfile::tempdir().unwrap();
     let path = db.path().join("local.db");
     let actual = catalog().unwrap();
-    let mut fixture: Value = serde_json::from_slice(super::super::local_review::CATALOG).unwrap();
+    let mut fixture: Value =
+        serde_json::from_slice(&lexdistill_runtime::catalog_bytes().unwrap()).unwrap();
     for manifest in fixture["dictionaries"].as_array_mut().unwrap() {
         manifest["minEntryCount"] = json!(1);
     }

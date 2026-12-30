@@ -21,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select.js';
-import { useAnalyzeApkgMutation, useImportApkgNotesMutation, useSaveCardFormatMutation, type ApkgAnalysis } from '../queries/anki-queries.js';
+import { useAnalyzeApkgMutation, useCancelApkgImportMutation, useImportApkgNotesMutation, useSaveCardFormatMutation, type ApkgAnalysis } from '../queries/anki-queries.js';
 import { useLearningShell } from '../hooks/useLearningShell.js';
 import { sound } from '../utils/audio.js';
 
@@ -48,6 +48,8 @@ export function ApkgImportDialog({ open, onOpenChange, language }: ApkgImportDia
   const shell = useLearningShell();
   const analyze = useAnalyzeApkgMutation();
   const importNotes = useImportApkgNotesMutation();
+  const cancel = useCancelApkgImportMutation();
+  const activeId = importNotes.isPending ? importNotes.variables.requestId : undefined;
   const saveFormat = useSaveCardFormatMutation();
   const [filePath, setFilePath] = useState('');
   const [analysis, setAnalysis] = useState<ApkgAnalysis | null>(null);
@@ -92,8 +94,10 @@ export function ApkgImportDialog({ open, onOpenChange, language }: ApkgImportDia
   const handleImport = () => {
     if (!analysis) return;
     sound.playClick();
+    cancel.reset();
     importNotes.mutate(
       {
+        ...(detectTauri() && { requestId: crypto.randomUUID() }),
         filePath: filePath.trim(),
         language: target,
         ...(analysis.digest && { digest: analysis.digest }),
@@ -204,6 +208,13 @@ export function ApkgImportDialog({ open, onOpenChange, language }: ApkgImportDia
                   {importNotes.isPending && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
                   导入选中牌组到生词本（{target}）
                 </Button>
+                {activeId && (
+                  <Button type="button" size="sm" variant="outline" className="mt-2 ml-2"
+                    disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate(activeId)}>
+                    {cancel.isPending || cancel.isSuccess ? '正在取消…' : '取消导入'}
+                  </Button>
+                )}
+                {activeId && cancel.error && <p role="alert" className="text-sm text-ink">{cancel.error.message}</p>}
                 {importNotes.data && (
                   <p className="mt-1.5 text-[11px] text-ink">
                     新建 {importNotes.data.created} · 去重 {importNotes.data.skippedDuplicate} · 空正面{' '}

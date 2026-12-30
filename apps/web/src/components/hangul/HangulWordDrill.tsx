@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { domAnimation, LazyMotion, m as motion } from 'framer-motion';
 import { Volume2, CheckCircle2, XCircle, Bot, BookOpen, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/button.js';
@@ -92,48 +92,50 @@ export function HangulWordDrill({ drill, onOpenTutor }: WordDrillProps) {
         })}
       </div>
       {isAnswered && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
-          <div className="flex items-center gap-2 text-sm">
-            {selectedOption === wordCorrectAnswer ? (
-              <>
-                <CheckCircle2 className="h-4 w-4 text-tone-emerald-600" />
-                回答正确 · {currentWord.korean} = {currentWord.meanings.join('；')}
-              </>
-            ) : (
-              <>
-                <XCircle className="h-4 w-4 text-ink-rose-600" />
-                正确答案：{wordCorrectAnswer} · {currentWord.korean} = {currentWord.meanings.join('；')}
-              </>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={drill.savePending || !!drill.saveError} onClick={drill.nextWord}>
-              {wordIndex + 1 >= wordList.length ? '查看战报' : '下一词'}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={collectEntry.isPending}
-              onClick={() =>
-                collectEntry.mutate(currentWord.entryId, {
-                  onSuccess: () => toast.success('已加入生词本，可到闪卡复习。'),
-                  onError: () => toast.error('加入生词本失败，请稍后重试。'),
-                })
-              }
-            >
-              <BookOpen className="h-3.5 w-3.5 mr-1" />
-              {collectEntry.isPending ? '加入中…' : '转生词卡'}
-            </Button>
-            {onOpenTutor && (
-              <Button size="sm" variant="outline" onClick={askTutorWord}>
-                <Bot className="h-3.5 w-3.5 mr-1" />
-                问 AI 老师
+        <LazyMotion features={domAnimation}>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
+            <div className="flex items-center gap-2 text-sm">
+              {selectedOption === wordCorrectAnswer ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-tone-emerald-600" />
+                  回答正确 · {currentWord.korean} = {currentWord.meanings.join('；')}
+                </>
+              ) : (
+                <>
+                  <XCircle className="h-4 w-4 text-ink-rose-600" />
+                  正确答案：{wordCorrectAnswer} · {currentWord.korean} = {currentWord.meanings.join('；')}
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={drill.savePending || !!drill.saveError} onClick={drill.nextWord}>
+                {wordIndex + 1 >= wordList.length ? '查看战报' : '下一词'}
               </Button>
-            )}
-          </div>
-          {drill.savePending && <p role="status" className="text-xs text-ink-ghost">正在保存本题成绩…</p>}
-          {drill.saveError && <div role="alert" className="text-xs text-ink-rose-600">{drill.saveError}<Button size="sm" variant="outline" onClick={drill.retrySave}>重试保存</Button></div>}
-        </motion.div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={collectEntry.isPending}
+                onClick={() =>
+                  collectEntry.mutate(currentWord.entryId, {
+                    onSuccess: () => toast.success('已加入生词本，可到闪卡复习。'),
+                    onError: () => toast.error('加入生词本失败，请稍后重试。'),
+                  })
+                }
+              >
+                <BookOpen className="h-3.5 w-3.5 mr-1" />
+                {collectEntry.isPending ? '加入中…' : '转生词卡'}
+              </Button>
+              {onOpenTutor && (
+                <Button size="sm" variant="outline" onClick={askTutorWord}>
+                  <Bot className="h-3.5 w-3.5 mr-1" />
+                  问 AI 老师
+                </Button>
+              )}
+            </div>
+            {drill.savePending && <p role="status" className="text-xs text-ink-ghost">正在保存本题成绩…</p>}
+            {drill.saveError && <div role="alert" className="text-xs text-ink-rose-600">{drill.saveError}<Button size="sm" variant="outline" onClick={drill.retrySave}>重试保存</Button></div>}
+          </motion.div>
+        </LazyMotion>
       )}
     </div>
   );

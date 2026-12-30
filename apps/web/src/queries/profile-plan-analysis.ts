@@ -3,7 +3,8 @@ import type { CourseRouteSnapshot, UnitRouteItem, DailyStudyPlan } from '@lexdis
 import { LearningAnalysisReportSchema } from '@lexdistill/protocol';
 import { logger } from '@lexdistill/shared';
 import { localCompleteStep, localPlan, localRoute, localLevel } from '../platform/planning.js';
-import { localLearningAnalysis, usesLocalReview } from '../platform/local-review.js';
+import { usesLocalReview } from '../platform/local-review.js';
+import { localLearningAnalysis } from '../platform/local-analysis.js';
 import { untilNextLearningDay } from './language-profile.js';
 import { curriculumOptions } from '../platform/curriculum.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';

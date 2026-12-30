@@ -2,6 +2,7 @@
 use super::{
     Error,
     cards::{Language, reader},
+    catalog::{Catalog, PrepareError},
 };
 use lexdistill_core::skills::{self, Evidence, Practice, Status};
 use rusqlite::{Connection, params};
@@ -30,14 +31,39 @@ struct Metric {
     last_practiced_at: Option<String>,
 }
 
-pub fn read(path: &Path, user: &str, language: Language) -> Result<Radar, Error> {
-    if user.trim().is_empty() {
-        return Err(Error::Invalid);
+impl Catalog {
+    pub fn skill_radar(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        now: i64,
+    ) -> Result<Radar, PrepareError> {
+        Ok(read_in(&self.open_store(path, user, now)?, user, language)?)
     }
+}
+
+pub fn read(path: &Path, user: &str, language: Language) -> Result<Radar, Error> {
     read_in(&reader(path)?, user, language)
 }
 
 impl Radar {
+    pub fn totals(&self) -> &Evidence {
+        &self.evidence
+    }
+
+    /// Share only canonical skill keys and counts, never local names or timestamps.
+    pub fn weak_skill_counts(&self) -> Result<Vec<serde_json::Value>, Error> {
+        let (_, rows) = self.observed_weaknesses()?;
+        rows.into_iter().map(|row| {
+            let key = row["skillId"].as_str().ok_or(Error::Invalid)?;
+            if key.len()>128 || !key.bytes().all(|c|c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
+                return Err(Error::Invalid);
+            }
+            Ok(serde_json::json!({"skillId": key, "attempts":row["attempts"], "correct":row["correct"]}))
+        }).collect()
+    }
+
     pub(super) fn observed_weaknesses(&self) -> Result<(u64, Vec<serde_json::Value>), Error> {
         let collator = super::evidence::collator()?;
         let prefix = format!("{}.", super::evidence::prefix(self.target_language));
@@ -93,6 +119,9 @@ impl Radar {
 }
 
 pub(super) fn read_in(db: &Connection, user: &str, language: Language) -> Result<Radar, Error> {
+    if user.trim().is_empty() {
+        return Err(Error::Invalid);
+    }
     let prefix = match language {
         Language::Ja => "jp.",
         Language::En => "en.",

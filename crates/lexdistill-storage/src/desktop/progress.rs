@@ -1,18 +1,19 @@
 //! Profile and daily counters are read from one SQLite snapshot. The host owns the clock.
 mod analysis;
 mod study_plan;
-pub use analysis::{Report, analysis};
+pub use analysis::Report;
 pub use study_plan::StudyRequest;
 pub mod manual;
 pub mod settings;
 use super::{
     Error,
     activity::ensure_profiles,
-    cards::{Language, reader},
+    cards::Language,
+    catalog::{Catalog, PrepareError},
     timestamp,
 };
 use chrono::{DateTime, Days, NaiveDate};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use settings::Settings;
 use std::path::Path;
@@ -251,61 +252,67 @@ fn with_activity(
     })
 }
 
-pub fn history(
-    path: &Path,
-    user: &str,
-    language: Language,
-    days: u32,
-    now_ms: i64,
-) -> Result<Vec<DailyTask>, Error> {
-    if !(1..=366).contains(&days) {
-        return Err(Error::Invalid);
-    }
-    with_profile(path, user, Some(language), now_ms, |tx, profile, date| {
-        activity_days(tx, &profile, date, days)
-    })
-}
-
-pub fn snapshot(
-    path: &Path,
-    user: &str,
-    requested: Option<Language>,
-    now_ms: i64,
-) -> Result<Snapshot, Error> {
-    with_profile(path, user, requested, now_ms, with_activity)
-}
-
-/// Viewing another language does not switch the active profile. Only a missing
-/// profile requires a write, using the same first-run defaults as a rating.
-fn with_profile<T>(
-    path: &Path,
-    user: &str,
-    requested: Option<Language>,
-    now_ms: i64,
-    read: impl FnOnce(&Transaction<'_>, Profile, NaiveDate) -> Result<T, Error>,
-) -> Result<T, Error> {
-    if user.trim().is_empty() {
-        return Err(Error::Invalid);
-    }
-    let date = DateTime::from_timestamp_millis(now_ms)
-        .ok_or(Error::Invalid)?
-        .date_naive();
-    {
-        let mut db = reader(path)?;
-        let tx = db.transaction()?;
-        if let Some(current) = active(&tx, user)?
-            && let Some(p) = profile(&tx, user, requested.unwrap_or(current))?
-        {
-            return read(&tx, p, date);
+impl Catalog {
+    pub fn activity_history(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        days: u32,
+        now_ms: i64,
+    ) -> Result<Vec<DailyTask>, PrepareError> {
+        if !(1..=366).contains(&days) {
+            return Err(Error::Invalid.into());
         }
+        self.with_profile(path, user, Some(language), now_ms, |tx, profile, date| {
+            activity_days(tx, &profile, date, days)
+        })
     }
-    let mut db = super::writer(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // Recheck after acquiring the writer lock in case another window switched tracks.
-    let language = requested.or(active(&tx, user)?).unwrap_or(Language::En);
-    ensure_profiles(&tx, user, language.code(), &timestamp(now_ms)?)?;
-    let p = profile(&tx, user, language)?.ok_or(Error::Invalid)?;
-    let result = read(&tx, p, date)?;
-    tx.commit()?;
-    Ok(result)
+
+    pub fn learning_progress(
+        &self,
+        path: &Path,
+        user: &str,
+        requested: Option<Language>,
+        now_ms: i64,
+    ) -> Result<Snapshot, PrepareError> {
+        self.ensure_exists(path, user, now_ms)?;
+        self.with_profile(path, user, requested, now_ms, with_activity)
+    }
+
+    /// Viewing another language does not switch the active profile. Only a missing
+    /// profile requires a write, using the same first-run defaults as a rating.
+    fn with_profile<T>(
+        &self,
+        path: &Path,
+        user: &str,
+        requested: Option<Language>,
+        now_ms: i64,
+        read: impl Fn(&Transaction<'_>, Profile, NaiveDate) -> Result<T, Error>,
+    ) -> Result<T, PrepareError> {
+        if user.trim().is_empty() {
+            return Err(Error::Invalid.into());
+        }
+        let date = DateTime::from_timestamp_millis(now_ms)
+            .ok_or(Error::Invalid)?
+            .date_naive();
+        let existing = self.checked_read(path, |tx| {
+            if let Some(current) = active(tx, user)?
+                && let Some(p) = profile(tx, user, requested.unwrap_or(current))?
+            {
+                return Ok(Some(read(tx, p, date)?));
+            }
+            Ok(None)
+        })?;
+        if let Some(result) = existing {
+            return Ok(result);
+        }
+        self.checked_write(path, user, |tx| {
+            // Recheck after acquiring the writer lock in case another window switched tracks.
+            let language = requested.or(active(tx, user)?).unwrap_or(Language::En);
+            ensure_profiles(tx, user, language.code(), &timestamp(now_ms)?)?;
+            let p = profile(tx, user, language)?.ok_or(Error::Invalid)?;
+            read(tx, p, date)
+        })
+    }
 }

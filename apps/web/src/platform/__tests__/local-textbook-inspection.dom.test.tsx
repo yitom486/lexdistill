@@ -34,7 +34,7 @@ it('离线核对 PDF，拒绝过期回执与错误数量，取消后丢弃旧结
   let release: (() => void) | undefined;
   const invoke = async (name: string, args: { filePath?: string; requestId: string; request?: { kind: string } }) => {
     if (name === 'platform_pick_file') return vars.filePath;
-    if (name === 'local_textbooks' && args.request?.kind === 'shelf') return { userId, data: [] };
+    if (name === 'local_textbooks' && args.request?.kind === 'shelfTitles') return { userId, data: [] };
     if (name === 'local_cancel_textbook_inspection') { cancelled = args.requestId; return; }
     expect(name).toBe('local_inspect_textbook');
     expect(args.filePath).toBe(vars.filePath);

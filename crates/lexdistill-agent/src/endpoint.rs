@@ -1,9 +1,10 @@
-//! Only the bundled Gateway constructs these private, per-session addresses.
+//! The host constructs these private, per-session addresses.
 use turnforge::native::{
     ClientError as Error,
     mcp::{McpServer, McpServerHttp},
 };
 
+pub(crate) const SESSION: &str = "lexdistill-session";
 fn uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|v| v.to_string() == value)
 }
@@ -24,7 +25,7 @@ pub fn descriptor(raw: &str, chapter: Option<u8>) -> Result<(String, McpServer),
     let parts: Vec<_> = url.path().split('/').collect();
     let name = match (chapter, parts.as_slice()) {
         (None, ["", "mcp", "session", token]) if token.strip_prefix("st-").is_some_and(uuid) => {
-            "lexdistill-session".to_owned()
+            SESSION.to_owned()
         }
         (Some(index), ["", "mcp", "textbook", task, "w", worker, key])
             if index < 16

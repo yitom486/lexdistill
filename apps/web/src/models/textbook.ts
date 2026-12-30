@@ -75,7 +75,7 @@ export interface TextbookBook {
   documentId?: string;
   owned?: boolean;
   canPractice?: boolean;
-  textImport?: { kind?: 'text' | 'epub' | 'mobi' | 'url' | undefined; taskId: string; filename: string; lessons: number; createdAt: string } | undefined;
+  textImport?: { kind?: 'text' | 'epub' | 'mobi' | 'pdftext' | 'pdfscan' | 'url' | undefined; taskId: string; filename: string; lessons: number; createdAt: string } | undefined;
   language?: 'JA' | 'EN' | 'KO';
   title: string;
   shortTitle: string;

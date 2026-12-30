@@ -1,6 +1,8 @@
 //! Desktop Anki 2 packages. Untrusted collection databases never attach to the learning store.
 mod analysis;
 mod archive;
+mod control;
+pub use control::ImportControl;
 mod export;
 pub use export::{Export, Exported};
 mod import;
@@ -14,6 +16,8 @@ use std::io;
 type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("已取消导入。")]
+    Cancelled,
     #[error("请选择本机 .apkg 或 .zip 文件，大小不能超过 300 MiB。")]
     File,
     #[error("压缩包损坏或包含不安全的路径、加密或过大内容。")]
@@ -26,6 +30,8 @@ pub enum Error {
     Invalid,
     #[error("文件已变化，请重新分析并选择牌组。")]
     Changed,
+    #[error("导入期间已删除关联卡片，请重试导入。")]
+    CardsChanged,
     #[error("请选择有效的牌组和数量范围。")]
     Selection,
     #[error("请另选一个新的 .apkg 文件名，已有文件已保留。")]

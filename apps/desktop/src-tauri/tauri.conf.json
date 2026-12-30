@@ -4,9 +4,9 @@
   "version": "0.4.0",
   "identifier": "com.lexdistill.desktop",
   "build": {
-    "beforeDevCommand": "bun run --filter @lexdistill/gateway pdf:prepare && bun run --filter @lexdistill/web dev",
+    "beforeDevCommand": "bun run --filter @lexdistill/web dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "bun run --filter @lexdistill/gateway sidecar:build && bun run --filter @lexdistill/web build",
+    "beforeBuildCommand": "bun run --filter @lexdistill/web build",
     "frontendDist": "../../web/dist"
   },
   "app": {
@@ -39,23 +39,19 @@
     ],
     "linux": {
       "deb": {
+        "compression": { "type": "xz", "level": 6 },
         "depends": [
           "gstreamer1.0-plugins-base",
           "gstreamer1.0-plugins-good"
         ]
       },
       "rpm": {
+        "compression": { "type": "xz", "level": 6 },
         "depends": [
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good"
         ]
       }
-    },
-    "externalBin": [
-      "binaries/lexdistill-gateway"
-    ],
-    "resources": {
-      "resources/pdf-runtime/": "pdf-runtime/"
     }
   },
   "plugins": {

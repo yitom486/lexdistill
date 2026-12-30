@@ -1,6 +1,6 @@
 //! Standard ACP agents are resolved by the installed registry at process launch.
 //! Never read an executable, flags, or environment overrides from the request wire.
-use crate::{approval::Approvals, wire::Open};
+use crate::{stream::TurnStream, wire::Open};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -19,22 +19,22 @@ fn launch() -> Result<(stdio::AcpAgentConfig, Dialect), Error> {
         .skip(2)
         .map(|s| s.into_string().map_err(|_| Error::Configuration))
         .collect::<Result<_, _>>()?;
-    let [id, executable, args @ ..] = flags.as_slice() else {
+    launch_config(&flags)
+}
+
+fn launch_config(flags: &[String]) -> Result<(stdio::AcpAgentConfig, Dialect), Error> {
+    let [id, executable, args @ ..] = flags else {
         return Err(Error::Configuration);
     };
     let (name, source) = match id.as_str() {
         "gemini" if args == ["--acp"] => ("gemini", "gemini"),
         "copilot" if args == ["--acp", "--stdio"] => ("copilot", "copilot"),
         "opencode" if args == ["acp"] => ("opencode", "opencode"),
-        "opencode-v2" if args == ["-y", "@opencode/cli", "acp"] => ("npx", "opencode"),
-        "claude" if args == ["-y", "@agentclientprotocol/claude-agent-acp@latest"] => {
-            ("bunx", "claude-acp")
-        }
+        "opencode-v2" if args == ["acp"] => ("opencode", "opencode"),
+        "claude" if args.is_empty() => ("claude-agent-acp", "claude-acp"),
         "cursor-cli" if args == ["acp"] => ("agent", "cursor-cli"),
         "antigravity-cli" if args == ["acp"] => ("agy", "antigravity-cli"),
-        "deepseek" if matches!(args,[yes,pkg,profile,mode] if yes=="-y" && profile=="--profile" && mode=="acp" && pkg.starts_with("@deepseek-ai/dsh@") && pkg.len()<=128) => {
-            ("bunx", "deepseek")
-        }
+        "deepseek" if args == ["--profile", "acp"] => ("dsh", "deepseek"),
         _ => return Err(Error::Configuration),
     };
     let program = PathBuf::from(executable);
@@ -66,6 +66,28 @@ fn launch() -> Result<(stdio::AcpAgentConfig, Dialect), Error> {
     ))
 }
 
+#[test]
+fn acp_requires_direct_programs_and_exact_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = |id: &str, name: &str, args: &[&str]| {
+        let mut flags = vec![
+            id.to_owned(),
+            dir.path().join(name).to_str().unwrap().to_owned(),
+        ];
+        flags.extend(args.iter().map(|arg| (*arg).to_owned()));
+        launch_config(&flags)
+    };
+    for (id, name, args) in [
+        ("claude", "claude-agent-acp", &[][..]),
+        ("deepseek", "dsh", &["--profile", "acp"][..]),
+        ("opencode-v2", "opencode", &["acp"][..]),
+    ] {
+        assert!(config(id, name, args).is_ok());
+        assert!(config(id, "wrapper", args).is_err());
+        assert!(config(id, name, &["-y", "package"]).is_err());
+    }
+}
+
 fn clean(value: &str) -> String {
     value
         .chars()
@@ -74,7 +96,7 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-// The gateway owns the live user's policy, including changes between prompts.
+// The host owns the live user's policy, including changes between prompts.
 // Use opaque per-connection keys so raw tool input never leaves this worker.
 #[derive(Clone, Default)]
 struct ReviewKeys(Arc<Mutex<HashMap<String, Uuid>>>);
@@ -128,7 +150,7 @@ fn ordinary(request: &stdio::Review) -> bool {
     typed == *params
 }
 
-async fn review(tickets: Approvals, keys: ReviewKeys, request: stdio::Review) -> Option<String> {
+async fn review(tickets: TurnStream, keys: ReviewKeys, request: stdio::Review) -> Option<String> {
     let mut grants = request
         .request
         .options
@@ -168,7 +190,7 @@ async fn review(tickets: Approvals, keys: ReviewKeys, request: stdio::Review) ->
         .then_some(id)
 }
 
-pub async fn open(args: &Open, cwd: &Path, approvals: Approvals) -> Result<Session, Error> {
+pub async fn open(args: &Open, cwd: &Path, approvals: TurnStream) -> Result<Session, Error> {
     let (config, dialect) = launch()?;
     let mut options = stdio::SessionOptions::default();
     options.limits.turn = Duration::from_secs(if args.chapter.is_some() { 3600 } else { 540 });
@@ -219,7 +241,7 @@ pub async fn open(args: &Open, cwd: &Path, approvals: Approvals) -> Result<Sessi
 }
 
 // Keep the official schema's option/group structure but never forward private
-// extension data or provider descriptions into the gateway.
+// extension data or provider descriptions into the host.
 fn public_options(options: &mut Value) {
     if let Value::Array(rows) = options {
         for row in rows {

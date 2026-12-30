@@ -62,7 +62,7 @@ function Records({ documentId, lessons }: Props) {
   </section>;
 }
 
-const importKinds = { text: '文本', epub: 'EPUB', mobi: 'MOBI / AZW', url: '网页' };
+const importKinds = { text: '文本', epub: 'EPUB', mobi: 'MOBI / AZW', pdftext: '文字 PDF', pdfscan: '扫描 PDF', url: '网页' };
 
 export function LocalImportHistory({ textImport, ...props }: Props & Pick<TextbookBook, 'textImport'>) {
   const [open, setOpen] = useState(false);

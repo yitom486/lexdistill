@@ -6,11 +6,20 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../shared" },
-    { "path": "../protocol" },
-    { "path": "../document-model" },
-    { "path": "../learner-core" },
-    { "path": "../learning-algorithms" }
+    {
+      "path": "../shared"
+    },
+    {
+      "path": "../protocol"
+    },
+    {
+      "path": "../document-model"
+    },
+    {
+      "path": "../learner-core"
+    }
   ],
-  "include": ["src/**/*"]
+  "include": [
+    "src/**/*"
+  ]
 }

@@ -36,16 +36,70 @@ fn raw_date(missing: MissingDate) -> &'static str {
 
 // For a NULL key, inspect the source so corrupt records still fail and legacy
 // dates keep their meaning. Only static SQL fragments enter the query.
-pub(super) fn scoped(db: &Connection) -> Result<String, Error> {
+fn projection(indexed: bool) -> String {
     let raw = raw_date(MissingDate::Invalid);
-    let source = if indexed(db)? {
+    let source = if indexed {
         format!("coalesce({KEY},{raw}) AS due FROM flashcards INDEXED BY {NAME}")
     } else {
         format!("{raw} AS due FROM flashcards")
     };
-    Ok(format!(
-        "SELECT rowid AS rid,id,{source} WHERE user_id=?1 AND language=?2 LIMIT -1 OFFSET 0"
-    ))
+    format!("SELECT rowid AS rid,id,{source} WHERE user_id=?1 AND language=?2 LIMIT -1 OFFSET 0")
+}
+
+fn indexed_scope() -> String {
+    format!("flashcards INDEXED BY {NAME} WHERE user_id=?1 AND language=?2")
+}
+
+// Both the review screen and paginated lists use the same snapshot. With
+// complete index keys, count the deck via the small user/language index,
+// aggregate only due IDs, and seek to the first future date. A page can then
+// select its keys directly from the index without materializing the deck.
+pub(super) fn page_summary(
+    tx: &Transaction<'_>,
+    user: &str,
+    language: Language,
+    first: bool,
+) -> Result<String, Error> {
+    let indexed = indexed(tx)?;
+    let scope = indexed_scope();
+    if indexed
+        && !tx
+            .prepare(&format!("SELECT 1 FROM {scope} AND {KEY} IS NULL"))?
+            .exists(params![user, language.code()])?
+    {
+        // The first card is ordered by ID, not by its deadline.
+        let pick = if first { ", min(id) AS first_id" } else { "" };
+        return Ok(format!(
+            "WITH scoped AS (SELECT rowid AS rid,id,{KEY} AS due FROM {scope}),
+             summary AS (
+                SELECT (SELECT count(*) FROM flashcards WHERE user_id=?1 AND language=?2) AS total,
+                       count(*) AS due_count,
+                       EXISTS(SELECT 1 FROM flashcards WHERE id IS NULL AND user_id=?1 AND language=?2) AS invalid,
+                       (SELECT CAST(round(({KEY}-2440587.5)*86400000) AS INTEGER)
+                        FROM {scope} AND {KEY}>julianday(?3) ORDER BY {KEY} LIMIT 1) AS next_ms
+                       {pick}
+                FROM {scope} AND {KEY}<=julianday(?3)
+             )"
+        ));
+    }
+
+    // Parse legacy schedules once. Only full pages need to reuse the result.
+    let scoped = projection(indexed);
+    let (reuse, pick) = if first {
+        (
+            "",
+            ", min(id) FILTER (WHERE due<=julianday(?3)) AS first_id",
+        )
+    } else {
+        ("MATERIALIZED", "")
+    };
+    Ok(format!("WITH scoped AS {reuse} ({scoped}), summary AS (
+        SELECT count(*) AS total, count(*) FILTER (WHERE due<=julianday(?3)) AS due_count,
+               count(due)<>count(*) OR count(id)<>count(*) AS invalid,
+               CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER) AS next_ms
+               {pick}
+        FROM scoped
+    )"))
 }
 
 pub(super) fn count(
@@ -59,7 +113,7 @@ pub(super) fn count(
     // Two disjoint index ranges in one snapshot. Future dates are never read.
     // Only NULL keys need the original date parser and its validity check.
     let (known, source) = if indexed(db)? {
-        let scope = format!("flashcards INDEXED BY {NAME} WHERE user_id=?1 AND language=?2");
+        let scope = indexed_scope();
         (
             format!("(SELECT count(*) FROM {scope} AND {KEY}<=julianday(?3))"),
             format!("{scope} AND {KEY} IS NULL"),

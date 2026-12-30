@@ -139,7 +139,7 @@ impl Source<'_> {
             AND CASE WHEN ?3='TRANSLATION' THEN type='SENTENCE' ELSE type IN ('VOCAB','VOCABULARY') END
             AND CASE WHEN ?3='VOCAB_REVIEW' THEN julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?4)
                ELSE julianday(studied_at) IS NOT NULL AND (?3!='VOCAB_NEW' OR json_extract(fsrs,'$.state')='NEW') END
-            ORDER BY julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?4) DESC,id LIMIT ?5")?;
+            ORDER BY CASE WHEN ?3!='VOCAB_REVIEW' THEN julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?4) END DESC,id LIMIT ?5")?;
         let mut rows = stmt.query(params![
             self.user,
             self.lang.code(),
@@ -150,7 +150,8 @@ impl Source<'_> {
         let mut cards = vec![];
         while let Some(r) = rows.next()? {
             let tags: Vec<String> =
-                serde_json::from_str(&r.get::<_, String>(3)?).map_err(|_| Error::Invalid)?;
+                serde_json::from_str(r.get_ref(3)?.as_str().map_err(|_| Error::Invalid)?)
+                    .map_err(|_| Error::Invalid)?;
             cards.push((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,

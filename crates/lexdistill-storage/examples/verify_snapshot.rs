@@ -1,4 +1,4 @@
-//! Test helper for apps/gateway/scripts/smoke-sidecar.ts, never bundled.
+//! Verify a local SQLite snapshot independently of the desktop application.
 use lexdistill_storage::{replay, snapshot};
 use std::path::PathBuf;
 

@@ -25,6 +25,21 @@ describe('usePreferencesStore: Anti-tearing Theme Transition', () => {
     dom = undefined;
   });
 
+  it('keeps the palette independent of brightness and validates restored preferences', () => {
+    const { setPalette, setTheme } = usePreferencesStore.getState();
+    setPalette('iris');
+    setTheme('dark');
+    expect(document.documentElement.dataset.palette).toBe('iris');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    const merge = usePreferencesStore.persist.getOptions().merge!;
+    const initial = usePreferencesStore.getInitialState();
+    expect(merge({ palette: 'iris' }, initial).palette).toBe('iris');
+    expect(merge({ palette: 'unknown' }, initial).palette).toBe('forest');
+    expect(merge({ theme: 'dark' }, initial).palette).toBe('forest');
+    setTheme('light');
+    setPalette('forest');
+  });
+
   describe('canAnimateThemeSwitch', () => {
     it('returns false when document does not support startViewTransition', () => {
       const mockDoc = {} as Document;

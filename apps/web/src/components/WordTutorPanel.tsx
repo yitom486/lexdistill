@@ -34,11 +34,11 @@ export function WordTutorPanel({
     [target.word, target.reading, target.meaning, target.usage],
   );
   const handleComplete = useCallback(() => { onComplete?.(); }, [onComplete]);
-  const { messages, isTyping, connected, send, stop, ensureTaskTools } = useWordTutor(stableTarget, { onComplete: handleComplete });
+  const { messages, isTyping, connected, send, stop, ensureTaskTools } = useWordTutor(stableTarget, vocabularyTarget, { onComplete: handleComplete });
   const [draft, setDraft] = useState('');
   const guarded = (fn: () => void) => { void ensureTaskTools(requiredTools).then(ok => { if (ok) fn(); }); };
   const submit = () => { const text = draft; guarded(() => { if (send(text)) setDraft(''); }); };
-  const generate = () => { guarded(() => { send(generatePrompt, vocabularyTarget); }); };
+  const generate = () => { guarded(() => { send(generatePrompt, true); }); };
   return <div className="mt-3 rounded-xl border border-line bg-paper-soft p-3" aria-label={ariaLabel}>
     <WordChatConfig />
     <WordChatThread messages={messages} isTyping={isTyping} connected={connected}

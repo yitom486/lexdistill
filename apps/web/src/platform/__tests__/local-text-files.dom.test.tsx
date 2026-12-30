@@ -3,7 +3,7 @@ import { expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, setupDom } from '../../components/toc/__tests__/dom-setup.js';
 
-it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、路径和网页，取消或拒收回执保留草稿且不刷新教材', async () => {
+it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、文字 PDF、路径和网页，取消或拒收回执保留草稿且不刷新教材', async () => {
   if (!process.env['LEX_TEXT_FILE_CHILD']) {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: { ...process.env, LEX_TEXT_FILE_CHILD: '1' }, stdout: 'pipe', stderr: 'pipe',
@@ -22,7 +22,7 @@ it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、路径和网�
   let books = 0;
   let http = 0;
   let reply = 'cancel';
-  let kind: 'text' | 'epub' | 'mobi' = 'text';
+  let kind: 'text' | 'epub' | 'mobi' | 'pdftext' = 'text';
   const invoke = async (cmd: string, args: { requestId?: string; filePath?: string; url?: string }) => {
     if (cmd === 'local_textbooks') { books++; return { userId, data: [] }; }
     if (reply.startsWith('manual') || reply.startsWith('web')) {
@@ -48,10 +48,10 @@ it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、路径和网�
     if (reply === 'cancel') return null;
     if (reply === 'encoding') throw '请转换为 UTF-8 后重新选择。';
     const source = reply === 'wrongKind' ? (kind === 'epub' ? 'text' : 'epub') : kind;
-    const filename = kind === 'epub' ? 'book.ePuB' : kind === 'mobi' ? 'book.AzW' : 'file.MD';
+    const filename = kind === 'pdftext' ? 'book.PdF' : kind === 'epub' ? 'book.ePuB' : kind === 'mobi' ? 'book.AzW' : 'file.MD';
     return { userId: reply === 'owner' ? 'other' : userId, data: {
       requestId: reply === 'stale' ? 'wrong' : requestId, documentId: `doc_${source}_` + 'a'.repeat(64),
-      filename: reply === 'path' ? `/tmp/${filename}` : reply === 'format' ? 'file.pdf' : filename,
+      filename: reply === 'path' ? `/tmp/${filename}` : reply === 'format' ? 'file.bin' : filename,
       taskId: `import_${source}_602cb56c-f56f-4e97-b354-f4fe065ed904`, title: 'File', lessons: 2, language: 'en',
     } };
   };
@@ -80,11 +80,11 @@ it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、路径和网�
       Object.getOwnPropertyDescriptor(dom.dom.window.HTMLTextAreaElement.prototype, 'value')!.set!.call(draft, '未完成的草稿');
       draft.dispatchEvent(new dom.dom.window.Event('input', { bubbles: true }));
     });
-    for (kind of ['text', 'epub', 'mobi'] as const) {
+    for (kind of ['text', 'epub', 'mobi', 'pdftext'] as const) {
       const initial = books;
       for (reply of ['cancel', 'owner', 'stale', 'path', 'format', 'encoding', 'wrongKind', 'ok', 'cancel']) {
         const before = ids.length;
-        await click(kind === 'text' ? '选择并导入文本文件' : kind === 'epub' ? '选择并导入 EPUB' : '选择并导入 MOBI');
+        await click(kind === 'pdftext' ? '选择并导入文字 PDF' : kind === 'text' ? '选择并导入文本文件' : kind === 'epub' ? '选择并导入 EPUB' : '选择并导入 MOBI');
         await wait(() => ids.length > before && client.isMutating() === 0);
         await act(async () => { await Bun.sleep(25); });
         const text = doc.body.textContent ?? '';
@@ -138,7 +138,7 @@ it('本地教材在不使用 Gateway 导入文本、EPUB、MOBI、路径和网�
     expect(doc.body.textContent).toContain('已导入《Walks》');
     expect(doc.body.textContent).not.toContain('token=private');
     expect(books).toBe(initial + 2);
-    expect(new Set(ids).size).toBe(32);
+    expect(new Set(ids).size).toBe(41);
     expect(http).toBe(0);
   } finally {
     await act(async () => dom.root.render(null));

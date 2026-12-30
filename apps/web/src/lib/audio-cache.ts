@@ -33,6 +33,7 @@ const STORE_NAME = 'audio_records';
 const memoryStore = new Map<string, CachedAudioRecord>();
 
 export function buildAudioCacheKey(params: {
+  endpoint?: string | undefined;
   text: string;
   provider: string;
   voice: string;
@@ -48,6 +49,9 @@ export function buildAudioCacheKey(params: {
   const rate = Number.isFinite(params.rate) ? Math.round((params.rate as number) * 100) / 100 : 1;
   const lang = (params.lang || '').toLowerCase().trim();
   const purpose = (params.purpose || '').toLowerCase().trim();
+  if (provider === 'local') {
+    return JSON.stringify([provider, params.endpoint, params.model, params.voice, rate, lang, purpose, params.text.trim()]);
+  }
   return `${provider}::${voice}::${model}::${rate}::${lang}::${purpose}::${normText}`;
 }
 

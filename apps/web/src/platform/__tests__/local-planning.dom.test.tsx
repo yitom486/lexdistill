@@ -91,10 +91,10 @@ it('离线计划校验归属、日期和进度，课程与等级按语种读取'
       throw new Error('离线计划不应访问 Gateway');
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('今日计划');
     for (let i=1;i<=3;i++) {

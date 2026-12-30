@@ -3,6 +3,7 @@ import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { gatewayClient, type StreamTurnOptions } from '../../../lib/gateway-client.js';
 import { WordAiPanel } from '../../WordAiPanel.js';
+import { TextbookWordAiPanel } from '../TextbookWordAiPanel.js';
 import { StructuredVocabularyList } from '../StructuredVocabularyList.js';
 import { act, setupDom, type DomHandle } from '../../toc/__tests__/dom-setup.js';
 import { useGatewayStore } from '../../../stores/useGatewayStore.js';
@@ -31,13 +32,13 @@ const renderList = async (enableAi?: boolean) => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
   await act(async () => dom!.root.render(
     <QueryClientProvider client={client!}>
-      <StructuredVocabularyList words={[ROW as unknown as Parameters<typeof StructuredVocabularyList>[0]['words'][number]]} {...(enableAi ? { enableAi } : {})} />
+      <StructuredVocabularyList words={[ROW as unknown as Parameters<typeof StructuredVocabularyList>[0]['words'][number]]} {...(enableAi ? { aiPanel: TextbookWordAiPanel } : {})} />
     </QueryClientProvider>,
   ));
   return dom.dom.window.document;
 };
 
-it('教材行默认无 AI 入口；enableAi 开启后可展开讲透面板', async () => {
+it('教材行默认无 AI 入口；传入讲解组件后可展开讲透面板', async () => {
   const plain = await renderList();
   expect(plain.querySelector('article h4')?.textContent).toBe('学校');
   expect([...plain.querySelectorAll('button')].some(b => b.textContent === 'AI 讲透')).toBe(false);

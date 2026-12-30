@@ -5,6 +5,7 @@ import type { TtsPurpose } from '@lexdistill/speech';
 import { bcp47ForTrack, normalizeTtsTrackLanguage } from '@lexdistill/speech';
 import { createTTSClient } from 'gemini-tts-studio/client';
 import { toast } from 'sonner';
+import { localSpeech } from '../platform/local-speech.js';
 import { detectTauri } from '../platform/capabilities.js';
 import { localTtsDefaults } from '../platform/tts-defaults.js';
 import { GATEWAY_BASE_URL } from '../lib/api-client.js';
@@ -35,11 +36,36 @@ export interface SpeechStudioConfig {
   backupApiKeys: Record<string, string>;
   azureRegion: string;
   localBaseUrl: string;
+  localVoices: Partial<Record<SupportedLanguage, LocalVoice>>;
   voiceId: string;
   voiceIdMale: string;
   voiceIdFemale: string;
   modelId: string;
   saveAudioCache: boolean;
+}
+
+export type LocalVoice = Pick<SpeechStudioConfig, 'modelId' | 'voiceId'>;
+
+export function localSpeechReady(config: SpeechStudioConfig, lang: SupportedLanguage) {
+  const voice = config.localVoices[lang] ?? config;
+  return config.preferredService === 'local' && Boolean(config.localBaseUrl && voice.voiceId && voice.modelId);
+}
+
+function voiceChoice(config: SpeechStudioConfig, provider: string, options?: {
+  lang?: SupportedLanguage;
+  modelId?: string;
+  voiceId?: string;
+  speaker?: string | undefined;
+  gender?: 'male' | 'female' | 'neutral' | undefined;
+  neural?: { voiceId?: string; modelId?: string };
+}) {
+  const local = provider === 'local' && options?.lang ? config.localVoices[options.lang] : undefined;
+  const gender = options?.gender === 'male' || options?.gender === 'female' ? options.gender
+    : options?.speaker ? detectSpeakerGender(options.speaker) : undefined;
+  const byGender = gender === 'male' ? config.voiceIdMale : gender === 'female' ? config.voiceIdFemale : '';
+  const wantedVoice = options?.voiceId || options?.neural?.voiceId || (local ? local.voiceId : byGender || config.voiceId);
+  const wantedModel = options?.modelId || options?.neural?.modelId || (local ? local.modelId : config.modelId);
+  return { wantedVoice, wantedModel };
 }
 
 export interface LastTtsAudio {
@@ -236,7 +262,7 @@ class SpeechStudioEngine {
   private listeners = new Set<() => void>();
   private config: SpeechStudioConfig = {
     rate: 0.9, preferredService: '',
-    providerApiKeys: {}, backupApiKeys: {}, azureRegion: '', localBaseUrl: '', voiceId: '', voiceIdMale: '', voiceIdFemale: '', modelId: '',
+    providerApiKeys: {}, backupApiKeys: {}, azureRegion: '', localBaseUrl: '', localVoices: {}, voiceId: '', voiceIdMale: '', voiceIdFemale: '', modelId: '',
     saveAudioCache: true,
   };
   private cooldowns = new Map<string, number>();
@@ -308,7 +334,9 @@ class SpeechStudioEngine {
     },
   ): boolean {
     if (!this.lastRequest || !this.lastAudioUrl) return false;
-    return matchTtsRequest(this.lastRequest, this.describeRequest(text, options));
+    const request = this.describeRequest(text, options);
+    if (request.provider === 'local' && (!request.voice || !request.model)) return false;
+    return matchTtsRequest(this.lastRequest, request);
   }
 
   /** 播放本地/内置音频文件（假名打包音频）：复用同一套播放状态，停止键同样生效。 */
@@ -433,16 +461,15 @@ class SpeechStudioEngine {
   ): TtsRequestDescriptor {
     const config = this.config;
     const provider = (config.preferredService || '').toLowerCase() || this.syncDefaultProvider();
-    const wantedVoice = options?.voiceId || options?.neural?.voiceId || config.voiceId;
-    const wantedModel = options?.modelId || options?.neural?.modelId || config.modelId;
+    const { wantedVoice, wantedModel } = voiceChoice(config, provider, options);
     return {
       text,
       provider,
       voice: wantedVoice,
       voiceAuto: !wantedVoice,
-      // 非 gemini 不消费模型：归一为空，避免切服务/选模型造成无谓的缓存失效。
-      model: provider === 'gemini' ? wantedModel : '',
-      modelAuto: provider === 'gemini' ? !wantedModel : true,
+      endpoint: provider === 'local' ? config.localBaseUrl : undefined,
+      model: provider === 'gemini' || provider === 'local' ? wantedModel : '',
+      modelAuto: provider === 'gemini' || provider === 'local' ? !wantedModel : true,
       lang: resolveTrackLanguageTag(options?.lang) ?? '',
       rate: options?.rate ?? config.rate,
       purpose: options?.purpose ?? '',
@@ -481,6 +508,10 @@ class SpeechStudioEngine {
     voice: string,
     signal: AbortSignal,
   ): Promise<{ model: string; voice: string }> {
+    if (provider === 'local' && detectTauri()) {
+      if (!model || !voice || !this.config.localBaseUrl) throw new TtsStreamError('请先填写本机语音地址、模型和音色。', 'E_TTS_CONFIG', false);
+      return { model, voice };
+    }
     if (provider === 'gemini' && model && voice) return { model, voice };
     if (provider !== 'gemini' && voice) return { model, voice };
     const client = createTTSClient({ baseUrl: GATEWAY_BASE_URL, prefix: '/api/tts-studio', headers });
@@ -547,31 +578,14 @@ class SpeechStudioEngine {
       const provider = (config.preferredService || '').toLowerCase()
         || await this.fetchDefaultProvider(credentialHeaders, controller.signal);
       const language = resolveTrackLanguageTag(options?.lang);
-      let wantedVoice = options?.voiceId || options?.neural?.voiceId;
-      if (!wantedVoice) {
-        if (options?.gender === 'male' && config.voiceIdMale) {
-          wantedVoice = config.voiceIdMale;
-        } else if (options?.gender === 'female' && config.voiceIdFemale) {
-          wantedVoice = config.voiceIdFemale;
-        } else if (options?.speaker) {
-          const detected = detectSpeakerGender(options.speaker);
-          if (detected === 'male' && config.voiceIdMale) {
-            wantedVoice = config.voiceIdMale;
-          } else if (detected === 'female' && config.voiceIdFemale) {
-            wantedVoice = config.voiceIdFemale;
-          }
-        }
-      }
-      if (!wantedVoice) {
-        wantedVoice = config.voiceId;
-      }
-      const wantedModel = options?.modelId || options?.neural?.modelId || config.modelId;
+      const { wantedVoice, wantedModel } = voiceChoice(config, provider, options);
       const { model, voice } = await this.resolveStreamVoice(
         provider, credentialHeaders, wantedModel, wantedVoice, controller.signal,
       );
       if (sequence !== this.sequence) return;
       const rate = options?.rate ?? config.rate;
       const cacheKey = buildAudioCacheKey({
+        endpoint: provider === 'local' ? config.localBaseUrl : undefined,
         text,
         provider,
         voice,
@@ -598,12 +612,13 @@ class SpeechStudioEngine {
           };
           this.lastAudioUrl = audioUrl;
           this.lastRequest = {
+            endpoint: provider === 'local' ? config.localBaseUrl : undefined,
             text,
             provider,
             voice,
             voiceAuto: !wantedVoice,
-            model: provider === 'gemini' ? model : '',
-            modelAuto: provider === 'gemini' ? !wantedModel : true,
+            model: provider === 'gemini' || provider === 'local' ? model : '',
+            modelAuto: provider === 'gemini' || provider === 'local' ? !wantedModel : true,
             lang: language ?? '',
             rate,
             purpose: options?.purpose ?? '',
@@ -636,7 +651,7 @@ class SpeechStudioEngine {
         provider,
         text,
         voiceName: voice,
-        ...(provider === 'gemini' ? { model } : {}),
+        ...(provider === 'gemini' || provider === 'local' ? { model } : {}),
         // 不再透传 speechMetadata：上游 gemini-tts-studio 会把它拼成
         // `Say in a <purpose> style: <正文>` 发给模型，导致读出英文前奏。
         // purpose 只留在本地 lastRequest/缓存键，不进合成正文。
@@ -672,6 +687,9 @@ class SpeechStudioEngine {
       let firstChunkAt = 0;
 
       const executeStream = async (headersToUse: Record<string, string>) => {
+        if (provider === 'local' && detectTauri()) {
+          return localSpeech(body, headersToUse['x-local-api-key'] ?? '', controller.signal);
+        }
         return await fetchTtsStream(body, {
           headers: headersToUse,
           signal: controller.signal,
@@ -730,7 +748,7 @@ class SpeechStudioEngine {
           text,
           provider,
           voice,
-          model: provider === 'gemini' ? model : '',
+          model: provider === 'gemini' || provider === 'local' ? model : '',
           rate,
           lang: language ?? '',
           purpose: options?.purpose ?? '',
@@ -746,18 +764,19 @@ class SpeechStudioEngine {
         mimeType: blob.type || mimeType,
         provider,
         voice,
-        ...(provider === 'gemini' ? { model } : {}),
+        ...(provider === 'gemini' || provider === 'local' ? { model } : {}),
         text,
         sizeBytes: blob.size,
       };
       this.lastAudioUrl = audioUrl;
       this.lastRequest = {
+        endpoint: provider === 'local' ? config.localBaseUrl : undefined,
         text,
         provider,
         voice,
         voiceAuto: !wantedVoice,
-        model: provider === 'gemini' ? model : '',
-        modelAuto: provider === 'gemini' ? !wantedModel : true,
+        model: provider === 'gemini' || provider === 'local' ? model : '',
+        modelAuto: provider === 'gemini' || provider === 'local' ? !wantedModel : true,
         lang: language ?? '',
         rate,
         purpose: options?.purpose ?? '',

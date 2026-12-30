@@ -1,5 +1,5 @@
 use super::{catalog, install_builtin, install_custom, now, Language, Package, OWNER};
-use crate::gateway_db_path;
+use crate::learning_db_path;
 use lexdistill_storage::desktop::dictionary_lookup::full::{Examples, Request, ResultPage, Term};
 use std::{
     io::Read,
@@ -13,7 +13,7 @@ use tauri::{
 
 #[tauri::command]
 pub async fn local_full_lookup(app: AppHandle, request: Request) -> Result<ResultPage, String> {
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         catalog()?
             .full_lookup(&path, OWNER, request, now()?)
@@ -25,7 +25,7 @@ pub async fn local_full_lookup(app: AppHandle, request: Request) -> Result<Resul
 
 #[tauri::command]
 pub async fn local_term_examples(app: AppHandle, term: Term) -> Result<Examples, String> {
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         catalog()?
             .term_examples(&path, term)
@@ -57,7 +57,7 @@ pub async fn local_install_dictionary(
     package_id: String,
 ) -> Result<Package, String> {
     let task = Install::begin()?;
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let c = catalog()?;
     let manifest = c
         .dictionary_manifest(&package_id)
@@ -109,7 +109,7 @@ pub async fn local_import_dictionary(
     source: Source,
 ) -> Result<Package, String> {
     let task = Install::begin()?;
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let (data, origin) = match source {
         Source::FilePath(file) => (
             tauri::async_runtime::spawn_blocking(move || read_zip(Path::new(&file)))
@@ -136,7 +136,7 @@ pub async fn local_import_dictionary(
 #[tauri::command]
 pub async fn local_import_zip(app: AppHandle, request: IpcRequest<'_>) -> Result<Package, String> {
     let task = Install::begin()?;
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let language = match request
         .headers()
         .get("x-dictionary-language")

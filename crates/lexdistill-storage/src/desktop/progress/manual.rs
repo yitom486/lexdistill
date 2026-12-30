@@ -3,10 +3,11 @@ use super::{DailyTask, Language, activity_days, profile};
 use crate::desktop::{
     Error,
     activity::{self, Kind},
-    timestamp, writer,
+    catalog::{Catalog, PrepareError},
+    timestamp,
 };
 use chrono::DateTime;
-use rusqlite::TransactionBehavior;
+use rusqlite::Transaction;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -38,10 +39,24 @@ enum Change {
     },
 }
 
-pub fn record(path: &Path, user: &str, entry: &Entry, now_ms: i64) -> Result<DailyTask, Error> {
-    if user.trim().is_empty() {
-        return Err(Error::Invalid);
+impl Catalog {
+    pub fn record_activity(
+        &self,
+        path: &Path,
+        user: &str,
+        entry: &Entry,
+        now_ms: i64,
+    ) -> Result<DailyTask, PrepareError> {
+        self.checked_write(path, user, |tx| record(tx, user, entry, now_ms))
     }
+}
+
+fn record(
+    tx: &Transaction<'_>,
+    user: &str,
+    entry: &Entry,
+    now_ms: i64,
+) -> Result<DailyTask, Error> {
     let date = DateTime::from_timestamp_millis(now_ms)
         .ok_or(Error::Invalid)?
         .date_naive();
@@ -63,10 +78,8 @@ pub fn record(path: &Path, user: &str, entry: &Entry, now_ms: i64) -> Result<Dai
             (Kind::Listening(duration_ms as f64 / 60_000.0), None)
         }
     };
-    let mut db = writer(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     activity::record(
-        &tx,
+        tx,
         user,
         entry.language.code(),
         date,
@@ -74,8 +87,8 @@ pub fn record(path: &Path, user: &str, entry: &Entry, now_ms: i64) -> Result<Dai
         kind,
         expected,
     )?;
-    let track = profile(&tx, user, entry.language)?.ok_or(Error::Invalid)?;
-    let receipt = activity_days(&tx, &track, date, 1)?
+    let track = profile(tx, user, entry.language)?.ok_or(Error::Invalid)?;
+    let receipt = activity_days(tx, &track, date, 1)?
         .pop()
         .ok_or(Error::Invalid)?;
     let valid = match entry.change {
@@ -100,6 +113,5 @@ pub fn record(path: &Path, user: &str, entry: &Entry, now_ms: i64) -> Result<Dai
     if !valid {
         return Err(Error::Invalid);
     }
-    tx.commit()?;
     Ok(receipt)
 }

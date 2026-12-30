@@ -6,11 +6,12 @@ license = "Apache-2.0"
 publish = false
 
 [features]
-documents = ["epub", "dep:encoding_rs", "dep:dom_smoothie", "dep:nom"]
+documents = ["epub", "dep:encoding_rs", "dep:dom_smoothie", "dep:nom", "dep:lopdf"]
 epub = ["dep:zip", "dep:flate2", "dep:roxmltree", "dep:percent-encoding"]
 apkg = ["dep:flate2", "dep:zip", "dep:sha1", "rusqlite/limits"]
 
 [dependencies]
+lopdf = { version = "=0.48.0", default-features = false, optional = true }
 encoding_rs = { version = "=0.8.35", optional = true }
 dom_smoothie = { version = "=0.20.0", optional = true }
 nom = { version = "=8.0.0", optional = true }

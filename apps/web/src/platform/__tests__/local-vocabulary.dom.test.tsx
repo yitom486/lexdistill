@@ -64,10 +64,10 @@ it('离线词汇库校验来源、复习卡和档案，保留旧数据及浏览�
       return Response.json([{ ...word, word: '在线词汇' }]);
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('词汇库');
     await wait('词汇读取失败');
@@ -170,7 +170,11 @@ it('离线词汇库校验来源、复习卡和档案，保留旧数据及浏览�
     await refresh();
     await wait('water');
     expect(http).toEqual([]);
+    const activeKey = [...QUERY_KEYS.VOCABULARY, userId, 'en', scope.documentId, scope.chapterId, 'local'];
+    expect(client.getQueryData(activeKey) !== undefined).toBe(true);
     await render(null);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(client.getQueryState(activeKey) === undefined).toBe(true);
     onlineManager.setOnline(true);
     const { useUserProfileStore } = await import('../../stores/useUserProfileStore.js');
     const profile = useUserProfileStore.getState().profile;

@@ -1,5 +1,7 @@
 //! A file can only be read after selection or explicit native confirmation.
-use super::{run, OWNER};
+use super::FAILURE;
+use crate::store_task::run;
+use lexdistill_runtime::imports;
 use lexdistill_storage::desktop::{
     catalog::PrepareError,
     textbooks::{DocumentImport, EpubImport, TextImport},
@@ -19,7 +21,7 @@ fn validate_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 /// The host selects and reads a single file. IPC never supplies a path.
-async fn pick_book<T: Send + 'static>(
+pub(crate) async fn pick_book<T: Send + 'static>(
     window: tauri::Window,
     request_id: String,
     title: &'static str,
@@ -90,9 +92,8 @@ pub async fn local_import_epub_file(
     else {
         return Ok(None);
     };
-    run(app, move |c, path, ms| {
-        let data = c.import_epub(path, OWNER, book, ms)?;
-        Ok(Some(serde_json::json!({"userId":OWNER,"data":data})))
+    run(app, FAILURE, move |path| {
+        imports::epub(path, book).map(Some)
     })
     .await
 }
@@ -102,20 +103,15 @@ pub async fn local_import_text(
     app: AppHandle,
     request: TextImport,
 ) -> Result<serde_json::Value, String> {
-    run(app, move |c, path, ms| {
-        let data = c.import_text(path, OWNER, request, ms)?;
-        Ok(serde_json::json!({"userId":OWNER,"data":data}))
-    })
-    .await
+    run(app, FAILURE, move |path| imports::text(path, request)).await
 }
 
 async fn save(app: AppHandle, book: Option<DocumentImport>) -> Result<Option<Value>, String> {
     let Some(book) = book else {
         return Ok(None);
     };
-    run(app, move |c, path, ms| {
-        let data = c.import_document(path, OWNER, book, ms)?;
-        Ok(Some(serde_json::json!({"userId":OWNER,"data":data})))
+    run(app, FAILURE, move |path| {
+        imports::document(path, book).map(Some)
     })
     .await
 }
@@ -133,6 +129,24 @@ pub async fn local_import_mobi_file(
         "MOBI / AZW",
         DocumentImport::MOBI_EXTENSIONS,
         DocumentImport::from_mobi_file,
+    )
+    .await?;
+    save(app, book).await
+}
+
+#[tauri::command]
+pub async fn local_import_pdftext_file(
+    app: AppHandle,
+    window: tauri::Window,
+    request_id: String,
+) -> Result<Option<Value>, String> {
+    let book = pick_book(
+        window,
+        request_id,
+        "选择并导入文字 PDF",
+        "PDF",
+        &["pdf"],
+        crate::pdf_text::read,
     )
     .await?;
     save(app, book).await
@@ -180,9 +194,15 @@ pub async fn local_import_document_path(
         if !approved {
             return Ok::<_, String>(None);
         }
-        DocumentImport::from_file(path, request_id)
-            .map(Some)
-            .map_err(|e| e.to_string())
+        let read = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            crate::pdf_text::read
+        } else {
+            DocumentImport::from_file
+        };
+        read(path, request_id).map(Some).map_err(|e| e.to_string())
     })
     .await
     .map_err(|_| "无法读取本机教材，请重试。")??;
@@ -199,10 +219,8 @@ pub async fn local_import_web_article(
     validate_id(&request_id)?;
     let _permit = READER.try_acquire().map_err(|_| "已有网页正在导入。")?;
     let page = crate::web_import::fetch(&url).await?;
-    run(app, move |c, path, ms| {
-        let book = DocumentImport::from_web(&page.host, &page.text, page.plain, request_id)?;
-        let data = c.import_document(path, OWNER, book, ms)?;
-        Ok(serde_json::json!({"userId":OWNER,"data":data}))
+    run(app, FAILURE, move |path| {
+        imports::web_article(path, &page.host, &page.text, page.plain, request_id)
     })
     .await
 }

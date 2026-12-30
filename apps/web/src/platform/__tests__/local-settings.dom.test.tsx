@@ -50,10 +50,10 @@ it('断网时设置仍能切换主语种，保存冲突保留草稿，回执恢�
     onlineManager.setOnline(false);
     globalThis.fetch = (async url => { requests.push(String(url)); return Response.error(); }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } } });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const { useUserProfileStore: users } = await import('../../stores/useUserProfileStore.js');
     await act(async () => dom.root.render(<QueryClientProvider client={client}>
-      <GatewayStartup><p>完整应用</p></GatewayStartup>
+      <LocalReview />
     </QueryClientProvider>));
     await wait(() => !!doc.body.textContent?.includes('今日复习 1 / 10'));
     await click('学习设置');

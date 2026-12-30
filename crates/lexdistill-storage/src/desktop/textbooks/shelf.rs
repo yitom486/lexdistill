@@ -1,4 +1,4 @@
-//! The shelf only needs the directory. Fetch assets and import history when opening a book.
+//! Load titles, directories and lesson content independently.
 use super::*;
 use serde::de::IgnoredAny;
 
@@ -11,6 +11,9 @@ pub enum ShelfView {
     Preview,
 }
 
+const VISIBLE: &str = "(user_id=?1 OR source_kind='curriculum_textbook')
+    AND (octet_length(chapters_json)>0 OR octet_length(ast_json)>0)";
+
 // Keep the same visibility and manifest precedence for the index and the content.
 // An exact ID lookup uses the document primary key, even in large libraries.
 pub(super) fn visible(db: &Connection, single: bool) -> Result<rusqlite::Statement<'_>, Error> {
@@ -21,9 +24,8 @@ pub(super) fn visible(db: &Connection, single: bool) -> Result<rusqlite::Stateme
     };
     Ok(db.prepare(&format!(
         "SELECT id,title,language,source_fingerprint,chapters_json,
-            CASE WHEN coalesce(chapters_json,'')='' THEN ast_json END, user_id=?1, source_publisher,updated_at
-         FROM documents WHERE (user_id=?1 OR source_kind='curriculum_textbook')
-         AND (coalesce(chapters_json,'')<>'' OR coalesce(ast_json,'')<>'') {scope}"
+            CASE WHEN octet_length(chapters_json)>0 THEN NULL ELSE ast_json END, user_id=?1, source_publisher,updated_at
+         FROM documents WHERE {VISIBLE} {scope}"
     ))?)
 }
 
@@ -48,6 +50,21 @@ pub(super) fn attach_access(
 }
 
 pub(super) fn books(tx: &Connection, user: &str, id: Option<&str>) -> Result<Value, PrepareError> {
+    map_visible(tx, user, id, |row| {
+        let Some(mut snapshot) = document(tx, row, None)? else {
+            return Ok(None);
+        };
+        attach_access(tx, user, row, &mut snapshot.book)?;
+        Ok(Some(snapshot.book))
+    })
+}
+
+fn map_visible(
+    tx: &Connection,
+    user: &str,
+    id: Option<&str>,
+    project: impl Fn(&Row<'_>) -> Result<Option<Value>, PrepareError>,
+) -> Result<Value, PrepareError> {
     let mut stmt = visible(tx, id.is_some())?;
     let mut rows = match id {
         Some(id) if id.trim().is_empty() => return Err(Error::Invalid.into()),
@@ -56,12 +73,11 @@ pub(super) fn books(tx: &Connection, user: &str, id: Option<&str>) -> Result<Val
     };
     let mut books = Vec::new();
     while let Some(row) = rows.next()? {
-        if let Some(mut snapshot) = document(tx, row, None)? {
-            attach_access(tx, user, row, &mut snapshot.book)?;
+        if let Some(book) = project(row)? {
             if id.is_some() {
-                return Ok(snapshot.book);
+                return Ok(book);
             }
-            books.push(snapshot.book);
+            books.push(book);
         }
     }
     if id.is_some() {
@@ -74,14 +90,14 @@ pub(super) fn books(tx: &Connection, user: &str, id: Option<&str>) -> Result<Val
 // the directory and presence of content, ignoring the bodies of individual items.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Legacy {
+struct Legacy<T = Node> {
     id: String,
     title: String,
     short_title: String,
     language: Option<String>,
     level: Option<String>,
     publisher: Option<String>,
-    lessons: Vec<Node>,
+    lessons: Vec<T>,
 }
 
 #[derive(Deserialize)]
@@ -163,12 +179,59 @@ pub(super) fn legacy_stats(raw: &str) -> Result<Vec<Value>, Error> {
     }).collect())
 }
 
-fn legacy(raw: &str, view: &ShelfView) -> Option<Value> {
-    let book: Legacy = serde_json::from_str(raw).ok()?;
-    let language = book.language.as_deref().unwrap_or("JA");
-    if book.lessons.is_empty() || !matches!(language, "EN" | "JA" | "KO") {
-        return None;
+impl<T: serde::de::DeserializeOwned> Legacy<T> {
+    fn language(&self) -> &str {
+        self.language.as_deref().unwrap_or("JA")
     }
+
+    fn from_shelf(raw: &str) -> Option<Self> {
+        let book: Self = serde_json::from_str(raw).ok()?;
+        (!book.lessons.is_empty() && matches!(book.language(), "EN" | "JA" | "KO")).then_some(book)
+    }
+}
+
+// SQLite can check octet_length without loading the chapter manifest. Legacy
+// books take their title and language from the AST. Skip the lesson bodies
+// until opening the selected directory, while still excluding empty books.
+pub(super) fn titles(db: &Connection, user: &str, language: &str) -> Result<Value, PrepareError> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT id,title,user_id=?1,updated_at,
+            CASE WHEN octet_length(chapters_json)>0 THEN NULL ELSE ast_json END
+         FROM documents WHERE {VISIBLE}
+         AND (language=?2 COLLATE NOCASE OR coalesce(octet_length(chapters_json),0)=0)"
+    ))?;
+    let mut rows = stmt.query([user, language])?;
+    let mut items = Vec::new();
+    let language = language.to_ascii_uppercase();
+    while let Some(row) = rows.next()? {
+        let (kind, title) = match row
+            .get_ref(4)?
+            .as_str_or_null()
+            .map_err(|_| Error::Invalid)?
+        {
+            None => ("stored", row.get::<_, String>(1)?),
+            Some(raw) => {
+                let Some(book) =
+                    Legacy::<IgnoredAny>::from_shelf(raw).filter(|b| b.language() == language)
+                else {
+                    continue;
+                };
+                ("legacy", book.title)
+            }
+        };
+        items.push(json!({
+            "documentId": row.get::<_,String>(0)?, "title": title, "kind": kind,
+            "language": language, "owned": row.get::<_,bool>(2)?, "revision": row.get::<_,String>(3)?
+        }));
+    }
+    // Keep large legacy ASTs out of the SQLite sorter.
+    items.sort_by(|a, b| b["revision"].as_str().cmp(&a["revision"].as_str()));
+    Ok(Value::Array(items))
+}
+
+fn legacy(raw: &str, view: &ShelfView) -> Option<Value> {
+    let book = Legacy::<Node>::from_shelf(raw)?;
+    let language = book.language();
     let mut matches = Vec::new();
     let mut nodes = Vec::new();
     for node in &book.lessons {
@@ -236,11 +299,9 @@ impl Catalog {
         tx: &Connection,
         user: &str,
         view: ShelfView,
+        document_id: Option<&str>,
     ) -> Result<Value, PrepareError> {
-        let mut stmt = visible(tx, false)?;
-        let mut rows = stmt.query([user])?;
-        let mut items = Vec::new();
-        while let Some(row) = rows.next()? {
+        map_visible(tx, user, document_id, |row| {
             let id: String = row.get(0)?;
             let mut item = if let Some(raw) =
                 row.get::<_, Option<String>>(4)?.filter(|s| !s.is_empty())
@@ -256,15 +317,14 @@ impl Catalog {
             } else {
                 let raw = row.get_ref(5)?.as_str().map_err(|_| Error::Invalid)?;
                 let Some(entry) = legacy(raw, &view) else {
-                    continue;
+                    return Ok(None);
                 };
                 entry
             };
             item["documentId"] = json!(id);
             item["owned"] = json!(row.get::<_, bool>(6)?);
             item["revision"] = json!(row.get::<_, String>(8)?);
-            items.push(item);
-        }
-        Ok(Value::Array(items))
+            Ok(Some(item))
+        })
     }
 }

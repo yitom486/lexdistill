@@ -188,27 +188,24 @@ pub fn page(path: &Path, user: &str, request: PageRequest, now_ms: i64) -> Resul
     page_in(&db.transaction()?, user, request, &now)
 }
 
-// The review screen needs the smallest due ID plus counts. Stream the aggregate
-// instead of storing every card ID and deadline just to sort one result.
-// LIMIT -1 OFFSET 0 prevents SQLite from inlining and re-evaluating the JSON expression.
 fn first_due(
     tx: &rusqlite::Transaction<'_>,
     user: &str,
     language: Language,
     now: &str,
 ) -> Result<Page, Error> {
-    let scoped = due::scoped(tx)?;
-    let (total, due_count, invalid, next_due_at_ms, first_id): (_, u32, bool, _, Option<String>) =
-        tx.query_row(
-            &format!("WITH scoped AS ({scoped})
-             SELECT count(*),count(*) FILTER (WHERE due<=julianday(?3)),
-                    count(due)<>count(*) OR count(id)<>count(*),
-                    CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER),
-                    min(id) FILTER (WHERE due<=julianday(?3))
-             FROM scoped"),
-            params![user, language.code(), now],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
-        )?;
+    let summary = due::page_summary(tx, user, language, true)?;
+    let sql = format!("{summary} SELECT total,due_count,invalid,next_ms,first_id FROM summary");
+    let (total, due_count, invalid, next_due_at_ms, first_id): (u32, u32, bool, _, Option<String>) =
+        tx.query_row(&sql, params![user, language.code(), now], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?;
     if invalid {
         return Err(Error::Invalid);
     }
@@ -233,29 +230,26 @@ pub(super) fn page_in(
     if request.due_only && request.limit == 1 && request.offset == 0 {
         return first_due(tx, user, request.language, now);
     }
-    // Parse each schedule once. Sort only keys, then read the requested card bodies.
-    // Keep the summary even when the page is empty or its offset is past the end.
-    let scoped = due::scoped(tx)?;
-    let mut stmt = tx.prepare(
-        &format!("WITH scoped AS MATERIALIZED ({scoped}), summary AS (
-            SELECT count(*) AS total,count(*) FILTER (WHERE due<=julianday(?3)) AS due_count,
-                   count(due)<>count(*) AS invalid,
-                   CAST(round((min(due) FILTER (WHERE due>julianday(?3))-2440587.5)*86400000) AS INTEGER) AS next_ms
-            FROM scoped
-         ), picked AS (
+    // Sort keys only. Preserve the summary when the requested page is empty.
+    let summary = due::page_summary(tx, user, request.language, false)?;
+    let filter = if request.due_only {
+        "WHERE due<=julianday(?3)"
+    } else {
+        ""
+    };
+    let mut stmt = tx.prepare(&format!(
+        "{summary}, picked AS (
             SELECT rid,id,due<=julianday(?3) AS is_due FROM scoped
-            WHERE NOT ?4 OR due<=julianday(?3)
-            ORDER BY is_due DESC,id LIMIT ?5 OFFSET ?6
+            {filter} ORDER BY is_due DESC,id LIMIT ?4 OFFSET ?5
          )
          SELECT summary.*,picked.rid,c.* FROM summary
          LEFT JOIN picked ON true LEFT JOIN flashcards c ON c.rowid=picked.rid
-         ORDER BY picked.is_due DESC,picked.id"),
-    )?;
+         ORDER BY picked.is_due DESC,picked.id"
+    ))?;
     let mut rows = stmt.query(params![
         user,
         request.language.code(),
         now,
-        request.due_only,
         request.limit,
         request.offset
     ])?;
@@ -284,4 +278,50 @@ pub(super) fn page_in(
         due_count,
         next_due_at_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_queries_limit_work_on_future_cards_and_reject_null_ids() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(
+            "CREATE TABLE flashcards(id TEXT PRIMARY KEY, user_id TEXT, language TEXT, fsrs TEXT);
+             CREATE INDEX idx_flashcards_user_lang ON flashcards(user_id,language);
+             WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<5000)
+             INSERT INTO flashcards SELECT n,'u','en',json_object('dueAt','2030-01-01') FROM ids;
+             INSERT INTO flashcards VALUES ('first','u','en',json_object('dueAt','2027-01-01T00:00:00.001Z')),
+                                           (NULL,'other','en','{}');"
+        ).unwrap();
+        due::install(&tx).unwrap();
+        tx.commit().unwrap();
+        // Allow counting the deck, but not decoding and aggregating every future date.
+        db.progress_handler(60_000, Some(|| true)).unwrap();
+        let tx = db.transaction().unwrap();
+        let read = || first_due(&tx, "u", Language::En, "2026-01-01");
+        let page = read().unwrap();
+        assert_eq!(
+            (page.total, page.due_count, page.next_due_at_ms),
+            (5001, 0, Some(1798761600001))
+        );
+        assert!(page.cards.is_empty());
+        let request = PageRequest {
+            language: Language::En,
+            due_only: true,
+            limit: 500,
+            offset: 20,
+        };
+        let past_end = page_in(&tx, "u", request, "2026-01-01").unwrap();
+        assert!(past_end.cards.is_empty());
+        assert_eq!(
+            (past_end.total, past_end.due_count, past_end.next_due_at_ms),
+            (page.total, 0, page.next_due_at_ms)
+        );
+        tx.execute("UPDATE flashcards SET id=NULL WHERE id='first'", [])
+            .unwrap();
+        assert!(matches!(read(), Err(Error::Invalid)));
+    }
 }

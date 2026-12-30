@@ -97,13 +97,25 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     onlineManager.setOnline(false);
     globalThis.fetch = (async url => { calls.push(String(url)); return Response.error(); }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } } });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     await act(async () => dom.root.render(<QueryClientProvider client={client}>
-      <GatewayStartup><p>完整应用</p></GatewayStartup>
+      <LocalReview />
     </QueryClientProvider>));
     await wait('今日复习 4 / 8');
     await wait('这个语种还没有卡片');
     expect(doc.body.textContent).toContain('JLPT N3');
+    const palette = () => doc.querySelector<HTMLButtonElement>('button[aria-label="外观主题"]')!;
+    await act(async () => palette().click());
+    await wait('配色方案');
+    await click('海湾蓝');
+    expect(doc.documentElement.dataset.palette).toBe('ocean');
+    await act(async () => palette().click());
+    expect(palette().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => palette().click());
+    await wait('配色方案');
+    expect(palette().getAttribute('aria-expanded')).toBe('true');
+    await click('松林青');
+    await act(async () => palette().click());
     await click('学习历史');
     await wait('学习足迹读取失败');
     malformed = false;
@@ -130,7 +142,13 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await click('学习历史');
     await wait('闪卡 0 / 10');
     expect(doc.body.textContent).not.toContain('复习闪卡 4 张');
-    await act(async () => (doc.querySelector('.fsrs-card-stage') as HTMLElement).click());
+    expect(doc.querySelector('nav[aria-label="学习导航"]')).toBeTruthy();
+    expect(doc.querySelector('.fsrs-card-stage')).toBeNull();
+    await click('本地复习');
+    await click('查看释义Space');
+    await click('学习历史');
+    await click('本地复习');
+    expect(doc.querySelector('.fsrs-card-face')?.getAttribute('aria-hidden')).toBe('true');
     replaced = true;
     await act(async () => client.invalidateQueries({ queryKey: ['desktop', 'local-review'] }));
     await wait('water');
@@ -141,6 +159,7 @@ it('离线启动、评分失败重读与按语种复习全程不访问 HTTP', as
     await flipAndRate();
     await wait('当前没有到期卡片');
     await wait('今日复习 1 / 10');
+    await click('学习历史');
     await wait('闪卡 1 / 10');
     await act(async () => doc.querySelector<HTMLButtonElement>('[aria-current="date"]')!.click());
     await click('卡片+1');

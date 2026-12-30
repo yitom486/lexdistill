@@ -109,10 +109,10 @@ it('出题历史断网可看，任务归属、视图和作答在缓存前校验'
       return Response.json([summary]);
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window,'__TAURI__',{value:{core:{invoke}},configurable:true});
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui:React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('出题历史');
     await wait('重新读取出题任务');

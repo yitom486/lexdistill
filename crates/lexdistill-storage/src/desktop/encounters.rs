@@ -1,10 +1,11 @@
 //! Read the same recent window as the Gateway. The tool ranks only this window by frequency.
 use super::{
     Error,
-    cards::{Language, reader},
+    cards::Language,
+    catalog::{Catalog, PrepareError},
     millis,
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use std::path::Path;
 
@@ -57,12 +58,23 @@ impl RecentTerms {
     }
 }
 
-pub fn read(path: &Path, user: &str, language: Language, limit: i64) -> Result<RecentTerms, Error> {
+impl Catalog {
+    pub fn encountered_terms(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        limit: i64,
+    ) -> Result<RecentTerms, PrepareError> {
+        Ok(read(&self.checked_reader(path)?, user, language, limit)?)
+    }
+}
+
+fn read(db: &Connection, user: &str, language: Language, limit: i64) -> Result<RecentTerms, Error> {
     let user = user.trim();
     if user.is_empty() {
         return Err(Error::Invalid);
     }
-    let db = reader(path)?;
     let mut stmt = db.prepare(
         "SELECT term_key, headword, NULLIF(reading,''), status, exposure_count,
                 lookup_count, read_count, first_seen_at, last_seen_at, NULLIF(flashcard_id,'')

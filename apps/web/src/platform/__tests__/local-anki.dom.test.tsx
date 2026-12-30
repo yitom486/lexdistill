@@ -61,10 +61,10 @@ it('本机 Anki 设置和无音频推送不走 HTTP，回执必须匹配卡片',
       return Response.json({ enabled: false, connected: false, endpoint, ankiVersion: null });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('water');
     await click('Anki 设置');
     await see('状态未知');

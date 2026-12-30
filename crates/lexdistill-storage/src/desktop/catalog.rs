@@ -300,10 +300,6 @@ impl Catalog {
         Ok(db)
     }
 
-    pub fn verify(&self, path: &Path) -> Result<(), PrepareError> {
-        self.checked_reader(path).map(drop)
-    }
-
     pub(super) fn ensure_exists(
         &self,
         path: &Path,

@@ -95,52 +95,51 @@ impl Catalog {
         if !(1..=50).contains(&limit) {
             return Err(Error::Invalid.into());
         }
-        let mut db = self.checked_reader(path)?;
-        let tx = db.transaction()?;
-        self.check(&tx)?;
-        let language = match requested {
-            Some(lang) => lang,
-            None => track(&tx, user)?,
-        };
-        let mut stmt = tx.prepare(
-            "SELECT id,question_id,question,last_user_submission,last_grading,recorded_at,
-                    last_retried_at,retry_count,consecutive_correct,is_resolved
-             FROM mistakes
-             WHERE user_id=?1 AND language=?2 AND (?3 IS NULL OR is_resolved=?3)
-             LIMIT ?4",
-        )?;
-        let mut rows = stmt.query(params![user, language.code(), resolved, limit])?;
-        let mut items = Vec::new();
-        let mut size = 0;
-        while let Some(r) = rows.next()? {
-            let question: String = r.get(2)?;
-            let grade: String = r.get(4)?;
-            let answer: String = r.get(3)?;
-            size += question.len() + grade.len() + answer.len();
-            if size > 2 * 1024 * 1024 {
-                return Err(Error::Invalid.into());
+        self.checked_read(path, |tx| {
+            let language = match requested {
+                Some(lang) => lang,
+                None => track(tx, user)?,
+            };
+            let mut stmt = tx.prepare(
+                "SELECT id,question_id,question,last_user_submission,last_grading,recorded_at,
+                        last_retried_at,retry_count,consecutive_correct,is_resolved
+                 FROM mistakes
+                 WHERE user_id=?1 AND language=?2 AND (?3 IS NULL OR is_resolved=?3)
+                 LIMIT ?4",
+            )?;
+            let mut rows = stmt.query(params![user, language.code(), resolved, limit])?;
+            let mut items = Vec::new();
+            let mut size = 0;
+            while let Some(r) = rows.next()? {
+                let question: String = r.get(2)?;
+                let grade: String = r.get(4)?;
+                let answer: String = r.get(3)?;
+                size += question.len() + grade.len() + answer.len();
+                if size > 2 * 1024 * 1024 {
+                    return Err(Error::Invalid.into());
+                }
+                let mut item = json!({
+                    "id":r.get::<_,String>(0)?,"userId":user,"questionId":r.get::<_,String>(1)?,
+                    "question":self.evidence.parse("coachQuestion",question)?,
+                    "lastUserSubmission":answer,"lastGrading":self.evidence.parse("grade",grade)?,
+                    "recordedAt":r.get::<_,String>(5)?,"retryCount":r.get::<_,u32>(7)?,
+                    "consecutiveCorrect":r.get::<_,u32>(8)?,"isResolved":r.get::<_,bool>(9)?
+                });
+                if let Some(at) = r.get::<_, Option<String>>(6)? {
+                    item["lastRetriedAt"] = json!(at);
+                }
+                if item["question"]["id"] != item["questionId"]
+                    || item["lastGrading"]["questionId"] != item["questionId"]
+                    || item["lastGrading"]["userSubmission"] != item["lastUserSubmission"]
+                {
+                    return Err(Error::Invalid.into());
+                }
+                items.push(item);
             }
-            let mut item = json!({
-                "id":r.get::<_,String>(0)?,"userId":user,"questionId":r.get::<_,String>(1)?,
-                "question":self.evidence.parse("coachQuestion",question)?,
-                "lastUserSubmission":answer,"lastGrading":self.evidence.parse("grade",grade)?,
-                "recordedAt":r.get::<_,String>(5)?,"retryCount":r.get::<_,u32>(7)?,
-                "consecutiveCorrect":r.get::<_,u32>(8)?,"isResolved":r.get::<_,bool>(9)?
-            });
-            if let Some(at) = r.get::<_, Option<String>>(6)? {
-                item["lastRetriedAt"] = json!(at);
-            }
-            if item["question"]["id"] != item["questionId"]
-                || item["lastGrading"]["questionId"] != item["questionId"]
-                || item["lastGrading"]["userSubmission"] != item["lastUserSubmission"]
-            {
-                return Err(Error::Invalid.into());
-            }
-            items.push(item);
-        }
-        Ok(
-            json!({"operation":"studyMistakes","userId":user,"language":language,"resolved":resolved,"limit":limit,"items":items}),
-        )
+            Ok(
+                json!({"operation":"studyMistakes","userId":user,"language":language,"resolved":resolved,"limit":limit,"items":items}),
+            )
+        })
     }
 
     pub(in crate::desktop) fn coach_resolve(

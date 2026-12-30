@@ -1,5 +1,5 @@
 import { expect, it, mock } from 'bun:test';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { act, setupDom, type DomHandle } from '../../toc/__tests__/dom-setup.js';
 /**
@@ -107,6 +107,7 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   await freshDom();
   mockInfra();
   const { useChatTurn } = await import('../use-chat-turn.js');
+  const { useCoachSession } = await import('../coach-session.js');
   const doc = dom!.dom.window.document;
   const holder: { current: any } = { current: null };
 
@@ -130,19 +131,15 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   const stateOf = () => holder.current.getState();
 
   function Harness({ gw }: { gw: any }) {
-    const [messages, setMessages] = useState<any[]>([]);
-    const [busy, setBusy] = useState(false);
-    const [health, setHealth] = useState<any>({ state: 'idle' });
+    const { session, messages, busy, health } = useCoachSession('ja', coachThread, 'selected-runtime', []);
     const [input, setInput] = useState('');
-    const queueDrainRef = useRef(false);
-    const lastPrompt = useRef<string | null>(null);
     const queryClient = useQueryClient();
     const api = useChatTurn({
-      runtimeId: 'selected-runtime', gateway: gw, busy, setBusy, setMessages, setAgentTurnHealth: setHealth,
-      queueDrainRef, lastCoachPromptRef: lastPrompt, snapshot: () => ({}),
+      runtimeId: 'selected-runtime', gateway: gw, session, canStartQueued: () => true,
+      snapshot: () => ({}),
       track: 'ja', setInput, coachModelId: '', coachEffort: '', coachApprovalPolicy: 'never',
       coachThreadId: coachThread, coachPersistThread: true,
-      setCoachThreadId: (v: string) => { coachThread = v; }, queryClient, refetchAgentStatus: () => {},
+      setCoachThreadId: (v: string) => { session.threadId = coachThread = v; }, queryClient, refetchAgentStatus: () => {},
     });
     useEffect(() => {
       holder.current = { ...api, getState: () => ({ messages, busy, health, input }) };
@@ -186,6 +183,13 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
     online.getCaptured().onApprovalRequest({ approvalId: 'a1', action: '查词', description: '查「から」', riskLevel: 'low' });
   });
   expect(stateOf().messages.some((m: any) => m.approval?.status === 'pending')).toBe(true);
+  await act(async () => { dom!.root.render(null); });
+  expect(online.calls.interrupt).toEqual([]);
+  await act(async () => {
+    dom!.root.render(<QueryClientProvider client={client}><Harness gw={online.gateway} /></QueryClientProvider>);
+  });
+  expect(online.calls.sendTurnStream).toHaveLength(1);
+  expect(stateOf().messages.filter((m: any) => m.approval?.status === 'pending')).toHaveLength(1);
   await act(async () => { holder.current.respondApproval('a1', 'accept'); });
   expect(online.calls.approval).toEqual([['a1', 'accept']]);
   expect(stateOf().messages.find((m: any) => m.approval?.approvalId === 'a1').approval.status).toBe('accepted');
@@ -234,12 +238,27 @@ it('自由导师轮次：离线→在线→steer→中断→审批→重试', as
   await act(async () => { holder.current.interrupt(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
   expect(online.calls.queue).toHaveLength(1);
+  await act(async () => { holder.current.startQueuedTurn(); });
+  const recovered = online.getCaptured();
+  await act(async () => {
+    recovered.onComplete({ status: 'COMPLETED', finalOutput: '断线前的结果', queueRemaining: 3, recovered: true });
+    await new Promise(resolve => setTimeout(resolve, 120));
+  });
+  expect(online.calls.queue).toHaveLength(2);
+  expect(stateOf().messages.at(-1)?.text).toBe('断线前的结果');
   const clip = { mimeType: 'audio/wav', data: 'synthetic' };
   await act(async () => { await holder.current.send('', clip); });
   const voice = online.getCaptured();
   expect(voice.audio).toEqual(clip);
   expect(voice.agentOptions.runtimeId).toBe('selected-runtime');
   expect(JSON.stringify(stateOf())).not.toContain('synthetic');
+  const beforeUnmount = online.calls.interrupt.length;
+  await act(async () => { dom!.root.render(null); });
+  expect(online.calls.interrupt).toHaveLength(beforeUnmount);
+  await act(async () => {
+    dom!.root.render(<QueryClientProvider client={client}><Harness gw={online.gateway} /></QueryClientProvider>);
+  });
+  expect(stateOf().busy).toBeTrue();
   await act(async () => { voice.onError(new Error('未收到回复')); });
   const count = online.calls.sendTurnStream.length;
   await act(async () => { holder.current.retryLastAgentTurn(); });
@@ -391,6 +410,16 @@ it('题目导师面板：关闭不可 Tab 到达 + 焦点恢复 + 重开不隐�
   await act(async () => { (dialog!.querySelector('button[aria-expanded="false"]:not([aria-haspopup])') as HTMLElement).click(); });
   expect(dialog!.textContent).toContain('source material');
   expect(dialog!.textContent).toContain('other option');
+
+  await act(async () => { dom!.root.render(null); });
+  expect(interruptCalls).toEqual([]);
+  await act(async () => { sendCalls[0].onDelta('片段', '后台收到的片段'); });
+  opener.focus();
+  await act(async () => {
+    dom!.root.render(<AiTutorDrawer isOpen mounted onClose={() => {}} context={context} />);
+  });
+  expect(sendCalls).toHaveLength(1);
+  expect(doc.body.textContent).toContain('后台收到的片段');
 
   // 关闭：焦点回到打开者，且 bootstrap 不重跑
   await act(async () => {
@@ -737,6 +766,41 @@ it('会话历史将桌面台账的毫秒时间显示为本地日期，缺失时�
   expect(menu?.textContent).toContain('最近的提问');
   expect(menu?.textContent).toContain(new Date(updatedAt).toLocaleString());
   expect(menu?.textContent).toContain('no-clock');
+});
+
+it('词汇导师卸载后保留进行中的回合，另一单词不能接管', async () => {
+  await freshDom();
+  const requests: any[] = [];
+  const stops: string[] = [];
+  mock.module('../../../hooks/useAgentGateway.js', () => ({
+    useAgentGateway: () => ({
+      isConnected: true,
+      sendTurnStream: (opts: any) => { requests.push(opts); return true; },
+      interruptTurn: (lane: string) => stops.push(lane),
+    }),
+  }));
+  const { useWordTutor } = await import('../../../hooks/useWordTutor.js');
+  let tutor!: ReturnType<typeof useWordTutor>;
+  function View({ word }: { word: string }) {
+    tutor = useWordTutor({ word: '同形词', reading: '', meaning: '', usage: '' }, { textbookVocabularyId: word });
+    return null;
+  }
+  const show = (word: string) => act(async () => { dom!.root.render(<View word={word} />); });
+  await show('one');
+  await act(async () => { tutor.send('给我例句'); });
+  await act(async () => { dom!.root.render(null); });
+  requests[0].onDelta('第一句', '第一句');
+  await show('two');
+  expect(tutor.messages).toEqual([]);
+  tutor.stop();
+  expect(stops).toEqual([]);
+  await show('one');
+  expect(tutor.isTyping).toBeTrue();
+  expect(tutor.messages.at(-1)?.text).toBe('第一句');
+  await act(async () => { requests[0].onComplete({ status: 'COMPLETED', finalOutput: '完整例句' }); });
+  expect(tutor.isTyping).toBeFalse();
+  expect(tutor.messages.at(-1)?.text).toBe('完整例句');
+  expect(requests).toHaveLength(1);
 });
 
 it('打开导师不改写运行时默认或尚未确认的思考偏好', async () => {

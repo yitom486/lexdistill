@@ -10,6 +10,10 @@ mod document;
 mod mobi;
 #[cfg(feature = "documents")]
 pub use document::DocumentImport;
+#[cfg(feature = "documents")]
+mod pdf;
+#[cfg(feature = "documents")]
+pub use pdf::PdfFailure;
 mod file;
 mod parser;
 use super::{Catalog, Error, PrepareError, timestamp};
@@ -21,6 +25,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::LazyLock};
 
+const PDF_TEXT: &str = "PDF文字导入（自有资料）";
+const PDF_SCAN: &str = "PDF图文校对（自有资料）";
 const MOBI: &str = "MOBI导入（自有资料）";
 const WEB: &str = "网页导入（自有学习）";
 const TEXT: &str = "文本导入（自有资料）";
@@ -31,6 +37,8 @@ pub(super) fn kind(publisher: &str) -> Option<&'static str> {
         TEXT => Some("text"),
         EPUB => Some("epub"),
         MOBI => Some("mobi"),
+        PDF_TEXT => Some("pdftext"),
+        PDF_SCAN => Some("pdfscan"),
         WEB => Some("url"),
         _ => None,
     }

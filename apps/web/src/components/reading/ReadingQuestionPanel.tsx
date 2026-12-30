@@ -1,7 +1,7 @@
 import { useTutorQuestionBoundary } from '../../hooks/useQuestionTutorContext.js';
 import type { RefObject } from 'react';
 import { ReadingRecap } from './ReadingRecap.js';
-import { motion } from 'framer-motion';
+import { domAnimation, LazyMotion, m as motion } from 'framer-motion';
 import { CheckCircle2, XCircle, Bot, ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
@@ -86,18 +86,20 @@ export function ReadingQuestionPanel({ session, questionRef, onOpenTutor }: Ques
             </div>
 
             {submitted && (
-              <motion.div
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="p-3 rounded-xl text-xs leading-relaxed bg-wash-amber-500o10 border border-tone-amber-500o20 text-ink-mute"
-              >
-                <p className="flex items-start gap-1.5">
-                  <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-px" />
-                  <span><strong>{selected === question.correctAnswer ? '回答正确' : '正确选项为 ' + question.correctAnswer}</strong>
-                    {question.explanation && <span className="mt-1 block">{question.explanation}</span>}
-                  </span>
-                </p>
-              </motion.div>
+              <LazyMotion features={domAnimation}>
+                <motion.div
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="p-3 rounded-xl text-xs leading-relaxed bg-wash-amber-500o10 border border-tone-amber-500o20 text-ink-mute"
+                >
+                  <p className="flex items-start gap-1.5">
+                    <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-px" />
+                    <span><strong>{selected === question.correctAnswer ? '回答正确' : '正确选项为 ' + question.correctAnswer}</strong>
+                      {question.explanation && <span className="mt-1 block">{question.explanation}</span>}
+                    </span>
+                  </p>
+                </motion.div>
+              </LazyMotion>
             )}
           </>
         ) : (

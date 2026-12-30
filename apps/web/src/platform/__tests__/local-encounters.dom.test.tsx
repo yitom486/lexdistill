@@ -64,11 +64,11 @@ it('相遇词离线读取隔离语种、拒绝坏回执，本地和完整模式�
       return Response.json({ terms: 1, occurrences: 1 });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } } });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const { EncounteredTermsHeat } = await import('../../components/EncounteredTermsHeat.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('日语');
     await wait('JLPT N3');

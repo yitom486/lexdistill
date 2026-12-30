@@ -18,6 +18,7 @@ const filePatterns = {
   text: /^[^/\\\x00-\x1f]+\.(txt|md|markdown)$/i,
   epub: /^[^/\\\x00-\x1f]+\.epub$/i,
   mobi: /^[^/\\\x00-\x1f]+\.(mobi|azw)$/i,
+  pdftext: /^[^/\\\x00-\x1f]+\.pdf$/i,
 };
 export type FileKind = keyof typeof filePatterns;
 type SourceKind = FileKind | 'url';
@@ -50,6 +51,7 @@ const pickerCommands = {
   text: 'local_import_text_file',
   epub: 'local_import_epub_file',
   mobi: 'local_import_mobi_file',
+  pdftext: 'local_import_pdftext_file',
 } satisfies Record<FileKind, string>;
 
 export async function localImportBookFile(kind: FileKind) {
@@ -78,6 +80,8 @@ export type AnnotationCursor = { id: string; createdAt: string };
 
 export type TextbookRead =
   | { kind: 'shelf'; view: import('./textbook-shelf.js').ShelfView }
+  | { kind: 'shelfTitles'; language: TrackLanguage }
+  | { kind: 'shelfDirectory'; documentId: string }
   | { kind: 'readLesson'; documentId: string; nodeId: string }
   | { kind: 'lessonStats'; documentId: string }
   | { kind: 'growth'; documentId: string; chapterId: string }

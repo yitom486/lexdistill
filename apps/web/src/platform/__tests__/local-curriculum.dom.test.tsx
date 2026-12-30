@@ -74,10 +74,10 @@ it('离线课程校验档案与语种，打卡后重新读取，切换语言隔�
       throw new Error('离线课程不应访问 Gateway');
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('本地课程');
     await see('假名队列回执');

@@ -3,10 +3,8 @@ use super::{
     Error,
     cards::Language,
     catalog::{Catalog, PrepareError},
-    dictionary_history,
     dictionary_lookup::full::{Generated, Request, Term},
     dictionary_packages::present,
-    encounters,
     textbooks::exposures::{self, Batch, Term as ReadingTerm},
     vocabulary::{Scope, learning::Submission},
     wordlists::daily_pick::{self, PickError},
@@ -199,20 +197,14 @@ impl Catalog {
                 "lookup",
                 json!(self.lookup_with_quote(path, user, request, quote, ms)?),
             ),
-            Query::History { language, limit } => {
-                self.verify(path)?;
-                (
-                    "history",
-                    json!(dictionary_history::read(path, user, language, limit)?),
-                )
-            }
-            Query::Terms { language, limit } => {
-                self.verify(path)?;
-                (
-                    "terms",
-                    json!(encounters::read(path, user, language, limit)?),
-                )
-            }
+            Query::History { language, limit } => (
+                "history",
+                json!(self.dictionary_history(path, user, language, limit)?),
+            ),
+            Query::Terms { language, limit } => (
+                "terms",
+                json!(self.encountered_terms(path, user, language, limit)?),
+            ),
             Query::Hot {
                 language,
                 min_exposures,
@@ -221,10 +213,10 @@ impl Catalog {
                 if !(1..=100).contains(&min_exposures) || !(1..=50).contains(&limit) {
                     return Err(Error::Invalid.into());
                 }
-                self.verify(path)?;
                 (
                     "hot",
-                    encounters::read(path, user, language, 100)?.summary(min_exposures, limit),
+                    self.encountered_terms(path, user, language, 100)?
+                        .summary(min_exposures, limit),
                 )
             }
             Query::Backfill { language } => (

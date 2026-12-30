@@ -148,13 +148,11 @@ it('离线阅读隔离语种，核对错误回执后重试，隔日复测与静�
       { preconnect: original.preconnect }
     );
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) =>
       act(async () => dom.root.render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>));
     await render(
-      <GatewayStartup>
-        <p>完整应用</p>
-      </GatewayStartup>
+      <LocalReview />
     );
     await see('这个语种还没有卡片');
     await click('阅读练习');

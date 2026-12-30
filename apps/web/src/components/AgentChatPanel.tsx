@@ -29,9 +29,7 @@ import { Button } from './ui/button.js';
 import { sound } from '../utils/audio.js';
 import { buildCoachClientSnapshot } from './agent-chat/coachSnapshot.js';
 import { useReadingFocusStore } from '../stores/useReadingFocusStore.js';
-import {
-  type AgentTurnHealth,
-} from './agent-chat/chat-shared.js';
+import { forgetCoachSession } from './agent-chat/coach-session.js';
 
 interface AgentChatPanelProps {
   visible?: boolean;
@@ -55,8 +53,10 @@ export function AgentChatPanel(props: AgentChatPanelProps) {
 
   // 仅主动切换才重建面板。收完首轮才获得会话 ID，此时必须保留当前气泡。
   const [selection, setSelection] = useState(0);
+  const client = useQueryClient();
   const openThread = (threadId: string) => {
     sound.playClick();
+    forgetCoachSession(client, track);
     setScope(track, { threadId });
     setSelection((value) => value + 1);
   };
@@ -80,19 +80,33 @@ function CoachConversation({
 }: ConversationProps) {
   const gateway = useAgentGateway();
   const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const activeTab = useStudySessionStore((s) => s.activeTab);
   const setScope = usePreferencesStore((s) => s.setCoachScope);
   const startNewChat = () => openThread('');
-  const { messages, setMessages, clearDisplay, restoring, failed, retry } = useCoachMessages(track, scope.threadId);
+  const userId = useUserProfileStore((s) => s.profile.userId);
+  const { session, messages, setMessages, busy, health: agentTurnHealth, isSelected,
+    clearDisplay, restoring, failed, retry } = useCoachMessages(
+      track, scope.threadId, JSON.stringify([userId, effectiveRuntimeId]),
+    );
+  const { lastCoachPromptRef } = session;
 
   const { threadId: coachThreadId, modelId: coachModelId, effort: coachEffort } = scope;
   const { approvalPolicy: coachApprovalPolicy, persistThread: coachPersistThread } = scope;
   const setCoachModelId = (v: string) => setScope(track, { modelId: v });
   const setCoachEffort = (v: string) => setScope(track, { effort: v });
   const setCoachApprovalPolicy = (v: string) => setScope(track, { approvalPolicy: v });
-  const setCoachThreadId = (v: string) => setScope(track, { threadId: v });
+  const ownsSession = () => {
+    const prefs = usePreferencesStore.getState();
+    const selected = coachScopeOf(prefs, track);
+    return isSelected() && useUserProfileStore.getState().profile.userId === userId &&
+      (selected.runtimeId || prefs.agentRuntimeId || DEFAULT_AGENT_RUNTIME_ID) === effectiveRuntimeId;
+  };
+  const setCoachThreadId = (threadId: string) => {
+    if (!ownsSession()) return;
+    session.threadId = threadId;
+    setScope(track, { threadId });
+  };
   const setCoachPersistThread = (v: boolean) => setScope(track, { persistThread: v });
   const setScopedRuntimeId = (v: string) => setScope(track, { runtimeId: v });
   const queryClient = useQueryClient();
@@ -121,9 +135,6 @@ function CoachConversation({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [composerSettingsOpen, setComposerSettingsOpen] = useState(false);
   const dismiss = useChatDismiss(visible, onClose, setHistoryOpen, setComposerSettingsOpen);
-  const [agentTurnHealth, setAgentTurnHealth] = useState<AgentTurnHealth>({ state: 'idle' });
-  const lastCoachPromptRef = useRef<string | null>(null);
-  const queueDrainRef = useRef(false);
 
   // P3-3：标量订阅（稳定引用，防重渲染循环）；仅阅读页 store 非空才附 focus。
   const readingDocumentId = useReadingFocusStore((s) => s.documentId);
@@ -153,13 +164,9 @@ function CoachConversation({
     respondApproval,
     interrupt,
   } = useChatTurn({
-    gateway, runtimeId: effectiveRuntimeId, visible,
-    busy,
-    setBusy,
-    setMessages,
-    setAgentTurnHealth,
-    queueDrainRef,
-    lastCoachPromptRef,
+    gateway, runtimeId: effectiveRuntimeId, session,
+    canStartQueued: () => ownsSession() &&
+      normalizeTrackLanguage(useUserProfileStore.getState().profile.targetLanguage) === track,
     snapshot,
     track,
     setInput,

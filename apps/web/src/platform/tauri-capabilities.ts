@@ -74,36 +74,6 @@ export async function backupDesktopDatabase(): Promise<string | null> {
   return dest;
 }
 
-export interface DesktopGatewayConnection {
-  port: number;
-  httpUrl: string;
-  wsUrl: string;
-}
-
-/** 读取桌面壳为本次进程选择的 Gateway 端口。 */
-export async function getDesktopGatewayConnection(): Promise<DesktopGatewayConnection | null> {
-  const raw = await tauriInvoke('gateway_connection');
-  if (raw === null) return null; // Explicit --review-only launch.
-  if (typeof raw !== 'object' || raw === null) {
-    throw new Error('桌面壳未返回有效的 Gateway 配置');
-  }
-
-  const value = raw as Record<string, unknown>;
-  const port = typeof value.port === 'number' ? value.port : NaN;
-  const httpUrl = typeof value.http_url === 'string' ? value.http_url : '';
-  const wsUrl = typeof value.ws_url === 'string' ? value.ws_url : '';
-  if (!Number.isInteger(port) || port <= 15_000 || port > 65_535) {
-    throw new Error('桌面壳返回的 Gateway 端口无效');
-  }
-  if (
-    httpUrl !== `http://localhost:${port}` ||
-    wsUrl !== `ws://localhost:${port}/ws`
-  ) {
-    throw new Error('桌面壳返回的 Gateway 地址无效');
-  }
-  return { port, httpUrl, wsUrl };
-}
-
 /** 调用 Tauri 全局 invoke；未注入时抛错以触发回退。 */
 type InvokeArgs = Record<string, unknown> | Uint8Array;
 type InvokeOptions = { headers: Record<string, string> };

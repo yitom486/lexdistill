@@ -46,9 +46,11 @@ it('导入历史翻页、详情与待确认章节分离，离线不请求网关'
   const invoke = async (name: string, { request }: {request: {kind:string; nodeId?: string; sequence?:number; after?:number; first?:number; through?:number; before?:number | null}}) => {
     calls.push(request.kind);
     if (name === 'local_textbooks') {
-      if (request.kind === 'shelf') return {userId,data:[{documentId:document.id, id:document.ast.id, title:document.ast.title, shortTitle:document.ast.shortTitle,
+      if (request.kind === 'shelfTitles') return {userId,data:[{documentId:document.id, title:document.ast.title,
+          kind:'legacy', language:'JA', owned:true, revision:'1'}]};
+      if (request.kind === 'shelfDirectory') return {userId,data:{documentId:document.id, id:document.ast.id, title:document.ast.title, shortTitle:document.ast.shortTitle,
           kind:'legacy', language:'JA', level:'N5', publisher:null, owned:true, revision:'1', matches:[],
-          nodes:document.ast.lessons.map(({id,title}) => ({id,title,kind:'lesson',parentId:null}))}]};
+          nodes:document.ast.lessons.map(({id,title}) => ({id,title,kind:'lesson',parentId:null}))}};
       if (request.kind === 'readLesson') return {userId,data:{nodeId:request.nodeId,counts:null,
         document:{...document,ast:{...document.ast,lessons:document.ast.lessons.filter(l=>l.id===request.nodeId)}}}};
       if (request.kind === 'pending') return {userId,data:{ documentId:corrupt === 'pending' ? 'wrong' : documentId, requests:[pending] }};

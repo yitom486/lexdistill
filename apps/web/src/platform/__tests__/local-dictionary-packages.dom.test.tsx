@@ -26,6 +26,7 @@ it('本机离线保存词典设置，校验回执、刷新查词并保持浏览�
   const installed = { ...manifest, installed: true, installedAt: '2026-01-01T00:00:00Z', entryCount: 0, enabled: false, priority: 999 };
   const available = { ...manifest, id: 'other', installed: false };
   let reply: unknown = { packages: [{ ...installed, enabled: undefined }] };
+  const custom: unknown[] = [];
   const lookups: unknown[] = [];
   const result = {
     language: 'en', query: 'read', kind: 'direct',
@@ -71,6 +72,8 @@ it('本机离线保存词典设置，校验回执、刷新查词并保持浏览�
       if (saved instanceof Error) throw saved;
       return saved;
     }
+    if (name === 'platform_pick_file') return '/fixtures/example.zip';
+    if (name === 'local_import_dictionary') { custom.push(args); return null; }
     if (name === 'local_dictionary_lookup') { lookups.push(args); return lookup; }
     if (name === 'local_dictionary_packages') { requests.push(args); return reply; }
     return false;
@@ -99,10 +102,10 @@ it('本机离线保存词典设置，校验回执、刷新查词并保持浏览�
       return Response.json({ id: installed.id, enabled: true, priority: installed.priority });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('词典包');
     await wait('词典包状态读取失败');
@@ -116,6 +119,25 @@ it('本机离线保存词典设置，校验回执、刷新查词并保持浏览�
     const panel = doc.querySelector('[aria-label="离线词典包"]')!;
     expect([...panel.querySelectorAll('button')].some(b => b.textContent === '安装')).toBe(true);
     expect(panel.textContent).toContain('自备 Yomitan');
+    const languages = panel.querySelector('[aria-label="自备词典语种"]')!;
+    const choices = [...languages.querySelectorAll('button')];
+    expect(choices.map(b => b.textContent)).toEqual(['英语', '日语', '韩语']);
+    const selected = () => choices.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
+    expect(selected()).toEqual(['英语']);
+    await act(async () => {
+      choices[0]!.focus();
+      choices[0]!.dispatchEvent(new dom.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(doc.activeElement).toBe(choices[1]!);
+    await act(async () => choices[2]!.click());
+    await act(async () => choices[2]!.click());
+    expect(selected()).toEqual(['韩语']);
+    const install = panel.querySelector<HTMLButtonElement>('button[aria-label="选择自备词典 zip 安装"]')!;
+    expect(install.disabled).toBe(true);
+    await act(async () => panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => install.click());
+    await wait('自备词典安装回执与请求不符');
+    expect(custom).toEqual([{ language: 'ko', source: { filePath: '/fixtures/example.zip' } }]);
     expect(panel.querySelector<HTMLButtonElement>('button[aria-label="优先查词排序"]')?.disabled).toBe(true);
     const filter = { queryKey: ['learner', 'dictionary', 'packages'] };
     for (const packages of [[], [installed, installed], [{ ...available, priority: 1 }],

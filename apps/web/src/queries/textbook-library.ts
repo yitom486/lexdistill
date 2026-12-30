@@ -9,7 +9,7 @@ import {
   readGatewayErrorDetails,
   readGatewayUserMessage,
 } from '../lib/gateway-error.js';
-import { gatewayShelfBook, readShelf, type ShelfBook, type ShelfView } from '../platform/textbook-shelf.js';
+import { gatewayShelfBook, readShelf, readShelfTitles, type ShelfBook, type ShelfView } from '../platform/textbook-shelf.js';
 import { convertAstToTextbookBook } from '../components/importer/textbook-converter.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 
@@ -19,6 +19,21 @@ import type { GeneratedQuestion } from '@lexdistill/protocol';
 import {
   type FileKind, localImportText, localImportBookFile, localImportDocumentPath, localImportWebArticle, localLessonQuiz, textbookRequest,
 } from '../platform/textbook-request.js';
+
+export function useLocalTextbookTitles(userId: string, language: TrackLanguage) {
+  return useQuery({
+    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, 'titles', language],
+    networkMode: 'always', retry: false, staleTime: 5 * 60_000,
+    queryFn: async () => {
+      if (!usesLocalReview(userId)) throw new Error('请先选择本地档案。');
+      try {
+        return readShelfTitles(await textbookRequest({ kind: 'shelfTitles', language }), language);
+      } catch {
+        throw new Error('暂时无法读取已保存教材。');
+      }
+    },
+  });
+}
 
 /** 同一档案的教材与公共课程跨语种共用列表，展示时按语种筛选。 */
 export function useTextbookShelfQuery(userId = DEFAULT_USER_ID, view: ShelfView = 'library') {

@@ -1,4 +1,4 @@
-//! Private line protocol with the bundled Gateway. Reject unsolicited options:
+//! Private line protocol with the native host. Reject unsolicited options:
 //! no program, filesystem paths, credential overrides or command lines on this wire.
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ const MAX_LINE: u64 = 9 * 1024 * 1024;
 #[derive(Deserialize)]
 pub struct Frame {
     pub id: u64,
+    pub traceparent: Option<String>,
     #[serde(flatten)]
     pub command: Command,
 }
@@ -67,6 +68,8 @@ pub struct Open {
     #[serde(default)]
     pub require_image: bool,
     #[serde(default)]
+    pub text_only: bool,
+    #[serde(default)]
     pub ephemeral: bool,
 }
 
@@ -113,8 +116,16 @@ pub fn emit(value: Value) -> bool {
         && out.flush().is_ok()
 }
 pub fn reply(id: u64, result: Result<Value, ClientError>) -> bool {
-    match result {
-        Ok(value) => emit(json!({"id":id,"ok":true,"value":value})),
+    observed_reply(id, result, None)
+}
+
+pub fn observed_reply(
+    id: u64,
+    result: Result<Value, ClientError>,
+    span: Option<crate::telemetry::Operation>,
+) -> bool {
+    let mut frame = match result {
+        Ok(value) => json!({"id":id,"ok":true,"value":value}),
         Err(err) => {
             let code = match err {
                 ClientError::Rpc(429) => "E_ACP_RATE_LIMIT",
@@ -137,7 +148,13 @@ pub fn reply(id: u64, result: Result<Value, ClientError>) -> bool {
                 | ClientError::UnconfirmedBlock(_) => "E_ACP_INPUT",
                 _ => "E_ACP_RUNTIME",
             };
-            emit(json!({"id":id,"ok":false,"code":code}))
+            json!({"id":id,"ok":false,"code":code})
         }
+    };
+    if let Some(record) =
+        span.and_then(|s| s.finish(frame["ok"] == false || frame["value"]["blocked"] == true))
+    {
+        frame["telemetry"] = record;
     }
+    emit(frame)
 }

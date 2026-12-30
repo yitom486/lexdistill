@@ -1,11 +1,12 @@
 use super::audio::{synthesize, Tts};
 use super::{read_settings, Connect, OWNER, UNREACHABLE};
-use crate::{gateway_db_path, local_review::catalog, GatewayPort, GatewaySidecar};
+use crate::learning_db_path;
+use lexdistill_runtime::catalog;
 use lexdistill_storage::desktop::card_formats::anki::Note;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -31,19 +32,9 @@ pub struct Receipt {
     pub(super) tts_warning: Option<String>,
 }
 
-fn speech_port(app: &AppHandle) -> Option<u16> {
-    let sidecar = app.try_state::<GatewaySidecar>()?;
-    let mut child = sidecar.child.lock().ok()?;
-    if child.as_mut()?.try_wait().ok()?.is_some() {
-        return None;
-    }
-    app.try_state::<GatewayPort>()?.0
-}
-
 #[tauri::command]
 pub async fn local_push_anki(app: AppHandle, request: Push) -> Result<Receipt, String> {
-    let port = request.tts.as_ref().and_then(|_| speech_port(&app));
-    push(gateway_db_path(&app)?, request, port).await
+    push(learning_db_path(&app)?, request, None).await
 }
 
 const BAD_REPLY: &str = "Anki 返回的数据不完整，请检查插件版本。";

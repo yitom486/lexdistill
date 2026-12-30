@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, domAnimation, LazyMotion, m as motion } from 'framer-motion';
 import { Flame } from 'lucide-react';
 import { sound } from '../utils/audio.js';
 import type { AiTutorContext } from './AiTutorDrawer.js';
@@ -74,30 +74,32 @@ function Mistakes({ onOpenTutor, offlineLanguage }: MistakeSprintWorkbenchProps)
       ) : (
         <>
         {mistakesQuery.isError && <p role="alert" className="text-xs text-ink-ghost">更新错题本失败，当前练习和已读取内容仍保留。<Button type="button" size="sm" variant="outline" onClick={() => void mistakesQuery.refetch()}>重新读取</Button></p>}
-        <AnimatePresence mode="wait">
-          {sprint.isSprintActive && sprint.activeSprintItem ? (
-            <SprintRunner key="sprint" sprint={sprint} onOpenTutor={onOpenTutor} />
-          ) : !sprint.isSprintActive ? (
-            <motion.div key="list">
-              <MistakeList
-                mistakes={mistakes}
-                unresolvedCount={unresolvedMistakes.length}
-                resolvedCount={resolvedMistakes.length}
-                filterState={filterState}
-                onFilterChange={(v) => {
-                  sound.playClick();
-                  setFilterState(v);
-                }}
-                selectedTag={selectedTag}
-                onSelectTag={(tag) => {
-                  sound.playClick();
-                  setSelectedTag(tag);
-                }}
-                onOpenTutor={onOpenTutor}
-              />
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
+        <LazyMotion features={domAnimation}>
+          <AnimatePresence mode="wait">
+            {sprint.isSprintActive && sprint.activeSprintItem ? (
+              <SprintRunner key="sprint" sprint={sprint} onOpenTutor={onOpenTutor} />
+            ) : !sprint.isSprintActive ? (
+              <motion.div key="list">
+                <MistakeList
+                  mistakes={mistakes}
+                  unresolvedCount={unresolvedMistakes.length}
+                  resolvedCount={resolvedMistakes.length}
+                  filterState={filterState}
+                  onFilterChange={(v) => {
+                    sound.playClick();
+                    setFilterState(v);
+                  }}
+                  selectedTag={selectedTag}
+                  onSelectTag={(tag) => {
+                    sound.playClick();
+                    setSelectedTag(tag);
+                  }}
+                  onOpenTutor={onOpenTutor}
+                />
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </LazyMotion>
         </>
       )}
     </div>

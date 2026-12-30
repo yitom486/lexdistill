@@ -1,13 +1,12 @@
+mod common;
+use common::{NOW, OWNER};
 use lexdistill_storage::desktop::{
-    catalog::{Catalog, PrepareError},
+    catalog::PrepareError,
     textbooks::{Request, TextImport},
 };
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{fs, process::Command, sync::Barrier};
-
-const OWNER: &str = "student_web_01";
+use std::{fs, sync::Barrier};
 
 fn selected(path: &std::path::Path) -> Result<TextImport, PrepareError> {
     TextImport::from_file(path, "3577b521-32ba-444b-9dfc-f2620964be86".to_owned())
@@ -58,9 +57,9 @@ fn only_bounded_utf8_text_files_are_accepted() {
 }
 
 #[test]
-#[ignore = "compares native file import and paste with the real catalog and rollback"]
 fn file_and_paste_share_one_completed_import() {
-    let (dir, catalog, _) = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = common::store(&dir.path().join("initial.db"));
     let path = dir.path().join("initial.db");
     let db = Connection::open(&path).unwrap();
     let file = dir.path().join("会話.MarKDown");
@@ -98,107 +97,13 @@ fn file_and_paste_share_one_completed_import() {
     assert_eq!(db.query_row("SELECT count(*) FROM document_imports WHERE filename='会話.MarKDown' AND status='done'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
 }
 
-const NOW: i64 = 1798300800000;
-fn fixture() -> (tempfile::TempDir, Catalog, Vec<Value>) {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("catalog.json");
-    for (script, dest) in [
-        (
-            "../../apps/desktop/scripts/review-catalog.ts",
-            file.as_path(),
-        ),
-        ("tests/text_import.ts", dir.path()),
-    ] {
-        assert!(
-            Command::new("bun")
-                .arg(script)
-                .arg(dest)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-    let cases = serde_json::from_slice(&fs::read(dir.path().join("cases.json")).unwrap()).unwrap();
-    (
-        dir,
-        Catalog::decode(&fs::read(file).unwrap()).unwrap(),
-        cases,
-    )
-}
-
 #[test]
-#[ignore = "compares pasted lessons, offsets, metadata and task records to Gateway imports"]
-fn text_import_parity() {
-    let (dir, catalog, cases) = fixture();
-    let path = dir.path().join("initial.db");
-    let db = Connection::open(&path).unwrap();
-    for case in cases {
-        let input = serde_json::from_value(case["input"].clone()).unwrap();
-        let r = catalog.import_text(&path, OWNER, input, NOW).unwrap();
-        let id = r["documentId"].as_str().unwrap();
-        let summary = &case["summary"];
-        assert_eq!(r["requestId"], case["input"]["requestId"]);
-        assert_eq!(r["lessons"], case["lessons"]);
-        assert_eq!(r["title"], summary["title"]);
-        assert_eq!(r["language"], summary["language"]);
-        let raw=db.query_row("SELECT ast_json FROM documents WHERE id=? AND user_id=? AND source_kind='user_import' AND title=? AND language=? AND content=? AND source_publisher=?",params![id,OWNER,summary["title"].as_str(),summary["language"].as_str(),summary["content"].as_str(),summary["source_publisher"].as_str()],|row|row.get::<_,String>(0)).unwrap();
-        let ast: Value = serde_json::from_str(&raw).unwrap();
-        let mut expected = case["ast"].clone();
-        expected["id"] = ast["id"].clone();
-        expected["publisher"] = summary["source_publisher"].clone();
-        for (i, lesson) in expected["lessons"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .enumerate()
-        {
-            lesson["id"] = json!(format!("{}-l{}", ast["id"].as_str().unwrap(), i + 1));
-        }
-        assert_eq!(ast, expected);
-        let chapter = catalog
-            .textbook_read(
-                &path,
-                OWNER,
-                Request::Chapter {
-                    document_id: id.into(),
-                    node_id: ast["lessons"][0]["id"].as_str().unwrap().into(),
-                },
-                NOW,
-            )
-            .unwrap();
-        assert_eq!(chapter["document"]["ast"], expected);
-        let task=db.query_row("SELECT source_kind,filename,status,lessons FROM document_imports WHERE document_id=? AND user_id=? AND id=? AND error IS NULL",params![id,OWNER,r["taskId"].as_str()],|row|Ok(json!({"source_kind":row.get::<_,String>(0)?,"filename":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"lessons":row.get::<_,i64>(3)?}))).unwrap();
-        assert_eq!(task, case["task"]);
-        let mut st=db.prepare("SELECT ord,kind,text,start_offset,end_offset,hash FROM content_segments WHERE document_id=? AND lesson_id='' ORDER BY ord").unwrap();
-        let segments:Vec<Value>=st.query_map([id],|row|{
-    let i=row.get::<_,i64>(0)?;
-    let text=row.get::<_,String>(2)?;
-    assert_eq!(row.get::<_,String>(5)?,format!("{:x}",Sha256::digest(format!("v1|{id}||{i}|{text}"))));
-    Ok(json!({"ord":i,"kind":row.get::<_,String>(1)?,"text":text,"start_offset":row.get::<_,i64>(3)?,"end_offset":row.get::<_,i64>(4)?}))
-  }).unwrap().map(Result::unwrap).collect();
-        assert_eq!(json!(segments), case["segments"]);
-        let books = catalog
-            .textbook_read(&path, OWNER, Request::Books, NOW)
-            .unwrap();
-        let book = books
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|b| b["id"] == id)
-            .unwrap();
-        assert_eq!(book["textImport"]["taskId"], r["taskId"]);
-        assert_eq!(book["textImport"]["lessons"], case["lessons"]);
-        assert_eq!(book["textImport"]["filename"], case["input"]["filename"]);
-    }
-}
-
-#[test]
-#[ignore = "checks atomicity, retries and boundaries with real import tables"]
 fn text_import_retry() {
-    let (dir, catalog, cases) = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = common::store(&dir.path().join("initial.db"));
     let path = dir.path().join("initial.db");
     let db = Connection::open(&path).unwrap();
-    let input = &cases[0]["input"];
+    let input = &json!({"requestId":"3577b521-32ba-444b-9dfc-f2620964be86","filename":"Lesson.md","text":"We walk to school."});
     let save = |v: &Value| {
         catalog.import_text(
             &path,

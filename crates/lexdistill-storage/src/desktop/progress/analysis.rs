@@ -1,5 +1,5 @@
 //! Passive reports use one UTC instant and one SQLite snapshot, with no model or card seeding.
-use super::{DailyTask, Error, Language, timestamp, with_activity, with_profile};
+use super::{Catalog, DailyTask, Error, Language, PrepareError, timestamp, with_activity};
 use crate::desktop::{
     due::{self, MissingDate},
     skills,
@@ -115,25 +115,34 @@ fn suggestions(radar: &skills::Radar, day: &DailyTask, due: u32, mistakes: u32) 
     items
 }
 
-pub fn analysis(path: &Path, user: &str, language: Language, ms: i64) -> Result<Report, Error> {
-    let generated_at = timestamp(ms)?;
-    with_profile(path, user, Some(language), ms, |tx, profile, date| {
-        let day = with_activity(tx, profile, date)?.daily_task;
-        let radar = skills::read_in(tx, user, language)?;
-        let (due, mistakes) = counts(tx, user, language, &generated_at)?;
-        let suggestions = suggestions(&radar, &day, due, mistakes);
-        let summary = suggestions
-            .first()
-            .map(Suggestion::title)
-            .unwrap_or("暂无紧急任务，可探索新内容或查词学新词。")
-            .to_owned();
-        Ok(Report {
-            user_id: user.into(),
-            language,
-            source: "local-rules",
-            suggestions,
-            summary,
-            generated_at,
+impl Catalog {
+    pub fn learning_analysis(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        ms: i64,
+    ) -> Result<Report, PrepareError> {
+        self.ensure_exists(path, user, ms)?;
+        self.with_profile(path, user, Some(language), ms, |tx, profile, date| {
+            let generated_at = timestamp(ms)?;
+            let day = with_activity(tx, profile, date)?.daily_task;
+            let radar = skills::read_in(tx, user, language)?;
+            let (due, mistakes) = counts(tx, user, language, &generated_at)?;
+            let suggestions = suggestions(&radar, &day, due, mistakes);
+            let summary = suggestions
+                .first()
+                .map(Suggestion::title)
+                .unwrap_or("暂无紧急任务，可探索新内容或查词学新词。")
+                .to_owned();
+            Ok(Report {
+                user_id: user.into(),
+                language,
+                source: "local-rules",
+                suggestions,
+                summary,
+                generated_at,
+            })
         })
-    })
+    }
 }

@@ -104,7 +104,13 @@ describe('matchTtsRequest', () => {
     expect(matchTtsRequest(baseRequest, { ...baseRequest, voice: '', voiceAuto: true, model: '', modelAuto: true })).toBe(false);
   });
 
-  it('ignores model drift for non-gemini providers', () => {
+  it('requires the same local model and endpoint for replay', () => {
+    const local = { ...baseRequest, provider: 'local', endpoint: 'http://localhost:8000' };
+    expect(matchTtsRequest(local, { ...local, model: 'another' })).toBe(false);
+    expect(matchTtsRequest(local, { ...local, endpoint: 'http://localhost:9000' })).toBe(false);
+  });
+
+  it('ignores model drift for Azure', () => {
     const azure = { ...baseRequest, provider: 'azure', model: '', modelAuto: true };
     expect(matchTtsRequest(azure, { ...azure, model: 'whatever' })).toBe(true);
   });

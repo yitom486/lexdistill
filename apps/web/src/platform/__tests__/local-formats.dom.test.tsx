@@ -71,10 +71,10 @@ it('模板工作台可离线保存、恢复和预览，拒绝损坏回执和跨�
       return Response.json({ formats: [builtin] });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('卡片模板');
     await see('模板列表读取失败');

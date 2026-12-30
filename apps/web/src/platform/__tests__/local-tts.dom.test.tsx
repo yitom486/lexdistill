@@ -3,7 +3,7 @@ import { expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, setupDom } from '../../components/toc/__tests__/dom-setup.js';
 
-it('桌面离线读取语音目录、重试和切换试音文案，只有主动合成走网关', async () => {
+it('桌面离线读取语音目录、重试和切换试音文案，本机合成与停止均走 Rust', async () => {
   if (process.env['LEX_TTS_CHILD'] !== '1') {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: { ...process.env, LEX_TTS_CHILD: '1' }, stdout: 'pipe', stderr: 'pipe',
@@ -23,8 +23,15 @@ it('桌面离线读取语音目录、重试和切换试音文案，只有主动�
   const calls: unknown[][] = [];
   const http: string[] = [];
   const bodies: unknown[] = [];
+  let hold = false;
+  let release: (() => void) | undefined;
   const invoke = async (cmd: string, args?: unknown) => {
     calls.push([cmd, args]);
+    if (cmd === 'local_stop_speech') { release?.(); return; }
+    if (cmd === 'local_synthesize_speech') {
+      if (hold) await new Promise<void>(resolve => { release = resolve; });
+      throw '语音测试已停止';
+    }
     if (cmd !== 'local_tts_defaults') throw new Error(cmd);
     return response;
   };
@@ -86,6 +93,50 @@ it('桌面离线读取语音目录、重试和切换试音文案，只有主动�
     expect(bodies[1]).toMatchObject({ provider: 'first', text: '아침' });
     expect(http).toEqual(['/api/tts-studio/tts/stream', '/api/tts-studio/tts/stream']);
     expect(calls.every(([cmd, args]) => cmd === 'local_tts_defaults' && args === undefined)).toBe(true);
+    const { default: LocalSpeech } = await import('../../components/review/LocalSpeech.js');
+    await act(async () => {
+      dom.root.render(<QueryClientProvider client={client}><LocalSpeech lang="KO" /></QueryClientProvider>);
+    });
+    await waitFor(() => has('使用本机语音服务'));
+    const activate = [...doc.querySelectorAll('button')].find(b => b.textContent === '使用本机语音服务');
+    await act(async () => activate!.click());
+    await act(async () => {
+      state.setLocalBaseUrl('http://127.0.0.1:8000/v1');
+      state.setVoiceId('anna');
+      state.setModelId('voice-1');
+      state.setProviderApiKey('azure','other-key');
+    });
+    await waitFor(() => has('试听内容'));
+    await speak();
+    expect(calls.at(-1)).toEqual(['local_synthesize_speech', {
+      requestId: expect.any(String), request: { endpoint:'http://127.0.0.1:8000/v1',
+        model:'voice-1', voice:'anna', text:'아침', speed:state.rate, key:null },
+    }]);
+    expect(http).toHaveLength(2);
+    await act(async () => {
+      state.setLocalVoice('KO', { modelId: 'korean', voiceId: 'min' });
+      state.setLocalVoice('JA', { modelId: 'japanese', voiceId: 'haru' });
+    });
+    for (const [lang, model, voice] of [['KO', 'korean', 'min'], ['JA', 'japanese', 'haru'], ['EN', 'voice-1', 'anna']] as const) {
+      await act(async () => state.speak('Test', { lang, purpose: 'preview' }));
+      expect(calls.at(-1)).toMatchObject(['local_synthesize_speech', { request: { model, voice } }]);
+    }
+    const before = calls.length;
+    await act(async () => state.setLocalVoice('KO', { modelId: 'korean', voiceId: '' }));
+    await speak();
+    expect(calls.length).toBe(before);
+    await act(async () => state.setLocalVoice('KO', null));
+    await speak();
+    expect(calls.at(-1)).toMatchObject(['local_synthesize_speech', { request: { model: 'voice-1', voice: 'anna' } }]);
+    hold = true;
+    let pending: Promise<void> | undefined;
+    await act(async () => { pending = state.speak('取消测试', { lang: 'KO', purpose: 'preview' }); });
+    await waitFor(() => !!release);
+    const issued = calls.at(-1)?.[1] as { requestId: string };
+    await act(async () => { state.stop(); await pending; });
+    expect(calls.at(-1)).toEqual(['local_stop_speech', { requestId:issued.requestId }]);
+    expect(useTtsStore.getState().isSpeaking).toBe(false);
+    expect(http).toHaveLength(2);
   } finally {
     dom.teardown();
     client.clear();

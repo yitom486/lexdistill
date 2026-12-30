@@ -1,5 +1,52 @@
+import { rowStr, rowNum } from './row-fields.js';
 import type { StudyCardItem } from '../models/learning.js';
 import type { CardSourceEntry } from '@lexdistill/flashcards/render';
+
+function isRow(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function studyCardFromRow(c: Record<string, unknown>): StudyCardItem {
+  const fsrs = isRow(c.fsrs) ? c.fsrs : {};
+  const first = Array.isArray(c.examples) ? c.examples[0] : undefined;
+  const example = isRow(first) ? first : {};
+  const fsrsState = rowStr(fsrs, 'state');
+  return {
+    id: rowStr(c, 'id'),
+    type: c.type === 'GRAMMAR'
+      ? 'GRAMMAR'
+      : c.type === 'CONFUSION_PAIR'
+        ? 'CONFUSION'
+        : c.type === 'SENTENCE'
+          ? 'SENTENCE'
+          : 'VOCAB',
+    frontWord: rowStr(c, 'front'),
+    reading: rowStr(c, 'phonetic'),
+    tag: Array.isArray(c.tags) && typeof c.tags[0] === 'string' && c.tags[0] ? c.tags[0] : '核心词汇',
+    pos: rowStr(c, 'partOfSpeech', '词汇'),
+    backMeaning: rowStr(c, 'back'),
+    exampleJp: rowStr(example, 'text'),
+    exampleHighlight: rowStr(c, 'exampleHighlight') || rowStr(c, 'front'),
+    exampleZh: rowStr(example, 'translation'),
+    stability: rowNum(fsrs, 'stability', 1.0),
+    reps: rowNum(fsrs, 'reps', 0),
+    difficulty: rowNum(fsrs, 'difficulty', 5.0),
+    lapses: rowNum(fsrs, 'lapses', 0),
+    state:
+      fsrsState === 'LEARNING' ||
+      fsrsState === 'REVIEW' ||
+      fsrsState === 'RELEARNING'
+        ? fsrsState
+        : 'NEW',
+    ...(rowStr(fsrs, 'lastReviewedAt')
+      ? { lastReviewedAt: rowStr(fsrs, 'lastReviewedAt') }
+      : {}),
+    ...(rowStr(fsrs, 'dueAt') ? { dueAt: rowStr(fsrs, 'dueAt') } : {}),
+    ...(rowStr(c, 'studiedAt') ? { studiedAt: rowStr(c, 'studiedAt') } : {}),
+    ...(rowStr(c, 'sourceEntryId') ? { sourceEntryId: rowStr(c, 'sourceEntryId') } : {}),
+    ...(rowStr(c, 'vocabularyId') ? { vocabularyId: rowStr(c, 'vocabularyId') } : {}),
+  };
+}
 
 /**
  * 复习卡 → 模板条目映射（纯函数，可单测）。

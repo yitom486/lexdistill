@@ -13,6 +13,7 @@ type Gateway = ReturnType<typeof useAgentGateway>;
 type QueryClient = ReturnType<typeof useQueryClient>;
 
 export interface QueueDrainDeps {
+  canStartQueued: () => boolean;
   turnEpochRef: React.MutableRefObject<number>;
   runningRef: React.MutableRefObject<boolean>;
   queueTimerRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>;
@@ -45,6 +46,7 @@ function friendlyQueueError(err: unknown): string {
  */
 export function useQueueDrain(deps: QueueDrainDeps) {
   const {
+    canStartQueued,
     turnEpochRef,
     runningRef,
     queueTimerRef,
@@ -63,7 +65,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
 
   const startQueuedTurn = useCallback(
     (queuedSubmissionId?: string, threadId = coachThreadId) => {
-      if (!gateway.isConnected || !threadId) return;
+      if (!gateway.isConnected || !threadId || !canStartQueued() || runningRef.current) return;
       if (queueDrainRef.current) return;
       queueDrainRef.current = true;
       sound.playClick();
@@ -125,7 +127,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
           })
         );
         setBusy(false);
-        if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
+        if (!data.recovered && data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
           queueTimerRef.current = setTimeout(() => {
             queueTimerRef.current = null;
             if (turnEpochRef.current === finishedEpoch) startQueuedTurn(undefined, data.threadId ?? threadId);
@@ -194,6 +196,7 @@ export function useQueueDrain(deps: QueueDrainDeps) {
       }
     },
     [
+      canStartQueued,
       gateway,
       queueDrainRef,
       setMessages,

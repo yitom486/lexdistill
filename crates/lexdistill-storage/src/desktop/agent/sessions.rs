@@ -34,12 +34,6 @@ enum Role {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Item {
-    id: String,
-    message: String,
-}
-#[derive(Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -56,19 +50,19 @@ pub enum Command {
     },
     Archive,
     Queue {
-        items: Vec<Item>,
+        ids: Vec<String>,
         limit: usize,
     },
     Enqueue {
-        size: usize,
+        ids: Vec<String>,
         message: String,
     },
     Remove {
-        items: Vec<Item>,
+        ids: Vec<String>,
         queued_id: String,
     },
     Select {
-        items: Vec<Item>,
+        ids: Vec<String>,
         queued_id: Option<String>,
     },
 }
@@ -137,31 +131,34 @@ fn clip(s: &str, max: usize) -> Result<String, Error> {
     Ok(text.into())
 }
 
-fn queue(items: &[Item]) -> Result<(), Error> {
-    let mut ids = HashSet::new();
-    if items.len() > 20
-        || items.iter().any(|i| {
-            i.id.is_empty()
-                || !ids.insert(&i.id)
-                || i.message.trim().is_empty()
-                || i.message.encode_utf16().count() > 4001
-        })
+// Queue contents stay in the live session. The scheduler only needs the order
+// and identity of pending submissions. New messages are normalized exactly once.
+const MAX_QUEUE: usize = 20;
+
+fn queue(ids: &[String]) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    if ids.len() > MAX_QUEUE
+        || ids
+            .iter()
+            .any(|id| id.trim().is_empty() || id.len() > 255 || !seen.insert(id))
     {
         return Err(Error::Invalid);
     }
     Ok(())
 }
 
-fn choose(items: Vec<Item>, id: Option<String>, kind: &str) -> Result<Value, Error> {
-    queue(&items)?;
-    let found = items
-        .into_iter()
-        .find(|i| id.as_ref().is_none_or(|v| v == &i.id))
+fn choose(ids: Vec<String>, requested: Option<String>, kind: &str) -> Result<Value, Error> {
+    queue(&ids)?;
+    let (index, id) = ids
+        .iter()
+        .enumerate()
+        .find(|(_, id)| requested.as_ref().is_none_or(|wanted| wanted == *id))
         .ok_or(Error::Stale)?;
-    Ok(json!({"kind":kind,"id":found.id,"text":found.message}))
+    Ok(json!({"kind":kind,"id":id,"index":index}))
 }
+
 impl Scope {
-    pub(super) fn decide(self, owner: &str, cmd: Command) -> Result<Value, Error> {
+    pub(super) fn decide(self, owner: &str, cmd: Command, now: i64) -> Result<Value, Error> {
         if !visible(&self.id, &self.user_id, &self.lane, self.archived, owner) {
             return Err(Error::NotFound);
         }
@@ -187,24 +184,26 @@ impl Scope {
             }
             Command::Rename { title } => json!({"kind":"rename","name":clip(&title,512)?}),
             Command::Archive => json!({"kind":"archive"}),
-            Command::Enqueue { size, message } => {
-                if size >= 20 {
+            Command::Enqueue { ids, message } => {
+                queue(&ids)?;
+                if ids.len() == MAX_QUEUE {
                     json!({"kind":"enqueue","full":true})
                 } else {
-                    json!({"kind":"enqueue","text":clip(&message,4000)?})
+                    let text = clip(&message, 4000)?;
+                    let id = format!("q_{:032x}", fastrand::u128(..));
+                    if ids.contains(&id) || now < 0 {
+                        return Err(Error::Invalid);
+                    }
+                    json!({"kind":"enqueue","id":id,"text":text,"createdAt":now})
                 }
             }
-            Command::Queue { items, limit } => {
-                queue(&items)?;
-                let out = items
-                    .into_iter()
-                    .take(limit)
-                    .map(|i| json!({"id":i.id,"text":i.message,"clientUserMessageId":""}))
-                    .collect::<Vec<_>>();
-                json!({"kind":"queue","items":out})
+            Command::Queue { mut ids, limit } => {
+                queue(&ids)?;
+                ids.truncate(limit);
+                json!({"kind":"queue","ids":ids})
             }
-            Command::Select { items, queued_id } => choose(items, queued_id, "select")?,
-            Command::Remove { items, queued_id } => choose(items, Some(queued_id), "remove")?,
+            Command::Select { ids, queued_id } => choose(ids, queued_id, "select")?,
+            Command::Remove { ids, queued_id } => choose(ids, Some(queued_id), "remove")?,
         };
         Ok(json!({"sessionId":self.id,"updatedAt":self.updated_at,"result":result}))
     }
@@ -220,17 +219,43 @@ mod tests {
                 json!({"id":"t","userId":"me","lane":"coach","archived":false,"updatedAt":42}),
             )
             .unwrap();
-            s.decide(owner, serde_json::from_value(command).unwrap())
+            s.decide(owner, serde_json::from_value(command).unwrap(), 123)
         };
         assert!(req("other", json!({"kind":"archive"})).is_err());
-        let items = json!([{"id":"a","message":"first"},{"id":"b","message":"next"}]);
-        let select = |id: &str| req("me", json!({"kind":"select","queuedId":id,"items":items}));
-        assert!(select("lost").is_err());
-        assert_eq!(select("b").unwrap()["result"]["text"], "next");
+        let ids = json!(["a", "b"]);
+        let select = |id: &str| req("me", json!({"kind":"select","queuedId":id,"ids":ids}));
+        assert!(matches!(select("lost"), Err(Error::Stale)));
+        assert_eq!(
+            select("b").unwrap()["result"],
+            json!({"kind":"select","index":1,"id":"b"})
+        );
+        assert_eq!(
+            req("me", json!({"kind":"select","ids":ids})).unwrap()["result"]["id"],
+            "a"
+        );
+        assert!(
+            req(
+                "me",
+                json!({"kind":"remove","ids":["a","a"],"queuedId":"a"})
+            )
+            .is_err()
+        );
+        assert_eq!(
+            req("me", json!({"kind":"queue","ids":ids,"limit":1})).unwrap()["result"]["ids"],
+            json!(["a"])
+        );
+        let entry = req(
+            "me",
+            json!({"kind":"enqueue","ids":ids,"message":" hello "}),
+        )
+        .unwrap();
+        assert_eq!(entry["result"]["text"], "hello");
+        assert_eq!(entry["result"]["createdAt"], 123);
+        assert!(entry["result"]["id"].as_str().unwrap().starts_with("q_"));
         assert_eq!(clip("ab👍c", 3).unwrap(), "ab…");
         assert_eq!(clip("ab👍", 4).unwrap(), "ab👍");
         assert_eq!(
-            req("me", json!({"kind":"enqueue","size":20,"message":"more"})).unwrap()["result"]["full"],
+            req("me", json!({"kind":"enqueue","ids":(0..20).map(|n|n.to_string()).collect::<Vec<_>>(),"message":"more"})).unwrap()["result"]["full"],
             true
         );
     }

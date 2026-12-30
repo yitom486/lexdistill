@@ -69,6 +69,10 @@ export interface PreferencesState {
   autoUpdate: boolean;
   setAutoUpdate: (enabled: boolean) => void;
   theme: 'light' | 'dark';
+  palette: StudyPalette;
+  setPalette: (palette: StudyPalette) => void;
+  compactNavigation: boolean;
+  toggleNavigation: () => void;
   furiganaEnabled: boolean;
   maskTextEnabled: boolean;
   sidebarCollapsed: boolean;
@@ -200,6 +204,13 @@ export function canAnimateThemeSwitch(
   }
 }
 
+export const studyPalettes = ['forest', 'ocean', 'iris', 'clay'] as const;
+export type StudyPalette = typeof studyPalettes[number];
+
+function applyPalette(palette: StudyPalette) {
+  if (typeof document !== 'undefined') document.documentElement.dataset.palette = palette;
+}
+
 export const applyThemeToDom = (theme: 'light' | 'dark') => {
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
@@ -282,6 +293,16 @@ export const usePreferencesStore = create<PreferencesState>()(
       autoUpdate: true,
       setAutoUpdate: (autoUpdate) => set({ autoUpdate }),
       theme: 'light',
+      palette: 'forest',
+      compactNavigation: false,
+      toggleNavigation: () => set(state => ({ compactNavigation: !state.compactNavigation })),
+      setPalette: palette => {
+        if (palette === get().palette) return;
+        runThemeTransition(() => {
+          applyPalette(palette);
+          set({ palette });
+        });
+      },
       furiganaEnabled: true,
       maskTextEnabled: false,
       sidebarCollapsed: false,
@@ -471,6 +492,8 @@ export const usePreferencesStore = create<PreferencesState>()(
         }
         return {
           ...merged,
+          palette: studyPalettes.includes(merged.palette) ? merged.palette : 'forest',
+          compactNavigation: merged.compactNavigation === true,
           autoUpdate: merged.autoUpdate === true,
           agentRuntimeId: typeof merged.agentRuntimeId === 'string' && merged.agentRuntimeId
             ? normalizeAgentRuntimeId(merged.agentRuntimeId)
@@ -489,6 +512,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       onRehydrateStorage: () => (state) => {
         if (state?.theme) {
           applyThemeToDom(state.theme);
+          applyPalette(state.palette);
         }
       },
     }

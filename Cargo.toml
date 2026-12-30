@@ -1,5 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/lexdistill-core", "crates/lexdistill-storage", "crates/lexdistill-agent"]
+members = [
+    "crates/lexdistill-core",
+    "crates/lexdistill-storage",
+    "crates/lexdistill-agent",
+    "crates/lexdistill-runtime",
+]
 # The desktop and mobile shells keep independent release profiles and lockfiles.
 exclude = ["apps/desktop/src-tauri", "apps/mobile/src-tauri"]

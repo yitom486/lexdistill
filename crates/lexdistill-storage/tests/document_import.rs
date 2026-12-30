@@ -1,18 +1,135 @@
 #![cfg(feature = "documents")]
-use lexdistill_storage::desktop::{
-    catalog::Catalog,
-    textbooks::{DocumentImport, Request},
-};
+mod common;
+use common::{NOW, OWNER};
+use lexdistill_storage::desktop::textbooks::{DocumentImport, Request};
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
-const OWNER: &str = "student_web_01";
-const NOW: i64 = 1798300800000;
 const REQUEST: &str = "3577b521-32ba-444b-9dfc-f2620964be86";
 const RETRY: &str = "fcfbc82a-5b00-4ea1-a94f-608c889bcc8d";
 const WEB: &str = "a304265e-cae8-4070-82bd-251793323a17";
 const R0: usize = 78 + 4 * 8;
+
+fn write_pdf(path: &Path, texts: &[&str]) {
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut doc = Document::with_version("1.5");
+    let pages = doc.new_object_id();
+    let font=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
+    let mut kids = Vec::new();
+    for text in texts {
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            format!("BT /F1 12 Tf 30 100 Td ({text}) Tj ET").into_bytes(),
+        ));
+        let page=doc.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"Contents"=>content,"MediaBox"=>vec![0.into(),0.into(),300.into(),200.into()],"Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font}}});
+        kids.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        pages,
+        dictionary! {"Type"=>"Pages","Count"=>kids.len() as i64,"Kids"=>kids}.into(),
+    );
+    let root = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+    doc.trailer.set("Root", root);
+    doc.save(path).unwrap();
+}
+
+#[test]
+fn reviewed_scan_keeps_original_page_numbers_and_rejects_partial_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let catalog = common::store(&path);
+    let review = |id: &str, text: &str| {
+        DocumentImport::reviewed_scan(
+            "Reading.pdf",
+            id.into(),
+            8,
+            9,
+            vec!["First we read the image.".into(), text.into()],
+        )
+    };
+    assert!(review(REQUEST, "").is_err());
+    assert!(review(REQUEST, "123").is_err());
+    assert!(
+        DocumentImport::reviewed_scan(
+            "Reading.pdf",
+            REQUEST.into(),
+            8,
+            9,
+            vec!["Missing page".into()]
+        )
+        .is_err()
+    );
+    let save = |id| {
+        catalog
+            .import_document(&path, OWNER, review(id, "Then we say hello.").unwrap(), NOW)
+            .unwrap()
+    };
+    let receipt = save(REQUEST);
+    assert_eq!(receipt["taskId"], save(RETRY)["taskId"]);
+    let books = catalog
+        .textbook_read(&path, OWNER, Request::Books, NOW)
+        .unwrap();
+    let book = books
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == receipt["documentId"])
+        .unwrap();
+    assert_eq!(book["textImport"]["kind"], "pdfscan");
+    assert_eq!(book["ast"]["lessons"][0]["title"], "第 8 页");
+    assert_eq!(book["ast"]["lessons"][1]["title"], "第 9 页");
+}
+
+#[test]
+fn pdf_pages_are_ordered_atomic_and_repeatable() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Class.PdF");
+    let db = dir.path().join("store.db");
+    let catalog = common::store(&db);
+    let read =
+        |id: &str| DocumentImport::from_pdf_file(&file, id.into(), DocumentImport::extract_pdf);
+    let books = || {
+        catalog
+            .textbook_read(&db, OWNER, Request::Books, NOW)
+            .unwrap()
+    };
+    let before = books();
+    for bad in [b"not a pdf".as_slice(), b"%PDF-1.5\n%%EOF\n"] {
+        fs::write(&file, bad).unwrap();
+        assert!(read(REQUEST).is_err());
+    }
+    write_pdf(&file, &["We go to school.", ""]);
+    assert!(read(REQUEST).is_err());
+    write_pdf(&file, &["Hello."; 65]);
+    assert!(read(REQUEST).is_err());
+    assert_eq!(books(), before);
+    write_pdf(&file, &["First we walk together.", "Then we read a book."]);
+    let save = |id| {
+        catalog
+            .import_document(&db, OWNER, read(id).unwrap(), NOW)
+            .unwrap()
+    };
+    let first = save(REQUEST);
+    assert_eq!(first["lessons"], 2);
+    assert_eq!(first["language"], "en");
+    assert_eq!(first["taskId"], save(RETRY)["taskId"]);
+    let after = books();
+    assert_eq!(
+        after.as_array().unwrap().len(),
+        before.as_array().unwrap().len() + 1
+    );
+    let book = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == first["documentId"])
+        .unwrap();
+    assert_eq!(book["textImport"]["kind"], "pdftext");
+    let lessons = &book["ast"]["lessons"];
+    assert!(lessons[0].to_string().contains("First we walk"));
+    assert!(lessons[1].to_string().contains("Then we read"));
+}
 
 // Two text records, split inside a multibyte character, then an unrelated record.
 fn mobi(body: &[u8], legacy: bool) -> Vec<u8> {
@@ -138,7 +255,6 @@ fn webpages_require_real_content() {
 }
 
 #[test]
-#[ignore = "real SQLite transaction and controlled Gateway comparison"]
 fn import_paths_mobi_and_article() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
@@ -149,28 +265,8 @@ fn import_paths_mobi_and_article() {
     let html = format!(
         "<html><head><title>Walks</title></head><body><nav>Skip menu</nav><article><p>{paragraph}</p></article><script>filtered()</script></body></html>"
     );
-    fs::write(dir.join("article.html"), &html).unwrap();
-    let meta = dir.join("catalog.json");
-    for (script, arg) in [
-        (
-            "../../apps/desktop/scripts/review-catalog.ts",
-            meta.as_path(),
-        ),
-        ("tests/document_import_reference.ts", dir),
-    ] {
-        assert!(
-            Command::new("bun")
-                .arg(script)
-                .arg(arg)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-    let reference: Value =
-        serde_json::from_slice(&fs::read(dir.join("reference.json")).unwrap()).unwrap();
-    let catalog = Catalog::decode(&fs::read(meta).unwrap()).unwrap();
     let path = dir.join("initial.db");
+    let catalog = common::store(&path);
     let db = Connection::open(&path).unwrap();
     let save = |book| catalog.import_document(&path, OWNER, book, NOW);
     let books = || {
@@ -205,15 +301,9 @@ fn import_paths_mobi_and_article() {
     assert_eq!(r["lessons"], 2);
     let book = read(&r);
     assert_eq!(book["textImport"]["kind"], "mobi");
-    assert_eq!(book["ast"]["publisher"], reference["publisher"]);
-    for i in 0..2 {
-        let lesson = &book["ast"]["lessons"][i];
-        assert_eq!(
-            lesson["dialogues"],
-            reference["book"]["lessons"][i]["dialogues"]
-        );
-        assert_eq!(lesson["title"], reference["book"]["lessons"][i]["title"]);
-    }
+    assert_eq!(book["ast"]["publisher"], "MOBI导入（自有资料）");
+    assert_eq!(book["ast"]["lessons"][0]["title"], "第一課");
+    assert_eq!(book["ast"]["lessons"][1]["title"], "第二課");
     let summary = |r: &Value| {
         db.query_row(
             "SELECT content FROM documents WHERE id=? AND user_id=?",
@@ -222,7 +312,7 @@ fn import_paths_mobi_and_article() {
         )
         .unwrap()
     };
-    assert_eq!(summary(&r), reference["content"]);
+    assert!(summary(&r).contains("いらっしゃい。"));
     let once = totals();
     fs::write(&file, mobi(body.as_bytes(), false)).unwrap();
     assert_eq!(save(pick(&file, RETRY)).unwrap()["taskId"], r["taskId"]);
@@ -244,7 +334,8 @@ fn import_paths_mobi_and_article() {
     let article = save(web(WEB)).unwrap();
     assert_eq!(article["title"], "Walks");
     assert_eq!(article["filename"], "网页-93.184.216.34");
-    assert_eq!(summary(&article), reference["article"]["markdown"]);
+    assert!(summary(&article).contains(paragraph.trim()));
+    assert!(!summary(&article).contains("filtered()"));
     assert_eq!(read(&article)["textImport"]["kind"], "url");
     assert_eq!(save(web(REQUEST)).unwrap()["taskId"], article["taskId"]);
     let txt = dir.join("Short.md");

@@ -1,6 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
-import { useMotionPreference } from '../hooks/useMotionPreference.js';
 import {
   Play,
   Pause,
@@ -12,7 +10,6 @@ import {
 } from 'lucide-react';
 import { useTts } from '../hooks/useTts.js';
 import { sound, type SupportedLanguage } from '../utils/audio.js';
-import { readCssDurationSeconds } from '../lib/css-tokens.js';
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
 
@@ -64,11 +61,6 @@ export const UnifiedTtsPlayer: React.FC<UnifiedTtsPlayerProps> = ({
   gender,
 }) => {
   const { isSpeaking, currentText, rate, speak, stop, setRate } = useTts();
-  const waveBaseDuration = readCssDurationSeconds('--motion-wave-tts-base-duration');
-  const waveDurationStep = readCssDurationSeconds('--motion-wave-tts-step-duration');
-  // R10：减少动态效果时均衡器静止（播放态仍由图标/颜色表达）
-  const reduceMotion = useMotionPreference();
-
   // 当前实例是否正在发音
   const isCurrentPlaying = isSpeaking && currentText === text;
 
@@ -167,22 +159,14 @@ export const UnifiedTtsPlayer: React.FC<UnifiedTtsPlayerProps> = ({
       {/* 动态均衡器声波可视化 */}
       <div className="flex items-center justify-center gap-1.5 h-8 py-1">
         {[14, 26, 18, 30, 16, 22, 28, 15, 24, 12, 27, 17, 32, 19, 14].map((baseH, i) => (
-          <motion.div
+          <div
             key={i}
-            animate={{
-              height: reduceMotion ? 4 : isCurrentPlaying ? [baseH * 0.35, baseH * 1.25, baseH * 0.5] : 4,
-            }}
-            transition={
-              reduceMotion || !isCurrentPlaying
-                ? { duration: reduceMotion ? readCssDurationSeconds('--motion-reduced-duration') : waveBaseDuration }
-                : {
-                    repeat: Infinity,
-                    duration: waveBaseDuration + (i % 5) * waveDurationStep,
-                    ease: 'easeInOut',
-                  }
-            }
-            className={`w-1.5 rounded-full transition-colors ${
-              isCurrentPlaying ? 'bg-visual-tts-wave-active' : 'bg-visual-tts-wave-idle'
+            style={isCurrentPlaying ? {
+              '--wave-height': `${baseH}px`,
+              '--wave-step': i % 5,
+            } as React.CSSProperties : undefined}
+            className={`h-1 w-1.5 rounded-full transition-colors ${
+              isCurrentPlaying ? 'bg-visual-tts-wave-active motion-safe:tts-wave' : 'bg-visual-tts-wave-idle'
             }`}
           />
         ))}

@@ -15,6 +15,9 @@ describe('Audio Cache System (IndexedDB / Memory fallback)', () => {
   });
 
   it('buildAudioCacheKey generates normalized deterministic keys', () => {
+    const local = { text: 'A', provider: 'local', voice:'anna', model: 'voice-1', endpoint: 'http://localhost:7000' };
+    expect(buildAudioCacheKey(local)).not.toBe(buildAudioCacheKey({ ...local, model: 'voice-2' }));
+    expect(buildAudioCacheKey(local)).not.toBe(buildAudioCacheKey({ ...local, endpoint:'http://localhost:7001' }));
     const key1 = buildAudioCacheKey({
       text: ' Hello World  ',
       provider: 'Gemini',

@@ -16,64 +16,8 @@ import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 import { useUserProfileStore } from '../stores/useUserProfileStore.js';
 import { normalizeTrackLanguage, type TrackLanguage } from '../learning/learning-shell.js';
 import { readVocabularyResponse } from './vocabulary.js';
-
-/** P1-2 拆分：卡片 / 错题 / 题库组（自 原聚合层 逐行平移，仅改 import）。 */
-
-/** Gateway 行 JSON 的防御性读取（缺字段/类型漂移时回退展示默认值，永不抛）。 */
-function rowStr(row: Record<string, unknown>, key: string, fallback = ''): string {
-  const value = row[key];
-  return typeof value === 'string' ? value : fallback;
-}
-
-function rowNum(row: Record<string, unknown>, key: string, fallback: number): number {
-  const value = row[key];
-  return typeof value === 'number' ? value : fallback;
-}
-
-function nthStr(value: unknown, index: number, fallback = ''): string {
-  const item = Array.isArray(value) ? value[index] : undefined;
-  return typeof item === 'string' && item ? item : fallback;
-}
-
-export function studyCardFromRow(c: Record<string, unknown>): StudyCardItem {
-  const fsrs = (c.fsrs ?? {}) as Record<string, unknown>;
-  const fsrsState = rowStr(fsrs, 'state');
-  return {
-    id: rowStr(c, 'id'),
-    type: (c.type === 'GRAMMAR'
-      ? 'GRAMMAR'
-      : c.type === 'CONFUSION_PAIR'
-        ? 'CONFUSION'
-        : c.type === 'SENTENCE'
-          ? 'SENTENCE'
-          : 'VOCAB') as StudyCardItem['type'],
-    frontWord: rowStr(c, 'front'),
-    reading: rowStr(c, 'phonetic'),
-    tag: nthStr(c.tags, 0, '核心词汇'),
-    pos: rowStr(c, 'partOfSpeech', '词汇'),
-    backMeaning: rowStr(c, 'back'),
-    exampleJp: Array.isArray(c.examples) && typeof c.examples[0]?.text === 'string' ? c.examples[0].text : '',
-    exampleHighlight: rowStr(c, 'exampleHighlight') || rowStr(c, 'front'),
-    exampleZh: Array.isArray(c.examples) && typeof c.examples[0]?.translation === 'string' ? c.examples[0].translation : '',
-    stability: rowNum(fsrs, 'stability', 1.0),
-    reps: rowNum(fsrs, 'reps', 0),
-    difficulty: rowNum(fsrs, 'difficulty', 5.0),
-    lapses: rowNum(fsrs, 'lapses', 0),
-    state:
-      fsrsState === 'LEARNING' ||
-      fsrsState === 'REVIEW' ||
-      fsrsState === 'RELEARNING'
-        ? fsrsState
-        : 'NEW',
-    ...(rowStr(fsrs, 'lastReviewedAt')
-      ? { lastReviewedAt: rowStr(fsrs, 'lastReviewedAt') }
-      : {}),
-    ...(rowStr(fsrs, 'dueAt') ? { dueAt: rowStr(fsrs, 'dueAt') } : {}),
-    ...(rowStr(c, 'studiedAt') ? { studiedAt: rowStr(c, 'studiedAt') } : {}),
-    ...(rowStr(c, 'sourceEntryId') ? { sourceEntryId: rowStr(c, 'sourceEntryId') } : {}),
-    ...(rowStr(c, 'vocabularyId') ? { vocabularyId: rowStr(c, 'vocabularyId') } : {}),
-  };
-}
+import { rowStr, rowNum } from '../lib/row-fields.js';
+import { studyCardFromRow } from '../lib/review-card.js';
 
 export function useCardsQuery(userIdOverride?: string, langOverride?: string) {
   const profileUserId = useUserProfileStore(state => state.profile.userId);

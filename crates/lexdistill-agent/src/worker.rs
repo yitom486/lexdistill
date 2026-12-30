@@ -1,12 +1,15 @@
 use crate::{
-    approval::Approvals,
-    wire::{Command, Frame, Input, Open, emit, reply},
+    stream::TurnStream,
+    telemetry::{Operation, Telemetry},
+    wire::{Command, Frame, Input, Open, observed_reply, reply},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
 use turnforge::{
     native::{ClientError as Error, OpenMode, codex, find_program},
-    runtime::{ContentBlock, Launch, PromptRequest, Session, SessionUpdate, lookup},
+    runtime::{
+        ContentBlock, Launch, Outcome, PromptRequest, Session, SessionUpdate, StopReason, lookup,
+    },
 };
 
 pub(crate) fn valid(input: &str) -> bool {
@@ -42,11 +45,15 @@ async fn confirmed_settings(
     if let Some(effort) = &args.effort {
         chat.select_model(&model, effort).await?;
     }
-    let media = chat.input_modalities().await?;
-    if args.require_image && media.image != Some(true) {
-        return Err(Error::InvalidBlock);
-    }
-    let audio = media.audio;
+    let audio = if args.text_only {
+        Some(false)
+    } else {
+        let media = chat.input_modalities().await?;
+        if args.require_image && media.image != Some(true) {
+            return Err(Error::InvalidBlock);
+        }
+        media.audio
+    };
     Ok(json!({
         "sessionId":session_id,"restored":args.resume.is_some(),
         "model":model,"effort":args.effort,"audio":audio,
@@ -58,7 +65,7 @@ async fn confirmed_settings(
 async fn codex_session(
     args: &Open,
     cwd: &std::path::Path,
-    approvals: &Approvals,
+    stream: &TurnStream,
 ) -> Result<Session, Error> {
     let program = find_program("codex").ok_or(Error::ResourceNotFound)?;
     let recipe = lookup("codex-native").ok_or(Error::Configuration)?;
@@ -72,40 +79,67 @@ async fn codex_session(
         // The chapter scheduler enforces first-response and stall deadlines.
         config.limits.turn = Duration::from_secs(3600);
         config.limits.idle = Some(config.limits.turn);
-        let active = approvals.clone();
-        config = config.with_tool_events(move |_| {
-            if let Some(turn) = active.turn() {
-                emit(json!({"event":"activity","turn":turn}));
-            }
-        });
+        let active = stream.clone();
+        config = config.with_tool_events(move |_| active.activity());
     } else {
         config.limits.turn = Duration::from_secs(540);
         config.limits.idle = Some(Duration::from_secs(180));
     }
-    if args.ephemeral && args.mcp.is_none() {
-        let policy = approvals.clone();
-        let observer = approvals.clone();
+    if args.text_only || (args.ephemeral && args.mcp.is_none()) {
+        let learning = args.text_only && args.mcp.is_some();
+        let policy = stream.clone();
+        let observer = stream.clone();
         config = config
             .with_reviewer(move |_| {
                 policy.block_tool();
                 async { false }
             })
-            .with_tool_events(move |_| observer.block_tool());
+            .with_tool_events(move |event| {
+                use codex::ToolActivity;
+                let started = matches!(&event.activity, ToolActivity::Started(_));
+                let allowed = learning
+                    && match event.activity {
+                        ToolActivity::Started(info) | ToolActivity::Completed(info) => {
+                            info.kind == "mcpToolCall"
+                                && info.server.as_deref() == Some(crate::endpoint::SESSION)
+                                && info
+                                    .tool
+                                    .as_deref()
+                                    .and_then(crate::tutor::LearningTool::named)
+                                    .is_some()
+                        }
+                        ToolActivity::Progress(_) => true,
+                        _ => false,
+                    };
+                if !allowed {
+                    observer.block_tool();
+                } else if started {
+                    observer.activity();
+                }
+            });
     }
     if let Some(raw) = &args.mcp {
         let (name, server) = crate::endpoint::descriptor(raw, args.chapter)?;
         config.mcp_servers.push(server);
-        let tickets = approvals.clone();
+        let tickets = stream.clone();
+        let learning = args.text_only;
         config = config.with_mcp_approval(move |req| {
             let tickets = tickets.clone();
             let bound = req.server_name == name;
-            async move { bound && valid(&req.tool_name) && tickets.ask(req.tool_name).await }
+            async move {
+                // The local MCP handler asks for fresh consent immediately before each read.
+                if learning {
+                    bound && crate::tutor::LearningTool::named(&req.tool_name).is_some()
+                } else {
+                    bound && valid(&req.tool_name) && tickets.ask(req.tool_name).await
+                }
+            }
         });
     }
-    let details = approvals.clone();
+    let details = stream.clone();
     config = config.with_turn_details(move |event| {
-        if let (Some(turn), codex::Detail::Summary { delta, .. }) = (details.turn(), event.detail) {
-            emit(json!({"event":"thought","turn":turn,"text":delta}));
+        if let codex::Detail::Summary { delta, .. } = event.detail {
+            details.message(delta, true);
         }
     });
     let mode = args
@@ -117,12 +151,17 @@ async fn codex_session(
         .await
 }
 
-async fn open(args: Open, approvals: Approvals) -> Result<(Session, Value), Error> {
+async fn open(args: Open, stream: TurnStream) -> Result<(Session, Value), Error> {
     if [&args.resume, &args.model, &args.effort]
         .into_iter()
         .flatten()
         .any(|s| !valid(s))
         || (args.resume.is_some() && args.ephemeral)
+        || (args.text_only
+            && ((!args.ephemeral && args.mcp.is_some())
+                || args.require_image
+                || args.chapter.is_some()
+                || std::env::args_os().nth(2).is_some()))
         || (args.require_image
             && (!args.ephemeral || args.mcp.is_some() || std::env::args_os().nth(2).is_some()))
         || (args.chapter.is_some() && (!args.ephemeral || args.mcp.is_none()))
@@ -131,9 +170,9 @@ async fn open(args: Open, approvals: Approvals) -> Result<(Session, Value), Erro
     }
     let cwd = std::env::current_dir().map_err(|_| Error::RelativeDirectory)?;
     let mut session = if std::env::args_os().nth(2).is_some() {
-        crate::stdio::open(&args, &cwd, approvals.clone()).await?
+        crate::stdio::open(&args, &cwd, stream.clone()).await?
     } else {
-        codex_session(&args, &cwd, &approvals).await?
+        codex_session(&args, &cwd, &stream).await?
     };
     let session_id = session.opened().id.clone();
     let settings = confirmed_settings(&mut session, &args, &session_id).await;
@@ -147,9 +186,6 @@ async fn open(args: Open, approvals: Approvals) -> Result<(Session, Value), Erro
     let isolated = args.ephemeral && args.mcp.is_none();
     let track_tools = (args.chapter.is_some() || isolated) && session.acp_mut().is_some();
     session.on_update(move |event| {
-        let Some(turn) = approvals.turn() else {
-            return;
-        };
         if event.session_id.0.as_ref() != session_id {
             return;
         }
@@ -160,15 +196,15 @@ async fn open(args: Open, approvals: Approvals) -> Result<(Session, Value), Erro
             )
         {
             if isolated {
-                approvals.block_tool();
+                stream.block_tool();
             } else {
-                emit(json!({"event":"activity","turn":turn}));
+                stream.activity();
             }
         }
         if let SessionUpdate::AgentMessageChunk(chunk) = event.update
             && let ContentBlock::Text(text) = chunk.content
         {
-            emit(json!({"event":"text","turn":turn,"text":text.text}));
+            stream.message(&text.text, false);
         }
     });
     Ok((session, value))
@@ -178,7 +214,8 @@ async fn execute(
     session: &mut Session,
     frame: Frame,
     input: &mut Input,
-    approvals: &Approvals,
+    stream: &TurnStream,
+    observation: Option<&mut Operation>,
 ) -> Result<Value, Error> {
     let turn = frame.id;
     let blocks = match frame.command {
@@ -209,7 +246,7 @@ async fn execute(
     }
     let request = PromptRequest::new(session.opened().id.clone(), blocks);
     let (handle, mut work) = session.start_turn(request)?;
-    let denied = approvals.begin(turn);
+    let denied = stream.begin(turn);
     let mut signal = denied.clone();
     // Deny immediately and discard the response. Both Codex and ACP can
     // already be sending their terminal event. Interrupt only a still-live
@@ -238,7 +275,7 @@ async fn execute(
                 let Some(msg)=next else {
                     listening=false;
                     watching=false;
-                    approvals.end();
+                    stream.stop();
                     handle.cancel();
                     continue;
                 };
@@ -246,10 +283,10 @@ async fn execute(
                 let sent=match msg.command {
                     Command::Cancel{turn:id} if id==turn=>{
                         watching=false;
-                        approvals.end();
+                        stream.stop();
                         handle.cancel()
                     }
-                    Command::Answer{turn:id,ticket,allow} if id==turn=>approvals.answer(&ticket,allow),
+                    Command::Answer{turn:id,ticket,allow} if id==turn=>stream.answer(&ticket,allow),
                     Command::Steer{turn:which,text} if which==turn && steering.is_empty()
                       && !text.trim().is_empty() && text.len()<=64*1024=>{
                         let handle=handle.clone();
@@ -265,79 +302,129 @@ async fn execute(
         }
     };
     drop(work);
-    approvals.end();
-    while steering.join_next().await.is_some() {}
-    if *denied.borrow() && matches!(result, Ok(_) | Err(Error::Cancelled)) {
-        return Ok(json!({"blocked":true}));
-    }
-    let mut value = match result {
-        Ok(report) => {
-            // Codex keeps current occupancy on the conversation. A cumulative
-            // session token count is not a measurement of the context window.
-            let context = session
-                .codex_mut()
-                .and_then(|chat| chat.context_usage())
-                .or_else(|| {
-                    session
-                        .acp_mut()
-                        .and_then(|c| c.conversation().context_usage())
-                });
-            if let Some((used, size)) = context {
-                emit(json!({"event":"usage","turn":turn,"used":used,"size":size}));
-            }
-            json!({"stopReason":report.response.stop_reason})
+    let blocked = *denied.borrow();
+    let terminal = match result {
+        Ok(report)
+            if report.execution.session_id.0.as_ref() != session.opened().id
+                || !matches!(
+                    (report.execution.outcome, &report.response.stop_reason),
+                    (Outcome::Completed, _) | (Outcome::Cancelled, StopReason::Cancelled)
+                ) =>
+        {
+            Err(Error::SessionMismatch)
         }
-        Err(Error::Cancelled) => json!({"stopReason":"cancelled"}),
-        Err(error) => return Err(error),
+        Ok(report) => {
+            if let (Some(span), Some(usage)) = (observation, report.usage.turn.as_ref()) {
+                span.usage(usage.input_tokens, usage.output_tokens);
+            }
+            Ok(report.response.stop_reason)
+        }
+        Err(Error::Cancelled) => Ok(StopReason::Cancelled),
+        Err(error) => Err(error),
     };
+    // Context occupancy is distinct from cumulative token usage.
+    let context = if !blocked && matches!(terminal, Ok(StopReason::EndTurn)) {
+        session
+            .codex_mut()
+            .and_then(|chat| chat.context_usage())
+            .or_else(|| {
+                session
+                    .acp_mut()
+                    .and_then(|c| c.conversation().context_usage())
+            })
+    } else {
+        None
+    };
+    let count = stream.finish(context);
+    while steering.join_next().await.is_some() {}
+    let reason = terminal?;
+    if blocked {
+        return Ok(json!({"blocked":true,"eventCount":count}));
+    }
+    let mut value = json!({"stopReason":reason,"eventCount":count});
     if session.acp_mut().is_some() {
         value["state"] = crate::stdio::snapshot(session)?;
     }
     Ok(value)
 }
 
-async fn handshake(id: u64, command: Command, approvals: Approvals) -> Option<(Session, Value)> {
+async fn handshake(
+    id: u64,
+    command: Command,
+    stream: TurnStream,
+    observation: Option<Operation>,
+) -> Option<Session> {
     let result = match command {
-        Command::Open(args) => match open(args, approvals).await {
-            Ok(opened) => return Some(opened),
+        Command::Open(args) => match open(args, stream).await {
+            Ok((session, value)) => {
+                if observed_reply(id, Ok(value), observation) {
+                    return Some(session);
+                }
+                let _ = session.disconnect().await;
+                return None;
+            }
             Err(error) => Err(error),
         },
         Command::Catalog { model } => crate::probe::inspect(model, false).await,
         Command::Quota => crate::probe::inspect(None, true).await,
         _ => Err(Error::Configuration),
     };
-    reply(id, result);
+    observed_reply(id, result, observation);
     None
 }
 
 pub async fn serve(mut input: Input) {
-    let Some(Frame { id, command }) = input.recv().await else {
+    let Some(Frame {
+        id,
+        command,
+        traceparent,
+    }) = input.recv().await
+    else {
         return;
     };
     // Opening and probing can stall before the provider has assigned a turn.
     // The only valid next input before the first receipt is EOF. Drop the
     // SDK connection on peer loss so it terminates the child immediately.
-    let approvals = Approvals::default();
+    let stream = TurnStream::default();
+    let text_only = matches!(&command, Command::Open(args) if args.text_only);
+    let telemetry = Telemetry::default();
+    let observation = telemetry.start(&command, traceparent.as_deref());
     let opened = tokio::select! {
         _ = input.recv()=>return,
-        result = handshake(id,command,approvals.clone()) => result,
+        result = handshake(id,command,stream.clone(),observation) => result,
     };
-    let Some((mut session, value)) = opened else {
+    let Some(mut session) = opened else {
         return;
     };
-    if reply(id, Ok(value)) {
-        while let Some(frame) = input.recv().await {
-            let id = frame.id;
-            if let Command::Close { delete } = frame.command {
-                reply(id, crate::stdio::release(session, delete).await);
-                return;
-            }
-            if !reply(
-                id,
-                execute(&mut session, frame, &mut input, &approvals).await,
-            ) {
+    while let Some(frame) = input.recv().await {
+        let id = frame.id;
+        if text_only
+            && matches!(&frame.command, Command::Prompt { blocks } if blocks.iter().any(|b| !matches!(b, ContentBlock::Text(_))))
+        {
+            if !reply(id, Err(Error::InvalidBlock)) {
                 break;
             }
+            continue;
+        }
+        let mut observation = telemetry.start(&frame.command, frame.traceparent.as_deref());
+        if let Command::Close { delete } = frame.command {
+            observed_reply(
+                id,
+                crate::stdio::release(session, delete).await,
+                observation,
+            );
+            return;
+        }
+        let result = execute(
+            &mut session,
+            frame,
+            &mut input,
+            &stream,
+            observation.as_mut(),
+        )
+        .await;
+        if !observed_reply(id, result, observation) {
+            break;
         }
     }
     let _ = session.disconnect().await;

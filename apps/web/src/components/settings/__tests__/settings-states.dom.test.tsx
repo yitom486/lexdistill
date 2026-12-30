@@ -355,11 +355,25 @@ it('设置控件：输入有标签、按钮有名称、无隐藏 Tab 陷阱', as
       );
     });
     await waitFor(() => !!doc.querySelector('input[aria-label="供应商地址"]'));
+    // Base UI uses one tab stop and arrow-key navigation inside the language group.
+    const choices = [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="自备词典语种"] button')];
+    expect(choices.map(b => b.textContent)).toEqual(['英语', '日语', '韩语']);
+    const stops = choices.filter(b => b.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    await act(async () => stops[0]!.focus());
+    const reachable = new Set([doc.activeElement]);
+    for (let i = 1; i < choices.length; i++) {
+      await act(async () => {
+        doc.activeElement?.dispatchEvent(new dom!.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      reachable.add(doc.activeElement);
+    }
+    expect(choices.every(button => reachable.has(button))).toBe(true);
     const bad: string[] = [];
     doc.querySelectorAll('button').forEach((b) => {
       const name = (b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
       if (!name) bad.push('unnamed-button');
-      if ((b as HTMLButtonElement).tabIndex < 0) bad.push(`neg-tab:${name}`);
+      if (b.tabIndex < 0 && !reachable.has(b)) bad.push(`neg-tab:${name}`);
     });
     doc.querySelectorAll('input').forEach((input) => {
       // 隐藏输入不进键盘序列，不在可达性断言内

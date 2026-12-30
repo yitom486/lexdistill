@@ -1,11 +1,13 @@
-use super::{Error, Result, archive::Package};
+use super::{Error, ImportControl, Result, archive::Package};
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs,
-    io::Write,
+    fs::{self, File},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
 };
 
 // Only content hashes and known extensions become filesystem paths.
@@ -42,6 +44,148 @@ fn kind(name: &str, data: &[u8]) -> Option<(&'static str, &'static str)> {
     })
 }
 
+struct Asset {
+    hash: String,
+    mime: &'static str,
+    ext: &'static str,
+    size: u64,
+    staged: Option<tempfile::TempPath>,
+}
+
+fn directory(root: &Path, hash: &str) -> Result<PathBuf> {
+    let dir = root.join(&hash[..2]);
+    for path in [root, &dir] {
+        if !path.try_exists()? {
+            fs::create_dir_all(path)?;
+        }
+        if !fs::symlink_metadata(path)?.is_dir() {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(dir)
+}
+
+impl Asset {
+    fn stage(
+        package: &mut Package,
+        root: &Path,
+        name: &str,
+        sync: &mut dyn FnMut(File) -> Result<()>,
+    ) -> Result<Option<Self>> {
+        let Some(data) = package.media(name)? else {
+            return Ok(None);
+        };
+        let Some((mime, ext)) = kind(name, &data) else {
+            return Ok(None);
+        };
+        let hash = format!("{:x}", Sha256::digest(&data));
+        let dir = directory(root, &hash)?;
+        let staged = if dir.join(format!("{hash}.{ext}")).try_exists()? {
+            None
+        } else {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(&data)?;
+            let (file, path) = tmp.into_parts();
+            sync(file)?;
+            Some(path)
+        };
+        Ok(Some(Self {
+            hash,
+            mime,
+            ext,
+            size: data.len() as u64,
+            staged,
+        }))
+    }
+
+    fn verify(&self, path: &Path) -> Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.len() != self.size {
+            return Err(Error::Invalid);
+        }
+        let mut hash = Sha256::new();
+        io::copy(&mut File::open(path)?.take(self.size + 1), &mut hash)?;
+        if format!("{:x}", hash.finalize()) != self.hash {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Staged(HashMap<String, Option<Asset>>);
+
+impl Staged {
+    // Only handles for files being synced stay open. TempPath owns cleanup until publication.
+    pub fn prepare<'a>(
+        package: &mut Package,
+        root: &Path,
+        names: impl Iterator<Item = &'a String>,
+    ) -> Result<Self> {
+        let mut staged = Self::default();
+        let mut names = names.peekable();
+        let Some(first) = names.next() else {
+            return Ok(staged);
+        };
+        if names.peek().is_none() {
+            let asset = Asset::stage(package, root, first, &mut |file| Ok(file.sync_all()?))?;
+            staged.0.insert(first.clone(), asset);
+            return Ok(staged);
+        }
+        let control = package.control.clone();
+        sync_files(&control, |sync| {
+            for name in std::iter::once(first).chain(names) {
+                control.check()?;
+                if !staged.0.contains_key(name) {
+                    let asset = Asset::stage(package, root, name, sync)?;
+                    staged.0.insert(name.clone(), asset);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(staged)
+    }
+}
+
+// Keep the amount of in-flight I/O bounded and join all workers before any rename.
+fn sync_files(
+    control: &ImportControl,
+    prepare: impl FnOnce(&mut dyn FnMut(File) -> Result<()>) -> Result<()>,
+) -> Result<()> {
+    thread::scope(|scope| {
+        let mut workers = Vec::new();
+        let mut queues = Vec::new();
+        for _ in 0..4 {
+            let (send, recv) = mpsc::sync_channel::<File>(2);
+            queues.push(send);
+            workers.push(
+                thread::Builder::new().spawn_scoped(scope, move || -> Result<()> {
+                    for file in recv {
+                        control.check()?;
+                        file.sync_all()?;
+                    }
+                    Ok(())
+                })?,
+            );
+        }
+        let mut next = 0;
+        let result = prepare(&mut |file| {
+            queues[next]
+                .send(file)
+                .map_err(|_| io::Error::other("media sync stopped"))?;
+            next = (next + 1) % queues.len();
+            Ok(())
+        });
+        drop(queues);
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| io::Error::other("media sync failed"))??;
+        }
+        result
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Media {
     created: Vec<PathBuf>,
@@ -52,7 +196,7 @@ impl Media {
     pub fn save(
         &mut self,
         tx: &Transaction<'_>,
-        package: &mut Package,
+        staged: &mut Staged,
         root: &Path,
         deck: &str,
         name: &str,
@@ -61,50 +205,42 @@ impl Media {
         if let Some(saved) = self.seen.get(name) {
             return Ok(*saved);
         }
-        let Some(data) = package.media(name)? else {
-            return Ok(false);
-        };
-        let Some((mime, ext)) = kind(name, &data) else {
+        let Some(asset) = staged.0.remove(name).ok_or(Error::Invalid)? else {
             self.seen.insert(name.into(), false);
             return Ok(false);
         };
-        let hash = format!("{:x}", Sha256::digest(&data));
-        let rel = format!("{}/{}.{}", &hash[..2], hash, ext);
+        let hash = &asset.hash;
+        let rel = format!("{}/{}.{}", &hash[..2], hash, asset.ext);
         let existing: Option<String> = tx
-            .query_row(
-                "SELECT path FROM dictionary_media WHERE file_hash=?1 LIMIT 1",
-                [&hash],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT path FROM dictionary_media WHERE file_hash=?1 LIMIT 1")?
+            .query_row([hash], |r| r.get(0))
             .optional()?;
         if existing.as_ref().is_some_and(|path| path != &rel) {
             return Err(Error::Invalid);
         }
-        let dir = root.join(&hash[..2]);
-        fs::create_dir_all(root)?;
-        if !fs::symlink_metadata(root)?.is_dir() {
-            return Err(Error::Invalid);
-        }
-        fs::create_dir_all(&dir)?;
-        if !fs::symlink_metadata(&dir)?.is_dir() {
-            return Err(Error::Invalid);
-        }
+        directory(root, hash)?;
         let path = root.join(&rel);
         if path.try_exists()? {
-            let meta = fs::symlink_metadata(&path)?;
-            if !meta.is_file() || meta.len() != data.len() as u64 || fs::read(&path)? != data {
-                return Err(Error::Invalid);
-            }
+            asset.verify(&path)?;
         } else {
-            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-            tmp.write_all(&data)?;
-            tmp.as_file().sync_all()?;
+            let tmp = asset.staged.ok_or(Error::Invalid)?;
             tmp.persist_noclobber(&path).map_err(|e| e.error)?;
             self.created.push(path);
         }
         if existing.is_none() {
-            let n=tx.execute("INSERT INTO dictionary_media(id,source_id,path,media_type,file_hash,file_size,created_at)
-                VALUES (?1,?2,?3,?4,?5,?6,?7)",params![format!("media_{hash}"),format!("apkg:{deck}"),rel,mime,hash,data.len() as i64,now])?;
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO dictionary_media(id,source_id,path,media_type,file_hash,file_size,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            )?;
+            let n = insert.execute(params![
+                format!("media_{hash}"),
+                format!("apkg:{deck}"),
+                rel,
+                asset.mime,
+                hash,
+                asset.size as i64,
+                now
+            ])?;
             if n != 1 {
                 return Err(Error::Invalid);
             }

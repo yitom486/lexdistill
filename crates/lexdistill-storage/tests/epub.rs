@@ -1,17 +1,14 @@
 #![cfg(feature = "epub")]
-use lexdistill_storage::desktop::{
-    catalog::Catalog,
-    textbooks::{EpubImport, Request},
-};
+mod common;
+use common::{NOW, OWNER};
+use lexdistill_storage::desktop::textbooks::{EpubImport, Request};
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{fs, io::Write, path::Path, process::Command};
+use std::{fs, io::Write, path::Path};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-const OWNER: &str = "student_web_01";
 const REQUEST: &str = "3577b521-32ba-444b-9dfc-f2620964be86";
 const NEXT: &str = "fcfbc82a-5b00-4ea1-a94f-608c889bcc8d";
-const NOW: i64 = 1798300800000;
 const OPF: &str = r#"<package xmlns:dc="http://purl.org/dc/elements/1.1/">
 <metadata><dc:title>Short Stories</dc:title></metadata><manifest>
 <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
@@ -144,30 +141,12 @@ fn refuses_unsafe_incomplete_or_oversized_ebooks() {
 }
 
 #[test]
-#[ignore = "EPUB 2 and 3 with the real local review catalog and SQLite"]
 fn imports_in_spine_order_and_rolls_back_on_failure() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Stories.ePuB");
     let dbfile = dir.path().join("initial.db");
     write(&path, OPF, CHAPTER, &[("Books/toc.ncx", NCX)]);
-    let meta = dir.path().join("catalog.json");
-    for (script, arg) in [
-        (
-            "../../apps/desktop/scripts/review-catalog.ts",
-            meta.as_path(),
-        ),
-        ("tests/epub_reference.ts", dir.path()),
-    ] {
-        assert!(
-            Command::new("bun")
-                .arg(script)
-                .arg(arg)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-    let catalog = Catalog::decode(&fs::read(meta).unwrap()).unwrap();
+    let catalog = common::store(&dbfile);
     let db = Connection::open(&dbfile).unwrap();
     let save = |id: &str| {
         catalog.import_epub(
@@ -240,34 +219,6 @@ fn imports_in_spine_order_and_rolls_back_on_failure() {
             |r| r.get(0),
         )
         .unwrap();
-    let mut reference: Value =
-        serde_json::from_slice(&fs::read(dir.path().join("reference.json")).unwrap()).unwrap();
-    assert_eq!(reference["content"], raw);
-    assert_eq!(reference["toc"], serde_json::json!(["第一章", "第二章"]));
-    let mut stmt=db.prepare("SELECT ord,text,start_offset,end_offset FROM content_segments WHERE document_id=? ORDER BY ord").unwrap();
-    let segments = stmt
-        .query_map([id], |r| {
-            Ok(
-                serde_json::json!({"ord":r.get::<_,i64>(0)?, "text":r.get::<_,String>(1)?,
-        "start_offset":r.get::<_,i64>(2)?, "end_offset":r.get::<_,i64>(3)?}),
-            )
-        })
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(reference["segments"], Value::Array(segments));
-    let expected = &mut reference["book"];
-    expected["id"] = book["ast"]["id"].clone();
-    expected["publisher"] = book["ast"]["publisher"].clone();
-    for (i, lesson) in expected["lessons"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .enumerate()
-    {
-        lesson["id"] = lessons[i]["id"].clone();
-    }
-    assert_eq!(*expected, book["ast"]);
     assert_eq!(
         raw,
         "# Short Stories\n\n# 第一章\n\nA: Hello & welcome!\nB: Nice day.\n\n# 第二章\n\nさようなら。"

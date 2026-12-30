@@ -1,15 +1,33 @@
 import { z } from 'zod';
 import { matchesChapter, planTextbookTasks, SavedTextbookContentSchema, type ContentDirectoryNode } from '@lexdistill/document-model';
+import type { TrackLanguage } from '../learning/learning-shell.js';
 import type { TextbookBook } from '../models/textbook.js';
 import { documentSchema, parseDocument } from './textbooks.js';
 import { convertAstToTextbookBook, convertPlannedLessons, lessonDirectory } from '../components/importer/textbook-converter.js';
 
 export type ShelfView = 'library' | 'listening' | 'preview';
 
-const entrySchema = z.object({
-  documentId: z.string().min(1), id: z.string(), owned: z.boolean(), revision: z.string(),
+const titleSchema = z.object({
+  documentId: z.string().min(1), title: z.string(), owned: z.boolean(), revision: z.string(),
   kind: z.enum(['stored', 'legacy']), language: z.enum(['JA', 'EN', 'KO']),
-  title: z.string(), shortTitle: z.string(), publisher: z.string().nullable(), level: z.string(),
+}).strict();
+
+export type ShelfTitle = z.infer<typeof titleSchema>;
+
+export function readShelfTitles(data: unknown, language: TrackLanguage): ShelfTitle[] {
+  const titles = titleSchema.array().parse(data);
+  const ids = new Set<string>();
+  for (const title of titles) {
+    if (title.language !== language.toUpperCase() || ids.has(title.documentId)) {
+      throw new Error('教材列表与当前语种不符或有重复文档。');
+    }
+    ids.add(title.documentId);
+  }
+  return titles;
+}
+
+const entrySchema = titleSchema.extend({
+  id: z.string(), shortTitle: z.string(), publisher: z.string().nullable(), level: z.string(),
   nodes: z.array(z.object({
     id: z.string(), title: z.string(), kind: z.enum(['unit', 'chapter', 'lesson', 'section']),
     parentId: z.string().nullable(), summary: z.string().optional(),
@@ -55,6 +73,15 @@ export function readShelf(data: unknown): ShelfBook[] {
       })),
     }];
   });
+}
+
+export function readShelfDirectory(data: unknown, title: ShelfTitle) {
+  const [entry] = readShelf([data]);
+  if (!entry || entry.documentId !== title.documentId || entry.kind !== title.kind ||
+    entry.language !== title.language || entry.owned !== title.owned || entry.revision !== title.revision) {
+    throw new Error('教材目录与当前选择不符，请重新读取。');
+  }
+  return entry;
 }
 
 export function gatewayShelfBook(book: TextbookBook, documentId: string, view: ShelfView): ShelfBook {

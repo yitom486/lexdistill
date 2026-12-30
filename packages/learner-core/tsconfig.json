@@ -6,9 +6,14 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../shared" },
-    { "path": "../protocol" },
-    { "path": "../learning-algorithms" }
+    {
+      "path": "../shared"
+    },
+    {
+      "path": "../protocol"
+    }
   ],
-  "include": ["src/**/*"]
+  "include": [
+    "src/**/*"
+  ]
 }

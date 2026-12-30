@@ -4,6 +4,7 @@ import type { VocabularyEntry } from '@lexdistill/protocol';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import { Progress } from '../ui/progress.js';
+import { WordAiPanel } from '../WordAiPanel.js';
 import { WordStudyDetail } from '../WordStudyDetail.js';
 import { sound } from '../../utils/audio.js';
 
@@ -92,7 +93,7 @@ export function DailyStudyStage({
 
       {/* 词汇深度学习舞台（直接复用单一大脑 WordStudyDetail） */}
       <div className="rounded-3xl border border-line-amber-900o10 bg-paper-soft p-5">
-        <WordStudyDetail word={activeVocab} />
+        <WordStudyDetail aiPanel={WordAiPanel} word={activeVocab} />
       </div>
 
       {/* 底部操作与流转推进 */}

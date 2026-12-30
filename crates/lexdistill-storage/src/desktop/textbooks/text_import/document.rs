@@ -19,7 +19,7 @@ enum Source {
         request_id: String,
         filename: String,
         title: String,
-        body: String,
+        chapters: Vec<String>,
         publisher: &'static str,
     },
 }
@@ -94,6 +94,75 @@ fn excerpt(text: &str) -> Result<String> {
 }
 
 impl DocumentImport {
+    pub fn scan_source(path: &Path) -> Result<(String, Vec<u8>)> {
+        let filename = file::filename(path)?.trim_start();
+        if filename.len() > 256
+            || filename.chars().any(|c| {
+                c.is_control()
+                    || matches!(c,'/'|'\\'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+            || !filename.rsplit_once('.').is_some_and(|(name, ext)| {
+                !name.trim().is_empty() && ext.eq_ignore_ascii_case("pdf")
+            })
+        {
+            return Err(PrepareError::TextImport("请选择文件名有效的本机 PDF。"));
+        }
+        let bytes = file::read_file(path, Self::PDF_LIMIT, "PDF 超过 32 MB，请拆分后导入。")?;
+        Ok((filename.into(), bytes))
+    }
+
+    pub fn reviewed_scan(
+        filename: &str,
+        request_id: String,
+        first: u32,
+        last: u32,
+        pages: Vec<String>,
+    ) -> Result<Self> {
+        let (name, _) = filename
+            .rsplit_once('.')
+            .filter(|(name, ext)| !name.trim().is_empty() && ext.eq_ignore_ascii_case("pdf"))
+            .ok_or(PrepareError::TextImport("教材文件名无效。"))?;
+        if first == 0
+            || last > 10000
+            || last < first
+            || last - first >= 4
+            || pages.len() != (last - first + 1) as usize
+            || pages.iter().any(|p| p.len() > 30000)
+        {
+            return Err(super::PdfFailure::Range.error());
+        }
+        let chapters = super::pdf::validate(pages, first).map_err(super::PdfFailure::error)?;
+        Ok(Self(Source::Extracted {
+            filename: filename.into(),
+            title: format!("{}（第 {first}–{last} 页）", name.trim()),
+            request_id,
+            chapters,
+            publisher: super::PDF_SCAN,
+        }))
+    }
+
+    pub fn from_pdf_file(
+        path: &Path,
+        request_id: String,
+        extract: impl FnOnce(&[u8]) -> std::result::Result<Vec<String>, super::PdfFailure>,
+    ) -> Result<Self> {
+        let filename = file::filename(path)?.trim_start();
+        let (title, _) = filename
+            .rsplit_once('.')
+            .filter(|(name, ext)| !name.trim().is_empty() && ext.eq_ignore_ascii_case("pdf"))
+            .ok_or(PrepareError::TextImport("请选择本机 PDF 文件。"))?;
+        let bytes = file::read_file(path, Self::PDF_LIMIT, "文字 PDF 超过 32 MB，请拆分后导入。")?;
+        let pages = extract(&bytes).map_err(super::PdfFailure::error)?;
+        let chapters = super::pdf::validate(pages, 1).map_err(super::PdfFailure::error)?;
+        Ok(Self(Source::Extracted {
+            filename: filename.into(),
+            title: title.trim().into(),
+            request_id,
+            chapters,
+            publisher: super::PDF_TEXT,
+        }))
+    }
+
     pub const MOBI_EXTENSIONS: &'static [&'static str] = &["mobi", "azw"];
 
     pub fn from_file(path: &Path, request_id: String) -> Result<Self> {
@@ -146,7 +215,7 @@ impl DocumentImport {
         Ok(Self(Source::Extracted {
             filename: filename.into(),
             title: title.trim().to_owned(),
-            body,
+            chapters: vec![body],
             request_id,
             publisher: MOBI,
         }))
@@ -181,7 +250,7 @@ impl DocumentImport {
         Ok(Self(Source::Extracted {
             filename: format!("网页-{host}"),
             title,
-            body: excerpt(&text)?,
+            chapters: vec![excerpt(&text)?],
             request_id,
             publisher: WEB,
         }))
@@ -203,10 +272,10 @@ impl Catalog {
                 request_id,
                 filename,
                 title,
-                body,
+                chapters,
                 publisher,
             } => {
-                let text = format!("# {title}\n\n{body}");
+                let text = format!("# {title}\n\n{}", chapters.join("\n\n"));
                 self.save_material(
                     path,
                     user,
@@ -215,7 +284,7 @@ impl Catalog {
                         filename: &filename,
                         title: &title,
                         text: &text,
-                        chapters: Some(std::slice::from_ref(&body)),
+                        chapters: Some(&chapters),
                         publisher,
                     },
                     ms,

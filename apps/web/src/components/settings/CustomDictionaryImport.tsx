@@ -6,13 +6,7 @@ import { tauriInvoke } from '../../platform/tauri-capabilities.js';
 import { useInstallCustomDictionaryMutation } from '../../queries/dictionary-queries.js';
 import type { TrackLanguage } from '../../learning/learning-shell.js';
 import { dictionaryLangLabel } from './DictionaryPackageList.js';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '../ui/select.js';
+import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group.js';
 
 export function CustomDictionaryImport({ initialLanguage, isConnected }: {
   initialLanguage: TrackLanguage; isConnected: boolean;
@@ -75,22 +69,14 @@ export function CustomDictionaryImport({ initialLanguage, isConnected }: {
             }}
           />
         </label>}
-        <Select
-          disabled={busy}
-          value={language}
-          onValueChange={(v) => {
-            if (v === 'ja' || v === 'en' || v === 'ko') setLanguage(v);
-          }}
-        >
-          <SelectTrigger className="h-7 w-20 text-sm" aria-label="自备词典语种">
-            <SelectValue>{dictionaryLangLabel(language)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ja">日语</SelectItem>
-            <SelectItem value="en">英语</SelectItem>
-            <SelectItem value="ko">韩语</SelectItem>
-          </SelectContent>
-        </Select>
+        <ToggleGroup aria-label="自备词典语种" className="flex-wrap gap-1" disabled={busy} value={[language]}
+          onValueChange={([next]) => {
+            if (next === 'en' || next === 'ja' || next === 'ko') setLanguage(next);
+          }}>
+          {['en', 'ja', 'ko'].map(code => <ToggleGroupItem key={code} value={code} className="rounded-lg px-3 py-1.5">
+            {dictionaryLangLabel(code)}
+          </ToggleGroupItem>)}
+        </ToggleGroup>
       </div>
       <label className="mt-1.5 flex cursor-pointer items-start gap-1.5 text-sm leading-relaxed text-ink-stone-500">
         <input

@@ -1,10 +1,11 @@
 //! Recent dictionary searches. Learner lookups own inserts and retention.
 use super::{
     Error,
-    cards::{Language, reader},
+    cards::Language,
+    catalog::{Catalog, PrepareError},
     millis,
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use std::{collections::HashSet, path::Path};
 
@@ -26,12 +27,23 @@ struct Search {
     created_at: String,
 }
 
-pub fn read(path: &Path, user: &str, language: Language, limit: i64) -> Result<History, Error> {
+impl Catalog {
+    pub fn dictionary_history(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        limit: i64,
+    ) -> Result<History, PrepareError> {
+        Ok(read(&self.checked_reader(path)?, user, language, limit)?)
+    }
+}
+
+fn read(db: &Connection, user: &str, language: Language, limit: i64) -> Result<History, Error> {
     if user.trim().is_empty() {
         return Err(Error::Invalid);
     }
     let take = limit.clamp(1, 20);
-    let db = reader(path)?;
     // Match getDictionarySearchHistory: bound the input before exact, case-sensitive
     // deduplication. Insertion order remains authoritative when clocks move back.
     let mut stmt = db.prepare(

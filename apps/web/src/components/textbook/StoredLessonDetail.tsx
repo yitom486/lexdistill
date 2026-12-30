@@ -11,6 +11,7 @@ import { StructuredLessonPanel } from './StructuredLessonPanel.js';
 import { StructuredExerciseList } from './StructuredExerciseList.js';
 import { ContentSource } from './ContentSource.js';
 import { VocabularyExplanation } from './VocabularyExplanation.js';
+import { TextbookWordAiPanel } from './TextbookWordAiPanel.js';
 import { StructuredVocabularyList } from './StructuredVocabularyList.js';
 import type { StoredLessonActions } from './useStoredLessonActions.js';
 
@@ -135,7 +136,7 @@ export function StoredLessonDetail({
 
       {/* 子内容 2: 重点词汇库 */}
       {subTab === 'VOCAB' && (
-        lesson.content ? <StructuredVocabularyList words={lesson.content.vocabularies} {...(lesson.directory ? { directory: lesson.directory } : {})} added={actions.addedCardsMap} enableAi
+        lesson.content ? <StructuredVocabularyList words={lesson.content.vocabularies} {...(lesson.directory ? { directory: lesson.directory } : {})} added={actions.addedCardsMap} aiPanel={TextbookWordAiPanel}
           onAdd={id => { const word = lesson.vocabularies.find(item => item.id === id); if (word) actions.handleAddCard(word); }} /> :
         <div className="bg-paper-soft rounded-2xl p-5 border border-line-accent space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

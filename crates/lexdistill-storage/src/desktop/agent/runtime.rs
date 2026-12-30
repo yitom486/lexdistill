@@ -12,6 +12,7 @@ use url::Url;
     deny_unknown_fields
 )]
 pub enum Runtime {
+    Dispatch(super::dispatch::Request),
     Catalog {
         entries: Vec<Entry>,
         provider: Provider,
@@ -183,6 +184,7 @@ impl Provider {
 impl Runtime {
     pub(super) fn resolve(self) -> Result<Value, Error> {
         Ok(match self {
+            Self::Dispatch(request) => request.resolve()?,
             Self::Catalog { entries, provider } => {
                 let mut ids = HashSet::new();
                 check(

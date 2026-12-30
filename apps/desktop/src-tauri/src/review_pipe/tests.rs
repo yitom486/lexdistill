@@ -1,10 +1,6 @@
-use super::*;
-#[cfg(unix)]
-mod agent;
-use crate::{gateway_port, GatewaySidecar};
-use std::process::Stdio;
-use std::time::{Duration, Instant};
-
+use lexdistill_runtime::{catalog, pipe::handle, OWNER};
+use serde_json::json;
+use std::path::Path;
 #[test]
 fn rejects_unrelated_logs_and_expired_writes() {
     let path = Path::new("missing-database");
@@ -17,7 +13,7 @@ fn rejects_unrelated_logs_and_expired_writes() {
 }
 
 fn seed_chapters(path: &Path) {
-    use crate::local_review::{catalog, now, OWNER};
+    use lexdistill_runtime::now;
     catalog()
         .unwrap()
         .ensure_store(path, OWNER, now().unwrap())
@@ -29,7 +25,7 @@ fn seed_chapters(path: &Path) {
         rusqlite::params![OWNER,json!([{"id":"one","title":"Unit 1","order":1,
             "status":"ready","startPage":1,"endPage":2}]).to_string()]
     ).unwrap();
-    // Both the source and packaged Gateway must expose the saved explanations independently.
+    // Each reader must expose the saved explanations independently.
     db.execute(
         "INSERT INTO global_vocabulary(id,user_id,language,word,meaning,created_at,learning_json,learning_version)
          VALUES('harbor-word',?1,'en','harbor','港湾','now',?2,1)",
@@ -98,7 +94,7 @@ fn import_read_rejects_mixed_frames_and_bounds_the_reply() {
     )
     .unwrap();
     let id = uuid::Uuid::new_v4().to_string();
-    let mut frame = json!({"id":id,"expires":crate::local_review::now().unwrap()+4000,
+    let mut frame = json!({"id":id,"expires":lexdistill_runtime::now().unwrap()+4000,
         "input":{"userId":OWNER,"operation":"readChapter","documentId":"ready-book","chapterId":"one"}});
     let line = format!("@review key {frame}");
     assert!(handle(&path, &line, "wrong").is_none());
@@ -116,7 +112,7 @@ fn oversized_draft_receipt_does_not_claim_the_write_was_rejected() {
     let db = rusqlite::Connection::open(&path).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let draft = json!({"language":"en","headword":"large","meanings":["x".repeat(2*1024*1024-420)],"source":"agent"});
-    let frame = json!({"id":id,"expires":crate::local_review::now().unwrap()+4000,
+    let frame = json!({"id":id,"expires":lexdistill_runtime::now().unwrap()+4000,
         "input":{"userId":OWNER,"operation":"studyCards","query":{"action":"propose","drafts":[draft]}}});
     let line = format!("@review key {frame}");
     assert!(line.len() < 2 * 1024 * 1024);
@@ -131,162 +127,4 @@ fn oversized_draft_receipt_does_not_claim_the_write_was_rejected() {
         1
     );
     assert!(answer.len() < 200 && answer.contains("database") && answer.contains(&id));
-}
-
-fn exercise(binary: Option<std::ffi::OsString>) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let session = |id: &str, who: &str, lane: &str, archived: bool, at: i64| {
-        json!({
-           "acpSessionId":id,"userId":who,"lane":lane,"runtimeId":"codex-native","archived":archived,
-           "title":id,"preview":"hello","createdAt":1,"updatedAt":at,
-           "turns":[{"role":"user","text":"one","at":1},{"role":"assistant","text":"done","at":2}]
-        })
-    };
-    let mut previous = session("previous", OWNER, "coach", false, 2);
-    previous["turns"] = json!(vec![
-        json!({"role":"user","text":"\u{1}".repeat(4000),"at":1});
-        100
-    ]);
-    std::fs::write(root.join("ledger.json"),json!({"version":1,"conversations":[
-       session("coach",OWNER,"coach",false,3), previous,
-       session("foreign","another","coach",false,4),session("tutor",OWNER,"learning",false,5),session("hidden",OWNER,"coach",true,6)
-    ]}).to_string()).unwrap();
-    let path = root.join("学习.db");
-    seed_chapters(&path);
-    let port = gateway_port::pick_gateway_port().unwrap().to_string();
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gateway/scripts/check-desktop-review.ts");
-    let source = binary.is_none();
-    let mut command = if let Some(bin) = binary {
-        Command::new(bin)
-    } else {
-        let mut cmd = Command::new("bun");
-        cmd.arg(&script).arg("--source");
-        cmd
-    };
-    let key = configure(&mut command);
-    let mut child = command
-        .current_dir(root)
-        .env("GATEWAY_PORT", &port)
-        .env("LEXDISTILL_DB", &path)
-        .env("LEXDISTILL_RUNTIME_DIR", root.join("runtime"))
-        .env("HOME", root)
-        .env("USERPROFILE", root)
-        .env("ACP_DATA_DIR", root.join("acp"))
-        .env("LEXDISTILL_ACP_LEDGER_PATH", root.join("ledger.json"))
-        .env("NODE_ENV", "test")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let sidecar = GatewaySidecar::new(child);
-    listen(stdout, &sidecar.child, path.clone(), key);
-    let mut driver = if source {
-        None
-    } else {
-        Some(
-            Command::new("bun")
-                .arg(&script)
-                .current_dir(root)
-                .env("GATEWAY_PORT", port)
-                .spawn()
-                .unwrap(),
-        )
-    };
-    let deadline = Instant::now() + Duration::from_secs(40);
-    let status = loop {
-        let status = if let Some(client) = driver.as_mut() {
-            client.try_wait().unwrap()
-        } else {
-            sidecar
-                .child
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .try_wait()
-                .unwrap()
-        };
-        if let Some(s) = status {
-            break s;
-        }
-        if Instant::now() > deadline {
-            if let Some(client) = driver.as_mut() {
-                let _ = client.kill();
-                let _ = client.wait();
-            }
-            panic!("desktop review timed out")
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    };
-    sidecar.shutdown();
-    assert!(status.success());
-    let db = rusqlite::Connection::open(&path).unwrap();
-    if source {
-        // The Gateway has exited. Reopen the same SQLite file through the
-        // offline reader and verify every asset family survived the handoff.
-        let read = catalog()
-            .unwrap()
-            .textbook_read(
-                &path,
-                OWNER,
-                lexdistill_storage::desktop::textbooks::Request::Chapter {
-                    document_id: "parity".into(),
-                    node_id: "a".into(),
-                },
-                crate::local_review::now().unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            read["counts"],
-            json!({
-                "lines":2, "vocabularies":1, "knowledgePoints":1, "exercises":2
-            })
-        );
-        assert_eq!(read["document"]["materials"][0]["text"], "问候");
-        assert_eq!(read["document"]["sentences"][0]["source"], "AI");
-        assert_eq!(read["document"]["exercises"][1]["gradingNotes"], "符合语境");
-    }
-    let stored = |id: &str| {
-        db.query_row(
-            "SELECT r.state, r.attempts, i.status FROM textbook_chapter_requests r
-         JOIN document_imports i ON r.task_id=i.id WHERE i.id=?1",
-            [id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        stored("current"),
-        (
-            "abandoned".into(),
-            if source { 2 } else { 1 },
-            "failed".into()
-        )
-    );
-    assert_eq!(stored("finished"), ("pending".into(), 1, "done".into()));
-    assert_eq!(
-        lexdistill_storage::replay::verify_reviews(&path, "rc3_user").unwrap(),
-        2
-    );
-}
-
-#[test]
-#[ignore = "requires Bun with frozen dependencies"]
-fn source_gateway_http_and_mcp() {
-    exercise(None)
-}
-
-#[test]
-#[ignore = "requires the compiled gateway path"]
-fn compiled_gateway_http() {
-    exercise(Some(std::env::var_os("LEXDISTILL_TEST_GATEWAY").unwrap()))
 }

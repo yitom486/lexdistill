@@ -70,10 +70,10 @@ it('离线查看冻结计划和最新作答，拒收错档案、错运行和跨�
       throw new Error('本地作答历史不应访问 Gateway');
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('练习计划');
     await see('模板回执');

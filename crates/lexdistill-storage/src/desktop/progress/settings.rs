@@ -1,9 +1,14 @@
 //! Settings edits never carry activity totals. Compare the original editable
 //! fields under the writer lock so a simultaneous review can still be retained.
 use super::{Language, Snapshot, active, profile, with_activity};
-use crate::desktop::{Error, activity::mirror_profile, changed, timestamp};
+use crate::desktop::{
+    Error,
+    activity::mirror_profile,
+    catalog::{Catalog, PrepareError},
+    changed, timestamp,
+};
 use chrono::{DateTime, NaiveDate};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -110,22 +115,29 @@ impl Settings {
     }
 }
 
-pub fn save(path: &Path, user: &str, edit: &Edit, now_ms: i64) -> Result<Snapshot, Error> {
-    if user.trim().is_empty() {
-        return Err(Error::Invalid);
+impl Catalog {
+    pub fn save_profile(
+        &self,
+        path: &Path,
+        user: &str,
+        edit: &Edit,
+        now_ms: i64,
+    ) -> Result<Snapshot, PrepareError> {
+        self.checked_write(path, user, |tx| save(tx, user, edit, now_ms))
     }
+}
+
+fn save(tx: &Transaction<'_>, user: &str, edit: &Edit, now_ms: i64) -> Result<Snapshot, Error> {
     let next = edit.apply()?;
     let lang = next.target_language;
     let iso = timestamp(now_ms)?;
     let date = DateTime::from_timestamp_millis(now_ms)
         .ok_or(Error::Invalid)?
         .date_naive();
-    let mut db = crate::desktop::writer(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current = active(&tx, user)?.ok_or(Error::Stale)?;
-    let original = profile(&tx, user, lang)?.ok_or(Error::Stale)?;
+    let current = active(tx, user)?.ok_or(Error::Stale)?;
+    let original = profile(tx, user, lang)?.ok_or(Error::Stale)?;
     if current == lang && original.settings == next {
-        return with_activity(&tx, original, date);
+        return with_activity(tx, original, date);
     }
     if current != edit.active_language || original.settings != edit.expected {
         return Err(Error::Stale);
@@ -154,12 +166,10 @@ pub fn save(path: &Path, user: &str, edit: &Edit, now_ms: i64) -> Result<Snapsho
             iso
         ],
     )?)?;
-    mirror_profile(&tx, user, lang.code(), Some(&next.display_name))?;
-    let saved = profile(&tx, user, lang)?.ok_or(Error::Invalid)?;
-    if saved.settings != next || active(&tx, user)? != Some(lang) {
+    mirror_profile(tx, user, lang.code(), Some(&next.display_name))?;
+    let saved = profile(tx, user, lang)?.ok_or(Error::Invalid)?;
+    if saved.settings != next || active(tx, user)? != Some(lang) {
         return Err(Error::Invalid);
     }
-    let receipt = with_activity(&tx, saved, date)?;
-    tx.commit()?;
-    Ok(receipt)
+    with_activity(tx, saved, date)
 }

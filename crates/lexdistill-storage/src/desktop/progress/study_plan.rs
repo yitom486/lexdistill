@@ -1,6 +1,6 @@
 //! Desktop coach queries, explicit step completion, and learning records.
 //! Only the host can bind these requests to a database and its owner.
-use super::{Error, Language, active, analysis::counts, timestamp, with_activity, with_profile};
+use super::{Error, Language, active, analysis::counts, timestamp, with_activity};
 use crate::desktop::{
     catalog::{Catalog, PrepareError},
     notebook::CoachEvent,
@@ -253,32 +253,28 @@ impl Catalog {
                     "templateId":template_id,"template":template}));
             }
             StudyRequest::StudyTopics { language, .. } => {
-                let mut db = self.checked_reader(path)?;
-                let tx = db.transaction()?;
-                self.check(&tx)?;
-                if active(&tx, user)? != Some(language) {
-                    return Err(Error::Stale.into());
-                }
-                let groups = self.evidence.topic_groups(&tx, user, language)?;
-                tx.commit()?;
-                return Ok(
-                    json!({"operation":"studyTopics","userId":user,"language":language,"groups":groups}),
-                );
+                return self.checked_read(path, |tx| {
+                    if active(tx, user)? != Some(language) {
+                        return Err(Error::Stale.into());
+                    }
+                    let groups = self.evidence.topic_groups(tx, user, language)?;
+                    Ok(
+                        json!({"operation":"studyTopics","userId":user,"language":language,"groups":groups}),
+                    )
+                });
             }
             StudyRequest::StudyPlan { language, .. } => (language, false),
             StudyRequest::StudyProposal { language, .. } => (language, true),
         };
         // A proposal or analysis may deliberately target an inactive language. For a
         // next-step query, bind to the active profile and check the caller's hint.
-        self.verify(path)?;
         let track = if proposal || analysis {
             requested
         } else {
             None
         };
         let now = timestamp(ms)?;
-        let result = with_profile(path, user, track, ms, |tx, profile, date| {
-            self.check(tx).map_err(|_| Error::Invalid)?;
+        self.with_profile(path, user, track, ms, |tx, profile, date| {
             let language = profile.settings.target_language;
             if requested.is_some_and(|hint| hint != language) {
                 return Err(Error::Stale);
@@ -309,7 +305,6 @@ impl Catalog {
                     "mistakesResolvedCount":activity.mistakes_resolved_count,"readingCount":activity.reading_count},
                 "observed":observed,"attempts":attempts,"dueCardsCount":due,"unresolvedMistakesCount":mistakes
             }))
-        })?;
-        Ok(result)
+        })
     }
 }

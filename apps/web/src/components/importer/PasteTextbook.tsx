@@ -12,6 +12,7 @@ const files = [
   ['text', '文本文件', 'UTF-8 · TXT、MD、Markdown · 最大 5 MB'],
   ['epub', 'EPUB', '本机提取章节文字 · 未加密 EPUB · 最大 100 MB'],
   ['mobi', 'MOBI / AZW', '未加密、未压缩的旧版电子书 · 最大 100 MB'],
+  ['pdftext', '文字 PDF', '每页一课，最多 64 页、32 MB。仅提取文字层，不含图片和扫描识别。'],
 ] as const;
 
 export function PasteTextbook({ userId, children }: { userId: string; children?: ReactNode }) {
@@ -26,7 +27,7 @@ export function PasteTextbook({ userId, children }: { userId: string; children?:
   return <div className="space-y-3">
     {files.map(([kind, label, hint]) => <div key={kind} className="flex flex-wrap items-center gap-3">
       <Button variant="outline" disabled={save.isPending} onClick={() => save.mutate({ pickBookFile: kind })}>
-        {picking === kind ? '正在选择或导入…' : `选择并导入${kind === 'text' ? '' : ' '}${label}`}
+        {picking === kind ? '正在选择或导入…' : `选择并导入${kind === 'text' || kind === 'pdftext' ? '' : ' '}${label}`}
       </Button>
       <span className="text-xs text-ink-muted">{hint}</span>
     </div>)}
@@ -50,7 +51,7 @@ export function PasteTextbook({ userId, children }: { userId: string; children?:
       {children}
       <Input label="电子书路径" aria-label="电子书路径" value={source.filePath} disabled={save.isPending}
         onChange={filePath => { save.reset(); setSource({ filePath, url: '' }); }}
-        placeholder="TXT、Markdown、EPUB、MOBI 或 AZW 的绝对路径" />
+        placeholder="TXT、Markdown、EPUB、MOBI、AZW 或文字 PDF 的绝对路径" />
       <Input label="网页文档网址" aria-label="网页文档网址" type="url" autoComplete="off"
         value={source.url} disabled={save.isPending} maxLength={8192} placeholder="https://…"
         onChange={url => { save.reset(); setSource({ filePath: '', url }); }} />

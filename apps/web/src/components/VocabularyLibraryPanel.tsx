@@ -4,9 +4,11 @@ import { useVocabularyQuery, useCollectVocabularyMutation } from '../queries/voc
 import { Button } from './ui/button.js';
 import { Badge } from './ui/badge.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.js';
-import { WordStudyDetail } from './WordStudyDetail.js';
+import { WordStudyDetail, type WordAiSlot } from './WordStudyDetail.js';
 
-export function VocabularyLibraryPanel({ language, offline = false }: { language: string; offline?: boolean }) {
+export function VocabularyLibraryPanel({ language, offline = false, aiPanel }: {
+  language: string; offline?: boolean; aiPanel?: WordAiSlot;
+}) {
   const query = useVocabularyQuery(language), collect = useCollectVocabularyMutation(language);
   const [search, setSearch] = useState(''), [bookId, setBookId] = useState('ALL'), [chapterId, setChapterId] = useState('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export function VocabularyLibraryPanel({ language, offline = false }: { language
           })}>{word.collected ? '已加入复习' : collect.isPending && collect.variables?.vocabularyId === word.id ? '加入中…' : '加入复习'}</Button>}</div>
         <p className="mt-2 text-sm">{source?.meaning ?? word.meaning}</p>
         {!!word.sources.length && <p className="mt-1 text-xs text-ink-muted">{word.sources.map(item => `${item.bookTitle} · ${item.chapterTitle}`).join('；')}</p>}
-        {expandedId === word.id && <WordStudyDetail word={word} readOnly={offline} />}
+        {expandedId === word.id && <WordStudyDetail word={word} readOnly={offline} aiPanel={aiPanel} />}
       </article>;
     })}</div>
   </section>;

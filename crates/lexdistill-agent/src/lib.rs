@@ -1,9 +1,11 @@
 //! One process per native session. The desktop shell and the integration binary
 //! share this entry point. No local HTTP listener or second conversation database.
-mod approval;
 mod endpoint;
 mod probe;
 mod stdio;
+mod stream;
+mod telemetry;
+pub mod tutor;
 mod wire;
 mod worker;
 

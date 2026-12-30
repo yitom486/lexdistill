@@ -104,6 +104,7 @@ impl Index {
         let mut stmt = db.prepare("SELECT nid,did FROM cards")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
+            package.control.check()?;
             card_count += 1;
             if card_count > 1_000_000 {
                 return Err(Error::Invalid);
@@ -131,7 +132,7 @@ static IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<img[^>]+src=").
 
 impl Catalog {
     pub fn analyze_apkg(&self, path: &Path) -> Result<Analysis> {
-        let package = Package::open(path, None)?;
+        let package = Package::open(path, None, Default::default())?;
         let mut index = Index::load(&package)?;
         let mut model_counts = HashMap::<i64, usize>::new();
         let mut note_count = 0;
@@ -139,6 +140,7 @@ impl Catalog {
         let mut q = package.db.prepare("SELECT id,mid,flds FROM notes")?;
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
+            package.control.check()?;
             note_count += 1;
             if note_count > 500_000 {
                 return Err(Error::Invalid);

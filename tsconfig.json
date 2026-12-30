@@ -1,22 +1,29 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/shared" },
-    { "path": "packages/protocol" },
-    { "path": "packages/learner-core" },
-    { "path": "packages/tool-core" },
-    { "path": "packages/agent-runtime" },
-    { "path": "packages/speech" },
-    { "path": "packages/learning-algorithms" },
-    { "path": "packages/flashcards" },
-    { "path": "packages/ai-content" },
-    { "path": "packages/content" },
-    { "path": "packages/document-model" },
-    { "path": "packages/lexicon" },
-    { "path": "packages/learning" },
-    { "path": "packages/storage-sqlite" },
-    { "path": "packages/archive" },
-    { "path": "apps/gateway" },
-    { "path": "apps/web" }
+    {
+      "path": "packages/shared"
+    },
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/learner-core"
+    },
+    {
+      "path": "packages/speech"
+    },
+    {
+      "path": "packages/flashcards"
+    },
+    {
+      "path": "packages/document-model"
+    },
+    {
+      "path": "packages/learning"
+    },
+    {
+      "path": "apps/web"
+    }
   ]
 }

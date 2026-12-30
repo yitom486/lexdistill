@@ -2,52 +2,16 @@ import { describe, expect, it } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  AZURE_DEFAULT_VOICES,
-  azureTtsEndpoint,
-  azureTtsHeaders,
-  azureVoicesEndpoint,
-  buildAzureSsml,
-  buildOpenAiSpeechPayload,
-  isHttpEndpoint,
-  mapAzureVoiceList,
-  normalizeTtsTrackLanguage,
-  openAiSpeechHeaders,
-} from '@lexdistill/speech';
-import type { AzureVoiceOption, TtsTrackLanguage } from '@lexdistill/speech';
+import { normalizeTtsTrackLanguage, type TtsTrackLanguage } from '@lexdistill/speech';
 
-/**
- * C1 Speech 自检（所属包内断言，无反向边）。
- *
- * - 顶层出口透出 TTS 公共 API（值与类型编译期贯通；键集合与合并前一致）；
- * - speech/src 内无 Agent 相关引用（TTS 独立能力）；
- * - Gateway manifest 必须声明 speech（网关装配经统一入口）。
- */
 function repoRoot(): string {
   return join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', '..');
 }
 
 describe('C1 speech 入口', () => {
-  it('顶层出口透出 TTS 公共 API', () => {
-    expect(typeof AZURE_DEFAULT_VOICES).toBe('object');
-    expect(typeof AZURE_DEFAULT_VOICES.en.FEMALE).toBe('string');
-    for (const fn of [
-      azureTtsEndpoint,
-      azureTtsHeaders,
-      azureVoicesEndpoint,
-      buildAzureSsml,
-      buildOpenAiSpeechPayload,
-      isHttpEndpoint,
-      mapAzureVoiceList,
-      normalizeTtsTrackLanguage,
-      openAiSpeechHeaders,
-    ] as const) {
-      expect(typeof fn).toBe('function');
-    }
-    const voice: AzureVoiceOption | null = null;
-    const lang: TtsTrackLanguage | null = null;
-    expect(voice).toBeNull();
-    expect(lang).toBeNull();
+  it('通过前端入口规范化播放语言', () => {
+    const track: TtsTrackLanguage = normalizeTtsTrackLanguage('ja');
+    expect(track).toBe('ja');
   });
 
   it('speech 内无 Agent 相关引用', async () => {
@@ -64,15 +28,15 @@ describe('C1 speech 入口', () => {
     expect(hits).toEqual([]);
   });
 
-  it('Gateway manifest 声明 speech', async () => {
-    const text = await readFile(join(repoRoot(), 'apps', 'gateway', 'package.json'), 'utf-8');
+  it('Web manifest 声明 speech', async () => {
+    const text = await readFile(join(repoRoot(), 'apps', 'web', 'package.json'), 'utf-8');
     const raw: unknown = JSON.parse(text);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw new Error('malformed apps/gateway/package.json');
+      throw new Error('malformed apps/web/package.json');
     }
     const deps = (raw as { dependencies?: unknown }).dependencies;
     if (!deps || typeof deps !== 'object' || Array.isArray(deps)) {
-      throw new Error('apps/gateway/package.json missing dependencies');
+      throw new Error('apps/web/package.json missing dependencies');
     }
     const table = deps as Record<string, unknown>;
     expect(table['@lexdistill/speech']).toBe('workspace:*');
@@ -92,8 +56,6 @@ describe('C1 speech 入口', () => {
       for (const pattern of patterns) {
         for (const m of text.matchAll(pattern)) {
           const pkg = m[1] as string;
-          // apps 内应用互引（web → gateway）走 tsconfig paths，不在 packages 集合内，属既有状态，此处放行。
-          if (pkg === 'gateway') continue;
           if (!live.has(pkg)) bad.push(`${full}: @lexdistill/${pkg}`);
         }
       }

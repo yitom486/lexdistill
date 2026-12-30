@@ -263,6 +263,17 @@ pub(super) fn parse(
     chapters: Option<&[String]>,
 ) -> Result<Value, PrepareError> {
     let groups = match chapters {
+        Some(pages) if matches!(publisher, super::PDF_TEXT | super::PDF_SCAN) => pages
+            .iter()
+            .map(|page| {
+                let mut lines = page.lines();
+                Group {
+                    title: lines.next().unwrap_or_default(),
+                    key: None,
+                    lines: lines.collect(),
+                }
+            })
+            .collect(),
         Some(chapters) => chapter_groups(chapters)?,
         None => groups(text)?,
     };
@@ -280,6 +291,11 @@ pub(super) fn parse(
             }
         }
         if lines.is_empty() {
+            if matches!(publisher, super::PDF_TEXT | super::PDF_SCAN) {
+                return Err(PrepareError::TextImport(
+                    "有页面缺少可学习的正文，未导入 PDF。",
+                ));
+            }
             continue;
         }
         // An EPUB chapter may start with a title and no prose before Unit 1.

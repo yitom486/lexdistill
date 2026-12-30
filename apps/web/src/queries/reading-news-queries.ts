@@ -143,9 +143,11 @@ export function useSubmitReadingPracticeMutation(userId: string, set: ReadingPas
       }
       const res = await apiClient.api.reading.practice[':userId'].$post({ param: { userId }, json: payload });
       if (!res.ok) throw new Error('提交阅读成绩失败，请检查篇目和作答轮次。');
-      const { success, ...data } = await res.json();
+      const receipt: unknown = await res.json();
+      if (!receipt || typeof receipt !== 'object' || !('success' in receipt)) throw new Error('阅读成绩回执不完整。');
+      const { success, ...data } = receipt;
       const parsed = ReadingReceiptSchema.safeParse(data);
-      if (!success || !parsed.success || parsed.data.setId !== payload.setId || parsed.data.round !== payload.round ||
+      if (success !== true || !parsed.success || parsed.data.setId !== payload.setId || parsed.data.round !== payload.round ||
           JSON.stringify(parsed.data.answers) !== JSON.stringify(payload.answers)) {
         throw new Error('阅读成绩回执与本轮作答不符。');
       }

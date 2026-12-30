@@ -124,11 +124,11 @@ it('翻卡键盘：空格/回车翻卡、数字连续评级、隐藏面不可聚
     tag: 'N5', stability: 2.5, reps: 3, exampleJp: 'ご飯を食べる。', exampleZh: '吃饭。',
     note: '', exampleHighlight: '',
   } as unknown as import('../../models/learning.js').StudyCardItem;
-  function Harness() {
+  function Harness({ id = card.id }: { id?: string }) {
     const [flipped, setFlipped] = useState(false);
     return (
       <FsrsCardStage
-        card={card}
+        card={{ ...card, id }}
         cardSpeechLang="JA"
         reviewFormat={undefined}
         cardFlipped={flipped}
@@ -141,12 +141,16 @@ it('翻卡键盘：空格/回车翻卡、数字连续评级、隐藏面不可聚
   const key = async (code: string, k: string, target?: Element) => act(async () => {
     (target ?? doc.body).dispatchEvent(new dom!.dom.window.KeyboardEvent('keydown', { code, key: k, bubbles: true }));
   });
+  const ratingSelector = '.fsrs-card-back button[title*="快捷键 3"]';
+  expect(doc.querySelectorAll(ratingSelector).length).toBe(0);
   // 未翻卡时数字键不评级
   await key('', '3');
   expect(ratings).toEqual([]);
   // 全局空格翻卡
   await key('Space', ' ');
   expect(flips.length).toBe(1);
+  const firstRating = doc.querySelector(ratingSelector);
+  expect(firstRating).not.toBeNull();
   // 已翻卡：数字连续评级
   await key('', '3');
   expect(ratings).toEqual(['GOOD']);
@@ -163,6 +167,10 @@ it('翻卡键盘：空格/回车翻卡、数字连续评级、隐藏面不可聚
   stage!.focus();
   await key('', 'Enter', stage!);
   expect(flips.length).toBe(2);
+  expect(doc.querySelector(ratingSelector)).toBe(firstRating);
+  expect(back?.hasAttribute('inert')).toBe(true);
+  await act(async () => { dom!.root.render(<Harness id="next" />); });
+  expect(doc.querySelectorAll(ratingSelector).length).toBe(0);
 }, 30000);
 
 it('评级按钮：无固定示例间隔、点击与快捷键语义一致', async () => {

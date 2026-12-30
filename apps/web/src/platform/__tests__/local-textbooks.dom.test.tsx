@@ -99,12 +99,16 @@ it('离线教材恢复已保存课次并拒绝错档案、错教材和错章节�
     }
     if (name !== 'local_textbooks') throw new Error(name);
     switch (args.request?.kind) {
-      case 'shelf': {
+      case 'shelfTitles': {
         const owner = wrongOwner ? 'foreign' : userId;
         wrongOwner = false;
-        return {userId:owner, data:[{documentId:document.id, id:document.ast.id, title:document.ast.title, shortTitle:document.ast.shortTitle,
+        return {userId:owner, data:args.request.language === 'ja' ? [{documentId:document.id, title:document.ast.title,
+          kind:'legacy', language:'JA', owned:true, revision:'1'}] : []};
+      }
+      case 'shelfDirectory': {
+        return {userId, data:{documentId:document.id, id:document.ast.id, title:document.ast.title, shortTitle:document.ast.shortTitle,
           kind:'legacy', language:'JA', level:'N5', publisher:null, owned:true, revision:'1', matches:[],
-          nodes:document.ast.lessons.map(({id,title}) => ({id,title,kind:'lesson',parentId:null}))}]};
+          nodes:document.ast.lessons.map(({id,title}) => ({id,title,kind:'lesson',parentId:null}))}};
       }
       case 'readLesson': {
         const {documentId, nodeId} = args.request;
@@ -172,10 +176,10 @@ it('离线教材恢复已保存课次并拒绝错档案、错教材和错章节�
       throw new Error('离线教材不应访问 Gateway');
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await see('这个语种还没有卡片');
     await click('本地教材');
     await see('暂时无法读取已保存教材');
@@ -316,6 +320,14 @@ it('离线教材恢复已保存课次并拒绝错档案、错教材和错章节�
     expect(doc.body.textContent).not.toContain('第1课');
     await click('重新读取章节');
     await see('第2课');
+    const savedKey = ['textbook-saved-content', userId, 'book', 'second'];
+    await render(<><Monitor /><Monitor /></>);
+    expect(client.getQueryCache().find({ queryKey: savedKey })?.getObserversCount()).toBe(2);
+    await render(<Monitor />);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(client.getQueryData(savedKey) !== undefined).toBe(true);
+    await render(null);
+    await wait(() => client.getQueryState(savedKey) === undefined);
     expect(http).toEqual([]);
   } finally {
     await act(async () => dom.root.render(null));

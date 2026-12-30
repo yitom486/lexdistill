@@ -1,6 +1,5 @@
 mod cache;
 
-use crate::GatewaySidecar;
 use cache::{package, Delta, LIMIT};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -199,7 +198,7 @@ impl Offer {
         Ok(())
     }
 
-    fn install(self, app: &AppHandle) -> Result<(), String> {
+    fn install(self) -> Result<(), String> {
         if cfg!(debug_assertions) {
             return Err("开发模式不替换已安装的应用".into());
         }
@@ -209,14 +208,7 @@ impl Offer {
         self.update
             .install(data)
             .map_err(|e| format!("安装更新失败，请重新启动应用后重试。{e}"))?;
-        shutdown(app);
         Ok(())
-    }
-}
-
-fn shutdown(app: &AppHandle) {
-    if let Some(sidecar) = app.try_state::<GatewaySidecar>() {
-        sidecar.shutdown();
     }
 }
 
@@ -231,7 +223,6 @@ pub async fn check_app_update(
         .updater_builder()
         .timeout(Duration::from_secs(15))
         .on_before_exit(move || {
-            shutdown(&owner);
             owner.cleanup_before_exit();
         })
         .build()
@@ -285,8 +276,7 @@ pub async fn install_app_update(
     if state.installing.swap(true, Ordering::SeqCst) {
         return Err("正在安装更新".into());
     }
-    let owner = app.clone();
-    let result = spawn_blocking(move || offer.install(&owner))
+    let result = spawn_blocking(move || offer.install())
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);
@@ -317,20 +307,17 @@ pub fn handle_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
             }
             let owner = app.clone();
             spawn_blocking(move || {
-                if let Err(e) = offer.install(&owner) {
+                if let Err(e) = offer.install() {
                     owner
                         .dialog()
                         .message(e)
                         .title("LexDistill 更新未完成")
                         .blocking_show();
-                    shutdown(&owner);
                 }
                 owner.exit(0);
             });
-            return;
         }
     }
-    shutdown(app);
 }
 
 #[cfg(test)]

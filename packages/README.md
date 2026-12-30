@@ -1,3 +1,10 @@
+# 前端共享包
+
+当前保留 `shared`、`protocol`、`document-model`、`learner-core`、`learning`、`flashcards` 和 `speech`，供 Web 界面校验回执、展示学习内容和控制播放。后端执行与持久化在根目录的 `crates` 中。迁移状态见[交接台账](../docs/desktop-learning-plan.md#交接台账)。
+
+<details>
+<summary>旧版包结构和设计（历史记录，命令与链接可能已失效）</summary>
+
 # `packages/` — 核心能力包阅读指南
 
 `packages/` 是 LexDistill 的共享能力层。这里的代码会被 `apps/gateway`、`apps/web` 或 Agent 适配器复用。
@@ -329,3 +336,5 @@ apps/web 显示服务端返回的 dueAt
    - 错误传递全面采用 `Result<T, BusinessError>`，业务代码禁止散落 `console.*`，统一采用 `@lexdistill/shared` 的 `logger`。
 6. **导出白名单制（No Wildcard Drift）**：
    - 新增领域包优先采用白名单具名重导出，严禁野性 `export *` 污染命名空间。
+
+</details>

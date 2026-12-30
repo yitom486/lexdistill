@@ -1,6 +1,8 @@
+import { TurnRecovery, unknownResult } from './turn-recovery.js';
 import { toast } from 'sonner';
 import {
   WsEventTypes,
+  TurnReceiptSchema,
   type VocabularyExplanationTarget,
   type WsEventType,
   type TurnExecutionSummary,
@@ -68,12 +70,13 @@ export interface StreamTurnOptions {
   }) => void;
   onComplete: (data: TurnExecutionSummary & {
     finalOutput: string;
+    recovered?: boolean;
     restoredItems?: import('./chat-transcript.js').ThreadItemLike[];
     toolResults?: unknown;
     /** 网关侧非致命提醒（如模型被替换为运行时默认），前端 toast 明示，不静默。 */
-    toolWarnings?: string[];
+    toolWarnings?: string[] | undefined;
     /** ACP 上下文用量（usage_update 只读透传；配额类无 ACP 对应物）。 */
-    contextUsage?: { used: number; size: number };
+    contextUsage?: { used: number; size: number } | undefined;
   }) => void;
   onError?: (err: unknown) => void;
 }
@@ -148,12 +151,22 @@ export class GatewayClient {
 
   private readonly steering = new Map<string, (accepted: boolean) => void>();
 
-  private resetConnection() {
+  private readonly recovery = new TurnRecovery();
+  private recoveryToken: string | undefined;
+
+  private resetConnection(unexpected = false) {
+    const previous = this.sessionId;
+    const token = this.recoveryToken;
+    this.recoveryToken = undefined;
+    this.pingSentAt = 0;
+    useGatewayStore.getState().patch({ sessionId: null, latencyMs: null, isConnected: false });
     for (const settle of this.steering.values()) settle(false);
     this.sessionId = null;
     const pending = [...this.streams.values()];
     this.streams.clear();
-    for (const stream of pending) stream.onError?.(new Error('连接中断，无法确认请求结果。'));
+    if (unexpected && previous && token && pending.length) this.recovery.hold(token, previous, pending);
+    else for (const stream of pending) unknownResult(stream);
+    if (!unexpected) this.recovery.settle([]);
   }
   private started = false;
   private eventSubscribers = new Map<string, Set<WsEventHandler>>();
@@ -164,11 +177,16 @@ export class GatewayClient {
   };
 
   public configure(opts: GatewayClientOptions = {}): void {
+    const changed = (opts.url !== undefined && opts.url !== this.options.url) ||
+      (opts.userId !== undefined && opts.userId !== this.options.userId);
+    const reconnect = changed && this.started && !!(this.ws || this.reconnectTimeout);
+    if (changed) this.disconnect();
     this.options = {
       url: opts.url ?? this.options.url,
       userId: opts.userId ?? this.options.userId,
       autoConnect: opts.autoConnect ?? this.options.autoConnect,
     };
+    if (reconnect && this.options.autoConnect) this.connect();
   }
 
   /** App 根挂载一次：等档案水合后再连，避免默认 en 抢跑 */
@@ -178,7 +196,7 @@ export class GatewayClient {
     this.started = true;
 
     const boot = () => {
-      if (this.options.autoConnect) this.connect();
+      if (this.started && this.options.autoConnect) this.connect();
     };
 
     if (useUserProfileStore.persist.hasHydrated()) {
@@ -194,7 +212,7 @@ export class GatewayClient {
   }
 
   public get isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
+    return !!this.sessionId && this.ws?.readyState === WebSocket.OPEN;
   }
 
   public getSessionId(): string | null {
@@ -248,11 +266,7 @@ export class GatewayClient {
       this.ws = ws;
 
       ws.onopen = () => {
-        useGatewayStore.getState().patch({
-          isConnected: true,
-          isConnecting: false,
-          lastError: null,
-        });
+        if (this.ws !== ws) return;
         if (this.reconnectTimeout) {
           clearTimeout(this.reconnectTimeout);
           this.reconnectTimeout = null;
@@ -266,6 +280,8 @@ export class GatewayClient {
           type: WsEventTypes.CLIENT_SESSION_INIT,
           payload: {
             userId: this.options.userId,
+            receiptRecovery: true,
+            recover: this.recovery.request(),
             targetLanguage: profile.targetLanguage || 'en',
             targetLevel: profile.overallLevel || 'B1',
           },
@@ -274,7 +290,7 @@ export class GatewayClient {
 
         if (this.pingInterval) clearInterval(this.pingInterval);
         this.pingInterval = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (this.ws === ws && this.sessionId && ws.readyState === WebSocket.OPEN) {
             this.pingSentAt = Date.now();
             this.sendRaw({
               version: '1.0',
@@ -294,7 +310,8 @@ export class GatewayClient {
 
       ws.onclose = () => {
         if (this.ws !== ws) return;
-        this.resetConnection();
+        this.ws = null;
+        this.resetConnection(this.started && this.options.autoConnect);
         useGatewayStore.getState().patch({
           isConnected: false,
           isConnecting: false,
@@ -310,6 +327,7 @@ export class GatewayClient {
       };
 
       ws.onerror = () => {
+        if (this.ws !== ws) return;
         useGatewayStore.getState().patch({
           isConnected: false,
           isConnecting: false,
@@ -338,12 +356,10 @@ export class GatewayClient {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
     }
-    if (this.ws) {
-      const ws = this.ws;
-      this.ws = null;
-      this.resetConnection();
-      ws.close();
-    }
+    const ws = this.ws;
+    this.ws = null;
+    this.resetConnection();
+    ws?.close();
     useGatewayStore.getState().patch({
       isConnected: false,
       isConnecting: false,
@@ -479,6 +495,19 @@ export class GatewayClient {
     try {
       const envelope = JSON.parse(raw) as WsEnvelope;
 
+      if (envelope.type === WsEventTypes.AGENT_TURN_COMPLETED &&
+          payloadStringField(envelope.payload, 'status') === 'INITIALIZED') {
+        if (this.sessionId || envelope.turnId || typeof envelope.sessionId !== 'string' || !envelope.sessionId.trim()) return;
+        const init = envelope.payload as { recoveryToken?: unknown; recovered?: unknown };
+        this.sessionId = envelope.sessionId;
+        this.recoveryToken = typeof init.recoveryToken === 'string' ? init.recoveryToken : undefined;
+        useGatewayStore.getState().patch({
+          sessionId: this.sessionId, isConnected: true, isConnecting: false, lastError: null,
+        });
+        this.recovery.settle(init.recovered);
+        return;
+      }
+      if (!this.sessionId || envelope.sessionId !== this.sessionId) return;
       const pending = envelope.turnId && this.steering.get(envelope.turnId);
       if (pending && envelope.sessionId === this.sessionId) {
         if (envelope.type === WsEventTypes.AGENT_ERROR) pending(false);
@@ -488,6 +517,8 @@ export class GatewayClient {
       }
       const stream = envelope.turnId ? this.streams.get(envelope.turnId) : undefined;
       if (envelope.turnId && !stream && envelope.type !== WsEventTypes.AGENT_ERROR) return;
+      const lane = payloadStringField(envelope.payload, 'lane');
+      if (stream && lane !== undefined && lane !== stream.lane) return;
       if (stream?.stopping && envelope.type !== WsEventTypes.AGENT_TURN_COMPLETED &&
           envelope.type !== WsEventTypes.AGENT_ERROR) return;
       if (envelope.type === WsEventTypes.AGENT_TURN_START) {
@@ -513,15 +544,15 @@ export class GatewayClient {
         const status = (envelope.payload as { status?: unknown })?.status;
         if (status === 'INTERRUPT_ACK' || status === 'APPROVAL_ACK' || status === 'STEER_ACK' || status === 'TOOL_RESULT_ACK') return;
 
-        if (status === 'INITIALIZED') {
-          this.sessionId = envelope.sessionId;
-          useGatewayStore.getState().setSessionId(envelope.sessionId);
-          return;
-        }
         if (status === 'RECORDED') return;
         if (stream) {
           const listener = stream;
           this.streams.delete(listener.id);
+          const receipt = TurnReceiptSchema.safeParse(envelope.payload);
+          if (!receipt.success) {
+            listener.onError?.(new Error('回合结果不完整，请核对会话记录。'));
+            return;
+          }
           listener.onComplete(envelope.payload as TurnCompletedPayload);
         }
       } else if (envelope.type === WsEventTypes.AGENT_QUEUE_CHANGED) {

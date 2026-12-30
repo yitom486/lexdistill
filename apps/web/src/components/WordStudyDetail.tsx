@@ -1,8 +1,7 @@
-import { useMemo, useState } from 'react';
+import { type ComponentType, useMemo, useState } from 'react';
 import type { VocabularyEntry } from '@lexdistill/protocol';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
-import { WordAiPanel } from './WordAiPanel.js';
 import { StudySpeakButton } from './audio/StudySpeakButton.js';
 import { getWordUsageList } from '../queries/vocabulary.js';
 
@@ -66,7 +65,13 @@ function WordExplanation({
 }
 
 /** 通用讲解与课内讲解分别呈现，保留每条课内讲解的来源。 */
-export function WordStudyDetail({ word, readOnly = false }: { word: VocabularyEntry; readOnly?: boolean }) {
+export type WordAiSlot = ComponentType<{ word: VocabularyEntry }>;
+
+export function WordStudyDetail({ word, readOnly = false, aiPanel: WordAiPanel }: {
+  word: VocabularyEntry;
+  readOnly?: boolean;
+  aiPanel?: WordAiSlot | undefined;
+}) {
   const [aiOpen, setAiOpen] = useState(false);
   const meanings = useMemo(
     () => [...new Set([word.meaning, ...word.sources.map((source) => source.meaning)].filter(Boolean))],
@@ -160,7 +165,7 @@ export function WordStudyDetail({ word, readOnly = false }: { word: VocabularyEn
             )
         )}
       </dl>
-      {!readOnly && (
+      {!readOnly && WordAiPanel && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
           <Button size="sm" onClick={() => setAiOpen((open) => !open)} aria-expanded={aiOpen}>
             {aiOpen ? '收起追问' : '问 AI'}
@@ -175,7 +180,7 @@ export function WordStudyDetail({ word, readOnly = false }: { word: VocabularyEn
           )}
         </div>
       )}
-      {!readOnly && aiOpen && <WordAiPanel word={word} />}
+      {!readOnly && WordAiPanel && aiOpen && <WordAiPanel word={word} />}
     </div>
   );
 }

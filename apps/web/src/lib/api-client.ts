@@ -1,18 +1,24 @@
 import { hc } from 'hono/client';
-import type { GatewayAppType } from '@lexdistill/gateway';
+import type { Hono } from 'hono';
 
-const DEFAULT_GATEWAY_BASE_URL = 'http://localhost:8080';
+// Browser client contract only. The desktop entry uses local Rust commands.
+type ReadPath = '/api/annotations/:userId/:documentId' | '/api/reading/sets/:userId'
+  | '/api/curriculum/kana' | '/api/curriculum/kana/queue/:userId'
+  | '/api/curriculum/hangul' | '/api/documents/:userId';
+type WritePath = '/api/annotations/:userId' | '/api/reading/generate/:userId'
+  | '/api/reading/practice/:userId' | '/api/reading/review/:userId'
+  | '/api/learning/content/:userId' | '/api/curriculum/kana/practice/:userId'
+  | '/api/curriculum/hangul/practice/:userId' | '/api/cards/:userId' | '/api/questions/:userId';
+type Endpoint = {
+  input: { param?: Record<string, string>; query?: Record<string, string>; json?: unknown };
+  output: unknown; outputFormat: 'json'; status: 200;
+};
+type GatewayAppType = Hono<{}, { [K in ReadPath]: { $get: Endpoint } } & { [K in WritePath]: { $post: Endpoint } }>;
 
-/**
- * 桌面端 Gateway 端口由 Tauri 在启动时选择；导出 live binding，
- * 让所有 Query 在 React 首次渲染前切换到实际地址。
- */
+const DEFAULT_GATEWAY_BASE_URL = 'lexdistill-unavailable://gateway';
+
 export let GATEWAY_BASE_URL = DEFAULT_GATEWAY_BASE_URL;
 
-/**
- * Hono RPC 类型安全客户端实例
- * 具备从 Gateway Hono 路由全自动类型推导能力 (路径、参数、返回值 100% 编译期类型检查)
- */
 export let apiClient = hc<GatewayAppType>(GATEWAY_BASE_URL);
 
 export function configureGatewayBaseUrl(baseUrl: string): void {

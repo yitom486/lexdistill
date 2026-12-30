@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { domAnimation, LazyMotion, m as motion } from 'framer-motion';
 import type { TrackLanguage } from '../learning/learning-shell.js';
 import { useMotionPreference } from '../hooks/useMotionPreference.js';
 import { readCssDurationSeconds } from '../lib/css-tokens.js';
@@ -82,23 +82,27 @@ export function LearningAnalysisPanel({ userId, language, offline = false }: {
       {report && (
         <>
           {report.summary !== report.suggestions[0]?.title && <p className="text-sm text-foreground/80">{report.summary}</p>}
-          {report.suggestions.length > 0 && <ul className="flex flex-col gap-2">
-            {report.suggestions.map((s, idx) => (
-              <motion.li
-                key={`${s.kind}-${idx}`}
-                initial={reduceMotion ? false : { opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: reduceMotion ? 0 : idx * readCssDurationSeconds('--motion-analysis-stagger'), duration: readCssDurationSeconds('--motion-layout-enter-duration') }}
-                className="flex gap-2 rounded-lg border bg-background/60 p-2.5"
-              >
-                <span className="mt-0.5 shrink-0">{KIND_ICON[s.kind]}</span>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium">{s.title}</span>
-                  <span className="text-xs text-muted-foreground">{s.detail}</span>
-                </div>
-              </motion.li>
-            ))}
-          </ul>}
+          {report.suggestions.length > 0 && (
+            <LazyMotion features={domAnimation}>
+              <ul className="flex flex-col gap-2">
+                {report.suggestions.map((s, idx) => (
+                  <motion.li
+                    key={`${s.kind}-${idx}`}
+                    initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: reduceMotion ? 0 : idx * readCssDurationSeconds('--motion-analysis-stagger'), duration: readCssDurationSeconds('--motion-layout-enter-duration') }}
+                    className="flex gap-2 rounded-lg border bg-background/60 p-2.5"
+                  >
+                    <span className="mt-0.5 shrink-0">{KIND_ICON[s.kind]}</span>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium">{s.title}</span>
+                      <span className="text-xs text-muted-foreground">{s.detail}</span>
+                    </div>
+                  </motion.li>
+                ))}
+              </ul>
+            </LazyMotion>
+          )}
         </>
       )}
     </section>

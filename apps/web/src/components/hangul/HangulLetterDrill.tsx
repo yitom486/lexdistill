@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { domAnimation, LazyMotion, m as motion } from 'framer-motion';
 import { Volume2, CheckCircle2, XCircle, Bot } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import { speechStudio } from '../../utils/audio.js';
@@ -69,34 +69,36 @@ export function HangulLetterDrill({ drill, onOpenTutor }: LetterDrillProps) {
         })}
       </div>
       {isAnswered && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
-          <div className="flex items-center gap-2 text-sm">
-            {selectedOption === correctAnswer ? (
-              <>
-                <CheckCircle2 className="h-4 w-4 text-tone-emerald-600" />
-                回答正确 · {current.jamo}（{current.name}）= {current.romanization}
-              </>
-            ) : (
-              <>
-                <XCircle className="h-4 w-4 text-ink-rose-600" />
-                正确答案：{correctAnswer} · {current.jamo}（{current.name}）
-              </>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={drill.savePending || !!drill.saveError} onClick={drill.next}>
-              {drillIndex + 1 >= plan.length ? '查看战报' : '下一题'}
-            </Button>
-            {onOpenTutor && (
-              <Button size="sm" variant="outline" onClick={askTutor}>
-                <Bot className="h-3.5 h-3.5 mr-1" />
-                问 AI 老师
+        <LazyMotion features={domAnimation}>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
+            <div className="flex items-center gap-2 text-sm">
+              {selectedOption === correctAnswer ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-tone-emerald-600" />
+                  回答正确 · {current.jamo}（{current.name}）= {current.romanization}
+                </>
+              ) : (
+                <>
+                  <XCircle className="h-4 w-4 text-ink-rose-600" />
+                  正确答案：{correctAnswer} · {current.jamo}（{current.name}）
+                </>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={drill.savePending || !!drill.saveError} onClick={drill.next}>
+                {drillIndex + 1 >= plan.length ? '查看战报' : '下一题'}
               </Button>
-            )}
-          </div>
-          {drill.savePending && <p role="status" className="text-xs text-ink-ghost">正在保存本题成绩…</p>}
-          {drill.saveError && <div role="alert" className="text-xs text-ink-rose-600">{drill.saveError}<Button size="sm" variant="outline" onClick={drill.retrySave}>重试保存</Button></div>}
-        </motion.div>
+              {onOpenTutor && (
+                <Button size="sm" variant="outline" onClick={askTutor}>
+                  <Bot className="h-3.5 h-3.5 mr-1" />
+                  问 AI 老师
+                </Button>
+              )}
+            </div>
+            {drill.savePending && <p role="status" className="text-xs text-ink-ghost">正在保存本题成绩…</p>}
+            {drill.saveError && <div role="alert" className="text-xs text-ink-rose-600">{drill.saveError}<Button size="sm" variant="outline" onClick={drill.retrySave}>重试保存</Button></div>}
+          </motion.div>
+        </LazyMotion>
       )}
     </div>
   );

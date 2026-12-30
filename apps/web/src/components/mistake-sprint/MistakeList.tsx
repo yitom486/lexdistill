@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { m as motion } from 'framer-motion';
 import { CheckCircle2, Award, Bot, Lightbulb } from 'lucide-react';
 import { sound } from '../../utils/audio.js';
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from '../ui/tabs.js';

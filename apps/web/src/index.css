@@ -1,7 +1,5 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "streamdown/styles.css";
-@import "katex/dist/katex.min.css";
 /* 聊天正文形态与动效由 @yitom/chat-ui 自带（关键帧、九格加载、agent-md 排版、动效 token）；
    本仓只负责配色：见文件末尾的 shadcn 变量桥。 */
 @import "@yitom/chat-ui/styles.css";
@@ -35,6 +33,11 @@
  * animation APIs read those tokens through lib/css-tokens.ts.
  */
 :root {
+  --study-hue: 165;
+  --swatch-forest: #176653;
+  --swatch-ocean: #2369ac;
+  --swatch-iris: #7953b2;
+  --swatch-clay: #ae5130;
   --action: #176653;
   --action-hover: #0d5142;
   --on-action: #ffffff;
@@ -181,6 +184,11 @@
 }
 
 .dark {
+  --study-hue: 165;
+  --swatch-forest: #91dfc0;
+  --swatch-ocean: #91caff;
+  --swatch-iris: #c9b1ff;
+  --swatch-clay: #ffb698;
   --action: #91dfc0;
   --action-hover: #b3efd9;
   --on-action: #102c24;
@@ -321,6 +329,16 @@
   ::view-transition-new(root) {
     animation-duration: var(--motion-reduced-duration);
   }
+}
+
+@utility tts-wave {
+  height: var(--wave-height);
+  animation: tts-wave calc(var(--motion-wave-tts-base-duration) + var(--wave-step) * var(--motion-wave-tts-step-duration)) ease-in-out infinite;
+}
+
+@keyframes tts-wave {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1.25); }
 }
 
 @keyframes shine {
@@ -492,6 +510,75 @@
    禁止任何直接色值工具类（全仓静态门禁锁定）。
    取值与迁移前逐项对齐：light 值 = 迁移前 light 侧，dark 值 = 迁移前 dark: 侧；
    同值对（无 dark: 侧）两边相同；dark-only 用法只在 .dark 下求值。 */
+/* The base forest palette also serves older profiles with no palette preference. */
+:root[data-palette="ocean"] { --study-hue: 250; }
+:root[data-palette="iris"] { --study-hue: 300; }
+:root[data-palette="clay"] { --study-hue: 38; }
+
+:root:is([data-palette="ocean"], [data-palette="iris"], [data-palette="clay"]) {
+  --surface-warm: var(--surface);
+  --accent-ink: var(--action);
+  --accent-ink-warm: var(--action);
+  --action: oklch(45% .125 var(--study-hue));
+  --action-hover: oklch(39% .126 var(--study-hue));
+  --on-action: oklch(100% 0 var(--study-hue));
+  --selection: oklch(93% .039 var(--study-hue));
+  --selection-ink: oklch(38% .12 var(--study-hue));
+  --focus-ring: oklch(54% .145 var(--study-hue));
+  --paper: oklch(97% .009 var(--study-hue));
+  --paper-soft: oklch(98% .006 var(--study-hue));
+  --surface: oklch(100% 0 var(--study-hue));
+  --surface-dim: oklch(95% .016 var(--study-hue));
+  --ink: oklch(23% .034 var(--study-hue));
+  --ink-soft: oklch(32% .036 var(--study-hue));
+  --ink-mute: oklch(43% .037 var(--study-hue));
+  --ink-faint-soft: oklch(47% .035 var(--study-hue));
+  --ink-ghost: oklch(50% .029 var(--study-hue));
+  --line: oklch(88% .023 var(--study-hue));
+  --line-hairline: oklch(91% .016 var(--study-hue));
+  --land-sky: oklch(94% .031 var(--study-hue));
+  --land-haze: oklch(97% .018 var(--study-hue));
+  --land-far: oklch(84% .05 var(--study-hue));
+  --land-mid: oklch(71% .08 var(--study-hue));
+  --land-near: oklch(56% .112 var(--study-hue));
+  --land-pine: oklch(41% .107 var(--study-hue));
+  --land-shadow: oklch(31% .082 var(--study-hue));
+  --land-water: oklch(84% .056 var(--study-hue));
+  --land-light: oklch(98% .014 var(--study-hue));
+}
+
+:root.dark:is([data-palette="ocean"], [data-palette="iris"], [data-palette="clay"]) {
+  --surface-warm: var(--surface);
+  --accent-ink: var(--action);
+  --accent-ink-warm: var(--action);
+  --action: oklch(82% .104 var(--study-hue));
+  --action-hover: oklch(89% .076 var(--study-hue));
+  --on-action: oklch(19% .042 var(--study-hue));
+  --selection: oklch(32% .065 var(--study-hue));
+  --selection-ink: oklch(87% .08 var(--study-hue));
+  --focus-ring: oklch(78% .115 var(--study-hue));
+  --paper: oklch(17% .016 var(--study-hue));
+  --paper-soft: oklch(19% .018 var(--study-hue));
+  --surface: oklch(21% .022 var(--study-hue));
+  --surface-dim: oklch(25% .031 var(--study-hue));
+  --ink: oklch(96% .012 var(--study-hue));
+  --ink-soft: oklch(90% .018 var(--study-hue));
+  --ink-mute: oklch(79% .023 var(--study-hue));
+  --ink-faint-soft: oklch(76% .025 var(--study-hue));
+  --ink-ghost: oklch(72% .027 var(--study-hue));
+  --line: oklch(37% .031 var(--study-hue));
+  --line-hairline: oklch(30% .025 var(--study-hue));
+  --land-sky: oklch(26% .039 var(--study-hue));
+  --land-haze: oklch(44% .053 var(--study-hue));
+  --land-far: oklch(40% .061 var(--study-hue));
+  --land-mid: oklch(35% .069 var(--study-hue));
+  --land-near: oklch(29% .066 var(--study-hue));
+  --land-pine: oklch(25% .059 var(--study-hue));
+  --land-shadow: oklch(20% .052 var(--study-hue));
+  --land-water: oklch(42% .065 var(--study-hue));
+  --land-light: oklch(81% .036 var(--study-hue));
+}
+
 :root {
   /* paper（7 token，hits 52） */
   --paper-soft: #f9fbfa;

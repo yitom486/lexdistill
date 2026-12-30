@@ -4,6 +4,7 @@ import { createMigratedStorage } from './store-storage.js';
 import type { TtsPurpose } from '@lexdistill/speech';
 import {
   speechStudio,
+  type LocalVoice,
   type SpeechStudioConfig,
   type SupportedLanguage,
   type TtsRequestDescriptor,
@@ -57,6 +58,7 @@ export interface TtsStoreState extends SpeechStudioConfig {
   setBackupApiKey: (provider: string, key: string) => void;
   setAzureRegion: (region: string) => void;
   setLocalBaseUrl: (url: string) => void;
+  setLocalVoice: (lang: SupportedLanguage, value: LocalVoice | null) => void;
   setVoiceId: (id: string) => void;
   setVoiceIdMale: (id: string) => void;
   setVoiceIdFemale: (id: string) => void;
@@ -180,6 +182,12 @@ export const useTtsStore = create<TtsStoreState>()(
         }),
         setAzureRegion: (azureRegion) => update({ azureRegion: azureRegion.trim() }),
         setLocalBaseUrl: (localBaseUrl) => update({ localBaseUrl: localBaseUrl.trim() }),
+        setLocalVoice: (lang, value) => {
+          const localVoices = { ...get().localVoices };
+          if (value) localVoices[lang] = { modelId: value.modelId.trim(), voiceId: value.voiceId.trim() };
+          else delete localVoices[lang];
+          update({ localVoices });
+        },
         voiceId: speechStudio.getConfig().voiceId || 'Aoede',
         voiceIdMale: speechStudio.getConfig().voiceIdMale || 'Puck',
         voiceIdFemale: speechStudio.getConfig().voiceIdFemale || 'Aoede',
@@ -214,6 +222,7 @@ export const useTtsStore = create<TtsStoreState>()(
         backupApiKeys: state.backupApiKeys,
         azureRegion: state.azureRegion,
         localBaseUrl: state.localBaseUrl,
+        localVoices: state.localVoices,
         voiceId: state.voiceId,
         voiceIdMale: state.voiceIdMale,
         voiceIdFemale: state.voiceIdFemale,
@@ -228,6 +237,7 @@ export const useTtsStore = create<TtsStoreState>()(
           backupApiKeys: state.backupApiKeys ?? {},
           azureRegion: state.azureRegion,
           localBaseUrl: state.localBaseUrl,
+          localVoices: state.localVoices,
           voiceId: state.voiceId || 'Aoede',
           voiceIdMale: state.voiceIdMale || 'Puck',
           voiceIdFemale: state.voiceIdFemale || 'Aoede',

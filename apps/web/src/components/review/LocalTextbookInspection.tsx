@@ -27,7 +27,7 @@ export function LocalTextbookInspection({ visible, onOpen }: Props) {
       </>}
     </div>
     {filePath && <>
-      <p className="text-ink-muted">只核对本机已保存的内容。识别目录和提取正文需要完整模式。</p>
+      <p className="text-ink-muted">这里核对原书和已保存的目录。提取文字层请用「选择并导入文字 PDF」。</p>
       <TextbookImportInspection result={result} document={book} pending={check.isFetching}
         error={check.error} onRecheck={() => void check.refetch()} onUse={canOpen ? onOpen : undefined} />
       {book?.hasShreddedAssets && !canOpen && <p className="text-ink-muted">当前语种的教材列表中未找到这本书，请核对语种。</p>}

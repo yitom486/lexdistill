@@ -143,22 +143,6 @@ fn writer(path: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
-/// Atomically grade an existing card. A stale request never advances its state.
-pub fn commit(path: &Path, review: &Review, now_ms: i64) -> Result<Schedule, Error> {
-    if review.user_id.trim().is_empty()
-        || review.card_id.trim().is_empty()
-        || review.expected_due_at.is_empty()
-    {
-        return Err(Error::Invalid);
-    }
-    let mut db = writer(path)?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let output = grade(&tx, review, now_ms)?;
-    due::install(&tx)?;
-    tx.commit()?;
-    Ok(output)
-}
-
 impl catalog::Catalog {
     /// Atomically grade an existing card. A stale request never advances its state.
     pub fn review_grade(

@@ -26,6 +26,8 @@ it('断网作答校验回执，原请求重试后可修改或另起一轮，待�
     explanation:null, gradingNotes:null, printedKeyJson:null, optionsJson:null, answerJson:null,
   };
   let slotReads = 0;
+  const directories: string[] = [];
+  const titles: string[] = [];
   const book = {
     id:documentId, owned:true, kind:'stored', language, title:'Practice book', sourceFingerprint:'a'.repeat(64),
     chapters:[{id:chapterId,title:'Home',order:1,kind:'lesson',status:'ready',startPage:1,endPage:10,
@@ -58,10 +60,21 @@ it('断网作答校验回执，原请求重试后可修改或另起一轮，待�
     }
     if (name !== 'local_textbooks') throw new Error(name);
     const shared = {...book,id:'public',title:'Public book',owned:false};
-    if (request.kind === 'shelf') return {userId,data:[book,shared].map(({id,title,owned}) => ({
-      documentId:id, id, title, shortTitle:title, kind:'stored', language:'EN', level:'', publisher:null,
-      nodes:[{id:chapterId,title:'Home',kind:'lesson',parentId:null}], matches:[], owned, revision:'1',
-    }))};
+    if (request.kind === 'shelfTitles') {
+      titles.push(request.language);
+      return { userId, data: [book, shared].map(({ id, title, owned }) => ({
+        documentId: id, title, owned, language: 'EN', kind: 'stored', revision: '1',
+      })) };
+    }
+    if (request.kind === 'shelfDirectory') {
+      directories.push(request.documentId);
+      const { id, title, owned } = request.documentId === 'public' ? shared : book;
+      return { userId, data: {
+        documentId:id, id, title, shortTitle:title, kind:'stored', language:'EN', level:'', publisher:null,
+        nodes:[{id:chapterId,title:'Home',kind:'lesson',parentId:null}], matches:[], owned,
+        revision: directories.length === 1 ? 'wrong' : '1',
+      } };
+    }
     if (request.kind === 'readLesson') return {userId,data:{
       nodeId:request.nodeId, counts:{lines:0,vocabularies:0,knowledgePoints:0,exercises:3},
       document:request.documentId === 'public' ? shared : book,
@@ -98,14 +111,24 @@ it('断网作答校验回执，原请求重试后可修改或另起一轮，待�
       <LocalTextbooks userId={userId} language={language} />
     </QueryClientProvider>));
     await see('Public book');
+    expect(titles).toEqual(['en']);
+    expect(directories).toEqual([]);
     await click('Public book');
+    await see('重新读取目录');
+    expect(doc.body.textContent).not.toContain('Pick a waterway');
+    await click('重新读取目录');
     await see('Pick a waterway');
     expect(doc.body.textContent).toContain('原书第 1–10 页');
     expect(doc.body.textContent).toContain('桥边对话 · 第 9 页');
     expect(slotReads).toBe(0);
     expect(doc.body.textContent).not.toContain('检查答案');
+    const cachedPublicDirectory = () => client.getQueryCache().getAll().some(query =>
+      query.queryKey.includes('directory') && query.queryKey.includes('public'));
+    expect(cachedPublicDirectory()).toBe(true);
     await click('Practice book');
     await see('检查答案');
+    expect(directories).toEqual(['public', 'public', 'practice']);
+    await wait(() => !cachedPublicDirectory());
     expect(doc.body.textContent).toContain('待核对');
     expect(doc.body.textContent).not.toContain('unverified');
     expect(doc.body.textContent).not.toContain('请求 AI 批改');

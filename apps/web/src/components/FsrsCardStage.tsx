@@ -100,7 +100,10 @@ export function FsrsCardStage({
 
   return (
     <div
-      onClick={onFlip}
+      onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        onFlip();
+      }}
       onKeyDown={handleStageKeyDown}
       tabIndex={0}
       className="fsrs-card-stage min-h-115 cursor-pointer select-none rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
@@ -111,10 +114,9 @@ export function FsrsCardStage({
         <div
           className="fsrs-card-rotor relative min-h-115 w-full transform-style-3d"
           style={{
-            transform: `rotateY(${cardFlipped ? 180 : 0}deg)`,
+            transform: cardFlipped ? 'rotateY(180deg)' : 'none',
             transition: 'transform var(--motion-card-flip-duration) cubic-bezier(0.3, 1.25, 0.5, 1)',
             transformOrigin: 'center center',
-            willChange: 'transform',
           }}
         >
           {/* 正面 */}
@@ -128,7 +130,7 @@ export function FsrsCardStage({
           >
             <div className="flex min-h-full flex-col justify-between space-y-5">
               <div className="flex items-center justify-between gap-2 border-b border-line-hairline pb-2.5">
-                <Badge variant="amber">
+                <Badge variant="outline" className="border-transparent bg-selection text-selection-ink">
                   {card.tag} · {card.pos}
                 </Badge>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -158,8 +160,8 @@ export function FsrsCardStage({
                       问 AI 讲透
                     </Button>
                   )}
-                  <span className="text-xs text-ink-stone-400 font-mono">
-                    {card.stability}d · {card.reps}次
+                  <span className="text-xs text-ink-muted tabular-nums">
+                    稳定度 {card.stability} 天 · 已复习 {card.reps} 次
                   </span>
                 </div>
               </div>
@@ -175,7 +177,7 @@ export function FsrsCardStage({
                   />
                 ) : (
                   <>
-                    <h2 className="text-4xl sm:text-5xl font-bold font-serif text-ink tracking-wide">
+                    <h2 className="max-w-full text-4xl sm:text-5xl font-bold font-serif text-ink tracking-wide [overflow-wrap:anywhere]">
                       {card.frontWord}
                     </h2>
                     {card.reading && (
@@ -183,9 +185,9 @@ export function FsrsCardStage({
                         {card.reading}
                       </p>
                     )}
-                    <div className="mt-3.5 inline-flex max-w-md items-center gap-1.5 rounded-full bg-wash-amber-500o10-stone-900o60 px-3.5 py-1 text-xs text-ink-ghost">
-                      <Lightbulb className="w-3.5 h-3.5 text-gold-warm shrink-0" />
-                      <span className="font-semibold text-ink-faint-soft">用法提点：</span>
+                    <div className="mt-4 inline-flex max-w-md items-center gap-1.5 rounded-xl bg-surface-dim px-3.5 py-2 text-xs text-ink-muted">
+                      <Lightbulb className="size-4 text-accent-ink shrink-0" />
+                      <span className="shrink-0 font-semibold text-ink-soft">用法提点</span>
                       <span>
                         {card.pos.includes('サ変')
                           ? '可接「する」作动词（約束する）；修饰名词用「の」'
@@ -204,18 +206,18 @@ export function FsrsCardStage({
                 </div>}
               </div>
 
-              <div className="text-center text-xs text-ink-stone-400">
-                点击卡片或按{' '}
-                <kbd className="font-mono bg-line-soft px-1.5 py-0.5 rounded">
-                  Space
-                </kbd>{' '}
-                翻转查看释义、语法接续与例句
+              <div className="flex justify-center">
+                <Button type="button" disabled={reviewPending} className="h-10 gap-4 px-6 text-sm">
+                  查看释义
+                  <kbd aria-hidden className="rounded border border-current/40 px-1.5 py-0.5 font-mono text-xs">Space</kbd>
+                </Button>
               </div>
             </div>
           </div>
 
           {/* 背面 */}
           <FsrsCardBack
+            key={card.id}
             card={card}
             cardSpeechLang={cardSpeechLang}
             renderedReview={renderedReview}

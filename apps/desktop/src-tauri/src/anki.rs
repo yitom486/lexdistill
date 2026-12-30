@@ -1,8 +1,6 @@
 //! AnkiConnect v6. The webview never supplies a database path or a push destination.
-use crate::{
-    gateway_db_path,
-    local_review::{catalog, now, OWNER},
-};
+use crate::learning_db_path;
+use lexdistill_runtime::{catalog, now, OWNER};
 use lexdistill_storage::desktop::card_formats::{
     anki::{Settings, DEFAULT_ENDPOINT},
     FormatError,
@@ -71,7 +69,7 @@ fn save_settings(path: &Path, patch: Patch) -> Result<Settings, String> {
 
 #[tauri::command]
 pub async fn local_save_anki_settings(app: AppHandle, patch: Patch) -> Result<Settings, String> {
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || save_settings(&path, patch))
         .await
         .map_err(|_| "Anki 设置保存任务异常结束。")?
@@ -88,7 +86,7 @@ pub struct Status {
 
 #[tauri::command]
 pub async fn local_anki_status(app: AppHandle) -> Result<Status, String> {
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let settings = tauri::async_runtime::spawn_blocking(move || read_settings(&path))
         .await
         .map_err(|_| "Anki 设置读取任务异常结束。")??;

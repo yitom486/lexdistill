@@ -1,8 +1,6 @@
 //! Check the chosen or pasted PDF in the host. Neither bytes nor hashes cross IPC.
-use crate::{
-    gateway_db_path,
-    local_review::{catalog, now, OWNER},
-};
+use crate::learning_db_path;
+use lexdistill_runtime::{catalog, now, OWNER};
 use lexdistill_storage::desktop::{catalog::PrepareError, textbooks::Outline};
 use sha2::{Digest, Sha256};
 use std::{
@@ -118,7 +116,7 @@ pub async fn local_inspect_textbook(
     request_id: String,
     file_path: String,
 ) -> Result<serde_json::Value, String> {
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let id = Uuid::parse_str(&request_id).map_err(|_| "教材检测编号无效。")?;
     let cancelled = Arc::new(AtomicBool::new(false));
     {
@@ -220,7 +218,7 @@ pub async fn local_save_textbook_outline(
         .find(|(key, _)| *key == id)
         .map(|(_, item)| item.clone())
         .ok_or(RECHECK)?;
-    let path = gateway_db_path(&app)?;
+    let path = learning_db_path(&app)?;
     let log = crate::curriculum::telemetry_path(
         &path,
         std::env::var("LEXDISTILL_TELEMETRY_DB").ok().as_deref(),
@@ -243,28 +241,40 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     #[test]
-    #[ignore = "uses the bundled catalog and real Gateway-created learning and telemetry databases"]
     fn confirmed_outline_round_trip() {
         use super::*;
-        use std::process::Command;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert!(Command::new("bun")
-            .arg("../../../crates/lexdistill-storage/tests/textbooks_outline.ts")
-            .arg(root)
-            .status()
-            .unwrap()
-            .success());
         let path = root.join("learn.db");
+        catalog()
+            .unwrap()
+            .ensure_store(&path, OWNER, lexdistill_runtime::now().unwrap())
+            .unwrap();
         let log = root.join("timeline.db");
-        let input: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("expected.json")).unwrap()).unwrap();
-        let request = || serde_json::from_value(input[0]["request"].clone()).unwrap();
+        rusqlite::Connection::open(&log).unwrap().execute_batch(
+            "CREATE TABLE otel_timeline_events(sequence INTEGER PRIMARY KEY, user_id TEXT, trace_id TEXT,
+             document_id TEXT, category TEXT, name TEXT, occurred_at TEXT, detail_json TEXT)"
+        ).unwrap();
         let file = root.join("book0.pdf");
-        let original = std::fs::read(&file).unwrap();
+        let original = b"%PDF-1.7\n% outline 0\n%%EOF\n";
+        std::fs::write(&file, original).unwrap();
+        let request = || {
+            serde_json::from_value(serde_json::json!({
+            "title":"Walking", "language":"en", "filePath":file, "traceId":"outline-0",
+            "tocEntries":[
+                {"id":"unit","title":"Unit","level":"unit","startPage":1},
+                {"id":"ch","title":"Chapter","level":"chapter","parentId":"unit","startPage":1},
+                {"id":"l1","title":"First","level":"lesson","parentId":"ch","startPage":2,"endPage":20},
+                {"id":"s","title":"Inside","level":"section","parentId":"l1","startPage":3},
+                {"id":"s2","title":"More","level":"section","parentId":"l1","startPage":4},
+                {"id":"session","title":"Second","level":"session","parentId":"ch","startPage":5,"endPage":7},
+                {"id":"review","title":"Summary","level":"section","parentId":"unit","startPage":8,"endPage":10}
+            ]
+        })).unwrap()
+        };
         let checked = CheckedPdf {
             file_path: file.to_str().unwrap().to_owned(),
-            hash: input[0]["hash"].as_str().unwrap().to_owned(),
+            hash: fingerprint(file.to_str().unwrap(), &AtomicBool::new(false)).unwrap(),
             updated_at: None,
         };
         let save = |log: Option<&Path>| save_confirmed(&path, log, &checked, request());

@@ -13,7 +13,7 @@ struct Worker {
     home: tempfile::TempDir,
 }
 impl Worker {
-    fn spawn(dir: &std::path::Path) -> Self {
+    fn command(dir: &std::path::Path) -> (Command, tempfile::TempDir) {
         let home = tempfile::tempdir().unwrap();
         let file = env::var_os("LEXDISTILL_CODEX_TEST_SERVER")
             .expect("use the acp-client 0.1.4 test server");
@@ -21,7 +21,14 @@ impl Worker {
             .path()
             .join(format!("codex{}", env::consts::EXE_SUFFIX));
         fs::copy(&file, &exe).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lexdistill-agent"));
+        let mut command = match env::var_os("LEXDISTILL_TEST_NATIVE_HOST") {
+            Some(host) => {
+                let mut desktop = Command::new(host);
+                desktop.arg("--agent-stdio");
+                desktop
+            }
+            None => Command::new(env!("CARGO_BIN_EXE_lexdistill-agent")),
+        };
         command
             .current_dir(dir)
             .env_clear()
@@ -34,6 +41,10 @@ impl Worker {
                 command.env(k, v);
             }
         }
+        (command, home)
+    }
+    fn spawn(dir: &std::path::Path) -> Self {
+        let (mut command, home) = Self::command(dir);
         let mut proc = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -92,21 +103,291 @@ impl Drop for Worker {
 
 #[test]
 #[ignore = "official codex-test-server"]
+fn trace_context_is_per_command_and_never_reaches_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "steer-media").unwrap();
+    let mut worker = Worker::spawn(dir.path());
+    let trace_id = "1234567890abcdef1234567890abcdef";
+    let parent = "fedcba9876543210";
+    let header = format!("00-{trace_id}-{parent}-01");
+    worker.send(json!({"op":"open","id":1,"traceparent":header}));
+    let opened = worker.next();
+    assert_eq!(opened["ok"], true);
+    let meta = &opened["telemetry"];
+    assert_eq!(meta["traceId"], trace_id);
+    assert_eq!(meta["parentSpanId"], parent);
+    assert_eq!(meta["spanId"].as_str().unwrap().len(), 16);
+    assert_ne!(meta["spanId"], parent);
+    assert!(meta["durationMs"].as_f64().unwrap() >= 0.0);
+    assert!(!meta.to_string().contains("saved"));
+    worker.send(json!({"op":"prompt","id":2,"blocks":[],"traceparent":header}));
+    let rejected = worker.next();
+    assert_eq!(rejected["code"], "E_ACP_INPUT");
+    assert_eq!(rejected["telemetry"]["traceId"], trace_id);
+    assert_ne!(rejected["telemetry"]["spanId"], meta["spanId"]);
+    for (id, bad) in [
+        (3, "invalid"),
+        (4, "00-00000000000000000000000000000000-fedcba9876543210-01"),
+    ] {
+        worker.send(json!({"op":"prompt","id":id,"blocks":[],"traceparent":bad}));
+        assert_eq!(
+            worker.next(),
+            json!({"id":id,"ok":false,"code":"E_ACP_INPUT"})
+        );
+    }
+    worker.send(json!({"op":"close","id":5}));
+    assert_eq!(worker.next(), json!({"id":5,"ok":true,"value":null}));
+    assert!(
+        !fs::read_to_string(dir.path().join("log"))
+            .unwrap()
+            .contains(trace_id)
+    );
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
+fn learning_mode_is_ephemeral_and_never_prefetches_data() {
+    use lexdistill_agent::tutor::{Mode, Phase, Tutor};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (cmd, _home) = Worker::command(dir.path());
+    let tutor = Tutor::start_with(
+        cmd,
+        None,
+        None,
+        Mode::Learning(std::sync::Arc::new(|_| panic!("unexpected read"))),
+    )
+    .unwrap();
+    tutor.send(None, "stream").unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(12);
+    while tutor.snapshot().phase == Phase::Running {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = tutor.snapshot();
+    assert_eq!(state.phase, Phase::Ready, "{state:?}");
+    assert_eq!(state.turns[0].answer, "abcdef");
+    assert!(state.approval.is_none());
+    drop(tutor);
+    assert!(!dir.path().join("saved").exists());
+    let mut worker = Worker::spawn(dir.path());
+    let url = format!(
+        "http://127.0.0.1:3000/mcp/session/st-{}",
+        uuid::Uuid::new_v4()
+    );
+    worker.send(json!({"op":"open","id":1,"textOnly":true,"ephemeral":false,"mcp":url}));
+    assert_eq!(worker.next()["ok"], false);
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
+fn tutor_saved_session_only_resumes_on_a_new_prompt() {
+    use lexdistill_agent::tutor::{History, Mode, Phase, Tutor};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "steer-media").unwrap();
+    let history =
+        || History::open(dir.path().join("history.json"), "owner", "en", None, None).unwrap();
+    let log = || fs::read_to_string(dir.path().join("log")).unwrap();
+    let wait = |tutor: &Tutor| {
+        let until = std::time::Instant::now() + Duration::from_secs(12);
+        while tutor.snapshot().phase == Phase::Running {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let state = tutor.snapshot();
+        assert_eq!(state.phase, Phase::Ready, "{state:?}");
+        assert_eq!(state.turns.last().unwrap().answer, "abcdef");
+    };
+    let (cmd, _home) = Worker::command(dir.path());
+    let tutor = Tutor::start_with(cmd, None, None, Mode::Saved(history())).unwrap();
+    let id = tutor.send(None, "stream").unwrap();
+    wait(&tutor);
+    drop(tutor);
+    let before = log();
+    let (cmd, _home2) = Worker::command(dir.path());
+    let tutor = Tutor::start_with(cmd, None, None, Mode::Saved(history())).unwrap();
+    assert_eq!(tutor.snapshot().turns[0].id, id);
+    assert_eq!(log(), before);
+    tutor.send(Some(id), "stream").unwrap();
+    wait(&tutor);
+    drop(tutor);
+    assert_eq!(log().matches("thread/start").count(), 1);
+    assert_eq!(log().matches("thread/resume").count(), 1);
+    assert_eq!(log().matches("turn/start").count(), 2);
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
+fn tutor_resubscribe_does_not_replay_or_cancel_another_turn() {
+    use lexdistill_agent::tutor::{Phase, Tutor};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (command, _home) = Worker::command(dir.path());
+    let tutor = Tutor::start(command, None, None).unwrap();
+    let wait = |phase, text: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            let state = tutor.snapshot();
+            if state.phase == phase && state.turns.last().is_some_and(|t| t.answer == text) {
+                return state;
+            }
+            assert!(
+                state.phase != Phase::Failed && std::time::Instant::now() < until,
+                "{state:?}"
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    let first = tutor.send(None, "stream").unwrap();
+    wait(Phase::Ready, "abcdef");
+    assert!(tutor.send(None, "stream").is_err());
+    let second = tutor.send(Some(first), "hold").unwrap();
+    let active = wait(Phase::Running, "ready");
+    assert_eq!(active.turns.len(), 2);
+    assert!(tutor.send(Some(second), "duplicate").is_err());
+    assert!(tutor.stop(first).is_err());
+    assert_eq!(tutor.snapshot().turns[1].id, second);
+    tutor.stop(second).unwrap();
+    assert!(wait(Phase::Ready, "ready").turns[1].cancelled);
+    drop(tutor);
+    assert!(!dir.path().join("saved").exists());
+    let log = fs::read_to_string(dir.path().join("log")).unwrap();
+    assert_eq!(log.matches("thread/start").count(), 1);
+    assert_eq!(log.matches("turn/start").count(), 2);
+}
+
+#[tokio::test]
+#[ignore = "official codex-test-server"]
+async fn live_updates_catch_up_and_finish_after_stop() {
+    use lexdistill_agent::tutor::{Phase, Tutor};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (command, _home) = Worker::command(dir.path());
+    let tutor = Tutor::start(command, None, None).unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let first = tutor.send(None, "stream").unwrap();
+        let mut view = tutor.snapshot();
+        let mut updates = tutor.follow(first, view.turns[0].answer.len()).unwrap();
+        while view.phase == Phase::Running {
+            updates.next().await.unwrap().apply(&mut view).unwrap();
+            assert!("abcdef".starts_with(&view.turns[0].answer));
+        }
+        assert_eq!(view.phase, Phase::Ready);
+        assert_eq!(view.turns[0].answer, "abcdef");
+        let second = tutor.send(Some(first), "hold").unwrap();
+        assert!(tutor.follow(first, 0).is_err());
+        let mut view = tutor.snapshot();
+        let mut updates = tutor.follow(second, view.turns[1].answer.len()).unwrap();
+        while view.turns[1].answer.is_empty() {
+            updates.next().await.unwrap().apply(&mut view).unwrap();
+            assert_eq!(view.phase, Phase::Running);
+        }
+        drop(updates);
+        let mut updates = tutor.follow(second, view.turns[1].answer.len()).unwrap();
+        assert!(tutor.stop(first).is_err());
+        tutor.stop(second).unwrap();
+        while view.phase != Phase::Ready {
+            updates.next().await.unwrap().apply(&mut view).unwrap();
+            assert_ne!(view.phase, Phase::Failed);
+        }
+        assert!(view.turns[1].cancelled);
+        assert_eq!(view.turns[1].answer, "ready");
+        assert_eq!(view.turns.len(), 2);
+    })
+    .await
+    .unwrap();
+    drop(tutor);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("log"))
+            .unwrap()
+            .matches("turn/start")
+            .count(),
+        2
+    );
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
+fn text_only_rejects_attachments_before_starting_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let mut worker = Worker::spawn(dir.path());
+    worker.send(json!({"op":"open","id":1,"ephemeral":true,"textOnly":true}));
+    assert_eq!(worker.answer(1)["audio"], false);
+    worker.send(json!({"op":"prompt","id":2,"blocks":[{"type":"image","mimeType":"image/png","data":"eA=="}]}));
+    assert_eq!(worker.next()["code"], "E_ACP_INPUT");
+    worker.close();
+    assert!(
+        !fs::read_to_string(dir.path().join("log"))
+            .unwrap()
+            .contains("turn/start")
+    );
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
+fn tutor_crash_never_replays_or_reports_success() {
+    use lexdistill_agent::tutor::{Phase, Tutor};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode"), "ephemeral").unwrap();
+    let (command, _home) = Worker::command(dir.path());
+    let tutor = Tutor::start(command, None, None).unwrap();
+    assert!(tutor.send(None, " ").is_err());
+    let turn = tutor.send(None, "crash").unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(12);
+    while tutor.snapshot().phase == Phase::Running {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let failed = tutor.snapshot();
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.is_some());
+    assert!(tutor.send(Some(turn), "again").is_err());
+    assert!(tutor.stop(turn).is_err());
+    drop(tutor);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("log"))
+            .unwrap()
+            .matches("turn/start")
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[ignore = "official codex-test-server"]
 fn stream_restore_cancel() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("mode"), "steer-media").unwrap();
     let mut worker = Worker::spawn(dir.path());
     worker.open(None);
     worker.prompt(2, "stream");
-    for ch in ["a", "b", "c", "d", "e", "f"] {
-        assert_eq!(worker.next(), json!({"event":"text","turn":2,"text":ch}));
+    for (index, ch) in ["a", "b", "c", "d", "e", "f"].into_iter().enumerate() {
+        assert_eq!(
+            worker.next(),
+            json!({"event":"update","turn":2,"seq":index+1,
+            "update":{"type":"message_delta","role":"agent","text":ch}})
+        );
     }
-    assert_eq!(worker.answer(2)["stopReason"], "end_turn");
+    assert_eq!(
+        worker.answer(2),
+        json!({"stopReason":"end_turn","eventCount":6})
+    );
+    worker.prompt(3, "hold");
+    let ready = worker.next();
+    assert_eq!(ready["seq"], 1);
+    assert_eq!(ready["turn"], 3);
+    worker.send(json!({"op":"cancel","id":4,"turn":3}));
+    worker.answer(4);
+    assert_eq!(
+        worker.answer(3),
+        json!({"stopReason":"cancelled","eventCount":1})
+    );
     worker.close();
     let mut worker = Worker::spawn(dir.path());
     worker.open(Some("saved"));
     worker.prompt(2, "hold");
-    assert_eq!(worker.next()["text"], "ready");
+    assert_eq!(worker.next()["update"]["text"], "ready");
     worker.send(json!({"op":"cancel","id":3,"turn":1}));
     assert_eq!(worker.next()["ok"], false);
     worker.send(json!({"op":"cancel","id":4,"turn":2}));
@@ -197,7 +478,7 @@ fn multiplexing_cannot_steal_the_active_turn() {
     let mut worker = Worker::spawn(dir.path());
     worker.open(None);
     worker.prompt(2, "hold");
-    assert_eq!(worker.next()["text"], "ready");
+    assert_eq!(worker.next()["update"]["text"], "ready");
     for (id, cmd) in [(3, "fork"), (4, "compact")] {
         worker.send(json!({"op":cmd,"id":id}));
         assert_eq!(worker.next()["ok"], false);

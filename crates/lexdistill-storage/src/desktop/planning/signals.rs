@@ -57,8 +57,7 @@ impl Signals {
              FROM flashcards
              WHERE user_id=?1
              AND language=?2
-             AND (coalesce(json_extract(fsrs,'$.dueAt'),'')=''
-                OR julianday(json_extract(fsrs,'$.dueAt'))<=julianday(?3))
+             AND julianday(coalesce(nullif(json_extract(fsrs,'$.dueAt'),''),?3))<=julianday(?3)
              LIMIT 200)",
             params![user, code, now],
             |r| r.get(0),
@@ -267,10 +266,14 @@ fn book(
         if !row.get::<_, String>(0)?.eq_ignore_ascii_case(lang) {
             continue;
         }
-        let Ok(loc) = serde_json::from_str::<Locator>(&row.get::<_, String>(1)?) else {
+        let Ok(loc) =
+            serde_json::from_str::<Locator>(row.get_ref(1)?.as_str().map_err(|_| Error::Invalid)?)
+        else {
             continue;
         };
-        let Ok(ast) = serde_json::from_str::<Book>(&row.get::<_, String>(3)?) else {
+        let Ok(ast) =
+            serde_json::from_str::<Book>(row.get_ref(3)?.as_str().map_err(|_| Error::Invalid)?)
+        else {
             continue;
         };
         let mut ids = HashSet::new();

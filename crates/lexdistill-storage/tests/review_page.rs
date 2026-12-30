@@ -142,6 +142,46 @@ fn first_due_matches_a_full_page_across_scopes_and_dates() {
 }
 
 #[test]
+fn indexed_pages_match_the_same_deck_without_an_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pages.db");
+    let db = deck(&path, 60);
+    db.execute_batch(
+        "UPDATE flashcards SET user_id='other' WHERE id='item-000002';
+         UPDATE flashcards SET language='ja' WHERE id='item-000001';
+         UPDATE flashcards SET fsrs=json_set(fsrs,'$.dueAt','2026-12-26T17:00:00.001+01:00')
+         WHERE id='item-000003';",
+    )
+    .unwrap();
+    let read = || {
+        let mut pages = Vec::new();
+        for time in [NOW - 2000, NOW, NOW + 1, NOW + 2000] {
+            for (due_only, limit, offset) in [
+                (true, 1, 0),
+                (true, 7, 2),
+                (true, 7, 60),
+                (false, 7, 37),
+                (false, 500, 0),
+                (false, 7, 60),
+            ] {
+                let req = PageRequest {
+                    due_only,
+                    limit,
+                    offset,
+                    ..next()
+                };
+                pages.push(serde_json::to_value(page(&path, OWNER, req, time).unwrap()).unwrap());
+            }
+        }
+        pages
+    };
+    let indexed = read();
+    db.execute_batch("DROP INDEX idx_flashcards_review_due_v1")
+        .unwrap();
+    assert_eq!(read(), indexed);
+}
+
+#[test]
 #[ignore = "manual timing on a synthetic deck"]
 fn review_page_latency() {
     let dir = tempfile::tempdir().unwrap();

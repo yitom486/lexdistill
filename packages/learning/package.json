@@ -7,7 +7,6 @@
   "dependencies": {
     "@lexdistill/document-model": "workspace:*",
     "@lexdistill/learner-core": "workspace:*",
-    "@lexdistill/learning-algorithms": "workspace:*",
     "@lexdistill/protocol": "workspace:*",
     "@lexdistill/shared": "workspace:*"
   },

@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsIndicator } from './ui/tabs.js';
 import { Button } from './ui/button.js';
 import { FsrsCardStage } from './FsrsCardStage.js';
 import { CardReviewEmptyState } from './CardReviewEmptyState.js';
+import { WordAiPanel } from './WordAiPanel.js';
 import { WordStudyDetail } from './WordStudyDetail.js';
 
 interface CardReviewTabContentProps {
@@ -172,7 +173,7 @@ export function CardReviewTabContent({
                   收起
                 </Button>
               </div>
-              <WordStudyDetail word={matchingVocab} />
+              <WordStudyDetail aiPanel={WordAiPanel} word={matchingVocab} />
             </div>
           )}
         </div>

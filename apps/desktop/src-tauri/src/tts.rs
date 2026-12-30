@@ -1,125 +1,88 @@
-//! Only public metadata from the pinned speech registry is shipped with the desktop.
-use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use lexdistill_runtime::tts::local::{synthesize, Speech};
+use std::{collections::HashMap, sync::Mutex};
+use tokio::sync::watch;
+use uuid::Uuid;
 
-const INVALID: &str = "内置语音服务或试音文案不完整，请检查应用版本。";
+#[derive(Default)]
+pub(super) struct Requests(Mutex<HashMap<Uuid, watch::Sender<bool>>>);
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Provider {
-    id: String,
-    display_name: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct PreviewTexts {
-    en: String,
-    ja: String,
-    ko: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Catalog {
-    providers: Vec<Provider>,
-    preview_texts: PreviewTexts,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct TtsDefaults {
-    default_provider: String,
-    #[serde(flatten)]
-    catalog: Catalog,
-}
-
-fn read_catalog(raw: &str) -> Result<TtsDefaults, &'static str> {
-    let catalog: Catalog = serde_json::from_str(raw).map_err(|_| INVALID)?;
-    let mut ids = HashSet::new();
-    let texts = &catalog.preview_texts;
-    if catalog.providers.iter().any(|p| {
-        p.id.is_empty()
-            || !p
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || !ids.insert(&p.id)
-            || p.display_name.trim().is_empty()
-    }) || [&texts.en, &texts.ja, &texts.ko]
-        .iter()
-        .any(|s| s.trim().is_empty())
-    {
-        return Err(INVALID);
+struct Active<'a>(&'a Requests, Uuid);
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = self.0 .0.lock() {
+            jobs.remove(&self.1);
+        }
     }
-    // Match the Gateway's registration order, independent of saved user choices.
-    let default_provider = catalog.providers.first().ok_or(INVALID)?.id.clone();
-    Ok(TtsDefaults {
-        default_provider,
-        catalog,
-    })
+}
+impl Requests {
+    fn start(&self, id: Uuid) -> Result<(Active<'_>, watch::Receiver<bool>), &'static str> {
+        let mut jobs = self.0.lock().map_err(|_| "无法启动语音请求。")?;
+        if jobs.len() >= 2 || jobs.contains_key(&id) {
+            return Err("已有语音任务在进行。");
+        }
+        let (tx, rx) = watch::channel(false);
+        jobs.insert(id, tx);
+        Ok((Active(self, id), rx))
+    }
+    fn cancel(&self, id: Uuid) {
+        if let Ok(jobs) = self.0.lock() {
+            if let Some(tx) = jobs.get(&id) {
+                tx.send_replace(true);
+            }
+        }
+    }
 }
 
 #[tauri::command]
-pub(super) fn local_tts_defaults() -> Result<TtsDefaults, &'static str> {
-    read_catalog(include_str!(concat!(env!("OUT_DIR"), "/tts-catalog.json")))
+pub(super) fn local_stop_speech(jobs: tauri::State<'_, Requests>, request_id: Uuid) {
+    jobs.cancel(request_id);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn rejects_incomplete_or_ambiguous_catalogs() {
-        let mut catalog = json!({
-            "providers":[{"id":"first","displayName":"First"}],
-            "previewTexts":{"ja":"日","en":"English","ko":"한국어"}
-        });
-        let read = |v: &serde_json::Value| read_catalog(&v.to_string());
-        assert!(read(&catalog).is_ok());
-        for bad in [
-            json!([]),
-            json!([{"id":" ","displayName":"A"}]),
-            json!([{"id":"one","displayName":"A"},{"id":"one","displayName":"B"}]),
-            json!([{"id":"first","displayName":" "}]),
-            json!([{"id":"first","displayName":"First","apiKey":"not public"}]),
-        ] {
-            let mut invalid = catalog.clone();
-            invalid["providers"] = bad;
-            assert!(read(&invalid).is_err());
-        }
-        catalog["previewTexts"]["ko"] = json!(" ");
-        assert!(read(&catalog).is_err());
-        catalog["previewTexts"]
-            .as_object_mut()
-            .unwrap()
-            .remove("ko");
-        assert!(read(&catalog).is_err());
+#[tauri::command]
+pub(super) async fn local_synthesize_speech(
+    window: tauri::Window,
+    jobs: tauri::State<'_, Requests>,
+    request_id: Uuid,
+    request: Speech,
+) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" {
+        return Err("此窗口不能请求朗读。".into());
     }
+    let (_active, mut cancel) = jobs.start(request_id)?;
+    tokio::select! {
+        biased;
+        _=cancel.changed()=>Err("朗读已取消。".into()),
+        result=synthesize(request)=>Ok(tauri::ipc::Response::new(result?.bytes))
+    }
+}
 
-    #[test]
-    #[ignore = "requires Bun and the Gateway workspace"]
-    fn embedded_defaults_match_both_gateway_routes() {
-        let result = std::process::Command::new("bun")
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../gateway"))
-            .args(["-e", r#"
-                import { createTtsRoutes } from "./src/transport/http/tts-routes.ts";
-                import { createTtsDefaultsRoutes } from "./src/transport/http/tts-defaults-routes.ts";
-                const {providers} = await (await createTtsRoutes().request("/api/tts-studio/providers")).json();
-                const defaults = await (await createTtsDefaultsRoutes().request("/api/tts-studio/defaults")).json();
-                console.log(JSON.stringify({...defaults, providers: providers.map(({id,displayName}) => ({id,displayName}))}));
-            "#])
-            .output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let reference: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(
-            serde_json::to_value(local_tts_defaults().unwrap()).unwrap(),
-            reference
-        );
+#[test]
+fn stop_only_affects_its_active_request() {
+    let jobs = Requests::default();
+    let id = Uuid::new_v4();
+    let (guard, rx) = jobs.start(id).unwrap();
+    assert!(jobs.start(id).is_err());
+    let (_other, other) = jobs.start(Uuid::new_v4()).unwrap();
+    jobs.cancel(id);
+    assert!(*rx.borrow() && !*other.borrow());
+    drop(guard);
+    assert!(jobs.start(id).is_ok());
+}
+
+#[tauri::command]
+pub(super) fn local_tts_defaults() -> Result<lexdistill_runtime::tts::TtsDefaults, &'static str> {
+    lexdistill_runtime::tts::defaults()
+}
+
+#[test]
+fn embedded_defaults_cover_supported_tracks() {
+    let data = serde_json::to_value(local_tts_defaults().unwrap()).unwrap();
+    assert!(!data["providers"].as_array().unwrap().is_empty());
+    for lang in ["en", "ja", "ko"] {
+        assert!(!data["previewTexts"][lang]
+            .as_str()
+            .unwrap()
+            .trim()
+            .is_empty());
     }
 }

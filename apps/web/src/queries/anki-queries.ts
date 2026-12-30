@@ -4,7 +4,7 @@ import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
 
 import type { AnkiCardFormat, CardSourceEntry } from '@lexdistill/flashcards/render';
 import { localAnkiStatus, localPushAnki, localSaveAnkiSettings } from '../platform/anki.js';
-import { localAnalyzeApkg, localExportApkg, localImportApkg } from '../platform/apkg.js';
+import { localAnalyzeApkg, localCancelApkgImport, localExportApkg, localImportApkg } from '../platform/apkg.js';
 import { usesLocalReview } from '../platform/local-review.js';
 import { detectTauri } from '../platform/capabilities.js';
 import { localCardFormats, localSaveCardFormat, localResetCardFormat, localPreviewCard } from '../platform/card-formats.js';
@@ -317,11 +317,16 @@ export function useExportApkgMutation() {
 }
 
 /** .apkg 笔记搬家（笔记 → FSRS 卡；进度一律 NEW；去重；媒体入库/计数）。 */
+export function useCancelApkgImportMutation() {
+  return useMutation({ ...localOptions, mutationFn: localCancelApkgImport });
+}
+
 export function useImportApkgNotesMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     ...(detectTauri() ? localOptions : {}),
     mutationFn: async (payload: {
+      requestId?: string;
       filePath: string;
       digest?: string;
       userId?: string;
@@ -329,12 +334,15 @@ export function useImportApkgNotesMutation() {
       deckNames?: string[];
       maxNotes?: number;
     }) => {
-      const { userId = DEFAULT_USER_ID, ...request } = payload;
-      if (usesLocalReview(userId)) return localImportApkg(request);
+      const { requestId, userId = DEFAULT_USER_ID, ...request } = payload;
+      if (usesLocalReview(userId)) {
+        if (!requestId) throw new Error('缺少导入任务编号。');
+        return localImportApkg(request, requestId);
+      }
       const response = await fetch(`${GATEWAY_BASE_URL}/api/flashcards/apkg/import-notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: DEFAULT_USER_ID, ...payload }),
+        body: JSON.stringify({ userId, ...request }),
       });
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as {

@@ -135,12 +135,9 @@ impl Catalog {
                 Ok(plan)
             });
         }
-        let mut db = self.checked_reader(path)?;
-        let tx = db.transaction()?;
-        self.check(&tx)?;
-        let plan = self.hydrate(&tx, user, language(&tx)?, day, now, Action::Preview)?;
-        tx.commit()?;
-        Ok(plan)
+        self.checked_read(path, |tx| {
+            Ok(self.hydrate(tx, user, language(tx)?, day, now, Action::Preview)?)
+        })
     }
 
     pub fn daily_plan(

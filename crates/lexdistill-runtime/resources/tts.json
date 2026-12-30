@@ -1,0 +1,1 @@
+{"providers":[{"id":"gemini","displayName":"Google Gemini TTS"},{"id":"azure","displayName":"Azure Speech TTS"},{"id":"local","displayName":"Local OpenAI-compatible TTS"}],"previewTexts":{"en":"Hello, nice to meet you! Listen to how natural this voice sounds.","ja":"こんにちは、はじめまして。今日も楽しく学びましょう。","ko":"안녕하세요, 만나서 반갑습니다. 오늘도 즐겁게 배워요."}}

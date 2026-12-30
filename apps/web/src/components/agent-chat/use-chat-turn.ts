@@ -1,5 +1,7 @@
 import type { TurnCompletedPayload } from '../../lib/gateway-client.js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CoachSession } from './coach-session.js';
+import { useStore } from 'zustand';
+import { useCallback } from 'react';
 import { toast } from 'sonner';
 import type { useAgentGateway } from '../../hooks/useAgentGateway.js';
 import { markToolCallsDone, mapThreadItemsToBubbles } from '../../lib/chat-transcript.js';
@@ -8,7 +10,7 @@ import { sound, speechStudio } from '../../utils/audio.js';
 import { buildTutorOfflineReply } from '../../copy/tutor-track-copy.js';
 import { AGENT_QUERY_KEYS } from '../../queries/useAgentQueries.js';
 import type { useQueryClient } from '@tanstack/react-query';
-import type { ChatMessage, AgentTurnHealth } from './chat-shared.js';
+import type { ChatMessage } from './chat-shared.js';
 import { makeMessageStreamHandlers } from './chat-stream-handlers.js';
 import { useQueueDrain, resolveApprovalStatus } from './use-queue-drain.js';
 
@@ -31,13 +33,8 @@ type QueryClient = ReturnType<typeof useQueryClient>;
 export interface ChatTurnDeps {
   gateway: Gateway;
   runtimeId: string;
-  visible?: boolean;
-  busy: boolean;
-  setBusy: (v: boolean) => void;
-  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  setAgentTurnHealth: (h: AgentTurnHealth) => void;
-  queueDrainRef: React.MutableRefObject<boolean>;
-  lastCoachPromptRef: React.MutableRefObject<string | null>;
+  session: CoachSession;
+  canStartQueued: () => boolean;
   snapshot: () => Record<string, unknown>;
   track: 'ja' | 'en' | 'ko';
   setInput: (v: string) => void;
@@ -52,30 +49,14 @@ export interface ChatTurnDeps {
 }
 
 export function useChatTurn(deps: ChatTurnDeps) {
-  const [usagePercent, setUsagePercent] = useState<number | null>(null);
-  const turnEpochRef = useRef(0);
-  const runningRef = useRef(false);
-  const voiceActive = useRef(false);
-  const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const liveDeps = useRef(deps);
-  liveDeps.current = deps;
-  useLayoutEffect(() => () => {
-    turnEpochRef.current++;
-    if (queueTimerRef.current !== null) clearTimeout(queueTimerRef.current);
-    if (runningRef.current) {
-      speechStudio.stop();
-      liveDeps.current.gateway.interruptTurn('coach');
-    }
-  }, []);
+  const { session } = deps;
+  const { turnEpochRef, runningRef, queueTimerRef, queueDrainRef, lastCoachPromptRef,
+    setMessages, setBusy, setUsagePercent, setAgentTurnHealth } = session;
+  const busy = useStore(session.store, state => state.busy);
+  const usagePercent = useStore(session.store, state => state.usagePercent);
   const {
     gateway,
     runtimeId,
-    busy,
-    setBusy,
-    setMessages,
-    setAgentTurnHealth,
-    queueDrainRef,
-    lastCoachPromptRef,
     snapshot,
     track,
     setInput,
@@ -126,6 +107,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
   );
 
   const { startQueuedTurn } = useQueueDrain({
+    canStartQueued: deps.canStartQueued,
     turnEpochRef,
     runningRef,
     queueTimerRef,
@@ -179,7 +161,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
       setAgentTurnHealth({ state: 'running' });
       // Replaying just the caption would silently turn a recording into a text-only retry.
       lastCoachPromptRef.current = audio || /^\/agent(?:\s|$)/.test(text) ? null : text;
-      voiceActive.current = !!audio;
 
       if (!gateway.isConnected) {
         const offline = buildTutorOfflineReply(track, text);
@@ -247,7 +228,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
           if (!isCurrent()) return;
           const finishedEpoch = ++turnEpochRef.current;
           runningRef.current = false;
-          voiceActive.current = false;
           recordAgentTurnCompletion(data);
           if (data.threadId) {
             setCoachThreadId(data.threadId);
@@ -272,7 +252,7 @@ export function useChatTurn(deps: ChatTurnDeps) {
             })
           );
           setBusy(false);
-          if (data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
+          if (!data.recovered && data.status === 'COMPLETED' && (data.queueRemaining ?? 0) > 0) {
             queueTimerRef.current = setTimeout(() => {
               queueTimerRef.current = null;
               if (turnEpochRef.current === finishedEpoch) startQueuedTurn(undefined, data.threadId);
@@ -283,7 +263,6 @@ export function useChatTurn(deps: ChatTurnDeps) {
           if (!isCurrent()) return;
           turnEpochRef.current++;
           runningRef.current = false;
-          voiceActive.current = false;
           const msg = friendlyTurnError(err, '导师服务暂时不可用，请稍后重试。');
           setAgentTurnHealth({ state: 'failed', message: msg });
           void refetchAgentStatus();
@@ -350,17 +329,11 @@ export function useChatTurn(deps: ChatTurnDeps) {
     queueTimerRef.current = null;
     speechStudio.stop();
     queueDrainRef.current = false;
-    if (!gateway.interruptTurn('coach') && runningRef.current) {
+    if (runningRef.current && !gateway.interruptTurn('coach')) {
       setAgentTurnHealth({ state: 'failed', message: '停止请求未送达。' });
     }
   }, [queueDrainRef, gateway, setAgentTurnHealth]);
 
-  useEffect(() => {
-    if (deps.visible === false && voiceActive.current && runningRef.current) {
-      voiceActive.current = false;
-      interrupt();
-    }
-  }, [deps.visible, interrupt]);
 
   return { usagePercent, recordAgentTurnCompletion, startQueuedTurn, send, retryLastAgentTurn, respondApproval, interrupt };
 }

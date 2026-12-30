@@ -62,10 +62,10 @@ it('离线草稿隔离档案和语种，校验写入回执、重试和浏览器�
       return Response.json({ drafts: [{ id: 'remote', headword: '在线草稿', source: 'import' }] });
     }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable: true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const render = (ui: React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    await render(<GatewayStartup><p>完整应用</p></GatewayStartup>);
+    await render(<LocalReview />);
     await wait('这个语种还没有卡片');
     await click('生词草稿');
     await wait('生词草稿读取失败');

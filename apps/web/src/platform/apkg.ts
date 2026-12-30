@@ -36,12 +36,17 @@ export async function localAnalyzeApkg(filePath: string) {
   return parsed.data;
 }
 
+export async function localCancelApkgImport(requestId: string) {
+  const accepted = await invokeLocal('local_cancel_apkg_import', { requestId });
+  if (accepted !== true) throw new Error('导入已结束或正在提交，请等待结果。');
+}
+
 export async function localImportApkg(request: {
   filePath: string; digest?: string; language: z.infer<typeof language>; deckNames?: string[]; maxNotes?: number;
-}) {
+}, requestId: string) {
   const selected = request.deckNames;
   if (!selected?.length || !request.digest) throw new Error('请先分析文件并选择要导入的牌组。');
-  const parsed = imported.safeParse(await invokeLocal('local_import_apkg', { request }));
+  const parsed = imported.safeParse(await invokeLocal('local_import_apkg', { request, requestId }));
   if (!parsed.success || parsed.data.digest !== request.digest || parsed.data.language !== request.language ||
       !parsed.data.decks.every(d => selected.includes(d)) || parsed.data.decks.length > parsed.data.created ||
       parsed.data.created + parsed.data.skippedEmpty + parsed.data.skippedDuplicate > (request.maxNotes ?? 5000)) {

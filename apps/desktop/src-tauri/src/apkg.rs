@@ -1,27 +1,56 @@
 //! Native paths, owner identity and the operation lifetime stay in the host.
-use crate::{
-    gateway_db_path,
-    local_review::{catalog, now, OWNER},
-};
+use crate::learning_db_path;
+use lexdistill_runtime::{catalog, now, OWNER};
 use lexdistill_storage::desktop::card_formats::apkg::{
-    Analysis, Export, Exported, Import, Imported,
+    Analysis, Export, Exported, Import, ImportControl, Imported,
 };
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
-static TRANSFER: Mutex<()> = Mutex::new(());
+use uuid::Uuid;
+
+enum Transfer {
+    Other,
+    Import(Uuid, ImportControl),
+}
+
+static TRANSFER: Mutex<Option<Transfer>> = Mutex::new(None);
+
 pub(super) fn busy() -> bool {
-    TRANSFER.try_lock().is_err()
+    TRANSFER.lock().unwrap().is_some()
+}
+
+// Keep the slot until the blocking worker finishes, even if the caller disconnects.
+struct Active;
+impl Active {
+    fn acquire(job: Transfer) -> Result<Self, String> {
+        let mut slot = TRANSFER.lock().unwrap();
+        if slot.is_some() {
+            return Err("已有 APKG 任务正在处理。".into());
+        }
+        *slot = Some(job);
+        Ok(Self)
+    }
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        *TRANSFER.lock().unwrap() = None;
+    }
+}
+
+#[tauri::command]
+pub fn local_cancel_apkg_import(request_id: Uuid) -> bool {
+    matches!(TRANSFER.lock().unwrap().as_ref(), Some(Transfer::Import(id, control)) if *id == request_id && control.cancel())
 }
 
 async fn run<T: Send + 'static>(
+    job: Transfer,
     op: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    let active = Active::acquire(job)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = TRANSFER
-            .try_lock()
-            .map_err(|_| "已有 APKG 任务正在处理。")?;
+        let _guard = active;
         op()
     })
     .await
@@ -49,7 +78,7 @@ fn media_root(app: &AppHandle) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub async fn local_analyze_apkg(file_path: PathBuf) -> Result<Analysis, String> {
-    run(move || {
+    run(Transfer::Other, move || {
         catalog()?
             .analyze_apkg(&file_path)
             .map_err(|e| e.to_string())
@@ -58,15 +87,21 @@ pub async fn local_analyze_apkg(file_path: PathBuf) -> Result<Analysis, String> 
 }
 
 #[tauri::command]
-pub async fn local_import_apkg(app: AppHandle, request: Import) -> Result<Imported, String> {
-    run(move || {
+pub async fn local_import_apkg(
+    app: AppHandle,
+    request: Import,
+    request_id: Uuid,
+) -> Result<Imported, String> {
+    let control = ImportControl::default();
+    run(Transfer::Import(request_id, control.clone()), move || {
         catalog()?
-            .import_apkg(
-                &gateway_db_path(&app)?,
+            .import_apkg_controlled(
+                &learning_db_path(&app)?,
                 OWNER,
                 &media_root(&app)?,
                 request,
                 now()?,
+                &control,
             )
             .map_err(|e| e.to_string())
     })
@@ -78,7 +113,7 @@ pub async fn local_export_apkg(
     app: AppHandle,
     request: Export,
 ) -> Result<Option<Exported>, String> {
-    run(move || {
+    run(Transfer::Other, move || {
         let path = app
             .dialog()
             .file()
@@ -94,9 +129,24 @@ pub async fn local_export_apkg(
             dest.set_extension("apkg");
         }
         catalog()?
-            .export_apkg(&gateway_db_path(&app)?, OWNER, &dest, request, now()?)
+            .export_apkg(&learning_db_path(&app)?, OWNER, &dest, request, now()?)
             .map(Some)
             .map_err(|e| e.to_string())
     })
     .await
+}
+
+#[test]
+fn cancel_only_the_matching_import_and_hold_slot_until_cleanup() {
+    let id = Uuid::new_v4();
+    let guard = Active::acquire(Transfer::Import(id, ImportControl::default())).unwrap();
+    assert!(busy());
+    assert!(!local_cancel_apkg_import(Uuid::new_v4()));
+    assert!(local_cancel_apkg_import(id));
+    assert!(!local_cancel_apkg_import(id));
+    assert!(Active::acquire(Transfer::Other).is_err());
+    drop(guard);
+    assert!(!busy());
+    let _next = Active::acquire(Transfer::Other).unwrap();
+    assert!(!local_cancel_apkg_import(id));
 }

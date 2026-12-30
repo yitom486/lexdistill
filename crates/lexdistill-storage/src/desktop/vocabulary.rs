@@ -1,6 +1,7 @@
 //! Read the selected learner's vocabulary, sources and card links in one SQLite snapshot.
 pub mod collection;
 pub mod learning;
+pub mod page;
 use super::{
     Error,
     cards::{Example, Language},
@@ -10,6 +11,8 @@ use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
+
+const CARD_LINK: &str = "c.vocabulary_id=v.id AND c.user_id=v.user_id AND c.language=v.language AND c.type='VOCABULARY'";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -285,10 +288,12 @@ impl Catalog {
             } else {
                 ""
             };
-            let mut stmt = tx.prepare(&format!("SELECT v.id,v.word,v.reading,v.meaning,v.jlpt_level,v.learning_json,c.id
+            let mut stmt = tx.prepare(&format!(
+                "SELECT v.id,v.word,v.reading,v.meaning,v.jlpt_level,v.learning_json,c.id
                 FROM global_vocabulary v LEFT JOIN flashcards c
-                ON c.vocabulary_id=v.id AND c.user_id=v.user_id AND c.language=v.language AND c.type='VOCABULARY'
-                WHERE v.user_id=?1 AND v.language=?2{filter} ORDER BY v.word,v.reading"))?;
+                ON {CARD_LINK}
+                WHERE v.user_id=?1 AND v.language=?2{filter} ORDER BY v.word,v.reading"
+            ))?;
             let mut rows = stmt.query(params_from_iter(
                 [user, language.code()]
                     .into_iter()

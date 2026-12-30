@@ -7,7 +7,7 @@ import { convertAstToTextbookBook } from '../components/importer/textbook-conver
 export const documentSchema = z.discriminatedUnion('kind', [
   TextbookRowsSchema.extend({ owned: z.boolean().optional(), kind: z.literal('stored') }),
   z.object({ id: z.string(), owned: z.boolean().optional(), kind: z.literal('legacy'),
-    textImport: z.object({ kind: z.enum(['text', 'epub', 'mobi', 'url']).optional(), taskId: z.string().min(1), filename: z.string().min(1), lessons: z.number().int().positive(),
+    textImport: z.object({ kind: z.enum(['text', 'epub', 'mobi', 'pdftext', 'pdfscan', 'url']).optional(), taskId: z.string().min(1), filename: z.string().min(1), lessons: z.number().int().positive(),
       createdAt: z.string().datetime() }).strict().optional(),
     ast: z.object({ lessons: z.array(z.unknown()) }).passthrough() }),
 ]);

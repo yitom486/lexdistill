@@ -48,7 +48,13 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
+      // The pinned chat-ui entry only re-exports components. Keep the composer
+      // without executing the unused Markdown, diagram and syntax plugins.
+      treeshake: {
+        moduleSideEffects: id => !id.endsWith('/@yitom/chat-ui/dist/index.js'),
+      },
       output: {
+        // Base UI 由 Rollup 按面板拆分，避免首页预加载配置页专用控件。
         // vendor 手动分包：只切顶层入口包，传递依赖交给默认分包算法
         // （此前按传递依赖枚举曾导致 chunk 循环，改回入口粒度后消除）。
         manualChunks(id) {
@@ -68,7 +74,6 @@ export default defineConfig({
           if (id.includes('/node_modules/@tanstack/')) return 'query';
           if (id.includes('/node_modules/framer-motion/')) return 'motion';
           if (id.includes('/node_modules/lucide-react/')) return 'icons';
-          if (id.includes('/node_modules/@base-ui-components/')) return 'baseui';
           if (id.includes('/node_modules/hono/')) return 'hono';
           if (id.includes('/node_modules/zustand/')) return 'zustand';
           if (id.includes('/node_modules/sonner/')) return 'sonner';

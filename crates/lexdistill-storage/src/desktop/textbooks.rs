@@ -19,11 +19,11 @@ mod outline;
 pub use imports::ImportRead;
 pub use outline::{Checkpoint, Directory, ImportJobs, Outline};
 mod text_import;
-#[cfg(feature = "documents")]
-pub use text_import::DocumentImport;
 #[cfg(feature = "epub")]
 pub use text_import::EpubImport;
 pub use text_import::TextImport;
+#[cfg(feature = "documents")]
+pub use text_import::{DocumentImport, PdfFailure};
 mod printed;
 pub use printed::Printed;
 mod reading;
@@ -57,6 +57,12 @@ pub enum Request {
     Shelf {
         #[serde(default)]
         view: ShelfView,
+    },
+    ShelfTitles {
+        language: super::cards::Language,
+    },
+    ShelfDirectory {
+        document_id: String,
     },
     ReadLesson {
         document_id: String,
@@ -111,49 +117,55 @@ impl Catalog {
         if user.trim().is_empty() {
             return Err(Error::Invalid.into());
         }
-        let mut db = self.checked_reader(path)?;
-        let tx = db.transaction()?;
-        self.check(&tx)?;
-        let data = match request {
-            Request::Growth {
-                document_id,
-                chapter_id,
-            } => self.growth(&tx, user, &document_id, &chapter_id)?,
-            Request::ImportProgress { document_id } => {
-                details::import_progress(&tx, user, &document_id)?
-            }
-            Request::Pending { document_id } => self.pending_chapters(&tx, user, &document_id)?,
-            Request::Books => shelf::books(&tx, user, None)?,
-            Request::Shelf { view } => self.shelf(&tx, user, view)?,
-            Request::Book { document_id } => shelf::books(&tx, user, Some(&document_id))?,
-            Request::ReadLesson {
-                document_id,
-                node_id,
-            } => reading::lesson(&tx, user, &document_id, &node_id)?,
-            Request::LessonStats { document_id } => reading::stats(&tx, user, &document_id)?,
-            Request::Chapter {
-                document_id,
-                node_id,
-            } => chapter_snapshot(&tx, user, &document_id, &node_id, ms)?,
-            Request::Slots { document_id } => details::slots(&tx, user, &document_id)?,
-            Request::AnnotationCount { document_id } => {
-                details::annotation_count(&tx, user, &document_id)?
-            }
-            Request::AnnotationPage {
-                document_id,
-                before,
-            } => details::annotation_page(&tx, user, &document_id, before)?,
-            Request::Annotations { document_id } => details::annotations(&tx, user, &document_id)?,
-            Request::Position { document_id } => {
-                let id = document_id.trim();
-                if id.is_empty() {
-                    return Err(Error::Invalid.into());
+        self.checked_read(path, |tx| {
+            let data = match request {
+                Request::Growth {
+                    document_id,
+                    chapter_id,
+                } => self.growth(tx, user, &document_id, &chapter_id)?,
+                Request::ImportProgress { document_id } => {
+                    details::import_progress(tx, user, &document_id)?
                 }
-                writes::position(&tx, user, id)?
-            }
-        };
-        tx.commit()?;
-        Ok(data)
+                Request::Pending { document_id } => {
+                    self.pending_chapters(tx, user, &document_id)?
+                }
+                Request::Books => shelf::books(tx, user, None)?,
+                Request::Shelf { view } => self.shelf(tx, user, view, None)?,
+                Request::ShelfTitles { language } => shelf::titles(tx, user, language.code())?,
+                Request::ShelfDirectory { document_id } => {
+                    self.shelf(tx, user, ShelfView::Library, Some(&document_id))?
+                }
+                Request::Book { document_id } => shelf::books(tx, user, Some(&document_id))?,
+                Request::ReadLesson {
+                    document_id,
+                    node_id,
+                } => reading::lesson(tx, user, &document_id, &node_id)?,
+                Request::LessonStats { document_id } => reading::stats(tx, user, &document_id)?,
+                Request::Chapter {
+                    document_id,
+                    node_id,
+                } => chapter_snapshot(tx, user, &document_id, &node_id, ms)?,
+                Request::Slots { document_id } => details::slots(tx, user, &document_id)?,
+                Request::AnnotationCount { document_id } => {
+                    details::annotation_count(tx, user, &document_id)?
+                }
+                Request::AnnotationPage {
+                    document_id,
+                    before,
+                } => details::annotation_page(tx, user, &document_id, before)?,
+                Request::Annotations { document_id } => {
+                    details::annotations(tx, user, &document_id)?
+                }
+                Request::Position { document_id } => {
+                    let id = document_id.trim();
+                    if id.is_empty() {
+                        return Err(Error::Invalid.into());
+                    }
+                    writes::position(tx, user, id)?
+                }
+            };
+            Ok(data)
+        })
     }
 }
 

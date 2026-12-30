@@ -14,6 +14,7 @@ import { DictionaryLookupPanel } from './DictionaryLookupPanel.js';
 import { ApkgImportDialog } from './ApkgImportDialog.js';
 import { DictionaryEntryDialog } from './DictionaryEntryDialog.js';
 import { PlanIntentBanner } from './PlanIntentBanner.js';
+import { WordAiPanel } from './WordAiPanel.js';
 import { VocabularyLibraryPanel } from './VocabularyLibraryPanel.js';
 import { CardReviewTabContent } from './CardReviewTabContent.js';
 import { WorkbenchNavHeader, type WorkbenchTab } from './WorkbenchNavHeader.js';
@@ -227,7 +228,7 @@ export function FsrsCardWorkbench() {
         </TabsContent>
 
         <TabsContent value="library" className="mt-3">
-          <VocabularyLibraryPanel key={shell.track} language={shell.track} />
+          <VocabularyLibraryPanel aiPanel={WordAiPanel} key={shell.track} language={shell.track} />
         </TabsContent>
 
         <TabsContent value="dictionary" className="mt-3">

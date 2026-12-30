@@ -64,13 +64,13 @@ it('学情分析隔离离线与完整模式，读取失败可重试，只有主�
         : { ...report(language), userId:'other', summary:'其他档案报告' });
     }, { preconnect: original.preconnect });
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } }, configurable:true });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     const { LearningAnalysisPanel } = await import('../../components/LearningAnalysisPanel.js');
     const { usePreferencesStore } = await import('../../stores/usePreferencesStore.js');
     usePreferencesStore.getState().setCoachScope('ja', { runtimeId:'codex-native', modelId:'selected-model' });
     const render = (ui:React.ReactNode) => act(async () => dom.root.render(
       <QueryClientProvider client={client}>{ui}</QueryClientProvider>));
-    const offline = <GatewayStartup><p>完整应用</p></GatewayStartup>;
+    const offline = <LocalReview />;
     await render(offline);
     await wait('这个语种还没有卡片');
     await click('日语');

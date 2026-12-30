@@ -68,12 +68,7 @@ impl Catalog {
         if user.trim().is_empty() || !valid_hash(fingerprint) {
             return Err(Error::Invalid.into());
         }
-        let mut db = self.checked_reader(path)?;
-        let tx = db.transaction()?;
-        self.check(&tx)?;
-        let result = self.match_pdf(&tx, user, fingerprint)?;
-        tx.commit()?;
-        Ok(result)
+        self.checked_read(path, |tx| Ok(self.match_pdf(tx, user, fingerprint)?))
     }
 
     pub(super) fn match_pdf(

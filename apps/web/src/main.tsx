@@ -6,10 +6,10 @@ import {
   MutationCache,
   QueryCache,
 } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { App } from './App.js';
+import { toast, Toaster } from 'sonner';
+import { useAutomaticUpdates } from './hooks/useAppUpdates.js';
+import { LocalReview } from './components/review/LocalReview.js';
 import { ErrorBoundary } from './components/common/ErrorBoundary.js';
-import { GatewayStartup } from './components/GatewayStartup.js';
 import { ensureTtsEngines } from './tts/tts-engines.js';
 // 每个字体按 Unicode 范围加载本地可变字重，完整许可随 public/licenses/fonts 交付。
 import '@fontsource-variable/geist/wght.css';
@@ -77,15 +77,23 @@ export const queryClient = new QueryClient({
   }),
 });
 
+function DesktopApp() {
+  useAutomaticUpdates();
+  return (
+    <>
+      <Toaster position="top-center" richColors />
+      <LocalReview />
+    </>
+  );
+}
+
 const rootElement = document.getElementById('root');
 if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <ErrorBoundary variant="fullscreen" title="应用遇到了意外错误" message="请重试或重新启动 LexDistill。">
         <QueryClientProvider client={queryClient}>
-          <GatewayStartup>
-            <App />
-          </GatewayStartup>
+          <DesktopApp />
         </QueryClientProvider>
       </ErrorBoundary>
     </React.StrictMode>

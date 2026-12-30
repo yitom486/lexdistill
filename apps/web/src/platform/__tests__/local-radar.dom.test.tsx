@@ -61,9 +61,9 @@ it('离线技能画像按当前预览语种读取，区分失败、未测与真�
     onlineManager.setOnline(false);
     globalThis.fetch = (async url => { calls.push(String(url)); return Response.error(); }) as typeof fetch;
     Object.defineProperty(dom.dom.window, '__TAURI__', { value: { core: { invoke } } });
-    const { GatewayStartup } = await import('../../components/GatewayStartup.js');
+    const { LocalReview } = await import('../../components/review/LocalReview.js');
     await act(async () => dom.root.render(<QueryClientProvider client={client}>
-      <GatewayStartup><p>完整应用</p></GatewayStartup>
+      <LocalReview />
     </QueryClientProvider>));
     await wait('这个语种还没有卡片');
     await click('日语');

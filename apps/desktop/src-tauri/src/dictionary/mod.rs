@@ -5,7 +5,7 @@ mod tests;
 mod xml;
 mod yomitan;
 
-use crate::local_review::{catalog, now, OWNER};
+use lexdistill_runtime::{catalog, now, OWNER};
 use lexdistill_storage::desktop::{
     cards::Language,
     catalog::{Catalog, PrepareError},

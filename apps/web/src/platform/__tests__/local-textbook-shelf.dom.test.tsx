@@ -46,6 +46,7 @@ it('同一旧版 AST 的两份教材按文档切换，延迟的正文不会覆�
           })).filter(node => node.id === req.nodeId),
         } } } };
       }
+      if (!('documentId' in req)) throw new Error(req.kind);
       const { documentId } = req;
       if (req.kind === 'position') {
         positions.push(documentId);

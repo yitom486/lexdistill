@@ -1,8 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { usesLocalReview } from '../platform/local-review.js';
 import { textbookRequest } from '../platform/textbook-request.js';
-import { readSelectedLesson, readLessonStats, type ChapterStats, type ShelfBook } from '../platform/textbook-shelf.js';
+import { readSelectedLesson, readLessonStats, readShelfDirectory, type ChapterStats, type ShelfBook, type ShelfTitle } from '../platform/textbook-shelf.js';
 import { DEFAULT_USER_ID, QUERY_KEYS } from './query-keys.js';
+
+export function useShelfDirectory(title: ShelfTitle, userId: string) {
+  const { documentId, revision, kind, language, owned } = title;
+  return useQuery({
+    queryKey: [...QUERY_KEYS.TEXTBOOKS, userId, 'directory', documentId, { revision, kind, language, owned }],
+    networkMode: 'always', retry: false, gcTime: 0, staleTime: 5 * 60_000,
+    queryFn: async () => {
+      if (!usesLocalReview(userId)) throw new Error('请先选择本地档案。');
+      return readShelfDirectory(await textbookRequest({ kind: 'shelfDirectory', documentId }), title);
+    },
+  });
+}
 
 function localEntry(entry: ShelfBook | undefined, userId: string) {
   return entry?.kind !== 'gateway' && usesLocalReview(userId) ? entry : undefined;
