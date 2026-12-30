@@ -1,0 +1,56 @@
+rule_files: [alerts.yaml]
+evaluation_interval: 30s
+tests:
+  - name: A failed scrape must persist for one minute, then resolve
+    interval: 30s
+    input_series:
+      - series: 'up{job="lexdistill-ai",instance="collector:8889"}'
+        values: '1 0 0 0 1'
+    alert_rule_test:
+      - alertname: LexDistillCollectorDown
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: LexDistillCollectorDown
+        eval_time: 1m30s
+        exp_alerts:
+          - exp_labels: {severity: warning, job: lexdistill-ai, instance: "collector:8889"}
+            exp_annotations:
+              summary: "采集器连续一分钟无法抓取，请检查 Collector 和 Prometheus。"
+      - alertname: LexDistillCollectorDown
+        eval_time: 2m
+        exp_alerts: []
+  - name: Cancellations, refusals and limits are not operational failures
+    interval: 1m
+    input_series:
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="cancelled"}'
+        values: '0+8x12'
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="blocked"}'
+        values: '0+5x12'
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="limited"}'
+        values: '0+5x12'
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="failed"}'
+        values: '0 1+0x11'
+    alert_rule_test:
+      - alertname: LexDistillAgentFailures
+        eval_time: 10m
+        exp_alerts: []
+  - name: Count failures and timeouts once per prompt, then recover
+    interval: 1m
+    input_series:
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="failed"}'
+        values: '0 1 2 2+0x15'
+      - series: 'gen_ai_client_invoke_agent_duration_seconds_count{job="lexdistill-ai",lexdistill_ai_outcome="timeout"}'
+        values: '0 0 0 1 2+0x14'
+    alert_rule_test:
+      - alertname: LexDistillAgentFailures
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: LexDistillAgentFailures
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "近十分钟 Agent 请求多次失败或超时，请查看本机 AI 诊断。"
+      - alertname: LexDistillAgentFailures
+        eval_time: 16m
+        exp_alerts: []

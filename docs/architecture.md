@@ -1,18 +1,27 @@
 # LexDistill 桌面端系统架构
 
-当前实现采用模块化单体。开发顺序与状态见 [交接台账](desktop-learning-plan.md#交接台账)，运行时协议和 Pi 组件评估见 [Agent 运行时](agent-runtime.md)。下文描述当前实现，第三节保留早期选型背景。
-
-学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用[请求校验](../apps/gateway/src/modules/library/http/textbook-pipeline-input.ts)，由宿主注入遥测与 MCP 依赖。Gateway 独占教材提取调度，SQLite v002 在派发前登记请求，随后将提交回执与整章内容放进同一事务。重启后先核对[章节请求与回执](agent-runtime.md#章节请求与回执)。遥测记录不参与恢复。
+当前开发版由 [Tauri 桌面宿主](../apps/desktop/src-tauri/src/lib.rs)或 [GPUI 预览客户端](../apps/native/src/launch.rs)直接调用 Rust 服务。已移除 Bun Gateway。交付状态见[交接台账](desktop-learning-plan.md#交接台账)，试用时的档案隔离见[试用说明](../README.md#linux-原生客户端试用)。
 
 ### Rust 学习核心和存储
 
-[学习核心](../crates/lexdistill-core)只计算排程。[存储库](../crates/lexdistill-storage/src)负责 SQLite 事务、在线快照和回放。两个库均可脱离 Tauri 编译和测试。宿主选择文件路径，处理用户交互和命令传输。
+[学习核心](../crates/lexdistill-core)负责排程和技能计算。[存储库](../crates/lexdistill-storage/src)负责 SQLite 事务、在线快照和回放。[本地运行时](../crates/lexdistill-runtime/src)组合学习操作、导入处理、公开资源和私有管道分发。三个库都能脱离 Tauri 和 Bun 编译、测试。桌面宿主选择文件路径，处理授权、窗口、任务调度和命令传输。
 
 - 桌面端通过 Rust 导出[单文件备份](db-backup-recovery.md)。只读回放按学习者检查每条事件的版本、输入和排程结果，供验收使用。[桌面复习命令](../crates/lexdistill-storage/src/desktop.rs)使用 SQLite 写事务核对用户、词汇归属、原到期时间及复习次数，计算 FSRS 并保存排程、事件、按 UTC 日期和卡片语种统计的活动与连续天数。仅当前语种更新主档案镜像。
-- HTTP 与 MCP 通过[同一评分入口](../apps/gateway/src/modules/review/public.ts)提交 `rating` 和原始 `expectedDueAt`。桌面启动的 Gateway 通过[已有进程管道](../apps/desktop/src-tauri/src/review_pipe.rs)请求写入。每次启动有独立通道标识，Rust 宿主选择库路径和时钟。未收到回执时应刷新卡片核对结果，禁止切回 TS 重写。独立启动的 Gateway 仍使用 TS 事务，兼容仅带评分的旧请求。
-- 默认桌面档案 `student_web_01` 的档案读写、今日进度、卡片列表和评分经[宿主命令](../apps/desktop/src-tauri/src/local_review.rs)直接访问 Rust。完整模式每次最多取 500 张。[本地复习](../apps/web/src/components/review/LocalReview.tsx)每次只取一张到期卡，评分后重读。[卡片查询](../crates/lexdistill-storage/src/desktop/cards.rs)在同一 SQLite 快照中按用户和语种读取总数、到期数、下次到期时间与分页结果，到期卡优先，同组按 ID 排序。
-- `--review-only` 跳过 Gateway 端口选择和进程启动。正常启动连接失败时可手动进入本地复习。桌面构建时用 Bun [导出既有建库 SQL 和入门卡](../apps/desktop/scripts/review-catalog.ts)，运行时由 Rust [创建新库并检查迁移记录](../crates/lexdistill-storage/src/desktop/catalog.rs)。已有库升级由完整模式处理。其他档案、浏览器、HTTP 和 MCP 的读卡仍走 Gateway。Rust 库本身不启动服务。
+- [桌面复习](../apps/desktop/src-tauri/src/local_review.rs)通过 Rust 读取[卡片列表](../crates/lexdistill-storage/src/desktop/cards.rs)和提交评分。[存储层](../crates/lexdistill-storage/src/desktop/catalog.rs)检查建库和迁移记录，学习与语音资源随[运行时](../crates/lexdistill-runtime/resources)交付。
+- [AI 导师](../crates/lexdistill-runtime/src/tutor.rs)通过 [Rust Agent](../crates/lexdistill-agent/src)接入 TurnForge。界面收起时保留会话与当前回合。见 [Agent 运行时](agent-runtime.md)。
 - [手机预览](../apps/mobile/README.md)独立使用本机 SQLite 和 Rust 排程。卡片与复习记录不与桌面同步。Bun 用于前端构建和跨语言测试，手机运行时无需网关。
+
+## 迁移前的 Gateway 架构（历史记录）
+
+下文保留当时的请求边界和选型依据。旧 Gateway、完整模式和 TS 后端的说明仅适用于迁移前版本，部分源码路径已移除。
+
+学习库遵循主线的 SQLite 基线，遥测时间线使用独立存储。教材任务的同步和后台入口共用请求校验，由宿主注入遥测与 MCP 依赖。Gateway 独占教材提取调度，SQLite v002 在派发前登记请求，随后将提交回执与整章内容放进同一事务。重启后先核对[章节请求与回执](agent-runtime.md#章节请求与回执)。遥测记录不参与恢复。
+
+旧版 Gateway 进程管理 负责端口选择、私有管道、启动和有时限的回收。桌面宿主提供数据库与组件路径，Windows 宿主同时绑定 Job Object。只有成功启动并且仍存活的子进程才能提供连接地址，服务就绪仍由连接结果确认。完整模式使用随包交付的 Bun Gateway。
+
+- HTTP 与 MCP 通过同一评分入口提交 `rating` 和原始 `expectedDueAt`。桌面启动的 Gateway 通过[已有进程管道](../crates/lexdistill-runtime/src/pipe.rs)请求写入。每次启动有独立通道标识，宿主选择库路径，运行时使用本机时钟并在读取时限制每行最多 2 MiB。未收到回执时应刷新卡片核对结果，禁止切回 TS 重写。独立启动的 Gateway 仍使用 TS 事务，兼容仅带评分的旧请求。
+- 默认桌面档案 `student_web_01` 的档案读写、今日进度、卡片列表和评分经[宿主命令](../apps/desktop/src-tauri/src/local_review.rs)直接访问 Rust。完整模式每次最多取 500 张。[本地复习](../apps/web/src/components/review/LocalReview.tsx)每次只取一张到期卡，评分后重读。[卡片查询](../crates/lexdistill-storage/src/desktop/cards.rs)在同一 SQLite 快照中按用户和语种读取总数、到期数、下次到期时间与分页结果，到期卡优先，同组按 ID 排序。
+- `--review-only` 跳过 Gateway 端口选择和进程启动。正常启动连接失败时可手动进入本地复习。学习和语音资源随 Rust 库交付，更新源数据时用旧同步脚本重新导出，CI 比对公开内容。运行时由 Rust [创建新库并检查迁移记录](../crates/lexdistill-storage/src/desktop/catalog.rs)。已有库升级由完整模式处理。其他档案、浏览器、HTTP 和 MCP 的读卡仍走 Gateway。Rust 库本身不启动服务。
 
 ### 学习目标和今日活动
 

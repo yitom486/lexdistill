@@ -1,0 +1,772 @@
+{
+  "uid": "lexdistill-ai",
+  "title": "LexDistill · AI 运行概览",
+  "timezone": "browser",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 1,
+      "type": "stat",
+      "title": "采集状态",
+      "description": "Prometheus 每 10 秒检查 Collector。采集在线时，仍需在桌面端显式开启指标。",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"lexdistill-ai\"}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "暂无样本",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "不可用",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "在线",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 2,
+      "type": "stat",
+      "title": "对话回合",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。每次主聊或题目导师的回合只计一次。",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(lexdistill_ai_operation_duration_seconds_count{job=\"lexdistill-ai\",lexdistill_ai_operation=\"ws.turn\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "暂无样本",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 3,
+      "type": "stat",
+      "title": "对话失败率",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。失败与超时占比。用户主动中断不参与分子和分母。",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(lexdistill_ai_operation_duration_seconds_count{job=\"lexdistill-ai\",lexdistill_ai_operation=\"ws.turn\",lexdistill_ai_outcome=~\"failed|timeout\"}) or 0 * sum(lexdistill_ai_operation_duration_seconds_count{job=\"lexdistill-ai\",lexdistill_ai_operation=\"ws.turn\",lexdistill_ai_outcome!=\"cancelled\"})) / (sum(lexdistill_ai_operation_duration_seconds_count{job=\"lexdistill-ai\",lexdistill_ai_operation=\"ws.turn\",lexdistill_ai_outcome!=\"cancelled\"}) > 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "暂无样本",
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.000001
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 4,
+      "type": "stat",
+      "title": "首段正文 P95",
+      "description": "仅统计成功且有正文的 Agent 请求。从发出提示到第一段非空正文，不含推理片段。直方图估算值。",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (lexdistill_ai_first_text_duration_seconds_bucket{job=\"lexdistill-ai\",lexdistill_ai_outcome=\"completed\"}))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "暂无样本",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 5,
+      "type": "timeseries",
+      "title": "Agent 请求结果",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。包含独立任务。取消、受限、拦截与执行失败分开显示。",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "completed"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "完成"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "失败"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cancelled"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "已中断"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "timeout"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "超时"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "blocked"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "被拦截"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limited"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "达到上限"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (lexdistill_ai_outcome) (gen_ai_client_invoke_agent_duration_seconds_count{job=\"lexdistill-ai\"})",
+          "legendFormat": "{{lexdistill_ai_outcome}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "right",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "width": 212
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 6,
+      "type": "timeseries",
+      "title": "Agent 响应时间",
+      "description": "按成功请求估算 P95。完整回合耗时包含工具和审批等待，首段正文单独统计。",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (lexdistill_ai_first_text_duration_seconds_bucket{job=\"lexdistill-ai\",lexdistill_ai_outcome=\"completed\"}))",
+          "legendFormat": "首段正文",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (gen_ai_client_invoke_agent_duration_seconds_bucket{job=\"lexdistill-ai\",lexdistill_ai_outcome=\"completed\"}))",
+          "legendFormat": "完整请求",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 7,
+      "type": "timeseries",
+      "title": "各阶段耗时 P95",
+      "description": "Gateway 会话、Rust 执行、等待审批、MCP 工具和会话释放分别统计。各阶段有时间重叠，不能相加。",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "agent.open"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "会话创建"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "turnforge.prompt"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rust 执行"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mcp.tool_call"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "MCP 工具"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "agent.approval"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "等待审批"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "agent.close"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "会话释放"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, lexdistill_ai_operation) (lexdistill_ai_operation_duration_seconds_bucket{job=\"lexdistill-ai\",lexdistill_ai_operation=~\"agent.open|agent.approval|turnforge.prompt|mcp.tool_call|agent.close\"}))",
+          "legendFormat": "{{lexdistill_ai_operation}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "right",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "width": 212
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 8,
+      "type": "timeseries",
+      "title": "失败与超时分类",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。Agent、工具与会话各阶段单独展示，失败详情可在本机按 Trace ID 查阅。",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (error_type) (gen_ai_client_invoke_agent_duration_seconds_count{job=\"lexdistill-ai\",error_type!=\"\"})",
+          "legendFormat": "Agent / {{error_type}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (lexdistill_ai_operation, error_type) (lexdistill_ai_operation_duration_seconds_count{job=\"lexdistill-ai\",lexdistill_ai_operation=~\"agent.open|agent.approval|mcp.tool_call|agent.close\",error_type!=\"\"})",
+          "legendFormat": "{{lexdistill_ai_operation}} / {{error_type}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 9,
+      "type": "timeseries",
+      "title": "已报告的 Token 总量",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。只累加运行时明确报告的单轮用量。未报告的用量保持未知。",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "input"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "输入"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "output"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "输出"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gen_ai_token_type) (lexdistill_ai_turn_tokens_sum{job=\"lexdistill-ai\"})",
+          "legendFormat": "{{gen_ai_token_type}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lexdistill-prom"
+      },
+      "id": 10,
+      "type": "timeseries",
+      "title": "观测覆盖",
+      "description": "当前采集周期内的累计值。Collector 重启或序列连续 30 分钟无新样本后重新计数。对照已发请求、有明确用量的原生回合和缺失的原生回执。不同运行时的报告能力可能不同。",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (lexdistill_ai_backend) (gen_ai_client_invoke_agent_duration_seconds_count{job=\"lexdistill-ai\"})",
+          "legendFormat": "请求 / {{lexdistill_ai_backend}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (lexdistill_ai_backend) (lexdistill_ai_turn_tokens_count{job=\"lexdistill-ai\",gen_ai_token_type=\"input\"})",
+          "legendFormat": "有用量 / {{lexdistill_ai_backend}}",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (lexdistill_ai_backend) (lexdistill_ai_native_receipts_missing_total{job=\"lexdistill-ai\",lexdistill_ai_operation=\"agent.prompt\"})",
+          "legendFormat": "缺少回执 / {{lexdistill_ai_backend}}",
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "right",
+          "displayMode": "table",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "width": 212
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

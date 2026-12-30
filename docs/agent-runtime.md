@@ -1,8 +1,12 @@
 # LexDistill Agent 运行时
 
-本文记录当前调用路径和候选方案。任务状态和交接证据统一写入 [桌面版交接台账](desktop-learning-plan.md#交接台账)。
-
 ## 当前路径
+
+开发版由[本地运行时](../crates/lexdistill-runtime/src/tutor.rs)和 [Rust Agent](../crates/lexdistill-agent/src/tutor.rs)处理临时导师会话。面板只订阅显示状态，收起和重新打开不会取消或重发当前请求。任务状态和验证证据见[交接台账](desktop-learning-plan.md#交接台账)。
+
+[Rust 追踪](../crates/lexdistill-agent/src/telemetry.rs)随调用返回回执。桌面端尚未接回 OTLP 上报。[观测栈自检](../ops/ai-observability/README.md)只覆盖服务和规则。下文涉及 Gateway、TS 适配器和完整模式的内容保留为迁移历史。
+
+## 旧版 Gateway 调用路径
 
 | 入口 | 当前责任 | 需要保留的边界 |
 | --- | --- | --- |
@@ -209,6 +213,12 @@
 
 ## 二、事件流
 
+### 桌面带练队列（旧版 Gateway）
+
+桌面 Agent 通过私有管道把新消息及现有编号交给 [Rust 队列决策](../crates/lexdistill-storage/src/desktop/agent/sessions.rs)。Rust 按会话归属、归档状态和容量校验，处理文本边界，生成消息编号和时间。列出、选中及移除时仅传有序编号和必要的筛选参数，不重传队列正文。指定的编号失效时不得消费下一条。
+
+旧版 Gateway 持有会话和内存队列，核对回执再同步提交。并发入队在提交时复查最后一个空位。排队启动先核对活跃语种、会话和选中对象，等待审批配置完成后再检查取消状态和对象身份。归档清空内存队列，重启不恢复未发消息。独立启动且没有桌面管道的 Gateway 沿用原有内存操作。
+
 [AgentEvent](../packages/agent-runtime/src/contracts/event.ts) 定义适配器事件。普通回合与队列向桌面端发送统一的 [TurnExecutionSummary](../packages/protocol/src/schemas/turn-summary.ts)。结果取 outcome，失败信息取 failure.userMessage。旧别名不再双发。
 
 ## 三、ACP 多运行时原生对接机制 (`packages/agent-runtime/src/adapters/acp`)
@@ -303,6 +313,12 @@
 - 跟踪一次导师回合或单章提炼，从接收请求、等待模型、首次输出、工具执行、业务提交到取消或结束。只使用本地生成的关联号。重试另记尝试号，记录是否确认取消和资源是否释放。
 - 只允许操作名、经过枚举的结果与错误类别、耗时、重试次数、队列深度和运行时已报告的用量。缺失用量保留未知。日志不得采集用户身份、提示词、答案、原文、原始音频、文件路径、密钥、MCP 端点和工具实参。测意外异常文本的脱敏。
 - 先本机、默认无外发。设置队列容量、保留上限、退出等待上限及关闭开关。故障注入包括采集关闭、导出超时、队列满和应用退出。业务结果相同、资源释放、能关联失败位置才算通过。遥测不用于恢复或学习判分。
+
+### O2 · AI 运维观测（旧版 Gateway）
+
+Gateway 使用 OpenTelemetry 的独立 Agent 追踪上下文。每次打开、请求和关闭在私有管道传递 W3C `traceparent`，Rust TurnForge 宿主为本次命令创建子 Span。回执需通过名称、父子 ID、耗时和状态校验。审批等待关联当次请求，复用会话时不沿用首轮上下文。原生进程不持有导出器凭据，不写遥测库。
+
+追踪明细只用于本机排障。运维指标需显式开启，通过独立的 MeterProvider 汇总上报。查询、指标口径、告警和清理步骤见[本机观测手册](../ops/ai-observability/README.md)。
 
 ### D1 · 一章教材的恢复对照
 

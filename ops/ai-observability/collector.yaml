@@ -1,0 +1,39 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 160
+    spike_limit_mib: 32
+  filter/ai:
+    error_mode: propagate
+    metric_conditions:
+      - resource.attributes["service.name"] != "lexdistill-agent"
+      - >-
+        metric.name != "gen_ai.client.invoke_agent.duration" and
+        metric.name != "lexdistill.ai.operation.duration" and
+        metric.name != "lexdistill.ai.first_text.duration" and
+        metric.name != "lexdistill.ai.turn.tokens" and
+        metric.name != "lexdistill.ai.native_receipts.missing"
+  delta_to_cumulative:
+    max_stale: 30m
+    max_streams: 4096
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    metric_expiration: 30m
+    translation_strategy: UnderscoreEscapingWithSuffixes
+    resource_constant_labels:
+      included: [service.version, os.type]
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/ai, delta_to_cumulative]
+      exporters: [prometheus]

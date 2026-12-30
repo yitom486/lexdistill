@@ -1,0 +1,21 @@
+groups:
+  - name: lexdistill-ai
+    interval: 30s
+    rules:
+      - alert: LexDistillCollectorDown
+        expr: up{job="lexdistill-ai"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "采集器连续一分钟无法抓取，请检查 Collector 和 Prometheus。"
+      - alert: LexDistillAgentFailures
+        expr: |
+          sum(increase(gen_ai_client_invoke_agent_duration_seconds_count{
+            job="lexdistill-ai",lexdistill_ai_outcome=~"failed|timeout"
+          }[10m])) >= 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "近十分钟 Agent 请求多次失败或超时，请查看本机 AI 诊断。"

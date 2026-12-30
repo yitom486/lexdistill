@@ -20,26 +20,28 @@
 3. 偶发单失败（首跑挂、重跑绿）处理：先查同期 live-dev 是否在跑、
    再看 Windows 文件锁／PDF native 耗时，最后才怀疑用例本身。
 
+### 独立 Rust 运行时
+
+从仓库根目录执行 `cargo test --locked -p lexdistill-runtime --features documents`。此命令只需要 Rust 工具链和原生编译环境，无需安装 JavaScript 依赖、Bun、Tauri 或桌面图形环境。去掉 `--features documents` 可单独验证基础学习和纯文本导入。测试在临时目录建库，使用合成材料，不读取实际用户档案。
+
+运行完整服务测试用 `cargo test --locked -p lexdistill-runtime --features anki,documents,speech,tutor`。修改建库迁移、学习种子、模板或语音注册表时，一并检查[随包资源](../crates/lexdistill-runtime/resources)。旧 Gateway 的导出脚本已退役。桌面宿主选择档案路径，处理窗口、文件选择和授权。独立库测试不覆盖安装包和真实模型调用。
+
 ### 桌面 Agent 门禁
 
-Linux 使用 [CI](../.github/workflows/ci.yml) 指定的 Bun、Rust 和 Tauri 依赖。从仓库根目录执行上一节门禁和 CI 的锁定 Rust 测试，包含独立核心依赖检查、Clippy、跨语言回放及桌面测试。Web 构建和冻结安装成功后执行以下命令。
+Linux 环境与完整步骤以 [CI](../.github/workflows/ci.yml) 为准。完成冻结依赖安装和 Web 构建后，运行 `bash scripts/check-native-agent.sh` 检查独立与 Tauri 宿主。已构建 GPUI 调试版时运行 `bash scripts/check-native-agent.sh --gpui`。两条命令使用受控的官方测试端，首次运行需要 crates.io 或预热缓存。
 
-```bash
-bun run build:sidecar
-bun run smoke:sidecar
-bash scripts/check-native-agent.sh
-```
-
-[原生脚本](../scripts/check-native-agent.sh) 将锁定版本的官方测试端编译到目标目录，首次运行需要 crates.io 或预热缓存。它执行日常测试默认跳过的原生用例，再核对编译后的 Gateway、桌面入口、WebSocket、MCP、PDFium 和临时 SQLite。覆盖新建、恢复、跨档案拒绝、审批、取消、工具撤权、分章处理、出题和批改，同时验证 PDF 目录写入往返与两条 TTS 路由的默认配置。受控测试端使用隔离的 HOME 和 PATH。普通 `test:all` 不能代替这一组。
-
-Linux 发版在上传前运行同一脚本的安装包检查。需要 `dpkg-deb` 和 `bsdtar`（Ubuntu 的 `libarchive-tools`）。两个参数都应为本次构建的包。脚本将它们解到不同临时目录，逐包运行 Gateway smoke、原生会话和 `compiled_native_agent`，使用各包自己的桌面入口、Gateway 和 PDF 运行库。
+检查 Tauri 安装包需要 `dpkg-deb` 和 `bsdtar`。传入同一次构建的一个 DEB 和一个 RPM。[脚本](../scripts/check-native-agent.sh)解包到独立临时目录，检查桌面入口、旧运行时残留，并分别运行原生用例。
 
 ```bash
 bundle=apps/desktop/src-tauri/target/release/bundle
 bash scripts/check-native-agent.sh "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm
 ```
 
-安装验收须独立检查 DEB、RPM 等产物的摘要，使用无开发依赖的新档案验证完整模式、离线复习、重启与退出。单独记录真实服务登录、模型费用、平台与签名情况。
+安装验收须独立检查 DEB、RPM 等产物的摘要，使用无开发依赖的新档案验证离线复习、导师、重启与退出。单独记录真实服务登录、模型费用、平台与签名情况。
+
+### AI 运维观测
+
+在装有 Docker Compose 和 curl 7.71 以上版本的机器运行 `bash ops/ai-observability/check.sh`。它验证告警规则并在临时容器中启动 Collector、Prometheus 和 Grafana，检查 Grafana 健康状态后回收资源。无需模型登录。应用指标传输仍待验证，详见[本机观测手册](../ops/ai-observability/README.md)。
 
 ## 3. 孤儿进程检查（收尾必做）
 
