@@ -1,6 +1,6 @@
 # LexDistill 桌面版能力盘点与开发计划
 
-2026-12-17 · 整合基线为主线 `db4ecc08` 和清理分支 `a5792361`。产品方向来自用户，里程碑与验收顺序为建议。当前候选状态见交接台账，尚未公开发布。
+2026-12-17 · 整合基线为主线 `db4ecc08` 和清理分支 `a5792361`。产品方向来自用户，里程碑与验收顺序为建议。主线进展和正式发布状态见交接台账。
 
 ## 交接台账
 
@@ -78,6 +78,7 @@
 | ID | 状态 | 前置 | 工作与完成条件 |
 | --- | --- | --- | --- |
 | MOB1 | Android 已构建，待真机验证 | v0.3.1 | 2026-12-18 Codex，[移动端构建与验收](../apps/mobile/README.md)。复用桌面 FSRS-6、入门卡和基础组件，独立存储。 |
+| RC0 | 已完成 | v0.3.2 | 2026-12-18 Codex，实测安装包并制定 Rust 核心迁移计划 |
 | RC1 | 本地对照通过 | v0.3.2 | 独立 Rust FSRS 调度与 TS 逐字段回放。2026-12-19 Codex 已加入 CI 检查，尚未运行远程 CI。 |
 | RC2 | 本地通过，待真机 | RC1 | 2026-12-19 Codex，手机离线复习和桌面只读回放共用 Rust 核心。桌面直接调用 Rust 备份，评分切换见 RC3。 |
 | RC3 | 本地通过，待安装验证 | RC2 | 2026-12-19 Codex，桌面 HTTP 和 MCP 共用 Rust 评分事务。独立 Gateway 保留 TS 写入用于运行与对照。 |
@@ -563,6 +564,7 @@
 | AP17 | GitHub CI 通过 | AP16 | 2026-12-17 Codex，[候选提交 e141ca9](https://github.com/yitom486/lexdistill/commit/e141ca942431453cc05d2ba5372e051df0b1b050) 的 [CI #10](https://github.com/yitom486/lexdistill/actions/runs/50084545405) 已通过，未发布。 |
 | AP18 | 发布暂停，保留草稿 | AP17 | 2026-12-17 Codex，v0.3.0 对齐许可证和工作区版本，验证后通过标签发布。 |
 | AP19 | 本地已验证，待 GitHub 复核 | AP18 | 2026-12-18 Codex，按主分支提交复用 CI、并行构建、按平台补发，保留完整版本更新入口。 |
+| AP20 | 已发布，待真机验收 | AP19 | 2026-12-19 Codex，v0.3.2 [macOS 补发](https://github.com/yitom486/lexdistill/actions/runs/50423190535)，核对构建、签名与更新清单 |
 
 ### 运行时独立化
 
@@ -620,7 +622,7 @@
 | GP16 | Linux 显卡、双版本往返、离线流式和 Windows x64 交叉检查通过 | GPUI 可并行试用。缺少 Windows 真机、物理屏幕、长时间使用和真实模型验收。默认入口仍为 Tauri。 |
 | GP17 | Linux 手工验收包已准备，人工验收待执行 | 仅用于并行试用。现有 [正式发布流程](../.github/workflows/release-platform.yml) 仍构建 Tauri，保留旧版默认入口和更新渠道。 |
 | GP18 | 候选 [GitHub CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460) 四组全部通过 | `ci/gpui-gp18-20261230` 的 `8e189da` 已验证 Linux 打包、首屏及 Agent。未合并主分支，未签名发布。 |
-| GP19 | 主分支整合中 | 快进到通过 CI #25 的 `8e189da`，补入观测栈、接口描述和工程记录。核对旧分支与合并后的主分支 CI。 |
+| GP19 | 候选、移动端历史与工程记录已合入 `master` | 应用代码与 CI #25 一致。合并提交的门禁见[主分支推送检查](https://github.com/yitom486/lexdistill/actions/workflows/ci.yml?query=branch%3Amaster+event%3Apush)。保留独立试用，未签名发布。 |
 
 ### 交接记录
 
@@ -628,6 +630,7 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-31 / Codex / GP19 主线整合 | `feature/tauri-mobile` 的 32 个非文档文件改动已由 `e145492` 引入，逐行比对与补丁 ID 一致。保留 `70e9692` 后的 Rust 评分和存储，恢复 MOB1。合入 `feature/question-tutor` 的[原始方案](rust-core-migration.md)及 RC0、AP20 证据，保留较新的 RC1 和 GP 进度。 | 与 `8e189da` 逐路径核对，差异限于文档、协作规范、观测配置与 Tauri 生成描述。主线以 GitHub 的同提交 [push CI](https://github.com/yitom486/lexdistill/actions/workflows/ci.yml?query=branch%3Amaster+event%3Apush) 为准。 | 保留现有默认客户端和更新渠道。继续 GP17 手工验收、Windows 链接及实机切回，发布前复核同提交门禁。 |
 | 2026-12-31 / Codex / GP19 合并准备 | 从 `ad30a2c` 快进到 `8e189da`。按重命名两端分别核对 104 个路径，Git 树与 [CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460) 一致。并入[观测配置](../ops/ai-observability/README.md)、界面与会话解耦原则、工程记录及 Tauri 接口描述。 | 五份接口 JSON 及 Grafana 看板解析通过。`bash ops/ai-observability/check.sh` 两次在 Grafana 冷启动时发生连接重置，加入限时重试后最终脚本连续三次通过规则与健康检查，临时资源已回收。未验证应用 OTLP 传输。 | 核对旧分支历史和主线 CI，手工验收按 GP17 继续。 |
 | 2026-12-30 / Codex / GP18 远端通过 | 独立分支 [8e189da](https://github.com/yitom486/lexdistill/commit/8e189daa7a4fb149de12ef0e61ba7f45dcedd3f7) 手动触发 [CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460)，四组全部成功。Ubuntu 22.04 上 GPUI 91 项单测及 UI、5 项档案、1 项 PDF 进程和 15 项 Agent 通过。CI 生成 16,655,964 B 的试用 DEB。调试版和解包版最高要求 GLIBC_2.35，均在 Xvfb 与 Mesa OpenGL 下绘出内容。 | 无 Bun 服务 43 过、2 跳过，签名与发布规则 11 过。Web 工作区 540 过、4 跳过。旧宿主 26 过、1 跳过，独立和桌面 Agent 各 15 过。共享服务、类型、供应商扫描、Web 构建和离线宿主步骤通过。各组不累计。 | 未上传安装包或替换 GP17 手工验收包。此运行未做 Windows 实机验证、真实模型请求或发行签名。保留候选分支，未合并。将来发布仍需主分支同提交 CI。 |
 | 2026-12-30 / Codex / GP18 打包修复 | [CI #24](https://github.com/yitom486/lexdistill/actions/runs/52760501187) 三组通过。GPUI 97 项通过，优化版编译完成后，Jammy 的 `dpkg-deb` 因不识别 `--threads-max=1` 退出 2。[8e189da](https://github.com/yitom486/lexdistill/commit/8e189daa7a4fb149de12ef0e61ba7f45dcedd3f7) 改用环境变量 `DPKG_DEB_THREADS_MAX=1`，旧工具忽略该变量，新版按限制执行。 | 从本机已有的 22.04 镜像提取 `dpkg-deb` 1.21.1，在同一程序上复现退出 2。修复后 1.21.1 与 1.23.7 都能打包、解包，`usr` 目录逐文件相同，二进制与 GP15 一致，最高要求 GLIBC_2.35。仅改打包脚本，未调整系统基线或跳过 CI 步骤。 | 同一分支修复后完整复验通过。 |
@@ -1143,6 +1146,7 @@
 | 2026-12-19 / Codex / RC3 | [桌面事务](../crates/lexdistill-storage/src/desktop.rs)与[宿主管道](../apps/desktop/src-tauri/src/review_pipe.rs)已接通。[三语对照](../crates/lexdistill-storage/tests/desktop.rs)用 SQLite 导出同源库。 | 初测旧 HTTP 可重放、日语卡错记英语，修复后专项 26 过。四处注入失败均回滚，并发仅计一次，跨日与目标通过。新脚本改用项目严格类型配置。全仓 2227 过、38 跳、0 失败。Rust 工作区 19 项另加 3 项对照，桌面 18 项另加 2 项真实管道。Linux 编译版 HTTP、源码 HTTP 和 MCP、隔离依赖冒烟通过。未运行远端 CI、安装包与其他平台。 | RC4 移出卡片读取与队列，保留桌面单一评分写入者。 |
 | 2026-12-19 / Codex / RC2b | 从 `67a0fc9` 复用[手机预览](../apps/mobile)，原 v1 库保持不变。[Rust 评分](../crates/lexdistill-storage/src/mobile.rs)和[跨语言测试](../crates/lexdistill-storage/tests/mobile_contract.rs)已接入。 | 首测可提前 1 毫秒评分、可向孤立历史重填入门卡。修复后手机存储 7 项、界面 4 项和真实 TS 与 Rust 临时库往返通过。四档间隔改成必填后类型检查通过。先构建前端解决宿主缺少 dist。全仓 2223 过、38 跳、0 失败。Rust 工作区 19 项通过，另跑 2 项跨语言对照。桌面 Rust 17 项、Web 构建、依赖扫描和隔离 node_modules 的网关冒烟通过。Android ARM64 调试 APK 通过签名校验，无 Gateway。未验证设备、iOS 和远程 CI。 | RC3 对照桌面单事务及重试，另验断网真机冷启动。 |
 | 2026-12-19 / Codex / RC2a | [Rust 快照和只读回放](../crates/lexdistill-storage)接入桌面备份和网关冒烟。 | 快照初测缺实现，补齐后 3 项快照、1 项回放和桌面 17 项通过。Linux 编译网关在线写入临时库，恢复后两次评分复算一致，材料和交卷计数核对通过。未验证安装版对话框。 | 接入手机离线事务，桌面继续由网关独占写入。 |
+| 2026-12-19 / Codex / AP20 | [GitHub Actions](https://github.com/yitom486/lexdistill/actions/runs/50423190535) 对 v0.3.2 原提交 39c1748 仅补发 Apple Silicon。[DMG](https://github.com/yitom486/lexdistill/releases/download/v0.3.2/LexDistill_0.3.2_aarch64.dmg) 67.69 MiB，SHA-256 为 `6bbe78360e92eff38fe0cf97abd6bf4ac1293c760dc5d18c0e50eeee0cd7e8cc`。 | bun test scripts/release-{ci,plan,signatures}.test.ts 共 9 过。公开 Latest 17 项。下载核对 DMG 和更新包摘要、minisign 版本签名、应用标识、主程序和网关及 PDF 库 arm64 架构。zstd 由 v0.2.1 还原成功。原 12 个 Windows 和 Linux 文件未变，latest.json 去掉两个 Mac 键后逐字节一致。 | 未做 Apple 公证和 Mac 真机安装。待验证首次启动、PDF、导师和实际升级。 |
 | 2026-12-19 / Codex / RC1 | 从 `8bc45ed` 新建 `refactor/rust-core`。新增 [Rust 核心](../crates/lexdistill-core) 和 [对照测试](../crates/lexdistill-core/tests/parity.rs)。首次运行 GOOD 学习步与 AGAIN 重学两项返回 InvalidInput，完成算法后通过。 | `cargo test --locked --workspace` 7 个单测及 1 个文档测试通过。调试和优化版 `--test parity -- --ignored` 在 UTC、上海、洛杉矶各 1,908 个状态逐字段全等，7 个错误结果一致。类型、格式、Clippy 和 Web 构建通过，`bun run test:all` 2,218 过、38 跳过。首次桌面测试提前执行，缺少网关文件，按顺序构建后 `smoke:sidecar` 和桌面 17 项测试通过。仅在 Linux 用合成数据核对，未切换生产写入。 | RC2 先接入移动端评分与历史重放。 |
 | 2026-12-18 / Codex / AS7 | [教学效果评估](agent-runtime.md#自动带练与教学效果)从保留的延时换句填空重算。连续失误要对比，选对后撤选项，恢复一次先次日复查。 | 首轮 4 项缺效果回执和汇总。补齐后修复未导出回忆类型引起的声明构建失败。AS6、AS7 专项 119 过 3 跳，核心 403 过，全量 2217 过 38 跳，类型、Web 构建、扫描、sidecar 冒烟、Rust 13 过。study-adapt 另用真实模型、临时库与合成历史核对出题和回忆恢复，正式成绩不变。Ubuntu amd64 本地 DEB 在 apps/desktop/src-tauri/target/as7，沿用 0.3.1，34 个文件与暂存目录一致，SHA-256 已核对。未安装、运行或发布，AS8 留给用户。 |
 | 2026-12-18 / Codex / AS6 | [主聊自动带练](agent-runtime.md#自动带练与教学效果)按需在到期目标和已观察技能中找未练原句，缺材料可换目标，预览与交付复查。 | 首轮没有候选材料，补测发现未到期目标可被提前出题。修正后覆盖三语、截断句、原文更新、多人隔离、手动额外练习及待答恢复。自动筛选有数量限制，新闻仍按原有授权。 |
@@ -1763,6 +1767,8 @@
 | 2026-12-17 / Codex / AP17b | rc/desktop-beta 的 e141ca9 已推送。[CI #10](https://github.com/yitom486/lexdistill/actions/runs/50084545405/job/154413912975) 完成且通过。 | Ubuntu 22.04，锁定安装、类型检查、厂商 SDK 扫描、Web 与网关构建、独立网关冒烟均通过。全仓 2141 通过、28 跳过、0 失败，Rust 13 通过。checkout@v4 的 Node.js 20 弃用警告未阻断本次验证。 | 未推送标签，未执行签名或跨平台发布。主分支 381f1b7 新增 LICENSE，下一版本需另行整合。 |
 | 2026-12-17 / Codex / AP18a | v0.3.0 收录 AP17b 验证的候选变更及主分支 381f1b7 的许可证，更新版本、锁文件和发布说明。 | 上一公开版本为 v0.2.1，保留原版本和标签。 | 在 GitHub Actions 核对发布提交、平台安装包及更新签名。 |
 | 2026-12-18 / Codex / AP18b | 主分支与标签 v0.3.0 同指 fe145a6。[主分支 CI #11](https://github.com/yitom486/lexdistill/actions/runs/50095038132) 首次取消测试异常，同一提交重跑通过，隔离本地复测 40 次均通过，未确定根因。 | [发布 #8](https://github.com/yitom486/lexdistill/actions/runs/50095035450) 验证通过。Windows 和 Linux 串行耗时 14 分 33 秒和 12 分钟，草稿内有四份安装包及四份签名。GitHub 未分配 macOS ARM64 运行器并取消任务，最终验签和更新清单生成未执行。 | 仅一次发布尝试，按用户要求不再重试。v0.2.1 仍为最新公开版。 |
+| 2026-12-18 / Codex / AP20 | v0.3.2 的[平台补发任务](https://github.com/yitom486/lexdistill/actions/runs/50329477625)只请求 Apple Silicon。复用同一提交的[主线 CI](https://github.com/yitom486/lexdistill/actions/runs/50322230155)。 | 从 Linux 下载锁定的四个依赖归档，SHA-256 或 SHA-512 均匹配，file 确认 PDF Inspector、PDFium 和 AgentPools 原生库均为 Mach-O arm64。 | [macos-15 构建](https://github.com/yitom486/lexdistill/actions/runs/50329477625/job/155253177851)排队 15 分 01 秒后因容量不足取消，零步骤执行，未补发。核对原 13 个资产的 ID、大小与摘要不变，公开 latest.json 逐字节一致。待有可用机器再验证 DMG、更新签名和安装启动。 |
+| 2026-12-18 / Codex / RC0 | [共享 Rust 核心方案](rust-core-migration.md)基于 v0.3.2。比较整套网关重写与分用例迁移，建议先保留 React 和 Tauri。 | 校验公开 DEB 摘要后用 dpkg-deb 解包，合计 168.13 MiB，Gateway 123.32 MiB。Bun 单编 ACP 入口 104.51 MiB。三时区 TS 各 1,364 次评分摘要一致，尚未做 Rust 对照。 | 评审后从 RC1 开始，AS8 仍由用户体验。 |
 | 2026-12-18 / Codex / MOB1 | feature/tauri-mobile 从 ecdda6c9 分支，Tauri 2、React、Rust 与 SQLite 离线复习。Android ARM64 预览 APK 10,127,964 字节，测试签名通过。 | 断网测试先卡在读取页，改为允许本机查询和写入离线执行。首次全仓检查发现存储越界依赖，将共享入门卡移至 flashcards/starter 并补边界测试。复跑 2162 通过、29 跳过、0 失败，原生库 3 项通过。类型、桌面与移动 Web 构建通过。断网交互采用模拟 IPC，非真机。 | 尚未真机安装或编译 iOS。后续配对、连接和同步不直接对外暴露本机 Gateway。 |
 | 2026-12-18 / Codex / AP19a | 发布默认调度 Windows、Linux，macOS 为可选手动构建，单独控制每个平台的写入。共用旧客户端更新入口只指向三平台完整版本。 | v0.3.0 本地只读验证命中主分支 fe145a6 的成功 CI，四个真实安装包的版本号、包名和签名通过。未发布。 | 保留当前草稿，使用 GitHub verify 复核。 |
 | 2026-12-18 / Codex / AP19b | Bun、Rust 缓存及固定摘要 PDF 归档缓存。补齐当前版本锁文件和发版脚本检查。 | CI 判定、缓存、包名绑定和中断恢复测试先失败后通过，专项 17 项通过。全仓第一轮 2149 通过、28 跳过、0 失败，之后新增一项重传测试。额外 12 轮取消测试通过，未复现原失败，保留原断言。 | 继续观察取消错误；补发、签名和旧版更新入口需真机验证。 |
