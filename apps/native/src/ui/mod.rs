@@ -23,6 +23,7 @@ pub mod theme;
 mod toolbar;
 mod transfers;
 mod tutor;
+mod updates;
 mod voice;
 
 use crate::{
@@ -61,6 +62,7 @@ pub struct StudyApp {
     tutor_expanded: bool,
     transfers: transfers::Transfers,
     speech: voice::Speech,
+    preview: updates::Preview,
     scans: scan::Scans,
     question_tasks: question_tasks::Tasks,
     material: Option<materials::Editor>,
@@ -134,6 +136,7 @@ impl StudyApp {
             connection: None,
             format: None,
             speech: Default::default(),
+            preview: Default::default(),
             tutor_expanded: false,
             dir,
             prefs,

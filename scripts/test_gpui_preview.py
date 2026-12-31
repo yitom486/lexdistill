@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import gpui_preview as preview
@@ -46,6 +47,65 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview.require_ci([run, dict(run, run_number=18, conclusion="failure")],
                                run["head_sha"])
+
+
+    def test_publish_verifies_both_packages_and_never_updates_latest(self):
+        tag = preview.PREFIX + preview.version()
+        sha = "a"*40
+        with tempfile.TemporaryDirectory() as tmp, patch.object(preview, "gate", return_value=sha), \
+                patch.object(preview, "verify") as check, patch.object(preview.subprocess, "run") as run:
+            folder = Path(tmp)
+            for name, data in zip(preview.filenames(preview.version()), (b"!<arch>\n", b"MZ")):
+                (folder / name).write_bytes(data)
+            check.side_effect = [None, ValueError("Wrong signer")]
+            with self.assertRaises(ValueError):
+                preview.publish(tag, folder)
+            run.assert_not_called()
+            check.side_effect = None
+            check.reset_mock()
+            preview.publish(tag, folder)
+            self.assertEqual(check.call_count, 2)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:4], ["gh", "release", "create", tag])
+            self.assertIn("--prerelease", cmd)
+            self.assertIn("--latest=false", cmd)
+            self.assertEqual(cmd[cmd.index("--target")+1], sha)
+            self.assertEqual(len((folder / "SHA256SUMS").read_text().splitlines()), 2)
+
+    def test_reject_tag_reuse_and_master_movement(self):
+        sha = "1"*40
+        tag = "gpui-v" + preview.version()
+        run = dict(head_sha=sha, head_branch="master", event="push",
+                   status="completed", conclusion="success", run_number=17)
+        with patch.dict(preview.os.environ, GITHUB_SHA=sha, GITHUB_REPOSITORY=preview.REPO,
+                        GITHUB_REF="refs/heads/master", GITHUB_EVENT_NAME="workflow_dispatch"), \
+                patch.object(preview, "api") as api:
+            api.side_effect = [{"sha":"2"*40}]
+            with self.assertRaises(ValueError):
+                preview.gate(tag)
+            api.side_effect = [{"sha":sha}, {"workflow_runs":[run]}, [{"ref":"refs/tags/"+tag}]]
+            with self.assertRaises(ValueError):
+                preview.gate(tag)
+            api.side_effect = [{"sha":sha}, {"workflow_runs":[run]}, []]
+            self.assertEqual(preview.gate(tag), sha)
+
+    def test_download_cannot_verify_an_unrelated_release(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(preview, "api") as api, \
+                patch.object(preview, "verify") as verify:
+            tag = "gpui-v0.1.0-preview.3"
+            names = preview.filenames("0.1.0-preview.3")
+            path = Path(tmp) / names[0]
+            path.touch()
+            info = dict(tag_name=tag, prerelease=True, draft=False,
+                        assets=[{"name": name} for name in names])
+            api.return_value = dict(info, prerelease=False)
+            with self.assertRaises(ValueError):
+                preview.verify_download(path, tag)
+            verify.assert_not_called()
+            api.side_effect = [info, {"sha":"a"*40}]
+            with patch("builtins.print"):
+                preview.verify_download(path, tag)
+            verify.assert_called_once_with(path, "a"*40)
 
 
 if __name__ == "__main__":

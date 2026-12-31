@@ -18,6 +18,7 @@ mod study;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod updates;
 mod voice;
 mod words;
 mod workspace;

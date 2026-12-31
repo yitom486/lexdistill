@@ -53,6 +53,8 @@ bash scripts/check-native-agent.sh
 
 ### Linux 原生客户端试用
 
+[GPUI 预览版安装、验签与切回说明](docs/gpui-preview.md)覆盖 Linux 和 Windows x64。学习设置里的“检查预览更新”仅查询预览渠道，安装前请核对签名。
+
 GPUI 试用版与现有桌面版可以并存。正式安装和自动更新仍使用原客户端。试用包的命令是 `lexdistill-native`，源码运行可用 `cargo run --locked --manifest-path apps/native/Cargo.toml --` 替代该命令。
 
 希望沿用旧版学习记录时，先结束旧客户端里正在进行的操作。**首次打开试用版前**，在终端依次执行下面三条命令。

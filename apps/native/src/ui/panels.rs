@@ -16,7 +16,12 @@ impl StudyApp {
             Some(Content::Consent(p)) => self.question_consent(p, cx).into_any_element(),
             Some(Content::Scan) => self.scan_editor(cx).into_any_element(),
             Some(Content::Review(q)) => self.review(q, cx, compact).into_any_element(),
-            Some(Content::Settings(_) | Content::Form) => self.form(cx).into_any_element(),
+            Some(Content::Settings(_)) => v_flex()
+                .gap_4()
+                .child(self.form(cx))
+                .child(self.preview_info(cx))
+                .into_any_element(),
+            Some(Content::Form) => self.form(cx).into_any_element(),
             Some(Content::List(list)) => self.list(list, columns, cx).into_any_element(),
             Some(Content::Syllabus(options)) => {
                 self.syllabus_editor(options, cx).into_any_element()

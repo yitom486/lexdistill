@@ -72,8 +72,23 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: apps/native
-      - name: Build optimized client
+      - name: Build optimized Linux client
+        if: runner.os == 'Linux'
         run: cargo build --locked --release --manifest-path apps/native/Cargo.toml
+      - name: Build Windows x64 client without a Visual C++ redistributable prerequisite
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          cargo build --locked --release --manifest-path apps/native/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw 'Missing Visual Studio dumpbin' }
+          $imports = & $dumpbin /dependents apps/native/target/x86_64-pc-windows-msvc/release/lexdistill-native.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $imports
+          if ($imports -match '(vcruntime|msvcp|concrt)14.*\.dll') { throw 'Unexpected dynamic VC runtime' }
       - name: Check install, worker startup, reinstall, removal and profile isolation
         env:
           VK_ICD_FILENAMES: /dev/null

@@ -35,7 +35,9 @@ def setup_windows(binary, installer):
 def main():
     if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or not (WINDOWS or sys.platform == "linux"):
         raise SystemExit("Installer tests require a clean GitHub-hosted Windows or Linux runner")
-    binary = ROOT / "apps/native/target/release" / ("lexdistill-native.exe" if WINDOWS else "lexdistill-native")
+    target = ROOT / "apps/native/target"
+    binary = (target / "x86_64-pc-windows-msvc/release/lexdistill-native.exe" if WINDOWS
+              else target / "release/lexdistill-native")
     probe(binary)
     out = ROOT / "packages-preview"
     out.mkdir()

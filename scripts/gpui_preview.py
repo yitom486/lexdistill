@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +81,19 @@ def gate(tag):
     return sha
 
 
+def verify_download(path, tag):
+    parse_tag(tag)
+    release = api("releases/tags/" + tag)
+    names = set(filenames(tag[len(PREFIX):]))
+    if (release["tag_name"] != tag or not release["prerelease"] or release["draft"]
+            or path.name not in names or not path.is_file() or path.is_symlink()
+            or not names.issubset({a["name"] for a in release["assets"]})):
+        raise ValueError("Expected an installer from a complete public GPUI preview")
+    sha = api("commits/" + tag)["sha"]
+    verify(path, sha)
+    print(f"Verified {path.name} from {sha}")
+
+
 def publish(tag, folder):
     sha = gate(tag)
     packages = check_pair(folder, version())
@@ -112,11 +124,18 @@ def publish(tag, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("version", "gate", "check", "publish"))
+    parser.add_argument("action", choices=("version", "gate", "check", "publish", "verify"))
     parser.add_argument("--tag")
+    parser.add_argument("--file", type=Path)
     parser.add_argument("--dir", type=Path, default=Path("packages-preview"))
     args = parser.parse_args()
-    if args.action == "version":
+    if args.action in ("gate", "publish", "verify") and not args.tag:
+        parser.error("--tag is required")
+    if args.action == "verify":
+        if not args.file:
+            parser.error("--file is required")
+        verify_download(args.file, args.tag)
+    elif args.action == "version":
         print(version())
     elif args.action == "gate":
         gate(args.tag)
