@@ -623,7 +623,8 @@
 | GP17 | Linux 手工验收包已准备，人工验收待执行 | 仅用于并行试用。现有 [正式发布流程](../.github/workflows/release-platform.yml) 仍构建 Tauri，保留旧版默认入口和更新渠道。 |
 | GP18 | 候选 [GitHub CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460) 四组全部通过 | `ci/gpui-gp18-20261230` 的 `8e189da` 已验证 Linux 打包、首屏及 Agent。未合并主分支，未签名发布。 |
 | GP19 | 主分支 [CI #26](https://github.com/yitom486/lexdistill/actions/runs/52807869512) 已通过 | 合并提交 `02f3668` 四组检查通过，文档同步成功。未签名发布。 |
-| GP20 | GPUI 双平台独立预览流水线验证中 | `0.1.0-preview.1`。先验证打包与安装，再按同提交主线 CI 和签名门禁发布预览。保留正式版更新地址。 |
+| GP20 | 双平台预览已独立发布，首版下载名有误 | [preview.1](https://github.com/yitom486/lexdistill/releases/tag/gpui-v0.1.0-preview.1) 的 Linux 资产名被 GitHub 改写。正式 v0.4.0 未变。 |
+| GP21 | 修正公开包名和发布门禁 | [独立更新说明](gpui-preview.md)。从 preview.1 首次升级须手动下载 preview.2 或更高版本。发布须核对主线 CI 和草稿资产。 |
 
 ### 交接记录
 
@@ -631,6 +632,8 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-31 / Codex / GP21 文件名与草稿验收 | 文件名使用 `-preview.N`，只在 DEB 内使用 `~preview.N`，移除重复后缀。上传后核对草稿的名称、长度和摘要，再公开并复核。 | 新包名回归首次失败，修改后 7 项发布测试、100 项原生测试、严格 Clippy 通过。首版真实文件与 API 元数据核对通过，模拟改名被拦截。dpkg 确认 preview.2 高于首版、低于 0.1.0。 | 发布后复核公开下载、签名和客户端识别。保留 GP17 人工验收。 |
+| 2026-12-31 / Codex / GP20 发布回查 | `bd77a24` 通过[主线 CI #29](https://github.com/yitom486/lexdistill/actions/runs/52892709263)与[双平台签名发布](https://github.com/yitom486/lexdistill/actions/runs/52895127643)。Linux 与 Windows 安装、启动探针、重装、卸载和档案标记通过。两份下载内容与构建证明核对通过，正式版更新清单未变。 | GitHub 将 Linux 资产名的 `~` 转为 `.`，尝试改名后仍转写，原 SHA256SUMS 按下载名不能直接校验，首版客户端也会漏报。已在原预览页提示。 | 保留原标签和二进制，见 GP21。 |
 | 2026-12-31 / Codex / GP20 更新与安装 | [检查预览更新](../apps/native/src/updates.rs)仅由用户触发，版本按数字比较，排除草稿、非预览和不完整包。见[安装与切回](gpui-preview.md)。[第一轮预演](https://github.com/yitom486/lexdistill/actions/runs/52888878268)的 Ubuntu 22.04 与 Windows 2025 均通过独立安装、启动工作进程、重装、卸载和档案标记检查，Linux 通过 X11 首屏。 | 本地全组 100 项、严格 Clippy、发布工具六项及工作流静态检查通过。隔离 Xvfb 点击后得到真实 GitHub 暂无预览包提示。本地首次交叉构建在改清单前启动，读取旧依赖后失败，重跑链接出 Windows x64 EXE 并生成 NSIS 包。导入表发现依赖 VCRUNTIME140.dll，发布构建改为静态链接并检查。 | 核对最终同提交的主线和[预览运行](https://github.com/yitom486/lexdistill/actions/workflows/gpui-preview.yml)。旧客户端保留。Windows 真机、持久对话与进度迁移仍待验收。 |
 | 2026-12-31 / Codex / GP20 独立预览 | [预览流水线](../.github/workflows/gpui-preview.yml)使用独立 `gpui-v` 标签、DEB 和 NSIS。显式发布核对主线同提交 CI、包配对和 GitHub 构建证明。 | 旧版 `--version` 测试先失败，更新后含 1 项版本、91 项界面与单测、5 项档案、1 项 PDF 全部通过。首轮语音取消超时，未改超时，单测连过三次后全组通过。NSIS 本地脚本编译、发布门禁单测和 actionlint 通过。 | 复核 Windows 链接、托管安装、更新和回退。保留 GP17 人工验收项。 |
 | 2026-12-31 / Codex / GP19 主线结果 | `02f3668` 的 [CI #26](https://github.com/yitom486/lexdistill/actions/runs/52807869512) 四组与[文档同步](https://github.com/yitom486/lexdistill/actions/runs/52807869422)通过。原生 DEB 16,660,408 字节，调试和解包版在 X11 下绘出内容，97 项及 Agent 15 项通过。 | 运行未留可下载产物。正式版仍为 v0.4.0。 | 单独验证预览安装包。 |

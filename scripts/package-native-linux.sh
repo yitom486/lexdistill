@@ -14,8 +14,9 @@ desktop="$root/apps/native/linux/com.lexdistill.native.desktop"
 desktop-file-validate "$desktop"
 version=$(python3 "$root/scripts/gpui_preview.py" version)
 test "$(timeout 15 "$binary" --version)" = "lexdistill-native $version"
-version=${version/-preview./~preview.}
-dpkg --validate-version "$version"
+# Keep the Debian sort marker inside the package. GitHub rewrites ~ in asset names.
+deb_version=${version/-preview./~preview.}
+dpkg --validate-version "$deb_version"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.native-package-XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
@@ -37,7 +38,7 @@ done
 mkdir "$tree/DEBIAN"
 cat > "$tree/DEBIAN/control" <<CONTROL
 Package: $pkg
-Version: $version~preview
+Version: $deb_version
 Architecture: amd64
 Maintainer: LexDistill
 Section: education
@@ -51,6 +52,7 @@ Description: LexDistill GPUI desktop trial with an independent learning profile
 CONTROL
 # Jammy rejects --threads-max. Newer dpkg-deb reads the same limit from the environment.
 DPKG_DEB_THREADS_MAX=1 dpkg-deb --root-owner-group -Zxz -z6 -Sextreme --build "$tree" "$stage/$name"
+test "$(dpkg-deb -f "$stage/$name" Version)" = "$deb_version"
 dpkg-deb --extract "$stage/$name" "$stage/verify"
 diff -r "$tree/usr" "$stage/verify/usr"
 test -x "$stage/verify/usr/bin/lexdistill-native"

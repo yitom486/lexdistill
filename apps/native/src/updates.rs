@@ -34,10 +34,7 @@ fn candidate(release: Release) -> Option<Version> {
         return None;
     }
     let required = [
-        format!(
-            "lexdistill-native-preview_{}_amd64.deb",
-            version.to_string().replace('-', "~")
-        ),
+        format!("lexdistill-native-preview_{version}_amd64.deb"),
         format!("LexDistill-GPUI-{version}-x64-setup.exe"),
         "SHA256SUMS".into(),
     ];
@@ -101,7 +98,7 @@ mod tests {
     fn release(v: &str) -> Value {
         json!({"tag_name":format!("gpui-v{v}"), "draft":false, "prerelease":true,
         "assets":[
-            {"name":format!("lexdistill-native-preview_{}_amd64.deb", v.replace('-', "~")), "size":1},
+            {"name":format!("lexdistill-native-preview_{v}_amd64.deb"), "size":1},
             {"name":format!("LexDistill-GPUI-{v}-x64-setup.exe"), "size":1},
             {"name":"SHA256SUMS", "size":1}
         ]})

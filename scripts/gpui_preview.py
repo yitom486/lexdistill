@@ -31,7 +31,7 @@ def version():
 
 def filenames(value):
     parse_tag(PREFIX + value)
-    return [f"lexdistill-native-preview_{value.replace('-', '~')}_amd64.deb",
+    return [f"lexdistill-native-preview_{value}_amd64.deb",
             f"LexDistill-GPUI-{value}-x64-setup.exe"]
 
 
@@ -94,6 +94,14 @@ def verify_download(path, tag):
     print(f"Verified {path.name} from {sha}")
 
 
+def require_assets(release, paths):
+    expected = {p.name: (p.stat().st_size, "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in paths}
+    actual = {a["name"]: (a["size"], a.get("digest")) for a in release["assets"]}
+    if actual != expected or len(actual) != len(release["assets"]):
+        raise ValueError("GitHub changed or lost an asset. Do not promote this draft.")
+
+
 def publish(tag, folder):
     sha = gate(tag)
     packages = check_pair(folder, version())
@@ -118,8 +126,21 @@ def publish(tag, folder):
              f"[安装、验签、更新与回退](https://github.com/{REPO}/blob/{sha}/docs/gpui-preview.md)")
     subprocess.run(["gh", "release", "create", tag, "--repo", REPO, "--target", sha,
                     "--title", f"LexDistill GPUI {version()}", "--notes", notes,
-                    "--prerelease", "--latest=false", *map(str, packages), str(checksums)],
+                    "--draft", "--prerelease", "--latest=false", *map(str, packages), str(checksums)],
                    check=True, timeout=240)
+    draft, = [r for r in api("releases?per_page=100") if r["tag_name"] == tag and r["draft"]]
+    if draft["target_commitish"] != sha or not draft["prerelease"]:
+        raise ValueError("Unexpected release target")
+    require_assets(draft, [*packages, checksums])
+    if api("commits/master")["sha"] != sha:
+        raise ValueError("Master moved during the upload")
+    subprocess.run(["gh", "api", "--method", "PATCH", f"repos/{REPO}/releases/{draft['id']}",
+                    "-F", "draft=false", "-F", "prerelease=true", "-f", "make_latest=false",
+                    "--jq", ".html_url"], check=True, timeout=90)
+    published = api("releases/tags/" + tag)
+    if published["draft"] or not published["prerelease"] or api("commits/" + tag)["sha"] != sha:
+        raise ValueError("Unexpected public release target")
+    require_assets(published, [*packages, checksums])
 
 
 if __name__ == "__main__":

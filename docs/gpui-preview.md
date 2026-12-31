@@ -2,6 +2,8 @@
 
 Linux x86_64 和 Windows x64 可以并行安装预览版与原客户端。预览版有自己的程序、档案和版本号。**两边的学习进度不会同步。** 请保留原客户端和学习备份，只用预览版做可舍弃的练习。长期 AI 对话、凭据和旧版界面偏好留在原客户端。
 
+**从 preview.1 升级**　首版的 Linux 下载文件名被 GitHub 改写，导致首版客户端漏掉预览更新。请从下方链接手动下载 preview.2 或更高版本，按本页说明验签、关闭旧预览再安装。无需删除学习档案。
+
 ## 下载与验签
 
 在 [GitHub 预览发布列表](https://github.com/yitom486/lexdistill/releases?q=gpui-v)选择标有 Pre-release 的目标版本。检查标签以 `gpui-v` 开头。Linux 下载 `lexdistill-native-preview_*_amd64.deb`，Windows 下载 `LexDistill-GPUI-*-x64-setup.exe`。如果没有匹配的公开发行包，请等待新版本。
@@ -13,13 +15,13 @@ Linux x86_64 和 Windows x64 可以并行安装预览版与原客户端。预览
 Linux 终端示例
 
 ```bash
-python3 -B scripts/gpui_preview.py verify --tag gpui-v0.1.0-preview.1 --file ~/Downloads/lexdistill-native-preview_0.1.0~preview.1_amd64.deb
+python3 -B scripts/gpui_preview.py verify --tag gpui-v0.1.0-preview.2 --file ~/Downloads/lexdistill-native-preview_0.1.0-preview.2_amd64.deb
 ```
 
 Windows PowerShell 示例
 
 ```powershell
-py -3 -B scripts/gpui_preview.py verify --tag gpui-v0.1.0-preview.1 --file "$HOME\Downloads\LexDistill-GPUI-0.1.0-preview.1-x64-setup.exe"
+py -3 -B scripts/gpui_preview.py verify --tag gpui-v0.1.0-preview.2 --file "$HOME\Downloads\LexDistill-GPUI-0.1.0-preview.2-x64-setup.exe"
 ```
 
 没有源码时，可以直接用 GitHub CLI 验证。下例中的 `FILE` 是本地安装包路径，`SHA` 是发行说明中的 40 位提交号。Windows 上也可直接把这两个参数换成实际值。
@@ -30,7 +32,7 @@ gh attestation verify FILE --repo yitom486/lexdistill --signer-workflow yitom486
 
 ## 安装与第一次启动
 
-- Linux 使用 Ubuntu 22.04 或更高版本的图形桌面，在下载目录执行 `sudo apt install ./lexdistill-native-preview_0.1.0~preview.1_amd64.deb`。如有黑屏，记录显卡和驱动信息，然后尝试菜单中的“使用软件 OpenGL 打开”。
+- Linux 使用 Ubuntu 22.04 或更高版本的图形桌面，在下载目录执行 `sudo apt install ./lexdistill-native-preview_0.1.0-preview.2_amd64.deb`。如有黑屏，记录显卡和驱动信息，然后尝试菜单中的“使用软件 OpenGL 打开”。
 - Windows x64 运行通过验证的安装程序，在开始菜单找 `LexDistill GPUI Preview`。安装路径为当前用户的 `%LOCALAPPDATA%\Programs\LexDistill GPUI Preview`。
 
 第一次直接启动会建立独立新档案。如果要带入原有学习记录，请先结束原客户端中的学习与会话并完全退出，在**首次打开预览版前**按以下顺序运行。检查失败时停止，保留现有目录。已存在的预览档案不会被覆盖。
@@ -57,7 +59,7 @@ Start-Process -FilePath $client
 
 ## 维护与发布
 
-- 版本由 `apps/native/Cargo.toml` 中的 `X.Y.Z-preview.N` 和对应锁文件维护，序号从 1 开始。Linux 用 `~preview.N` 保持 DEB 排序。推送 `rc/gpui-*` 分支会启动独立打包演练和项目 CI。演练只保留 14 天的 Actions 测试产物。
-- 更改后运行 `python3 -B scripts/test_gpui_preview.py`。在 [GPUI Preview 工作流](https://github.com/yitom486/lexdistill/actions/workflows/gpui-preview.yml) 选择 `master`，留空 `publish_tag` 仅验证。公开发布时等待同一提交的主线 CI 成功，然后填写与清单匹配的新标签，如 `gpui-v0.1.0-preview.1`。不要手工预建标签。
+- 版本由 `apps/native/Cargo.toml` 中的 `X.Y.Z-preview.N` 和对应锁文件维护，序号从 1 开始。Linux 安装包内部用 `~preview.N` 保持 DEB 排序。下载文件名只使用连字符、点和下划线，避免 GitHub 重命名。推送 `rc/gpui-*` 分支会启动独立打包演练和项目 CI。演练只保留 14 天的 Actions 测试产物。
+- 更改后运行 `python3 -B scripts/test_gpui_preview.py`。在 [GPUI Preview 工作流](https://github.com/yitom486/lexdistill/actions/workflows/gpui-preview.yml) 选择 `master`，留空 `publish_tag` 仅验证。公开发布时等待同一提交的主线 CI 成功，然后填写与清单匹配的新标签，如 `gpui-v0.1.0-preview.2`。不要手工预建标签。
 - 工作流在两个干净环境编译、安装、检查版本和 PDF 进程、重装并卸载，核对两个档案目录中的标记。Linux 额外检查动态库基线与软件 OpenGL 首屏。Windows 仍需物理设备验证窗口、缩放与真实输入。门禁运行不使用真实模型账号或个人学习库。
-- 发布任务依次核对双平台产物、生成并验证构建证明、生成 SHA-256 清单，再检查主线和标签。只发布 GitHub Pre-release，禁用 Latest。已有标签时拒绝覆盖。发布后核对正式版 Latest 未移动和两个公开安装包的签名。
+- 发布任务依次核对双平台产物、生成并验证构建证明、生成 SHA-256 清单，再检查主线和标签。先上传草稿，从 GitHub 回读三个资产的名称、长度和 SHA-256。全部一致才转为公开 Pre-release，禁用 Latest。已有标签时拒绝覆盖。发布后核对正式版 Latest 未移动和两个公开安装包的签名。

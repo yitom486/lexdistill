@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,7 +20,7 @@ class PreviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             version = "0.1.0-preview.1"
-            deb = path / "lexdistill-native-preview_0.1.0~preview.1_amd64.deb"
+            deb = path / "lexdistill-native-preview_0.1.0-preview.1_amd64.deb"
             setup = path / "LexDistill-GPUI-0.1.0-preview.1-x64-setup.exe"
             deb.write_bytes(b"!<arch>\n")
             with self.assertRaises(ValueError):
@@ -63,14 +64,37 @@ class PreviewTests(unittest.TestCase):
             run.assert_not_called()
             check.side_effect = None
             check.reset_mock()
-            preview.publish(tag, folder)
+            def remote(path):
+                if path.startswith("commits/"):
+                    return {"sha":sha}
+                assets = [dict(name=f.name, size=f.stat().st_size,
+                               digest="sha256:"+hashlib.sha256(f.read_bytes()).hexdigest())
+                          for f in folder.iterdir()]
+                public = path.startswith("releases/tags/")
+                info = dict(assets=assets, tag_name=tag, draft=not public, prerelease=True,
+                            id=123, target_commitish=sha)
+                return info if public else [info]
+            with patch.object(preview, "api", side_effect=remote):
+                preview.publish(tag, folder)
             self.assertEqual(check.call_count, 2)
-            cmd = run.call_args.args[0]
+            cmd = run.call_args_list[0].args[0]
+            self.assertIn("--draft", cmd)
+            self.assertIn("make_latest=false", run.call_args_list[1].args[0])
             self.assertEqual(cmd[:4], ["gh", "release", "create", tag])
             self.assertIn("--prerelease", cmd)
             self.assertIn("--latest=false", cmd)
             self.assertEqual(cmd[cmd.index("--target")+1], sha)
             self.assertEqual(len((folder / "SHA256SUMS").read_text().splitlines()), 2)
+
+    def test_draft_renamed_or_corrupted_by_host_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "example~preview.deb"
+            path.write_bytes(b"abc")
+            asset = dict(name=path.name, size=3, digest="sha256:"+hashlib.sha256(b"abc").hexdigest())
+            preview.require_assets({"assets":[asset]}, [path])
+            for changes in (dict(name="example.preview.deb"), dict(digest=None), dict(size=4)):
+                with self.assertRaises(ValueError):
+                    preview.require_assets({"assets":[dict(asset, **changes)]}, [path])
 
     def test_reject_tag_reuse_and_master_movement(self):
         sha = "1"*40
