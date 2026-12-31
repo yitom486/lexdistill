@@ -17,6 +17,7 @@ const OCCUPIED: &str =
 const UNSAFE: &str = "不能将原桌面档案作为试用目录。请先运行 --prepare-desktop。";
 const IO: &str = "无法准备试用档案，请检查目录权限和可用空间。";
 pub const HELP: &str = "LexDistill 原生预览
+  lexdistill-native --version                                查看试用版本并退出
   lexdistill-native [--data-dir 试用目录]                    启动独立档案
   lexdistill-native --check-desktop                          用临时副本检查原桌面学习库
   lexdistill-native --prepare-desktop [--data-dir 新目录]    一次性创建试用副本并退出

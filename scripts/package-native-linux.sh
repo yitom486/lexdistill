@@ -12,13 +12,15 @@ fi
 bash "$root/scripts/check-native-linux.sh" "$binary" --no-display | grep -F -- '--prepare-desktop' >/dev/null
 desktop="$root/apps/native/linux/com.lexdistill.native.desktop"
 desktop-file-validate "$desktop"
-version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$root/apps/native/Cargo.toml")
+version=$(python3 "$root/scripts/gpui_preview.py" version)
+test "$(timeout 15 "$binary" --version)" = "lexdistill-native $version"
+version=${version/-preview./~preview.}
 dpkg --validate-version "$version"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.native-package-XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 pkg=lexdistill-native-preview
-name="${pkg}_${version}~preview_amd64.deb"
+name="${pkg}_${version}_amd64.deb"
 tree="$stage/root"
 install -Dm755 "$binary" "$tree/usr/bin/lexdistill-native"
 install -Dm644 "$desktop" "$tree/usr/share/applications/${desktop##*/}"

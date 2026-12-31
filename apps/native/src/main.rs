@@ -35,6 +35,10 @@ fn on_worker<T>(job: impl std::future::Future<Output = Result<T, String>>) -> Re
 }
 
 fn main() -> Result<(), String> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("lexdistill-native {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if matches!(
         std::env::args_os()
             .nth(1)

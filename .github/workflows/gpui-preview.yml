@@ -1,0 +1,121 @@
+name: GPUI Preview
+
+on:
+  push:
+    branches: ['rc/gpui-*']
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Leave empty to verify only. To publish from master, enter the exact gpui-vX.Y.Z-preview.N tag.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/test_gpui_preview.py
+      - run: python3 scripts/gpui_preview.py version
+      - name: Require successful master push CI for the exact commit
+        if: inputs.publish_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        run: python3 scripts/gpui_preview.py gate --tag "$TAG"
+
+  package:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUST_TEST_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Jammy desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils xz-utils clang libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libasound2-dev libssl-dev \
+            xvfb xauth python3-pil libegl1 libegl-mesa0 libgl1-mesa-dri fonts-noto-cjk desktop-file-utils
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --version=3.11 -y --no-progress
+          }
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/native
+      - name: Build optimized client
+        run: cargo build --locked --release --manifest-path apps/native/Cargo.toml
+      - name: Check install, worker startup, reinstall, removal and profile isolation
+        env:
+          VK_ICD_FILENAMES: /dev/null
+          VK_DRIVER_FILES: /dev/null
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+        run: python -B scripts/check_gpui_package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpui-${{ runner.os }}-${{ github.sha }}
+          path: packages-preview/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: gpui-*-${{ github.sha }}
+          path: packages-preview
+          merge-multiple: true
+      - run: python3 scripts/gpui_preview.py check
+      - name: Sign both installers with GitHub build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: 'packages-preview/*'
+          create-storage-record: false
+      - name: Verify provenance and publish a non-Latest prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        run: python3 scripts/gpui_preview.py publish --tag "$TAG"

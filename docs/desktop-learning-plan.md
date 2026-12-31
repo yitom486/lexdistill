@@ -622,7 +622,8 @@
 | GP16 | Linux 显卡、双版本往返、离线流式和 Windows x64 交叉检查通过 | GPUI 可并行试用。缺少 Windows 真机、物理屏幕、长时间使用和真实模型验收。默认入口仍为 Tauri。 |
 | GP17 | Linux 手工验收包已准备，人工验收待执行 | 仅用于并行试用。现有 [正式发布流程](../.github/workflows/release-platform.yml) 仍构建 Tauri，保留旧版默认入口和更新渠道。 |
 | GP18 | 候选 [GitHub CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460) 四组全部通过 | `ci/gpui-gp18-20261230` 的 `8e189da` 已验证 Linux 打包、首屏及 Agent。未合并主分支，未签名发布。 |
-| GP19 | 候选、移动端历史与工程记录已合入 `master` | 应用代码与 CI #25 一致。合并提交的门禁见[主分支推送检查](https://github.com/yitom486/lexdistill/actions/workflows/ci.yml?query=branch%3Amaster+event%3Apush)。保留独立试用，未签名发布。 |
+| GP19 | 主分支 [CI #26](https://github.com/yitom486/lexdistill/actions/runs/52807869512) 已通过 | 合并提交 `02f3668` 四组检查通过，文档同步成功。未签名发布。 |
+| GP20 | GPUI 双平台独立预览流水线验证中 | `0.1.0-preview.1`。先验证打包与安装，再按同提交主线 CI 和签名门禁发布预览。保留正式版更新地址。 |
 
 ### 交接记录
 
@@ -630,6 +631,8 @@
 
 | 日期 / 负责人 / ID | 实现或证据 | 验证与遗留 | 下一步 |
 | --- | --- | --- | --- |
+| 2026-12-31 / Codex / GP20 独立预览 | [预览流水线](../.github/workflows/gpui-preview.yml)使用独立 `gpui-v` 标签、DEB 和 NSIS。显式发布核对主线同提交 CI、包配对和 GitHub 构建证明。 | 旧版 `--version` 测试先失败，更新后含 1 项版本、91 项界面与单测、5 项档案、1 项 PDF 全部通过。首轮语音取消超时，未改超时，单测连过三次后全组通过。NSIS 本地脚本编译、发布门禁单测和 actionlint 通过。 | 复核 Windows 链接、托管安装、更新和回退。保留 GP17 人工验收项。 |
+| 2026-12-31 / Codex / GP19 主线结果 | `02f3668` 的 [CI #26](https://github.com/yitom486/lexdistill/actions/runs/52807869512) 四组与[文档同步](https://github.com/yitom486/lexdistill/actions/runs/52807869422)通过。原生 DEB 16,660,408 字节，调试和解包版在 X11 下绘出内容，97 项及 Agent 15 项通过。 | 运行未留可下载产物。正式版仍为 v0.4.0。 | 单独验证预览安装包。 |
 | 2026-12-31 / Codex / GP19 主线整合 | `feature/tauri-mobile` 的 32 个非文档文件改动已由 `e145492` 引入，逐行比对与补丁 ID 一致。保留 `70e9692` 后的 Rust 评分和存储，恢复 MOB1。合入 `feature/question-tutor` 的[原始方案](rust-core-migration.md)及 RC0、AP20 证据，保留较新的 RC1 和 GP 进度。 | 与 `8e189da` 逐路径核对，差异限于文档、协作规范、观测配置与 Tauri 生成描述。主线以 GitHub 的同提交 [push CI](https://github.com/yitom486/lexdistill/actions/workflows/ci.yml?query=branch%3Amaster+event%3Apush) 为准。 | 保留现有默认客户端和更新渠道。继续 GP17 手工验收、Windows 链接及实机切回，发布前复核同提交门禁。 |
 | 2026-12-31 / Codex / GP19 合并准备 | 从 `ad30a2c` 快进到 `8e189da`。按重命名两端分别核对 104 个路径，Git 树与 [CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460) 一致。并入[观测配置](../ops/ai-observability/README.md)、界面与会话解耦原则、工程记录及 Tauri 接口描述。 | 五份接口 JSON 及 Grafana 看板解析通过。`bash ops/ai-observability/check.sh` 两次在 Grafana 冷启动时发生连接重置，加入限时重试后最终脚本连续三次通过规则与健康检查，临时资源已回收。未验证应用 OTLP 传输。 | 核对旧分支历史和主线 CI，手工验收按 GP17 继续。 |
 | 2026-12-30 / Codex / GP18 远端通过 | 独立分支 [8e189da](https://github.com/yitom486/lexdistill/commit/8e189daa7a4fb149de12ef0e61ba7f45dcedd3f7) 手动触发 [CI #25](https://github.com/yitom486/lexdistill/actions/runs/52763796460)，四组全部成功。Ubuntu 22.04 上 GPUI 91 项单测及 UI、5 项档案、1 项 PDF 进程和 15 项 Agent 通过。CI 生成 16,655,964 B 的试用 DEB。调试版和解包版最高要求 GLIBC_2.35，均在 Xvfb 与 Mesa OpenGL 下绘出内容。 | 无 Bun 服务 43 过、2 跳过，签名与发布规则 11 过。Web 工作区 540 过、4 跳过。旧宿主 26 过、1 跳过，独立和桌面 Agent 各 15 过。共享服务、类型、供应商扫描、Web 构建和离线宿主步骤通过。各组不累计。 | 未上传安装包或替换 GP17 手工验收包。此运行未做 Windows 实机验证、真实模型请求或发行签名。保留候选分支，未合并。将来发布仍需主分支同提交 CI。 |
