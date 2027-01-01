@@ -13,6 +13,36 @@ const IO: &str = "无法读写长期对话，请检查本地目录。";
 const BAD: &str = "长期对话记录损坏或档案不匹配，未覆盖原记录。";
 const MAX: u64 = 20 * 1024 * 1024;
 
+/// A learner's presentation preferences, never a tool or authorization policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Persona {
+    pub name: String,
+    pub instructions: String,
+}
+
+impl Persona {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.name.trim().is_empty()
+            || self.name.trim() != self.name
+            || self.name.chars().count() > 32
+            || self.name.chars().any(char::is_control)
+        {
+            return Err("请输入 1–32 个字符的单行智能体名称。");
+        }
+        if self.instructions.trim().is_empty()
+            || self.instructions.chars().count() > 2000
+            || self
+                .instructions
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return Err("角色说明需为 1–2000 个字符，请移除无效控制字符。");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -21,6 +51,8 @@ struct Record {
     language: String,
     model: Option<String>,
     effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<Persona>,
     session: String,
     pending: bool,
     turns: Vec<Turn>,
@@ -40,6 +72,20 @@ impl History {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
+        Self::open_with_persona(path, owner, language, model, effort, None)
+    }
+
+    pub fn open_with_persona(
+        path: PathBuf,
+        owner: &str,
+        language: &str,
+        model: Option<String>,
+        effort: Option<String>,
+        persona: Option<Persona>,
+    ) -> Result<Arc<Self>, &'static str> {
+        if let Some(role) = &persona {
+            role.validate()?;
+        }
         let dir = path.parent().ok_or(IO)?;
         fs::create_dir_all(dir).map_err(|_| IO)?;
         let lock = File::options()
@@ -52,7 +98,8 @@ impl History {
         lock.try_lock().map_err(|_| "长期对话已被其他窗口占用。")?;
         let initial = match File::open(&path) {
             Err(e) if e.kind() == ErrorKind::NotFound => Record {
-                version: 1,
+                version: if persona.is_some() { 2 } else { 1 },
+                persona,
                 owner: owner.into(),
                 language: language.into(),
                 model,
@@ -70,7 +117,11 @@ impl History {
                 }
                 let row: Record = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
                 let mut ids = std::collections::HashSet::new();
-                if row.version != 1
+                if !matches!((row.version, &row.persona), (1, None) | (2, Some(_)))
+                    || row
+                        .persona
+                        .as_ref()
+                        .is_some_and(|role| role.validate().is_err())
                     || row.owner != owner
                     || row.language != language
                     || !crate::worker::valid(&row.session)
@@ -95,6 +146,10 @@ impl History {
             _lock: lock,
             initial,
         }))
+    }
+
+    pub fn persona(&self) -> Option<&Persona> {
+        self.initial.persona.as_ref()
     }
 
     pub fn settings(&self) -> (&Option<String>, &Option<String>) {
@@ -122,7 +177,8 @@ impl History {
     ) -> Result<(), &'static str> {
         let mut file = NamedTempFile::new_in(self.path.parent().ok_or(IO)?).map_err(|_| IO)?;
         let row = Record {
-            version: 1,
+            version: self.initial.version,
+            persona: self.initial.persona.clone(),
             owner: self.initial.owner.clone(),
             language: self.initial.language.clone(),
             model: self.initial.model.clone(),
@@ -152,6 +208,34 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_persona_is_validated_and_pinned_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thread.json");
+        let role = Persona {
+            name: "口语教练".into(),
+            instructions: "每轮问一句。".into(),
+        };
+        let h = History::open_with_persona(path.clone(), "a", "ja", None, None, Some(role.clone()))
+            .unwrap();
+        let turn = Turn {
+            id: uuid::Uuid::new_v4(),
+            question: "こんにちは".into(),
+            answer: "你好".into(),
+            cancelled: false,
+        };
+        h.record("s", &[turn], false).unwrap();
+        drop(h);
+        let h = History::open(path.clone(), "a", "ja", None, None).unwrap();
+        assert_eq!(h.persona(), Some(&role));
+        drop(h);
+        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["persona"]["instructions"] = " ".into();
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(History::open(path.clone(), "a", "ja", None, None).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), doc.to_string());
+    }
+
     #[test]
     fn interrupted_history_never_replays_or_crosses_profiles() {
         let dir = tempfile::tempdir().unwrap();

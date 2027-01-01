@@ -67,6 +67,10 @@ impl Request {
         let history = format!("dsh_local_{action}");
         let audit = format!("tocc_lookup_{action}");
         let top = lookup.entries.first();
+        // Reverse searches describe a meaning, not an encounter with whichever
+        // translation happened to rank first.
+        #[cfg(feature = "native-dictionary")]
+        let top = top.filter(|_| lookup.kind != super::MatchKind::Meaning);
         if tx
             .prepare("SELECT 1 FROM dictionary_search_history WHERE id=?1")?
             .exists([&history])?

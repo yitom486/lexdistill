@@ -6,6 +6,7 @@ publish = false
 license = "Apache-2.0"
 
 [features]
+dictionary = ["dep:quick-xml"]
 tutor = ["tokio/sync", "dep:lexdistill-agent", "dep:tempfile", "uuid/v4", "uuid/serde"]
 epub = ["lexdistill-storage/epub"]
 documents = [
@@ -16,6 +17,7 @@ anki = ["dep:tokio", "reqwest/rustls-no-provider", "dep:rustls", "dep:base64", "
 speech = ["dep:reqwest","dep:hound"]
 
 [dependencies]
+quick-xml = { version = "=0.41.0", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring"],optional=true }
 sha2 = { version = "=0.10.9", optional = true }

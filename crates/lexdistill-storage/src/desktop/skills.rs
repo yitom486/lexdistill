@@ -47,6 +47,125 @@ pub fn read(path: &Path, user: &str, language: Language) -> Result<Radar, Error>
     read_in(&reader(path)?, user, language)
 }
 
+/// A bounded, local-only history for choosing the next native practice item.
+/// No answer text, prompts, or learner-provided labels leave the database.
+pub struct QuizOutcome {
+    pub skill: String,
+    pub question: String,
+    pub correct: bool,
+}
+
+pub fn recent_quizzes(
+    path: &Path,
+    user: &str,
+    lang: Language,
+    now: i64,
+) -> Result<Vec<QuizOutcome>, Error> {
+    recent_in(&reader(path)?, user, lang, now)
+}
+
+fn window_start(now: i64) -> Result<chrono::NaiveDate, Error> {
+    chrono::DateTime::from_timestamp_millis(now)
+        .ok_or(Error::Invalid)?
+        .date_naive()
+        .checked_sub_days(chrono::Days::new(29))
+        .ok_or(Error::Invalid)
+}
+
+fn recent_in(
+    db: &Connection,
+    user: &str,
+    lang: Language,
+    now: i64,
+) -> Result<Vec<QuizOutcome>, Error> {
+    if user.trim().is_empty() {
+        return Err(Error::Invalid);
+    }
+    let start = window_start(now)?;
+    let mut query = db.prepare(
+        "SELECT a.tested_skill_id,a.question_id,a.is_correct,a.created_at
+         FROM quiz_attempts a
+         JOIN quiz_questions q ON q.id=a.question_id AND q.language=a.language
+            AND q.user_id IN (?1,'default_user') AND q.tested_skill_id=a.tested_skill_id
+         WHERE a.user_id=?1 AND a.language=?2 AND a.created_at>=?3 AND a.created_at<=?4
+         ORDER BY a.created_at DESC,a.rowid DESC LIMIT 200",
+    )?;
+    let mut rows = query.query(params![
+        user,
+        lang.code(),
+        start.to_string(),
+        super::timestamp(now)?
+    ])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let at = chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(3)?)
+            .map_err(|_| Error::Invalid)?
+            .to_utc();
+        if at.date_naive() < start || at.timestamp_millis() > now {
+            continue;
+        }
+        let correct = match row.get::<_, i64>(2)? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::Invalid),
+        };
+        result.push(QuizOutcome {
+            skill: row.get(0)?,
+            question: row.get(1)?,
+            correct,
+        });
+    }
+    Ok(result)
+}
+
+/// Counts only. A question contributes one unresolved miss if its latest
+/// linked attempt in the sample is wrong, even if it was answered many times.
+pub fn practice_progress(
+    path: &Path,
+    user: &str,
+    lang: Language,
+    now: i64,
+) -> Result<serde_json::Value, Error> {
+    let db = reader(path)?;
+    let tx = db.unchecked_transaction()?;
+    let outcomes = recent_in(&tx, user, lang, now)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut unresolved = 0;
+    let mut correct = 0;
+    for outcome in &outcomes {
+        correct += usize::from(outcome.correct);
+        if seen.insert(&outcome.question) && !outcome.correct {
+            unresolved += 1;
+        }
+    }
+    let start = window_start(now)?;
+    let mut stmt = tx.prepare(
+        "SELECT r.status,COUNT(*) FROM practice_plan_runs r
+         WHERE r.user_id=?1 AND r.language=?2 AND r.created_at>=?3 AND r.created_at<=?4
+         AND NOT EXISTS (SELECT 1 FROM placement_exams p WHERE p.run_id=r.id)
+         GROUP BY r.status",
+    )?;
+    let mut runs = serde_json::json!({"completed":0,"inProgress":0,"grading":0,"abandoned":0});
+    let mut rows = stmt.query(params![
+        user,
+        lang.code(),
+        start.to_string(),
+        super::timestamp(now)?
+    ])?;
+    while let Some(row) = rows.next()? {
+        let key = match row.get::<_, String>(0)?.as_str() {
+            "COMPLETED" => "completed",
+            "IN_PROGRESS" => "inProgress",
+            "GRADING" => "grading",
+            "ABANDONED" => "abandoned",
+            _ => return Err(Error::Invalid),
+        };
+        runs[key] = row.get::<_, i64>(1)?.into();
+    }
+    Ok(serde_json::json!({"days":30,"runsStarted":runs,
+        "quiz":{"attempts":outcomes.len(),"correct":correct,"distinctQuestions":seen.len(),"latestWrong":unresolved}}))
+}
+
 impl Radar {
     pub fn totals(&self) -> &Evidence {
         &self.evidence

@@ -8,7 +8,7 @@ use serde_json::json;
 fn plan_editor_is_available_without_creating_a_template(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, _view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Plans as usize));
+    find_tool(cx, window, Panel::Plans);
     let db = dir.path().join("lexdistill.db");
     assert_eq!(
         json!(curriculum::practice_templates(&db, Language::En).unwrap())["data"],
@@ -32,7 +32,7 @@ fn plan_editor_is_available_without_creating_a_template(cx: &mut TestAppContext)
 fn syllabus_and_review_are_read_only_entry_points(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, _view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     let db = dir.path().join("lexdistill.db");
     assert_eq!(
         curriculum::assessment(&db, Language::En, AssessmentRead::Papers).unwrap()["data"],
@@ -67,7 +67,7 @@ fn weekly_template_can_be_edited_copied_and_removed_without_changing_runs(cx: &m
     let (w, v) = open_at(cx, dir.path(), 1260., 1160.);
     let templates =
         || json!(curriculum::practice_templates(&db, Language::En).unwrap())["data"].clone();
-    click(cx, w, ("nav", Panel::Plans as usize));
+    find_tool(cx, w, Panel::Plans);
     click(cx, w, "template-new");
     click(cx, w, "template-name");
     cx.simulate_input(w, "Weekend");
@@ -90,12 +90,12 @@ fn weekly_template_can_be_edited_copied_and_removed_without_changing_runs(cx: &m
     let due = |date| crate::plan::templates::scheduled(&db, Language::En, date).unwrap();
     assert_eq!(due("2027-01-03").len(), 1);
     assert!(due("2027-01-04").is_empty());
-    click(cx, w, ("nav", Panel::Plans as usize));
+    find_tool(cx, w, Panel::Plans);
     click(cx, w, ("row", 1usize));
     let Route::Run(id) = route(cx, &v) else {
         panic!()
     };
-    click(cx, w, ("nav", Panel::Plans as usize));
+    find_tool(cx, w, Panel::Plans);
     click(cx, w, "templates");
     click(cx, w, ("row", 0usize));
     click(cx, w, ("remove", 0usize));
@@ -137,7 +137,7 @@ fn syllabus_preview_is_reversible_and_disputes_keep_original_scores(cx: &mut Tes
     let papers = || {
         curriculum::assessment(&db, Language::En, AssessmentRead::Papers).unwrap()["data"].clone()
     };
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "pending");
     assert_eq!(route(cx, &v), Route::Pending);
     click(cx, w, "back");
@@ -192,7 +192,7 @@ fn pending_review_needs_an_explicit_decision(cx: &mut TestAppContext) {
         .iter()
         .position(|r| r.title.starts_with("Choose"))
         .unwrap();
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "pending");
     click(cx, w, ("row", index));
     let Route::Inspect(id) = route(cx, &v) else {

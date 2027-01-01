@@ -28,6 +28,7 @@ fn quiz_replay_and_mistake_versions_are_isolated_by_track() {
         assert!(
             item.submit(&db, lang, &token, "water")
                 .unwrap()
+                .message
                 .contains("回答正确")
         );
     }
@@ -42,6 +43,7 @@ fn quiz_replay_and_mistake_versions_are_isolated_by_track() {
     assert!(
         item.submit(&db, lang, &workspace::new_id(), "juice")
             .unwrap()
+            .message
             .contains("未答对")
     );
     let list = crate::exercise::notebook(&db, lang).unwrap();
@@ -53,6 +55,7 @@ fn quiz_replay_and_mistake_versions_are_isolated_by_track() {
         attempt
             .submit(&db, lang, &workspace::new_id(), "water")
             .unwrap()
+            .message
             .contains("回答正确")
     );
     assert!(
@@ -145,6 +148,8 @@ fn an_import_without_questions_does_not_block_exercises() {
 }
 
 pub(crate) mod authoring;
+mod core_pack;
+mod dictionary;
 mod materials;
 mod plans;
 pub(crate) mod suggestions;

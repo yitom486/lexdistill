@@ -25,7 +25,7 @@ fn unlevelled_questions_can_be_selected_without_opening_a_paper(cx: &mut TestApp
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
     let db = dir.path().join("lexdistill.db");
     seed(&db);
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
         let app = view.read(cx);
@@ -48,7 +48,7 @@ fn practice_catalog_is_read_only_until_start(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
     let db = dir.path().join("lexdistill.db");
-    click(cx, window, ("nav", Panel::Plans as usize));
+    find_tool(cx, window, Panel::Plans);
     assert_eq!(
         json!(curriculum::practice_runs(&db, Language::En).unwrap())["data"],
         json!([])
@@ -78,7 +78,7 @@ fn practice_can_be_resumed_graded_and_completed_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("lexdistill.db");
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Plans as usize));
+    find_tool(cx, window, Panel::Plans);
     click(cx, window, "practice-quick");
     let Route::Run(id) = route(cx, &view) else {
         panic!("expected new run")
@@ -89,7 +89,7 @@ fn practice_can_be_resumed_graded_and_completed_once(cx: &mut TestAppContext) {
     let items = data["data"]["items"].as_array().unwrap();
     assert!(!items.is_empty() && items.len() <= 3, "{data}");
     assert!(curriculum::finalize_practice_run(&db, Language::En, id.clone()).is_err());
-    click(cx, window, ("nav", Panel::Plans as usize));
+    find_tool(cx, window, Panel::Plans);
     click(cx, window, ("row", 1usize));
     for (i, entry) in items.iter().enumerate() {
         click(cx, window, ("row", i));
@@ -141,7 +141,7 @@ fn draft_resumes_and_review_only_appears_after_submit(cx: &mut TestAppContext) {
     let db = dir.path().join("lexdistill.db");
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
     seed(&db);
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     for i in 0..2 {
         click(cx, window, ("row", i as usize));
     }
@@ -175,7 +175,7 @@ fn draft_resumes_and_review_only_appears_after_submit(cx: &mut TestAppContext) {
         .submission(vec!["".into(), "".into()], paper.assistance, false)
         .unwrap();
     assert!(stale.commit(&db, Language::En).is_err());
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     click(cx, window, "paper-history");
     click(cx, window, ("row", 0usize));
     assert_eq!(route(cx, &view), Route::Paper(id.clone()));
@@ -218,7 +218,7 @@ fn importing_requires_preview_and_picks_survive_paging_only_in_one_language(
     let rows:Vec<_> = (1..=17).map(|i|json!({"id":format!("sample-{i}"),"language":"en","skillId":"en.vocab","type":"fill","prompt":format!("Question {i} is ___."),"answers":["ready"],"explanation":"已准备好。","level":null,"passage":null})).collect();
     std::fs::write(&file, json!(rows).to_string()).unwrap();
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     click(cx, window, "question-import");
     for selection in [None, Some(vec![file])] {
         assert_eq!(route(cx, &view), Route::QuestionImport);
@@ -258,7 +258,7 @@ fn importing_requires_preview_and_picks_survive_paging_only_in_one_language(
             .len(),
         2
     );
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     click(cx, window, ("row", 0usize));
     click(cx, window, ("language", 1usize));
     assert!(cx.update(|cx| view.read(cx).sheet.selected.is_empty()));
@@ -274,13 +274,13 @@ fn importing_requires_preview_and_picks_survive_paging_only_in_one_language(
 fn reading_check_reopens_a_saved_answer(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     click(cx, window, "reading-check");
     let paper = route(cx, &view);
     assert!(matches!(paper, Route::Paper(_)));
     click(cx, window, ("paper-choice", 0usize));
     click(cx, window, "paper-save");
-    click(cx, window, ("nav", Panel::Assessments as usize));
+    find_tool(cx, window, Panel::Assessments);
     click(cx, window, "reading-check");
     assert_eq!(route(cx, &view), paper);
     assert_eq!(cx.update(|cx| view.read(cx).answers[0].clone()), "A");

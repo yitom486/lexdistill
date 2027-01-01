@@ -78,7 +78,7 @@ impl Manifest {
         })
     }
 
-    fn replace(
+    pub(super) fn replace(
         &self,
         tx: &Transaction<'_>,
         data: &Content,
@@ -175,6 +175,24 @@ impl Manifest {
     }
 }
 
+// The catalog already indexes headwords. Only index actual readings and
+// romanizations, keeping empty fields out of the two extra indexes.
+#[cfg(feature = "native-dictionary")]
+pub(super) fn index_terms(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_native_reading_v1
+        ON local_dictionary_entries(language,reading) WHERE reading IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_native_romanization_v1
+        ON local_dictionary_entries(language,romanization) WHERE romanization IS NOT NULL",
+    )?;
+    Ok(())
+}
+
+enum Replace<'a> {
+    Any,
+    IfCurrent(Option<&'a str>),
+}
+
 impl Catalog {
     pub fn dictionary_manifest(&self, id: &str) -> Option<&Manifest> {
         self.dictionaries
@@ -195,6 +213,36 @@ impl Catalog {
         content: Content,
         now_ms: i64,
     ) -> Result<Package, PrepareError> {
+        self.install_checked(path, manifest, content, now_ms, Replace::Any)
+    }
+
+    /// Reject a late install if another writer has installed a different revision.
+    /// None means the source must still be absent.
+    pub fn install_dictionary_if_current(
+        &self,
+        path: &Path,
+        manifest: &Manifest,
+        content: Content,
+        now_ms: i64,
+        expected: Option<&str>,
+    ) -> Result<Package, PrepareError> {
+        self.install_checked(
+            path,
+            manifest,
+            content,
+            now_ms,
+            Replace::IfCurrent(expected),
+        )
+    }
+
+    fn install_checked(
+        &self,
+        path: &Path,
+        manifest: &Manifest,
+        content: Content,
+        now_ms: i64,
+        replace: Replace<'_>,
+    ) -> Result<Package, PrepareError> {
         let count = if content.entries.is_empty() {
             content.meta.len()
         } else {
@@ -208,7 +256,15 @@ impl Catalog {
         let mut db = writer(path)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         self.check(&tx)?;
+        if let Replace::IfCurrent(expected) = replace {
+            let installed = Installation::read(&mut tx.prepare(INSTALLATION)?, &manifest.id)?;
+            if installed.as_ref().map(|i| i.installed_at.as_str()) != expected {
+                return Err(Error::Stale.into());
+            }
+        }
         manifest.replace(&tx, &content, &now, count)?;
+        #[cfg(feature = "native-dictionary")]
+        index_terms(&tx)?;
         let installed = Installation::read(&mut tx.prepare(INSTALLATION)?, &manifest.id)?
             .filter(|i| i.entry_count == count && i.installed_at == now)
             .ok_or(Error::Invalid)?;

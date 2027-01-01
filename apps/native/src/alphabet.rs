@@ -1,7 +1,8 @@
 //! Character recall uses the same item identifiers and receipts as the shared curriculum.
+mod guide;
 use crate::{
     study::project,
-    workspace::{Action, List, Route, Row, new_id},
+    workspace::{Action, List, Route, Row, RowData, new_id},
 };
 use lexdistill_runtime::{OWNER, curriculum};
 use lexdistill_storage::desktop::cards::Language;
@@ -10,7 +11,15 @@ use serde_json::json;
 use std::path::Path;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Kana {
+    #[serde(rename = "type")]
+    kind: String,
+    row: String,
+    col: String,
+    audio_text: String,
+    #[serde(default)]
+    learning_guide: serde_json::Value,
     id: String,
     hiragana: String,
     katakana: String,
@@ -18,7 +27,9 @@ struct Kana {
     mnemonic: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Hangul {
+    audio_text: String,
     id: String,
     jamo: String,
     name: String,
@@ -28,7 +39,7 @@ struct Hangul {
     kind: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Letter {
     id: String,
     script: String,
@@ -58,18 +69,44 @@ pub fn chart(path: &Path, lang: Language) -> Result<List, String> {
             let rows = kana
                 .into_iter()
                 .map(|k| {
-                    Row::new(format!("{}     {}", k.hiragana, k.katakana), "")
+                    let group = match k.kind.as_str() {
+                        "SEION" | "SPECIAL" => "清音与拨音",
+                        "DAKUON" | "HANDAKUON" => "浊音与半浊音",
+                        "YOON" => "拗音",
+                        _ => "其他",
+                    };
+                    Row::new(k.hiragana, k.katakana)
+                        .note(k.row)
+                        .with_data(RowData::Glyph(
+                            group,
+                            ["あ段", "い段", "う段", "え段", "お段"]
+                                .iter()
+                                .position(|col| *col == k.col),
+                        ))
                         .action("平假名", open(&k.id, "HIRAGANA"))
                         .action("片假名", open(&k.id, "KATAKANA"))
                 })
                 .collect();
-            ("假名认读   ·   先回忆读音，再选择要核对的字形。", rows)
+            ("左侧平假名，右侧片假名。先回忆读音，再点字形核对。", rows)
         }
         Language::Ko => {
             let items: Vec<Hangul> = project(curriculum::curriculum_hangul(path, None)?)?;
             let rows = items
                 .into_iter()
-                .map(|h| Row::new(h.jamo, "").action("核对读音", open(&h.id, &h.kind)))
+                .map(|h| {
+                    let (group, line) = match h.kind.as_str() {
+                        "CONSONANT" => ("辅音", "初声"),
+                        "VOWEL" => ("元音", "基本元音"),
+                        "YVOWEL" => ("元音", "带 y 音的元音"),
+                        "COMPOUND" => ("元音", "复合元音"),
+                        "CODA" => ("收音", "代表收音"),
+                        _ => ("其他", "其他"),
+                    };
+                    Row::new(h.jamo, "")
+                        .note(line)
+                        .with_data(RowData::Glyph(group, None))
+                        .action("核对读音", open(&h.id, &h.kind))
+                })
                 .collect();
             ("谚文认读   ·   先回忆读音，再核对答案。", rows)
         }
@@ -83,19 +120,11 @@ pub fn answer(path: &Path, lang: Language, item: &Letter) -> Result<List, String
     if item.language()? != lang {
         return Err(stale.into());
     }
-    let (glyph, reading, mnemonic) = match lang {
+    let guide = match lang {
         Language::Ja => {
             let kana: Vec<Kana> = project(curriculum::curriculum_kana(path, None)?)?;
             let k = kana.into_iter().find(|k| k.id == item.id).ok_or(stale)?;
-            (
-                if item.script == "HIRAGANA" {
-                    k.hiragana
-                } else {
-                    k.katakana
-                },
-                k.romaji,
-                k.mnemonic,
-            )
+            guide::Guide::kana(k, item.script == "HIRAGANA")
         }
         Language::Ko => {
             let items: Vec<Hangul> = project(curriculum::curriculum_hangul(path, None)?)?;
@@ -103,26 +132,20 @@ pub fn answer(path: &Path, lang: Language, item: &Letter) -> Result<List, String
                 .into_iter()
                 .find(|h| h.id == item.id && h.kind == item.script)
                 .ok_or(stale)?;
-            (
-                h.jamo,
-                format!("{}   {}", h.name, h.romanization),
-                h.mnemonic,
-            )
+            guide::Guide::hangul(h)
         }
         Language::En => return Err(stale.into()),
     };
     let token = new_id();
     let mark = |correct| Action::Drill(item.clone(), token.clone(), correct);
-    let row = Row::new(
-        format!("{glyph}     {reading}"),
-        mnemonic.unwrap_or_default(),
-    )
-    .action("认读正确", mark(true))
-    .action("需要复习", mark(false));
+    let row = Row::new(guide.glyph, guide.reading)
+        .with_data(RowData::Pronunciation(guide.audio))
+        .action("认读正确", mark(true))
+        .action("需要复习", mark(false));
     Ok(List::new(
         "请根据刚才的回忆自评。返回字母表不会记录成绩。",
         "",
-        vec![row],
+        std::iter::once(row).chain(guide.details).collect(),
     ))
 }
 
@@ -153,6 +176,39 @@ pub fn record(
 mod tests {
     use super::*;
     use crate::{profile, workspace::Write};
+    #[test]
+    fn letter_study_embedded_guides_cover_each_script_and_syllable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("test.db");
+        profile::load(&db, Some(Language::Ja)).unwrap();
+        let kana: Vec<Kana> = project(curriculum::curriculum_kana(&db, None).unwrap()).unwrap();
+        assert!(kana.len() >= 104);
+        for k in kana {
+            for hira in [true, false] {
+                let key = if hira { "hiragana" } else { "katakana" };
+                let cue = k.learning_guide["scripts"][key]["recognitionCue"]
+                    .as_str()
+                    .unwrap();
+                assert!(!cue.is_empty());
+            }
+        }
+        profile::load(&db, Some(Language::Ko)).unwrap();
+        let items: Vec<Hangul> =
+            project(curriculum::curriculum_hangul(&db, None).unwrap()).unwrap();
+        assert!(items.len() >= 42);
+        for h in items {
+            let coda = h.kind == "CODA";
+            let g = guide::Guide::hangul(h);
+            let ch = g.audio.chars().next().unwrap();
+            assert!(('가'..='힣').contains(&ch));
+            assert_eq!(!(ch as u32 - '가' as u32).is_multiple_of(28), coda);
+            if g.glyph == "ㅇ" {
+                assert_eq!(g.audio, if coda { "앙" } else { "아" });
+                assert!(g.reading.contains(if coda { "ng" } else { "不发音" }));
+            }
+        }
+    }
+
     #[test]
     fn reading_a_letter_is_free_and_self_assessment_is_scoped_and_idempotent() {
         let dir = tempfile::tempdir().unwrap();

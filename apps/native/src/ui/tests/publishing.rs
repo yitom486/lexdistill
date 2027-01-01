@@ -4,7 +4,7 @@ use super::*;
 fn scan_requires_a_deliberate_action(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, _view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Books as usize));
+    find_tool(cx, window, Panel::Books);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
         assert!(
@@ -20,7 +20,7 @@ fn scan_requires_a_deliberate_action(cx: &mut TestAppContext) {
 fn vocabulary_exposes_formats_and_local_anki(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, _view) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, window, ("nav", Panel::Vocabulary as usize));
+    find_tool(cx, window, Panel::Vocabulary);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
         assert!(w.try_find("formats").is_some(), "missing card templates");
@@ -46,7 +46,7 @@ fn selected_scan_is_scoped_and_never_sent_when_browsing(cx: &mut TestAppContext)
     let file = dir.path().join("private.pdf");
     std::fs::write(&file, b"offline selection only").unwrap();
     let (w, view) = open_at(cx, dir.path(), 1200., 1050.);
-    click(cx, w, ("nav", Panel::Books as usize));
+    find_tool(cx, w, Panel::Books);
     click(cx, w, "scan-book");
     click(cx, w, "choose-scan");
     cx.simulate_path_prompt_response(|_| Some(vec![file.clone()]));
@@ -71,7 +71,7 @@ fn local_anki_setup_and_note_preview_do_not_contact_anki(cx: &mut TestAppContext
     let (w, view) = open_at(cx, dir.path(), 1280., 1250.);
     let db = dir.path().join("lexdistill.db");
     let settings = || lexdistill_runtime::anki::read_settings(&db).unwrap();
-    click(cx, w, ("nav", Panel::Vocabulary as usize));
+    find_tool(cx, w, Panel::Vocabulary);
     click(cx, w, "anki-connect");
     click(cx, w, "anki-enabled");
     assert!(!settings().enabled);
@@ -97,7 +97,7 @@ fn format_preview_is_read_only_and_reset_requires_confirmation(cx: &mut TestAppC
     let (w, v) = open_at(cx, dir.path(), 1260., 1250.);
     let db = dir.path().join("lexdistill.db");
     let formats = || lexdistill_runtime::card_formats::card_formats(&db).unwrap();
-    click(cx, w, ("nav", Panel::Vocabulary as usize));
+    find_tool(cx, w, Panel::Vocabulary);
     click(cx, w, "formats");
     let before = formats();
     click(cx, w, ("row", 0usize));

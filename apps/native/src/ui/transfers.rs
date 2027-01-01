@@ -7,6 +7,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 enum Pick {
     Book,
+    Dictionary(Language),
+    Chinese(Language),
     Scan,
     Anki,
     Questions(crate::question_file::Rights),
@@ -15,6 +17,7 @@ enum Pick {
 
 enum Selection {
     Preview(Package),
+    Chinese(Language, std::path::PathBuf),
     Scan(crate::books::scan::Source),
     Questions(Route),
     Write(Write),
@@ -25,6 +28,8 @@ pub(super) struct Transfers {
     preview: Option<Arc<Package>>,
     decks: Option<Entity<SelectState<SearchableVec<String>>>>,
     pub(super) control: Option<ImportControl>,
+    pub(super) show_dictionary: bool,
+    pub(super) download: Option<super::dictionary::Transfer>,
 }
 
 impl StudyApp {
@@ -34,6 +39,16 @@ impl StudyApp {
         cx: &mut Context<Self>,
     ) {
         self.choose_file(Pick::Questions(rights), cx)
+    }
+    pub(super) fn choose_dictionary(&mut self, lang: Language, cx: &mut Context<Self>) {
+        if self.selected_dictionary(lang).is_some() {
+            self.choose_file(Pick::Dictionary(lang), cx);
+        }
+    }
+    pub(super) fn choose_chinese(&mut self, lang: Language, cx: &mut Context<Self>) {
+        if self.selected_dictionary(lang).is_some() {
+            self.choose_file(Pick::Chinese(lang), cx);
+        }
     }
     pub(super) fn choose_scan(&mut self, cx: &mut Context<Self>) {
         self.choose_file(Pick::Scan, cx);
@@ -45,6 +60,12 @@ impl StudyApp {
         self.error = None;
         self.notice = None;
         let dir = self.dir.clone();
+        let previous = if let Pick::Dictionary(lang) = kind {
+            self.selected_dictionary(lang)
+                .and_then(|p| p.installed_at.clone())
+        } else {
+            None
+        };
         let task = cx.spawn(async move |this, cx| {
             let dropped = "文件选择窗口已关闭。";
             let failed = "无法打开系统文件选择器，请检查桌面文件服务。";
@@ -68,6 +89,10 @@ impl StudyApp {
                                         "选择 CSV 或 JSON 题库"
                                     } else if matches!(kind, Pick::Scan) {
                                         "选择扫描或图文 PDF"
+                                    } else if matches!(kind, Pick::Chinese(_)) {
+                                        "选择 Kaikki 中文版 raw-wiktextract-data.jsonl.gz"
+                                    } else if matches!(kind, Pick::Dictionary(_)) {
+                                        "选择官方词典原包"
                                     } else if matches!(kind, Pick::Book) {
                                         "选择教材"
                                     } else {
@@ -110,6 +135,14 @@ impl StudyApp {
                             .await?,
                         )));
                     }
+                    Pick::Chinese(lang) => return Ok(Some(Selection::Chinese(lang, file))),
+                    Pick::Dictionary(lang) => {
+                        Write::Dictionary(crate::dictionary::Command::Install(
+                            lang,
+                            previous,
+                            crate::dictionary::Input::File(file),
+                        ))
+                    }
                     Pick::Book => Write::BookFile(file, workspace::new_id()),
                     Pick::Export => Write::ExportAnki(file),
                     _ => unreachable!(),
@@ -122,6 +155,9 @@ impl StudyApp {
                 s.notice = None;
                 match pick {
                     Ok(None) => {}
+                    Ok(Some(Selection::Chinese(lang, file))) => {
+                        s.prepare_chinese(lang, Some(file), cx)
+                    }
                     Ok(Some(Selection::Scan(source))) => s.scans.picked(s.prefs.lang, source),
                     Ok(Some(Selection::Preview(preview))) => {
                         s.transfers = Transfers {

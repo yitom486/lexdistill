@@ -3,7 +3,12 @@ use crate::{
     workspace::{Action, List, Route, Row},
 };
 use lexdistill_runtime::curriculum;
+mod focus;
+mod follow_up;
+pub use focus::{Focus, focus, personal_bank};
+use follow_up::Level;
 use lexdistill_storage::desktop::cards::Language;
+use lexdistill_storage::desktop::skills;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
@@ -65,6 +70,8 @@ struct Reading {
 struct Question {
     id: String,
     category: String,
+    #[serde(rename = "testedSkill")]
+    tested_skill: String,
     #[serde(flatten)]
     body: Prompt,
 }
@@ -98,6 +105,7 @@ enum Attempt {
     Quiz {
         id: String,
         started: Instant,
+        levels: Vec<Level>,
     },
     Retry {
         id: String,
@@ -123,20 +131,123 @@ fn mistakes(path: &Path, lang: Language) -> Result<Vec<Mistake>, String> {
     checked(curriculum::mistakes(path, lang)?, lang)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Weak {
+    skill_id: String,
+    attempts: u32,
+    correct: u32,
+}
+
+fn weaknesses(path: &Path, lang: Language) -> Result<(skills::Radar, Vec<Weak>), String> {
+    let error = "无法读取本机技能记录，请重试或自行选题。";
+    let radar = skills::read(path, lexdistill_runtime::OWNER, lang).map_err(|_| error)?;
+    let weak: Vec<Weak> = project(radar.weak_skill_counts().map_err(|_| error)?)?;
+    if weak
+        .iter()
+        .any(|row| row.attempts == 0 || row.correct > row.attempts)
+    {
+        return Err(error.into());
+    }
+    Ok((radar, weak))
+}
+
+#[derive(Deserialize)]
+struct Metrics {
+    #[serde(rename = "allMetrics")]
+    all_metrics: Vec<Metric>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Metric {
+    id: String,
+    dimension: String,
+    status: String,
+    total_attempts: u32,
+    last_practiced_at: Option<String>,
+}
+
+// Match the radar's existing classification, then apply the learner's filters.
+// The three-skill cap on tutor tool responses does not apply to local drills.
+pub fn drill_skills(
+    path: &Path,
+    lang: Language,
+    vocabulary: bool,
+    recent: bool,
+) -> Result<Vec<String>, String> {
+    let radar = skills::read(path, lexdistill_runtime::OWNER, lang)
+        .map_err(|_| "无法读取本机技能记录。")?;
+    let metrics: Metrics = project(radar)?;
+    let prefix = crate::assessment::syllabus::skill_prefix(lang);
+    let now = lexdistill_runtime::now()?;
+    Ok(metrics
+        .all_metrics
+        .into_iter()
+        .filter(|m| {
+            m.status == "WEAKNESS"
+                && m.total_attempts > 0
+                && m.id.starts_with(prefix)
+                && (!vocabulary || m.dimension == "VOCABULARY")
+                && (!recent
+                    || m.last_practiced_at
+                        .as_deref()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .is_some_and(|t| {
+                            (now - 30 * 86_400_000..=now).contains(&t.timestamp_millis())
+                        }))
+        })
+        .map(|m| m.id)
+        .collect())
+}
+
+pub fn weak_skills(path: &Path, lang: Language) -> Result<Vec<String>, String> {
+    Ok(weaknesses(path, lang)?
+        .1
+        .into_iter()
+        .map(|row| row.skill_id)
+        .collect())
+}
+
+/// Apply the same evidence threshold as the skill radar. No question text,
+/// attempt history or identifiers are sent to the tutor.
+pub fn select_question(
+    path: &Path,
+    lang: Language,
+    candidates: &[(String, String)],
+    index: usize,
+) -> Result<(String, bool), String> {
+    let weak = weak_skills(path, lang)?;
+    let matched: Vec<_> = candidates
+        .iter()
+        .filter(|(_, skill)| weak.contains(skill))
+        .collect();
+    if !matched.is_empty() {
+        return Ok((matched[index % matched.len()].0.clone(), true));
+    }
+    if candidates.is_empty() {
+        return Err("没有可用的本地题目，请刷新。".into());
+    }
+    Ok((candidates[index % candidates.len()].0.clone(), false))
+}
+
 pub fn bank(path: &Path, lang: Language) -> Result<List, String> {
-    let rows = questions(path, lang)?
+    Ok(question_list(questions(path, lang)?))
+}
+fn question_list(questions: Vec<Question>) -> List {
+    let rows = questions
         .into_iter()
         .map(|q| {
             Row::new(q.body.prompt, q.body.content)
+                .with_data(crate::workspace::RowData::Question(q.tested_skill))
                 .note(q.category)
                 .action("作答", Action::Open(Route::Question(q.id)))
         })
         .collect();
-    Ok(List::new(
+    List::new(
         "当前档案可作答的本地题目",
         "当前语种暂无可作答的题目。",
         rows,
-    ))
+    )
 }
 
 pub fn notebook(path: &Path, lang: Language) -> Result<List, String> {
@@ -166,16 +277,35 @@ pub fn notebook(path: &Path, lang: Language) -> Result<List, String> {
 }
 
 pub fn question(path: &Path, lang: Language, id: &str) -> Result<Exercise, String> {
-    let q = questions(path, lang)?
-        .into_iter()
-        .find(|q| q.id == id)
+    // Keep the level information from the same gated snapshot as the prompt.
+    let rows = lexdistill_runtime::catalog()?
+        .questions(path, lexdistill_runtime::OWNER, lang)
+        .map_err(|_| "读取题库失败，请检查本机学习库。")?;
+    let row = rows
+        .iter()
+        .find(|q| q.drill_key().0 == id)
         .ok_or("题目已变化，请重新打开。")?;
+    let q: Question = project(row)?;
+    let levels = rows
+        .iter()
+        .filter_map(|row| {
+            let (key, skill, tier) = row.drill_key();
+            if skill.trim().is_empty() || skill != q.tested_skill {
+                return None;
+            }
+            Some(Level {
+                id: key.to_owned(),
+                tier: tier?,
+            })
+        })
+        .collect();
     build(
         lang,
         q.body,
         Attempt::Quiz {
             id: q.id,
             started: Instant::now(),
+            levels,
         },
     )
 }
@@ -236,6 +366,10 @@ pub fn retry(path: &Path, lang: Language, id: &str) -> Result<Exercise, String> 
     })
 }
 
+pub struct AnswerReport {
+    pub message: String,
+    pub correct: Option<bool>,
+}
 impl Exercise {
     pub fn plan(lang: Language, q: Prompt, answer: crate::plan::Answer) -> Result<Self, String> {
         build(lang, q, Attempt::Plan(answer))
@@ -259,13 +393,20 @@ impl Exercise {
         lang: Language,
         submission: &str,
         answer: &str,
-    ) -> Result<String, String> {
+    ) -> Result<AnswerReport, String> {
         if self.lang != lang {
             return Err("作答与当前语种不符，请重新打开。".into());
         }
         let (correct, solution) = match &self.attempt {
-            Attempt::Plan(a) => return a.submit(path, lang, answer, false),
-            Attempt::Quiz { id, started } => {
+            Attempt::Plan(a) => {
+                return a
+                    .submit(path, lang, answer, false)
+                    .map(|message| AnswerReport {
+                        message,
+                        correct: None,
+                    });
+            }
+            Attempt::Quiz { id, started, .. } => {
                 let request = project(
                     json!({"questionId":id,"submissionId":submission,"userAnswer":answer,
                     "timeSpentMs":started.elapsed().as_millis() as u64}),
@@ -308,6 +449,9 @@ impl Exercise {
         } else {
             "本次未答对"
         };
-        Ok(format!("{result}   ·   {solution}"))
+        Ok(AnswerReport {
+            message: format!("{result}   ·   {solution}"),
+            correct: Some(correct),
+        })
     }
 }

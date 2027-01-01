@@ -111,6 +111,43 @@ impl<'a> Word<'a> {
 }
 
 impl Catalog {
+    /// Read the same direct and vocabulary-backed links as wordlists, scoped
+    /// to a single page of dictionary results. Never record an encounter here.
+    #[cfg(feature = "core-words")]
+    pub fn collected_dictionary_ids(
+        &self,
+        path: &Path,
+        user: &str,
+        language: Language,
+        ids: &[&str],
+    ) -> Result<std::collections::HashSet<String>, PrepareError> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        if user.trim().is_empty() || ids.len() > 50 {
+            return Err(Error::Invalid.into());
+        }
+        let keys = serde_json::to_string(ids).map_err(|_| Error::Invalid)?;
+        self.checked_read(path,|tx|{
+            let mut query=tx.prepare(
+                "WITH hits AS (
+                    SELECT id,headword,coalesce(reading,romanization,'') AS reading
+                    FROM local_dictionary_entries WHERE language=?2 AND id IN (SELECT value FROM json_each(?3))
+                 ), cards AS (
+                    SELECT source_entry_id,vocabulary_id FROM flashcards
+                    WHERE user_id=?1 AND language=?2 AND type='VOCABULARY'
+                 )
+                 SELECT h.id FROM hits h JOIN cards c ON c.source_entry_id=h.id
+                 UNION
+                 SELECT h.id FROM hits h JOIN global_vocabulary v
+                   ON v.word=h.headword AND v.reading=h.reading AND v.user_id=?1 AND v.language=?2
+                 JOIN cards c ON c.vocabulary_id=v.id"
+            )?;
+            let rows=query.query_map(params![user,language.code(),keys],|r|r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     pub(super) fn coach_collect(
         &self,
         path: &Path,

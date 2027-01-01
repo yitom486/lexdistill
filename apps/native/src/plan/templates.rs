@@ -1,11 +1,13 @@
 //! Keep the exact snapshot as the optimistic lock. Editing the schedule or
 //! order leaves existing block IDs, filters, and prior runs intact.
+mod adjust;
 use super::{Block, Header, Status, Template, describe};
 use crate::{
     exercise::checked,
     study::project,
     workspace::{Action, List, Route, Row, new_id},
 };
+pub(crate) use adjust::adjustments;
 use chrono::{Datelike, NaiveDate};
 use lexdistill_runtime::{OWNER, curriculum as api};
 use lexdistill_storage::desktop::{cards::Language, practice_plan::TemplateChange};
@@ -25,7 +27,7 @@ pub const KINDS: [(&str, &str); 8] = [
     ("WRITING", "写作"),
 ];
 
-#[derive(Default, Clone, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Default, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Schedule {
     #[default]
@@ -58,12 +60,15 @@ impl Schedule {
 }
 
 impl Block {
-    pub fn new(kind: &str) -> Self {
-        let grading = if matches!(kind, "TRANSLATION" | "WRITING") {
+    fn default_grading(kind: &str) -> &'static str {
+        if matches!(kind, "TRANSLATION" | "WRITING") {
             "AI_BATCH"
         } else {
             "AUTO_IMMEDIATE"
-        };
+        }
+    }
+    pub fn new(kind: &str) -> Self {
+        let grading = Self::default_grading(kind);
         Self {
             id: format!("blk_{}", new_id()),
             kind: kind.into(),
@@ -118,7 +123,14 @@ pub fn open(path: &Path, lang: Language, id: Option<&str>) -> Result<Draft, Stri
 }
 
 impl Draft {
-    fn change(&self, lang: Language) -> Result<TemplateChange, String> {
+    fn check_name(&self, path: &Path, lang: Language) -> Result<(), String> {
+        if self.previous.is_some() || super::named_template(path, lang, &self.body.name)?.is_some()
+        {
+            return Err("已有同名练习计划，请修改名称或打开练习计划查看。".into());
+        }
+        Ok(())
+    }
+    fn validate(&self, lang: Language) -> Result<(), String> {
         let t = &self.body;
         if self.lang != lang {
             return Err("语种已切换，请重新打开模板。".into());
@@ -137,6 +149,11 @@ impl Draft {
         {
             return Err("请核对练习组数与题量。".into());
         }
+        Ok(())
+    }
+    fn change(&self, lang: Language) -> Result<TemplateChange, String> {
+        self.validate(lang)?;
+        let t = &self.body;
         let previous = self.previous.as_deref().cloned();
         let mut template = if let Some(old) = &previous {
             old.clone()
@@ -156,6 +173,7 @@ impl Draft {
 
 pub enum Edit {
     Save(Draft),
+    CreateNamed(Draft),
     Copy(Arc<Value>, String),
     Toggle(Arc<Value>, bool),
     Delete(Arc<Value>),
@@ -165,12 +183,26 @@ impl Edit {
     fn action(self) -> Action {
         Action::Template(Arc::new(self))
     }
+    pub(crate) fn create_named(
+        draft: Draft,
+        path: &Path,
+        lang: Language,
+    ) -> Result<Action, String> {
+        draft.validate(lang)?;
+        draft.check_name(path, lang)?;
+        Ok(Self::CreateNamed(draft).action())
+    }
     pub fn save(draft: Draft) -> Action {
         Self::Save(draft).action()
     }
     pub fn commit(&self, path: &Path, lang: Language) -> Result<String, String> {
         let (change, message) = match self {
-            Self::Save(d) => (d.change(lang)?, "模板与排程已保存。"),
+            Self::Save(d) | Self::CreateNamed(d) => {
+                if matches!(self, Self::CreateNamed(_)) {
+                    d.check_name(path, lang)?;
+                }
+                (d.change(lang)?, "模板与排程已保存。")
+            }
             Self::Copy(t, id) => (
                 TemplateChange::Copy {
                     previous: (**t).clone(),

@@ -98,7 +98,7 @@ pub fn lessons(path: &Path, lang: Language, selected: Option<&String>) -> Result
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Title {
     document_id: String,

@@ -6,8 +6,11 @@ mod alphabet;
 mod anki;
 mod assessment;
 mod books;
+mod dictionary;
 mod exercise;
 mod launch;
+mod memory;
+mod pick;
 mod plan;
 mod practice;
 mod preferences;
@@ -79,22 +82,19 @@ fn main() -> Result<(), String> {
                 }
             })
             .detach();
+            let initial = ui::Startup::load(&dir, prefs.lang);
             let options = WindowOptions {
                 app_id: Some("com.lexdistill.native".into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("LexDistill · 原生试用（独立档案）".into()),
                     ..Default::default()
                 }),
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1160.), px(780.)),
-                    cx,
-                ))),
+                window_bounds: Some(initial.bounds(cx)),
                 window_min_size: Some(size(px(820.), px(580.))),
                 ..Default::default()
             };
             let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| ui::StudyApp::new(dir, prefs, window, cx))
+                cx.new(|cx| ui::StudyApp::new(dir, prefs, initial, window, cx))
             });
             cx.spawn(async move |cx| {
                 if let Err(error) = opening.await {

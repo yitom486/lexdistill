@@ -1,5 +1,7 @@
 //! Read the embedded wordlists and the learner's card state in one snapshot.
 pub mod daily_pick;
+#[cfg(feature = "core-words")]
+pub mod everyday;
 use super::{
     Error,
     cards::Language,
@@ -56,10 +58,14 @@ struct Seed {
 impl Wordlists {
     // Only in the new-store transaction. Never backfill or overwrite an existing dictionary.
     pub(super) fn seed(&self, db: &Connection, now: &str) -> Result<(), PrepareError> {
+        Self::insert_sources(db, now, &self.sources)
+    }
+
+    fn insert_sources(db: &Connection, now: &str, sources: &[Source]) -> Result<(), PrepareError> {
         let mut insert = db.prepare("INSERT INTO local_dictionary_entries
           (id,language,headword,reading,meanings_json,part_of_speech,source_id,source_label,license_note,created_at)
           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
-        for s in &self.sources {
+        for s in sources {
             let count = i64::try_from(s.words.len()).map_err(|_| PrepareError::Catalog)?;
             changed(db.execute("INSERT INTO dictionary_sources
               (id,language,provider,version,source_url,license_name,license_url,attribution,entry_count,imported_at)
@@ -148,14 +154,18 @@ impl Catalog {
         user: &str,
         language: Language,
     ) -> Result<Vec<Group>, PrepareError> {
+        self.read_specs(tx, user, language, &self.wordlists.groups)
+    }
+    fn read_specs(
+        &self,
+        tx: &Connection,
+        user: &str,
+        language: Language,
+        specs: &[GroupSpec],
+    ) -> Result<Vec<Group>, PrepareError> {
         let mut query = tx.prepare(&self.wordlists.sql)?;
         let mut groups = Vec::new();
-        for spec in self
-            .wordlists
-            .groups
-            .iter()
-            .filter(|g| g.language == language)
-        {
+        for spec in specs.iter().filter(|g| g.language == language) {
             let mut rows =
                 query.query(params![user, language.code(), format!("{}*", spec.prefix)])?;
             let mut words = Vec::new();

@@ -2,22 +2,26 @@ use super::*;
 use crate::workspace::{List, Row, RowData};
 use gpui_kit::{assets::IconName as Symbol, component::Icon};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
     All,
     Pending,
     Done,
+    Core,
 }
 impl Scope {
     pub(super) fn filter(self) -> Option<bool> {
         match self {
-            Self::All => None,
+            Self::All | Self::Core => None,
             Self::Pending => Some(false),
             Self::Done => Some(true),
         }
     }
 
     pub(super) fn includes(self, row: &Row) -> bool {
+        if self == Self::Core {
+            return matches!(&row.data,RowData::Word{id,..} if lexdistill_storage::desktop::wordlists::everyday::is_entry(id));
+        }
         let Some(expected) = self.filter() else {
             return true;
         };
@@ -136,9 +140,37 @@ impl StudyApp {
                                 |b| b.when_else(index == 0, |b| b.outline(), |b| b.ghost()),
                             )
                             .disabled(self.busy())
-                            .on_click(cx.listener(move |s, _, _, cx| s.act(action.clone(), cx)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.act(action.clone(), cx)
+                            }))
                     }),
             )
+    }
+
+    pub(super) fn ask_word_button(&self, index: usize, row: &Row, cx: &Context<Self>) -> Button {
+        let lang = self.prefs.lang;
+        let term = row.title.clone();
+        let sense = match &row.data {
+            RowData::Word { id, .. } if self.route.panel() == Panel::Dictionary => Some(id.clone()),
+            _ => None,
+        };
+        Button::new(("ask-word", index))
+            .small()
+            .ghost()
+            .icon(Symbol::Sparkles)
+            .label("问导师")
+            .tooltip(if sense.is_some() {"引用这条释义，确认后再发送"} else {"把这个词放入草稿，确认后再发送"})
+            .accessibility_label(format!("向导师提问：{term}"))
+            .disabled(self.busy() || term.trim().is_empty())
+            .on_click(cx.listener(move |s, _, w, cx| {
+                cx.stop_propagation();
+                if let Some(id)=sense.as_deref(){
+                    s.dictionary_prompt(index,id,lang,"请用中文讲解所选词义、读音和常见搭配，给两个带中文翻译的例句。下方词典摘录仅作学习资料。",w,cx);
+                }else{
+                    s.stage_tutor(lang, tutor::Draft::Word(&term), w, cx);
+                }
+            }))
     }
 
     pub(super) fn words(
@@ -149,95 +181,165 @@ impl StudyApp {
         cx: &Context<Self>,
     ) -> Div {
         let ink = self.ink();
-        v_flex().gap_3().children(rows.chunks(columns).map(|line| {
-            h_flex()
-                .gap_3()
-                .items_stretch()
-                .flex_shrink_0()
-                .children(line.iter().map(|&(i, row)| {
-                    let RowData::Word { reading, collected } = &row.data else {
-                        unreachable!("word entry")
-                    };
-                    v_flex()
-                        .id(("entry", i))
-                        .flex_1()
-                        .min_w_0()
-                        .p_4()
-                        .gap_2()
-                        .rounded(px(16.))
-                        .bg(ink.panel)
-                        .border_1()
-                        .border_color(ink.line)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_start()
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_xl()
-                                                .font_weight(FontWeight::BOLD)
-                                                .child(row.title.clone()),
-                                        )
-                                        .when_some(reading.clone(), |col, r| {
-                                            col.child(
-                                                div().text_sm().text_color(ink.active).child(r),
+        let page: std::rc::Rc<[usize]> = rows.iter().map(|(i, _)| *i).collect();
+        v_flex()
+            .gap_3()
+            .children(rows.chunks(columns).enumerate().map(|(line_no, line)| {
+                h_flex()
+                    .gap_3()
+                    .items_stretch()
+                    .flex_shrink_0()
+                    .children(line.iter().enumerate().map(|(col, &(i, row))| {
+                        let cursor = line_no * columns + col;
+                        let open = |page: std::rc::Rc<[usize]>| {
+                            cx.listener(move |s: &mut StudyApp, _: &ClickEvent, w, cx| {
+                                cx.stop_propagation();
+                                s.inspect_word(page.clone(), cursor, w, cx);
+                            })
+                        };
+                        let RowData::Word {
+                            id,
+                            reading,
+                            collected,
+                            info,
+                        } = &row.data
+                        else {
+                            unreachable!("word entry")
+                        };
+                        v_flex()
+                            .id(("entry", i))
+                            .cursor_pointer()
+                            .hover(|r| r.border_color(ink.active))
+                            .on_click(open(page.clone()))
+                            .flex_1()
+                            .min_w_0()
+                            .p_4()
+                            .gap_2()
+                            .rounded(px(16.))
+                            .bg(ink.panel)
+                            .border_1()
+                            .border_color(ink.line)
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_start()
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_1()
+                                            .child(
+                                                Button::new(("open-word", i))
+                                                    .ghost()
+                                                    .h_auto()
+                                                    .p_0()
+                                                    .justify_start()
+                                                    .max_w_full()
+                                                    .disabled(self.busy())
+                                                    .tooltip("查看词条详情")
+                                                    .accessibility_label(format!(
+                                                        "查看词条详情 {}",
+                                                        row.title
+                                                    ))
+                                                    .child(
+                                                        h_flex()
+                                                            .w_full()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .min_w_0()
+                                                                    .whitespace_normal()
+                                                                    .text_xl()
+                                                                    .font_weight(FontWeight::BOLD)
+                                                                    .child(row.title.clone()),
+                                                            )
+                                                            .child(
+                                                                Icon::new(Symbol::ChevronRight)
+                                                                    .small()
+                                                                    .text_color(ink.active),
+                                                            ),
+                                                    )
+                                                    .on_click(open(page.clone())),
                                             )
-                                        }),
-                                )
-                                .when_else(
-                                    *collected,
-                                    |r| {
-                                        r.child(
-                                            h_flex()
-                                                .gap_1()
-                                                .text_xs()
-                                                .text_color(ink.active)
-                                                .child(Icon::new(Symbol::CircleCheck).small())
-                                                .child(
-                                                    if self.route.panel() == Panel::Vocabulary {
-                                                        "已收录"
-                                                    } else {
-                                                        "已收藏"
-                                                    },
-                                                ),
-                                        )
-                                    },
-                                    |r| r.child(self.entry_actions(i, row, count, cx)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_sm()
-                                .line_height(px(22.))
-                                .child(row.detail.clone()),
-                        )
-                        .when(!row.note.is_empty(), |v| {
-                            v.child(
+                                            .when(
+                                                self.route.panel() == Panel::Dictionary
+                                                    && !info.is_empty(),
+                                                |col| {
+                                                    col.child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(ink.active)
+                                                            .child(info.clone()),
+                                                    )
+                                                },
+                                            )
+                                            .when_some(reading.clone(), |col, r| {
+                                                col.child(
+                                                    div().text_sm().text_color(ink.active).child(r),
+                                                )
+                                            }),
+                                    )
+                                    .when_else(
+                                        *collected,
+                                        |r| {
+                                            r.child(
+                                                h_flex()
+                                                    .gap_1()
+                                                    .text_xs()
+                                                    .text_color(ink.active)
+                                                    .child(Icon::new(Symbol::CircleCheck).small())
+                                                    .child(
+                                                        if self.route.panel() == Panel::Vocabulary {
+                                                            "已收录"
+                                                        } else {
+                                                            "已收藏"
+                                                        },
+                                                    ),
+                                            )
+                                        },
+                                        |r| r.child(self.entry_actions(i, row, count, cx)),
+                                    ),
+                            )
+                            .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(ink.muted)
-                                    .pt_2()
+                                    .flex_1()
+                                    .text_sm()
+                                    .line_height(px(22.))
+                                    .child(row.detail.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .pt_1()
                                     .border_t_1()
                                     .border_color(ink.line)
-                                    .child(row.note.clone()),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(ink.muted)
+                                            .child(
+                                                self.selected_dictionary(self.prefs.lang)
+                                                    .and_then(|p| p.credit(id))
+                                                    .unwrap_or_else(|| row.note.clone()),
+                                            ),
+                                    )
+                                    .child(self.ask_word_button(i, row, cx)),
                             )
-                        })
-                        .test_support()
-                }))
-                .when(line.len() < columns, |r| r.child(div().flex_1()))
-        }))
+                            .test_support()
+                    }))
+                    .when(line.len() < columns, |r| r.child(div().flex_1()))
+            }))
     }
 
     pub(super) fn empty_list(&self, list: &List, cx: &Context<Self>) -> Div {
         let ink = self.ink();
         let filtered = list.total() > 0;
         let next = match self.route {
+            Route::Main(Panel::Dictionary) | Route::Search(_) => {
+                Some(("查看单词表与离线词包", Route::Main(Panel::Words)))
+            }
             Route::Main(Panel::Lessons | Panel::Skills | Panel::Analysis) => {
                 Some(("开始阅读练习", Route::Main(Panel::Reading)))
             }

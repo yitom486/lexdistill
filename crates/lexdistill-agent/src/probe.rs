@@ -1,5 +1,6 @@
 //! The catalog and quota are from the provider. Never infer the active model
 //! from the first entry, or return a zero quota after an unavailable probe.
+use crate::wire::Command;
 use serde_json::{Value, json};
 use turnforge::{
     native::{ClientError as Error, OpenMode, codex, find_program},
@@ -79,11 +80,11 @@ pub async fn quota(session: &mut Session) -> Result<Value, Error> {
     Ok(value)
 }
 
-pub async fn inspect(model: Option<String>, want_quota: bool) -> Result<Value, Error> {
+pub async fn inspect(request: Command) -> Result<Value, Error> {
     let cwd = std::env::current_dir().map_err(|_| Error::RelativeDirectory)?;
     let mut config = codex::Config::default();
     config.program = find_program("codex").ok_or(Error::ResourceNotFound)?;
-    if let Some(model) = model {
+    if let Command::Catalog { model: Some(model) } = request {
         return options(&codex::list_models(&config, &cwd).await?, &model);
     }
     // Only a handshake for an ephemeral thread exposes the CLI's actual selection.
@@ -93,14 +94,23 @@ pub async fn inspect(model: Option<String>, want_quota: bool) -> Result<Value, E
     let mut session = Launch::new(recipe, &program)
         .open_codex(&cwd, OpenMode::New, config)
         .await?;
-    let result = if want_quota {
+    let result = if matches!(request, Command::Quota) {
         quota(&mut session).await
     } else {
         let chat = session.codex_mut().expect("opened Codex");
         let selected = chat.model().to_owned();
-        chat.models()
-            .await
-            .and_then(|models| options(models, &selected))
+        chat.models().await.and_then(|models| {
+            if matches!(request, Command::TutorModels) {
+                let items: Vec<_> = models
+                    .iter()
+                    .filter(|m| !m.hidden)
+                    .map(|m| json!({"value":m.model,"label":m.display_name,"efforts":m.efforts}))
+                    .collect();
+                Ok(json!({"defaultModel":selected,"models":items}))
+            } else {
+                options(models, &selected)
+            }
+        })
     };
     session.disconnect().await?;
     result

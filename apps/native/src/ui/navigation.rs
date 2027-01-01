@@ -4,6 +4,15 @@ use gpui_kit::{
     component::{Icon, scroll::ScrollableElement as _},
 };
 
+const DAILY: &[Panel] = &[
+    Panel::Review,
+    Panel::Plan,
+    Panel::Words,
+    Panel::Reading,
+    Panel::Dictionary,
+    Panel::Practice,
+];
+
 impl Panel {
     pub(super) fn icon(self) -> Symbol {
         match self {
@@ -34,20 +43,29 @@ impl Panel {
 }
 
 impl StudyApp {
-    pub(super) fn rail_width(&self) -> Pixels {
-        px(if self.prefs.compact_nav { 68. } else { 202. })
-    }
-
     pub(super) fn tutor_fills_body(&self, w: &Window) -> bool {
         self.tutor_expanded || self.tutor_needs_full_width(w)
     }
     pub(super) fn tutor_needs_full_width(&self, w: &Window) -> bool {
-        w.viewport_size().width - self.rail_width() < px(854.)
+        w.viewport_size().width - self.nav_size(w) < px(854.)
     }
 
-    fn nav_button(&self, panel: Panel, cx: &Context<Self>) -> Button {
+    fn nav_button(&self, route: Route, cx: &Context<Self>) -> Button {
         let ink = self.ink();
-        let selected = panel == self.route.panel();
+        let panel = route.panel();
+        let (id, title, selected): (ElementId, _, _) = if route == Route::Alphabet {
+            (
+                "alphabet".into(),
+                self.alphabet_title().unwrap_or("字母表"),
+                matches!(self.route, Route::Alphabet | Route::Letter(_)),
+            )
+        } else {
+            (
+                ("nav", panel as usize).into(),
+                panel.title(),
+                panel == self.route.panel(),
+            )
+        };
         let compact = self.prefs.compact_nav;
         let settings = panel == Panel::Settings;
         let label = self
@@ -55,18 +73,18 @@ impl StudyApp {
             .as_ref()
             .filter(|_| settings)
             .map(|l| l.progress.profile.goals.display_name.clone())
-            .unwrap_or_else(|| panel.title().into());
+            .unwrap_or_else(|| title.into());
         let icon = if settings && !compact {
             Symbol::UserRound
         } else {
             panel.icon()
         };
-        Button::new(("nav", panel as usize))
+        Button::new(id)
             .ghost()
             .w_full()
             .h(px(if settings { 40. } else { 34. }))
-            .accessibility_label(panel.title())
-            .when_else(compact, |b| b.tooltip(panel.title()), |b| b.justify_start())
+            .accessibility_label(title)
+            .when_else(compact, |b| b.tooltip(title), |b| b.justify_start())
             .when(selected, |b| b.bg(ink.subtle).text_color(ink.active))
             .child(
                 h_flex()
@@ -78,7 +96,8 @@ impl StudyApp {
                         ink.muted
                     }))
                     .when(!compact, |row| {
-                        row.w(px(148.))
+                        row.flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .min_w_0()
@@ -92,24 +111,40 @@ impl StudyApp {
                             })
                     }),
             )
-            .when(settings, |b| b.tooltip(panel.title()))
+            .when(settings, |b| b.tooltip(title))
             .disabled(self.writing())
             .on_click(cx.listener(move |s, _, w, cx| {
-                w.focus(&s.focus, cx);
-                if s.tutor_fills_body(w) {
-                    s.tutor_expanded = false;
-                    s.tutors.show(None, cx);
-                }
-                s.open(Route::Main(panel), cx);
+                s.navigate(route.clone(), w, cx);
             }))
     }
 
-    pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn prepare_navigation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        w.focus(&self.focus, cx);
+        if self.tutor_fills_body(w) {
+            self.tutor_expanded = false;
+            self.tutors.show(None, cx);
+        }
+        self.leave_word();
+    }
+    pub(super) fn navigate(&mut self, route: Route, w: &mut Window, cx: &mut Context<Self>) {
+        if self.writing() {
+            return;
+        }
+        self.prepare_navigation(w, cx);
+        if self.route != route || self.error.is_some() {
+            self.open(route, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn sidebar(&self, width: Pixels, cx: &Context<Self>) -> Div {
         let ink = self.ink();
         let compact = self.prefs.compact_nav;
         v_flex()
             .h_full()
-            .w(self.rail_width())
+            .w(width)
+            .overflow_hidden()
             .flex_shrink_0()
             .bg(ink.panel)
             .border_r_1()
@@ -149,34 +184,59 @@ impl StudyApp {
                     .px_3()
                     .pb_3()
                     .gap_1()
-                    .children(Panel::GROUPS.iter().map(|(label, panels)| {
-                        v_flex()
-                            .flex_shrink_0()
-                            .gap_0p5()
-                            .when_else(
-                                compact,
-                                |col| col.child(div().h(px(1.)).my_2().mx_2().bg(ink.line)),
-                                |col| {
-                                    col.child(
-                                        div()
-                                            .px_3()
-                                            .pt_2()
-                                            .pb_1()
-                                            .text_xs()
-                                            .text_color(ink.muted)
-                                            .child(*label),
-                                    )
-                                },
-                            )
-                            .children(panels.iter().map(|p| self.nav_button(*p, cx)))
-                    })),
+                    .child(
+                        Button::new("compact-sidebar")
+                            .ghost()
+                            .w_full()
+                            .h(px(34.))
+                            .icon(if compact {
+                                Symbol::PanelLeftOpen
+                            } else {
+                                Symbol::PanelLeftClose
+                            })
+                            .when(!compact, |b| b.label("只显示图标"))
+                            .accessibility_label(if compact {
+                                "显示导航文字"
+                            } else {
+                                "只显示图标"
+                            })
+                            .tooltip(if compact {
+                                "显示导航文字"
+                            } else {
+                                "只显示图标"
+                            })
+                            .disabled(self.writing())
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.change_prefs(
+                                    Preferences {
+                                        compact_nav: !s.prefs.compact_nav,
+                                        ..s.prefs
+                                    },
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(div().h(px(10.)))
+                    .children(DAILY.iter().map(|p| self.nav_button(Route::Main(*p), cx)))
+                    .when(self.alphabet_title().is_some(), |col| {
+                        col.child(self.nav_button(Route::Alphabet, cx))
+                    })
+                    .when(
+                        !DAILY.contains(&self.route.panel())
+                            && self.route.panel() != Panel::Settings
+                            && !matches!(self.route, Route::Alphabet | Route::Letter(_)),
+                        |col| {
+                            col.child(div().h(px(1.)).my_2().bg(ink.line))
+                                .child(self.nav_button(Route::Main(self.route.panel()), cx))
+                        },
+                    ),
             )
             .child(
                 div()
                     .p_3()
                     .border_t_1()
                     .border_color(ink.line)
-                    .child(self.nav_button(Panel::Settings, cx)),
+                    .child(self.nav_button(Route::Main(Panel::Settings), cx)),
             )
     }
 }

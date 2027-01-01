@@ -6,6 +6,8 @@ pub mod anki;
 pub mod assessment;
 pub mod card_formats;
 pub mod curriculum;
+#[cfg(feature = "dictionary")]
+pub mod dictionary;
 pub mod imports;
 #[cfg(feature = "documents")]
 pub mod pdf_worker;

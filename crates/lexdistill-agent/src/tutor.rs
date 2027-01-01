@@ -1,15 +1,20 @@
 //! One text conversation per host-owned slot. Reading never opens a process.
 mod history;
 mod stream;
-pub use history::History;
+pub use history::{History, Persona};
 pub use stream::{Change, Updates};
 mod scan;
 mod single;
 pub use single::{IsolatedError, TextReply, isolated_text};
 mod tools;
+pub mod weekly;
+pub(crate) fn session_tool(name: &str) -> bool {
+    name == weekly::NAME || LearningTool::named(name).is_some()
+}
 mod transport;
 pub use scan::transcribe;
 pub use tools::{Approval, LearningTool, Reader};
+pub use transport::model_catalog;
 
 use serde::Serialize;
 use std::{process::Command, sync::Arc, thread};
@@ -37,6 +42,15 @@ pub struct Turn {
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Snapshot {
+    #[serde(skip)]
+    pub weekly: Option<Arc<weekly::Proposal>>,
+    /// Only set after a validated worker handshake, never inferred from a preference.
+    #[serde(skip)]
+    pub confirmed_model: Option<String>,
+    #[serde(skip)]
+    pub requested_model: Option<String>,
+    #[serde(skip)]
+    pub requested_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<Approval>,
     pub phase: Phase,
@@ -48,6 +62,7 @@ type Shared = Arc<stream::Feed>;
 pub enum Mode {
     Temporary,
     Learning(Reader),
+    Planning(Reader),
     Saved(Arc<History>),
 }
 enum Request {
@@ -95,6 +110,11 @@ impl Tutor {
                 return Err("长期对话的模型设置不匹配。");
             }
             *state.edit() = history.snapshot();
+        }
+        {
+            let mut view = state.edit();
+            view.requested_model = model.clone();
+            view.requested_effort = effort.clone();
         }
         let output = state.clone();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -148,6 +168,17 @@ impl Tutor {
     }
 
     pub fn send(&self, previous: Option<Uuid>, question: &str) -> Result<Uuid, &'static str> {
+        self.send_with_context(previous, question, "")
+    }
+
+    /// Host guidance only affects the outbound prompt. History keeps the
+    /// learner's text and tool access is still enforced by the session mode.
+    pub fn send_with_context(
+        &self,
+        previous: Option<Uuid>,
+        question: &str,
+        context: &str,
+    ) -> Result<Uuid, &'static str> {
         let question = question.trim();
         if question.is_empty() || question.len() > 16 * 1024 {
             return Err("请输入不超过 16 KiB 的问题。");
@@ -159,12 +190,21 @@ impl Tutor {
         if state.turns.len() >= 20 {
             return Err("本次对话已达 20 轮，请新建会话。");
         }
+        let id = Uuid::new_v4();
+        let mut prompt = if context.is_empty() {
+            question.to_owned()
+        } else {
+            format!("{context}\n\n学习者提问：\n{question}")
+        };
+        if question.starts_with(weekly::REQUEST) {
+            prompt.push_str(&format!("\n本轮工具参数 turnId={id}"));
+        }
         self.requests
             .as_ref()
             .ok_or(CLOSED)?
-            .try_send(Request::Send(question.into()))
+            .try_send(Request::Send(prompt))
             .map_err(|_| CLOSED)?;
-        let id = Uuid::new_v4();
+        state.weekly = None;
         state.turns.push(Turn {
             id,
             question: question.into(),
@@ -242,6 +282,24 @@ mod tests {
         text
     }
 
+    #[test]
+    fn teaching_context_goes_to_the_worker_but_not_the_transcript() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let tutor = Tutor {
+            state: Shared::default(),
+            requests: Some(tx),
+            task: None,
+        };
+        assert!(tutor.send_with_context(None, " ", "日语导师").is_err());
+        tutor.send_with_context(None, " ねこ ", "日语导师").unwrap();
+        let Request::Send(text) = rx.try_recv().unwrap() else {
+            panic!("expected tutor prompt")
+        };
+        assert!(text.starts_with("日语导师") && text.ends_with("ねこ"));
+        assert_eq!(tutor.snapshot().turns[0].question, "ねこ");
+        assert!(rx.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn mcp_uses_private_route_and_takes_no_scope_arguments() {
         use serde_json::json;
@@ -256,6 +314,7 @@ mod tests {
             tutor.state.clone(),
             Arc::new(|_| Ok(json!({"dueCards":123}))),
             &mut tasks,
+            false,
         )
         .await
         .unwrap();
@@ -267,6 +326,8 @@ mod tests {
                 .contains("404 Not Found")
         );
         let response = post(url.clone(), list).await;
+        assert!(!response.contains(weekly::NAME));
+        assert!(!response.contains("practice_progress"));
         for name in ["due_cards", "weak_skills", "skill_totals"] {
             assert!(response.contains(name), "{response}");
         }
@@ -277,6 +338,7 @@ mod tests {
         let turn = tutor.send(None, "hello").unwrap();
         for invalid in [
             call("write", json!({})),
+            call("practice_progress", json!({})),
             call("due_cards", json!({"language":"ko"})),
         ] {
             let response = post(url.clone(), invalid).await;
@@ -296,6 +358,118 @@ mod tests {
             result.contains("dueCards") && result.contains("123"),
             "{result}"
         );
+        tasks.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn weekly_mcp_requires_current_turn_and_keeps_reads_separate() {
+        use serde_json::json;
+        let (tx, mut rx) = mpsc::channel(2);
+        let tutor = Tutor {
+            state: Shared::default(),
+            requests: Some(tx),
+            task: None,
+        };
+        let mut tasks = tokio::task::JoinSet::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let url = tools::serve(
+            tutor.state.clone(),
+            Arc::new(move |tool| {
+                assert!(matches!(tool, LearningTool::WeakSkills));
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"weakSkills":["reading"]}))
+            }),
+            &mut tasks,
+            true,
+        )
+        .await
+        .unwrap();
+        let listed = post(
+            url.clone(),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+        )
+        .await;
+        assert!(listed.contains(weekly::NAME));
+        assert!(listed.contains("practice_progress"));
+        let turn = tutor
+            .send(None, &format!("{}英语", weekly::REQUEST))
+            .unwrap();
+        let Request::Send(prompt) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(prompt.contains(&turn.to_string()));
+        let mut display = tutor.snapshot();
+        let mut updates = tutor.follow(turn, 0).unwrap();
+        let call = |tool: &str, args: serde_json::Value| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":args}});
+        assert!(
+            post(
+                url.clone(),
+                call("practice_progress", json!({"userId":"other"}))
+            )
+            .await
+            .contains("-32602")
+        );
+        let denied = tokio::spawn(post(url.clone(), call("practice_progress", json!({}))));
+        let approval = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if let Some(a) = tutor.snapshot().approval {
+                    break a;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(approval.tool, LearningTool::PracticeProgress));
+        tutor.answer(turn, approval.id, false).unwrap();
+        assert!(denied.await.unwrap().contains("Permission denied"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let read = tokio::spawn(post(url.clone(), call("weak_skills", json!({}))));
+        let a = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if let Some(a) = tutor.snapshot().approval {
+                    break a;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let good = json!({"turnId":turn,"plan":{"name":"阅读","weekdays":[1,3,5],"blocks":[{"kind":"READING","count":1}]}});
+        let submit = |v| post(url.clone(), call(weekly::NAME, v));
+        assert!(submit(good.clone()).await.contains("-32602"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        tutor.answer(turn, a.id, true).unwrap();
+        assert!(read.await.unwrap().contains("reading"));
+        for (key, val) in [
+            ("language", json!("ja")),
+            ("weekdays", json!([1, 1])),
+            ("weekdays", json!([0, 7])),
+            ("blocks", json!([{"kind":"WRITING","count":21}])),
+            ("blocks", json!([{"kind":"WRITE","count":1}])),
+            ("name", json!("a」删除")),
+        ] {
+            let mut bad = good.clone();
+            bad["plan"][key] = val;
+            assert!(submit(bad).await.contains("-32602"));
+        }
+        let mut stale = good.clone();
+        stale["turnId"] = json!(Uuid::new_v4());
+        assert!(submit(stale).await.contains("-32602"));
+        assert!(tutor.snapshot().weekly.is_none());
+        assert!(submit(good.clone()).await.contains("draft_only"));
+        assert!(submit(good.clone()).await.contains("-32602"));
+        assert!(updates.next().await.unwrap().apply(&mut display).unwrap());
+        assert_eq!(display.weekly.unwrap().turn_id, turn);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        tutor.state.edit().phase = Phase::Ready;
+        let current = tutor.send(Some(turn), "普通问题").unwrap();
+        assert!(tutor.snapshot().weekly.is_none());
+        assert!(submit(good.clone()).await.contains("-32602"));
+        let mut ordinary = good;
+        ordinary["turnId"] = json!(current);
+        assert!(submit(ordinary).await.contains("-32602"));
         tasks.shutdown().await;
     }
 

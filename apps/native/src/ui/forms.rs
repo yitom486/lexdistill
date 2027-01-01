@@ -30,15 +30,19 @@ impl StudyApp {
             return;
         }
         let spec = match (&self.route, self.content()) {
-            (Route::Main(Panel::Dictionary), _) => vec![("输入要查询的词语", String::new())],
-            (Route::Search(q), _) => vec![("输入要查询的词语", q.clone())],
+            (Route::Main(Panel::Dictionary), _) => vec![("词语、读音或中文释义", String::new())],
+            (Route::Search(q), _) => vec![("词语、读音或中文释义", q.clone())],
             (Route::NewCard, _) => vec![
                 ("正面 · 单词或短句", String::new()),
                 ("背面 · 释义或译文", String::new()),
             ],
             (Route::ImportText, _) => vec![("教材名称", String::new())],
             (_, Some(Content::Exercise(item))) => vec![(
-                "请输入答案或选项编号",
+                if item.choices.is_empty() {
+                    "请输入答案"
+                } else {
+                    "请输入答案或选项编号"
+                },
                 item.planned()
                     .and_then(|p| p.draft())
                     .unwrap_or_default()
@@ -134,7 +138,7 @@ impl StudyApp {
     }
 
     fn submit_form(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.drill_blocked() {
             return;
         }
         let Some(f) = &self.fields else { return };
@@ -180,6 +184,11 @@ impl StudyApp {
         self.save(write, cx);
     }
 
+    fn drill_blocked(&self) -> bool {
+        self.schedules[slot(self.prefs.lang)]
+            .as_ref()
+            .is_some_and(|r| r.drill_submission(&self.route).is_err())
+    }
     pub(super) fn form(&self, cx: &Context<Self>) -> Div {
         let Some(f) = &self.fields else { return div() };
         let ink = self.ink();
@@ -187,7 +196,7 @@ impl StudyApp {
             Button::new("submit-form")
                 .primary()
                 .label(label)
-                .disabled(self.busy())
+                .disabled(self.busy() || self.drill_blocked())
                 .on_click(cx.listener(|s, _, _, cx| s.submit_form(cx)))
         };
         let field = |i: usize, label: &'static str| {
@@ -211,9 +220,18 @@ impl StudyApp {
             ),
             Route::RunItem(..) | Route::Question(_) | Route::Mistake(_) => (
                 "作答",
-                "选择题可点选或填写选项编号。",
+                if matches!(self.content(),Some(Content::Exercise(item)) if item.choices.is_empty())
+                {
+                    "输入答案后按回车提交。"
+                } else {
+                    "点选答案或填写选项编号。"
+                },
                 &["你的答案"],
-                "提交答案",
+                match self.current_drill() {
+                    Some((n, total)) if n < total => "提交并继续",
+                    Some(_) => "提交并查看小结",
+                    None => "提交答案",
+                },
             ),
             Route::NewCard => (
                 "新建复习卡片",

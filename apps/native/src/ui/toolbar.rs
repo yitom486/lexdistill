@@ -2,6 +2,7 @@ use super::*;
 use crate::preferences::Palette;
 use gpui_kit::{
     assets::IconName as Symbol,
+    base::ElementExt,
     component::{Icon, popover::Popover},
 };
 
@@ -81,10 +82,11 @@ impl StudyApp {
         } else {
             "深色模式"
         };
-        let (icon, label) = if self.prefs.compact_nav {
-            (Symbol::PanelLeftOpen, "展开导航")
+        let room = w.viewport_size().width - self.nav_size(w);
+        let (icon, label) = if !self.prefs.pinned_nav {
+            (Symbol::PanelLeftOpen, "固定侧栏")
         } else {
-            (Symbol::PanelLeftClose, "收起导航")
+            (Symbol::PanelLeftClose, "隐藏侧栏")
         };
         let languages = [
             (Language::En, "英语"),
@@ -94,7 +96,7 @@ impl StudyApp {
         h_flex()
             .h(px(64.))
             .w_full()
-            .px_5()
+            .px(if room < px(740.) { px(8.) } else { px(20.) })
             .flex_shrink_0()
             .gap_2()
             .bg(ink.panel)
@@ -110,14 +112,30 @@ impl StudyApp {
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.change_prefs(
                             Preferences {
-                                compact_nav: !s.prefs.compact_nav,
+                                pinned_nav: !s.prefs.pinned_nav,
                                 ..s.prefs
                             },
                             cx,
                         )
                     })),
             )
-            .child(div().mx_1().w(px(1.)).h(px(18.)).bg(ink.line))
+            .when(!self.prefs.pinned_nav, |r| {
+                r.child(
+                    Button::new("home")
+                        .ghost()
+                        .icon(Symbol::Layers)
+                        .text_color(ink.active)
+                        .when(room >= px(990.), |b| b.label("LexDistill"))
+                        .tooltip("回到复习")
+                        .accessibility_label("回到复习")
+                        .disabled(self.writing())
+                        .on_click(
+                            cx.listener(|s, _, w, cx| {
+                                s.navigate(Route::Main(Panel::Review), w, cx)
+                            }),
+                        ),
+                )
+            })
             .child(h_flex().bg(ink.canvas).rounded_lg().p_1().gap_1().children(
                 languages.into_iter().enumerate().map(|(i, (lang, label))| {
                     Button::new(("language", i))
@@ -137,7 +155,55 @@ impl StudyApp {
                         }))
                 }),
             ))
-            .child(div().flex_1())
+            .child(
+                h_flex().min_w_0().flex_1().justify_center().child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .max_w(px(390.))
+                        .child(
+                            Button::new("all-tools")
+                                .outline()
+                                .h(px(36.))
+                                .w_full()
+                                .max_w(px(390.))
+                                .bg(ink.canvas)
+                                .accessibility_label("全部工具与导师提问")
+                                .tooltip("全部工具与导师提问 · Ctrl+K")
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(Symbol::Search)
+                                                .small()
+                                                .text_color(ink.active),
+                                        )
+                                        .child(div().text_sm().child("全部工具"))
+                                        .when(room >= px(930.), |r| {
+                                            r.child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(ink.muted)
+                                                    .child("·  搜索或问 AI"),
+                                            )
+                                        })
+                                        .when(room >= px(770.), |r| {
+                                            r.child(div().flex_1()).child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(ink.muted)
+                                                    .child("Ctrl+K"),
+                                            )
+                                        }),
+                                )
+                                .disabled(self.busy())
+                                .on_click(cx.listener(|s, _, w, cx| s.show_tools(w, cx))),
+                        )
+                        .keep_text_selection("tools-selection"),
+                ),
+            )
             .child(
                 Button::new("reload")
                     .ghost()
@@ -169,7 +235,9 @@ impl StudyApp {
                         )
                     })),
             )
-            .child(div().mx_2().w(px(1.)).h(px(18.)).bg(ink.line))
+            .when(room >= px(800.), |r| {
+                r.child(div().mx_2().w(px(1.)).h(px(18.)).bg(ink.line))
+            })
             .when(self.tutors.open() && !self.tutor_needs_full_width(w), |r| {
                 let (icon, label) = if self.tutor_expanded {
                     (Symbol::Minimize, "恢复并排学习")

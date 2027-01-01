@@ -89,6 +89,11 @@ fn encode<T: Serialize>(value: Option<&T>) -> Result<Option<String>, Error> {
         .transpose()
 }
 impl Question {
+    /// Local drill metadata. Difficulty stays out of serialized question reports.
+    pub fn drill_key(&self) -> (&str, &str, Option<u8>) {
+        (&self.id, &self.tested_skill, self.difficulty_tier)
+    }
+
     fn read(row: &Row<'_>) -> Result<Self, Error> {
         #[derive(Deserialize)]
         struct Extras {
@@ -286,12 +291,19 @@ impl Catalog {
             if (!skill.is_empty() && language(&skill) != lang)
                 || gate.blocked.contains(&skill)
                 || locked.contains(&skill)
-                || row.get::<_, i64>("difficulty")? > gate.cap
                 || ui_type(&row.get::<_, String>("type")?).is_none()
             {
                 continue;
             }
-            result.push(Question::read(row)?);
+            let difficulty = row.get::<_, i64>("difficulty")?;
+            if difficulty > gate.cap {
+                continue;
+            }
+            let mut question = Question::read(row)?;
+            question.difficulty_tier = u8::try_from(difficulty)
+                .ok()
+                .filter(|n| (1..=5).contains(n));
+            result.push(question);
         }
         Ok(result)
     }

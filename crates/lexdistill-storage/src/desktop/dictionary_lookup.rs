@@ -1,6 +1,10 @@
 //! Read all three dictionary search stages in one snapshot without recording history.
 pub mod full;
 mod inflections;
+#[cfg(feature = "native-dictionary")]
+pub(super) mod practice;
+#[cfg(feature = "native-dictionary")]
+mod reverse;
 use super::{
     cards::Language,
     catalog::{Catalog, PrepareError},
@@ -16,6 +20,8 @@ pub enum MatchKind {
     Direct,
     Inflection,
     FullText,
+    #[cfg(feature = "native-dictionary")]
+    Meaning,
     #[default]
     None,
 }
@@ -46,6 +52,8 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     inflection_note: Option<String>,
     #[serde(skip)]
+    direct_rank: u8,
+    #[serde(skip)]
     morph_rank: (u8, u8),
     #[serde(skip_serializing_if = "Option::is_none")]
     frequency: Option<f64>,
@@ -65,16 +73,20 @@ struct Source {
     provider: String,
 }
 
-fn decode(row: &Row<'_>, language: Language) -> rusqlite::Result<Entry> {
+fn meanings(raw: &str) -> Vec<String> {
     // Legacy rows can contain broken JSON or mixed arrays. Keep readable glosses.
-    let meanings = serde_json::from_str::<Vec<Value>>(&row.get::<_, String>(4)?)
+    serde_json::from_str::<Vec<Value>>(raw)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|v| match v {
             Value::String(s) => Some(s),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+fn decode(row: &Row<'_>, language: Language) -> rusqlite::Result<Entry> {
+    let meanings = meanings(&row.get::<_, String>(4)?);
     let pronunciation = row
         .get::<_, Option<String>>(5)?
         .and_then(|s| serde_json::from_str(&s).ok());
@@ -90,6 +102,7 @@ fn decode(row: &Row<'_>, language: Language) -> rusqlite::Result<Entry> {
         source_label: row.get(7)?,
         license_note: row.get(8)?,
         inflection_note: None,
+        direct_rank: 0,
         morph_rank: (1, 0),
         frequency: None,
         frequencies: Vec::new(),
@@ -189,7 +202,9 @@ fn rank(db: &Connection, entries: Vec<Entry>) -> rusqlite::Result<Vec<Entry>> {
     }
     // Stable sort preserves SQLite's candidate order for ties.
     ranked.sort_by(|(pa, a), (pb, b)| {
-        pb.cmp(pa)
+        a.direct_rank
+            .cmp(&b.direct_rank)
+            .then_with(|| pb.cmp(pa))
             .then_with(|| a.morph_rank.cmp(&b.morph_rank))
             .then_with(|| {
                 let fa = a.frequency.unwrap_or(f64::INFINITY);
@@ -281,21 +296,68 @@ impl Catalog {
         limit: i64,
     ) -> rusqlite::Result<Lookup> {
         let limit = limit.clamp(1, 50);
-        // Limit before source filtering and ranking. LIKE wildcards are intentional.
-        let mut entries = tx
-            .prepare(&format!(
-                "SELECT {COLUMNS} FROM local_dictionary_entries e WHERE language=?1
+        #[cfg(feature = "native-dictionary")]
+        if let Some(text) = reverse::explicit(query) {
+            return reverse::search(tx, language, text, limit);
+        }
+        // Rank before LIMIT on native so broad substring searches cannot
+        // crowd an exact term out of the candidate set.
+        #[cfg(feature = "native-dictionary")]
+        let sql = format!(
+            "WITH candidates(rid) AS (
+               SELECT rowid FROM local_dictionary_entries WHERE language=?1 AND headword LIKE ?2
+               UNION
+               SELECT rowid FROM local_dictionary_entries WHERE language=?1 AND reading IS NOT NULL AND reading LIKE ?2
+               UNION
+               SELECT rowid FROM local_dictionary_entries WHERE language=?1 AND romanization IS NOT NULL AND romanization LIKE ?2
+             ), hits AS MATERIALIZED (
+               SELECT rowid AS rid,
+                 CASE WHEN substr(id,1,instr(id,':')-1) IN (SELECT id FROM dictionary_sources WHERE enabled=0) THEN 4
+                      WHEN headword = ?4 COLLATE BINARY THEN 0
+                      WHEN headword = ?4 COLLATE NOCASE THEN 1
+                      WHEN reading = ?4 COLLATE NOCASE OR romanization = ?4 COLLATE NOCASE THEN 2
+                      ELSE 3 END AS match_rank
+               FROM local_dictionary_entries WHERE rowid IN candidates
+               ORDER BY match_rank, rowid LIMIT ?3
+             )
+             SELECT {COLUMNS}, h.match_rank FROM hits h
+             JOIN local_dictionary_entries e ON e.rowid=h.rid ORDER BY h.match_rank,h.rid"
+        );
+        #[cfg(not(feature = "native-dictionary"))]
+        let sql = format!(
+            "SELECT {COLUMNS} FROM local_dictionary_entries e WHERE language=?1
              AND (headword LIKE ?2 OR reading LIKE ?2 OR romanization LIKE ?2) LIMIT ?3"
-            ))?
-            .query_map(
-                params![language.code(), format!("%{query}%"), limit],
-                |row| decode(row, language),
-            )?
+        );
+        let pattern = format!("%{query}%");
+        #[cfg(feature = "native-dictionary")]
+        let args = params![language.code(), pattern, limit, query];
+        #[cfg(not(feature = "native-dictionary"))]
+        let args = params![language.code(), pattern, limit];
+        let mut entries = tx
+            .prepare(&sql)?
+            .query_map(args, |row| {
+                let entry = decode(row, language)?;
+                #[cfg(feature = "native-dictionary")]
+                let entry = Entry {
+                    direct_rank: row.get(9)?,
+                    ..entry
+                };
+                Ok(entry)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut kind = MatchKind::Direct;
         if entries.is_empty() {
             kind = MatchKind::Inflection;
             entries = inflections::matches(tx, &self.morphology, language, query, limit)?;
+        }
+        // Japanese conjugations can contain Han characters. Give them the same
+        // priority as before, unless the user explicitly asked for Chinese.
+        #[cfg(feature = "native-dictionary")]
+        if entries.is_empty() && reverse::has_han(query) {
+            let translated = reverse::search(tx, language, query, limit)?;
+            if !translated.entries.is_empty() {
+                return Ok(translated);
+            }
         }
         if entries.is_empty() {
             kind = MatchKind::FullText;

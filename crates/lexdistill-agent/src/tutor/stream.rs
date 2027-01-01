@@ -55,6 +55,8 @@ pub struct Updates {
 }
 
 pub struct Change {
+    weekly: Option<Arc<super::weekly::Proposal>>,
+    confirmed_model: Option<String>,
     turn: Uuid,
     offset: usize,
     retract: bool,
@@ -111,6 +113,8 @@ impl Updates {
             a.decision = None;
         }
         Ok(Change {
+            weekly: view.weekly.clone(),
+            confirmed_model: view.confirmed_model.clone(),
             turn: self.turn,
             offset,
             retract,
@@ -135,7 +139,9 @@ impl Change {
         if turn.answer.len() != self.offset {
             return Err(STALE);
         }
-        let controls = turn.cancelled != self.cancelled
+        let controls = view.weekly.is_some() != self.weekly.is_some()
+            || view.confirmed_model != self.confirmed_model
+            || turn.cancelled != self.cancelled
             || view.phase != self.phase
             || view.error != self.error
             || view.approval.as_ref().map(|a| a.id) != self.approval.as_ref().map(|a| a.id);
@@ -144,6 +150,8 @@ impl Change {
         }
         turn.answer.push_str(&self.appended);
         turn.cancelled = self.cancelled;
+        view.confirmed_model = self.confirmed_model;
+        view.weekly = self.weekly;
         view.phase = self.phase;
         view.approval = self.approval;
         view.error = self.error;

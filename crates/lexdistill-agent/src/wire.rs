@@ -23,6 +23,7 @@ pub enum Command {
     Catalog {
         model: Option<String>,
     },
+    TutorModels,
     Quota,
     Prompt {
         blocks: Vec<ContentBlock>,

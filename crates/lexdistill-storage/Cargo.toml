@@ -6,11 +6,14 @@ license = "Apache-2.0"
 publish = false
 
 [features]
+core-words = []
+native-dictionary = ["dep:flate2", "dep:simplecc"]
 documents = ["epub", "dep:encoding_rs", "dep:dom_smoothie", "dep:nom", "dep:lopdf"]
 epub = ["dep:zip", "dep:flate2", "dep:roxmltree", "dep:percent-encoding"]
 apkg = ["dep:flate2", "dep:zip", "dep:sha1", "rusqlite/limits"]
 
 [dependencies]
+simplecc = { version = "=0.2.2", optional = true, features = ["builtin_dicts"] }
 lopdf = { version = "=0.48.0", default-features = false, optional = true }
 encoding_rs = { version = "=0.8.35", optional = true }
 dom_smoothie = { version = "=0.20.0", optional = true }

@@ -1,8 +1,11 @@
 //! Read the legacy JMdict and WN-LMF exports without expanding external entities.
-use super::{Catalog, Content, Entry};
+use lexdistill_storage::desktop::{
+    catalog::Catalog,
+    dictionary_packages::install::{Content, Entry},
+};
 use quick_xml::{
-    events::{BytesStart, Event},
     Reader, XmlVersion,
+    events::{BytesStart, Event},
 };
 use std::{collections::HashMap, io::Read};
 
@@ -27,7 +30,7 @@ fn add_meaning(entry: &mut Entry, meaning: String) {
 
 pub fn parse(catalog: &Catalog, bytes: &[u8], japanese: bool) -> Parse<Content> {
     let mut xml = String::new();
-    let max = 512 * 1024 * 1024;
+    let max = if japanese { 128 } else { 512 } * 1024 * 1024;
     flate2::read::MultiGzDecoder::new(bytes)
         .take(max + 1)
         .read_to_string(&mut xml)?;
@@ -53,6 +56,9 @@ pub fn parse(catalog: &Catalog, bytes: &[u8], japanese: bool) -> Parse<Content> 
                 let name = tag.name();
                 let name = name.as_ref();
                 if japanese {
+                    if depth == 1 && name != b"JMdict" {
+                        return Err("缺少 JMdict 根元素".into());
+                    }
                     match name {
                         b"entry" => entry = Entry::default(),
                         b"ent_seq" | b"keb" | b"reb" | b"pos" => capture = Some(depth),
@@ -139,6 +145,9 @@ pub fn parse(catalog: &Catalog, bytes: &[u8], japanese: bool) -> Parse<Content> 
                     }
                     if !entry.word.is_empty() && !entry.id.is_empty() && !entry.meanings.is_empty()
                     {
+                        if japanese && content.entries.len() >= 400_000 {
+                            return Err("JMdict 条数过多".into());
+                        }
                         content.entries.push(std::mem::take(&mut entry));
                     }
                 }

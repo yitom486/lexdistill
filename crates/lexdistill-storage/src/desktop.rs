@@ -26,6 +26,7 @@ pub mod planning;
 pub mod practice;
 pub mod practice_plan;
 pub mod progress;
+pub mod selected_file;
 pub mod skills;
 pub mod studied;
 pub mod textbooks;

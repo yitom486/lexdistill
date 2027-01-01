@@ -15,7 +15,7 @@ fn material_preview_requires_explicit_consent(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("lexdistill.db");
     let (w, _v) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     cx.update_window(w, |_, w, cx| {
         w.render_frame(cx);
         assert!(
@@ -74,7 +74,7 @@ fn blind_review_opens_without_sending_or_grading(cx: &mut TestAppContext) {
         .iter()
         .position(|r| r.title.starts_with("Choose"))
         .unwrap();
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "pending");
     click(cx, w, ("row", index));
     cx.update_window(w, |_, w, cx| {

@@ -16,6 +16,9 @@ impl Pane {
             .iter()
             .enumerate()
             .map(|(index, turn)| {
+                if Mode::goal(self.lang, &turn.question).is_some() {
+                    return cx.new(|cx| TextViewState::markdown("", cx));
+                }
                 if let Some(doc) = previous.get(index)
                     && self.state.turns.get(index).is_some_and(|t| t.id == turn.id)
                 {

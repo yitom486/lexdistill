@@ -102,11 +102,7 @@ async fn codex_session(
                         ToolActivity::Started(info) | ToolActivity::Completed(info) => {
                             info.kind == "mcpToolCall"
                                 && info.server.as_deref() == Some(crate::endpoint::SESSION)
-                                && info
-                                    .tool
-                                    .as_deref()
-                                    .and_then(crate::tutor::LearningTool::named)
-                                    .is_some()
+                                && info.tool.as_deref().is_some_and(crate::tutor::session_tool)
                         }
                         ToolActivity::Progress(_) => true,
                         _ => false,
@@ -129,7 +125,7 @@ async fn codex_session(
             async move {
                 // The local MCP handler asks for fresh consent immediately before each read.
                 if learning {
-                    bound && crate::tutor::LearningTool::named(&req.tool_name).is_some()
+                    bound && crate::tutor::session_tool(&req.tool_name)
                 } else {
                     bound && valid(&req.tool_name) && tickets.ask(req.tool_name).await
                 }
@@ -365,8 +361,9 @@ async fn handshake(
             }
             Err(error) => Err(error),
         },
-        Command::Catalog { model } => crate::probe::inspect(model, false).await,
-        Command::Quota => crate::probe::inspect(None, true).await,
+        request @ (Command::Catalog { .. } | Command::Quota | Command::TutorModels) => {
+            crate::probe::inspect(request).await
+        }
         _ => Err(Error::Configuration),
     };
     observed_reply(id, result, observation);

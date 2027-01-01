@@ -131,6 +131,14 @@ async fn converse(
     if opened["restored"] != resume.is_some() || resume.is_some_and(|s| s != session) {
         return Err(BAD);
     }
+    let model = opened["model"]
+        .as_str()
+        .filter(|m| crate::worker::valid(m))
+        .ok_or(BAD)?;
+    if settings.0.as_deref().is_some_and(|m| m != model) || opened["effort"] != json!(settings.1) {
+        return Err(BAD);
+    }
+    state.edit().confirmed_model = Some(model.to_owned());
     let mut turn = 2;
     loop {
         // Do not send a queued follow-up if its stop arrived before dispatch.
@@ -246,6 +254,48 @@ async fn converse(
     }
 }
 
+fn connect(command: std::process::Command) -> Result<(tokio::process::Child, Peer)> {
+    let mut child = Command::from(command)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| CLOSED)?;
+    let peer = Peer {
+        stdin: child.stdin.take().ok_or(CLOSED)?,
+        stdout: BufReader::new(child.stdout.take().ok_or(CLOSED)?),
+        line: Vec::new(),
+    };
+    Ok((child, peer))
+}
+
+async fn finish(mut child: tokio::process::Child, peer: Peer) -> Result<()> {
+    drop(peer);
+    if !matches!(
+        timeout(Duration::from_secs(4), child.wait()).await,
+        Ok(Ok(_))
+    ) {
+        child.kill().await.map_err(|_| CLOSED)?;
+    }
+    Ok(())
+}
+
+/// Explicit, bounded discovery in a separate worker. Never sends a prompt.
+pub async fn model_catalog(command: std::process::Command) -> Result<Value> {
+    let (child, mut peer) = connect(command)?;
+    let result = async {
+        peer.send(json!({"op":"tutorModels","id":1})).await?;
+        let frame = timeout(Duration::from_secs(45), peer.read())
+            .await
+            .map_err(|_| TIMEOUT)??;
+        receipt(&frame, 1).cloned()
+    }
+    .await;
+    finish(child, peer).await?;
+    result
+}
+
 pub(super) async fn run(
     command: std::process::Command,
     model: Option<String>,
@@ -262,26 +312,16 @@ pub(super) async fn run(
         _ => return Ok(None),
     };
     let mut servers = tokio::task::JoinSet::new();
+    let planning = matches!(mode, super::Mode::Planning(_));
     let (mcp, history) = match mode {
-        super::Mode::Learning(reader) => (
-            Some(super::tools::serve(state.clone(), reader, &mut servers).await?),
+        super::Mode::Learning(reader) | super::Mode::Planning(reader) => (
+            Some(super::tools::serve(state.clone(), reader, &mut servers, planning).await?),
             None,
         ),
         super::Mode::Temporary => (None, None),
         super::Mode::Saved(history) => (None, Some(history)),
     };
-    let mut child = Command::from(command)
-        .kill_on_drop(true)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| CLOSED)?;
-    let mut peer = Peer {
-        stdin: child.stdin.take().ok_or(CLOSED)?,
-        stdout: BufReader::new(child.stdout.take().ok_or(CLOSED)?),
-        line: Vec::new(),
-    };
+    let (child, mut peer) = connect(command)?;
     let result = converse(
         &mut peer,
         (model, effort),
@@ -293,13 +333,7 @@ pub(super) async fn run(
     )
     .await;
     servers.shutdown().await;
-    drop(peer);
-    if !matches!(
-        timeout(Duration::from_secs(4), child.wait()).await,
-        Ok(Ok(_))
-    ) {
-        child.kill().await.map_err(|_| CLOSED)?;
-    }
+    finish(child, peer).await?;
     result
 }
 

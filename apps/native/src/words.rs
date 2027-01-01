@@ -25,6 +25,11 @@ struct Entry {
     source_label: String,
     license_note: Option<String>,
     collected: Option<bool>,
+    part_of_speech: Option<String>,
+    romanization: Option<String>,
+    pronunciation: Option<serde_json::Value>,
+    jlpt: Option<String>,
+    inflection_note: Option<String>,
 }
 impl Entry {
     fn row(self, group: &str) -> Row {
@@ -33,8 +38,40 @@ impl Entry {
         let reading = self
             .reading
             .filter(|r| !r.is_empty() && r != &self.headword);
+        let info = [
+            self.part_of_speech.map(|pos| {
+                if !self.id.starts_with("oewn-2025:") {
+                    return pos;
+                }
+                match pos.as_str() {
+                    "n" => "名词".into(),
+                    "v" => "动词".into(),
+                    "a" | "s" => "形容词".into(),
+                    "r" => "副词".into(),
+                    _ => pos,
+                }
+            }),
+            self.jlpt,
+            self.romanization,
+            self.pronunciation
+                .as_ref()
+                .and_then(|v| v.get("ipa")?.as_str())
+                .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+                .map(|s| format!("IPA {s}")),
+            self.inflection_note,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty() && s != &self.headword && Some(s) != reading.as_ref())
+        .collect::<Vec<_>>()
+        .join("  ·  ");
         let row = Row::new(self.headword, self.meanings.join(" · "))
-            .with_data(RowData::Word { reading, collected })
+            .with_data(RowData::Word {
+                id: self.id.clone(),
+                reading,
+                collected,
+                info,
+            })
             .note(format!("{}   {}", self.source_label, origin));
         if collected {
             row
@@ -54,16 +91,33 @@ pub fn wordlists(path: &Path, lang: Language) -> Result<List, String> {
         title: String,
         words: Vec<Entry>,
     }
-    let report: Groups = project(review::wordlists(path, lang)?)?;
+    let (report, pack) = lexdistill_runtime::catalog()?
+        .wordlists_with_core(path, lexdistill_runtime::OWNER, lang)
+        .map_err(|_| "本机单词表读取失败，请检查学习库。")?;
+    let report: Groups = project(report)?;
     let mut rows = vec![];
+    use lexdistill_storage::desktop::wordlists::everyday;
     for group in report.groups {
-        rows.extend(group.words.into_iter().map(|word| word.row(&group.title)));
+        for (i, word) in group.words.into_iter().enumerate() {
+            let label = if everyday::is_entry(&word.id) {
+                everyday::TOPICS
+                    .get(i / everyday::PER_TOPIC)
+                    .copied()
+                    .ok_or("核心词包主题不完整。")?
+            } else {
+                &group.title
+            };
+            rows.push(word.row(label));
+        }
     }
-    Ok(List::new(
+    let mut list = List::new(
         format!("{} 个词条 · 收藏后可在复习中学习", rows.len()),
         "当前语种暂无单词表。",
         rows,
-    ))
+    );
+    list.core = Some(pack);
+    list.page_size = everyday::PER_TOPIC;
+    Ok(list)
 }
 
 pub fn unit(path: &Path, lang: Language, id: &str, count: u32) -> Result<List, String> {
@@ -113,6 +167,7 @@ pub fn unit(path: &Path, lang: Language, id: &str, count: u32) -> Result<List, S
 
 pub fn lookup(path: &Path, lang: Language, query: &str) -> Result<List, String> {
     matches_list(
+        path,
         lang,
         query,
         review::dictionary_lookup(path, lang, query.to_owned())?,
@@ -130,28 +185,54 @@ pub fn search_and_record(
     let result = catalog()?
         .full_lookup(path, OWNER, request, now()?)
         .map_err(|_| "查词或保存记录失败，请检查词语长度（1 到 64 个字符）和学习库。")?;
-    matches_list(lang, query, result)
+    matches_list(path, lang, query, result).map_err(|e| format!("查词记录已保存。{e}"))
 }
 
-fn matches_list(lang: Language, query: &str, reply: impl serde::Serialize) -> Result<List, String> {
+fn matches_list(
+    path: &Path,
+    lang: Language,
+    query: &str,
+    reply: impl serde::Serialize,
+) -> Result<List, String> {
     #[derive(Deserialize)]
     struct Matches {
         language: Language,
+        kind: String,
         entries: Vec<Entry>,
     }
     let report: Matches = project(reply)?;
     if report.language != lang {
         return Err("查词结果与当前语种不符。".into());
     }
-    Ok(List::new(
-        format!("“{}”  ·  {} 条结果", query, report.entries.len()),
-        "本机词典未匹配到词条，可尝试原形。",
+    let ids = report
+        .entries
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect::<Vec<_>>();
+    let collected = lexdistill_runtime::catalog()?
+        .collected_dictionary_ids(path, lexdistill_runtime::OWNER, lang, &ids)
+        .map_err(|_| "无法核对词条收藏状态，请刷新。")?;
+    let (prefix, empty) = if report.kind == "meaning" {
+        (
+            "中文反查  ·  ",
+            "未匹配到中文释义，试试更短的中文词语，或在词典管理中启用三语包。",
+        )
+    } else {
+        ("", "本机词典未匹配到词条，可尝试原形。")
+    };
+    List::new(
+        format!("{prefix}“{}”  ·  {} 条结果", query, report.entries.len()),
+        empty,
         report
             .entries
             .into_iter()
-            .map(|entry| entry.row(""))
+            .map(|mut entry| {
+                entry.collected = Some(collected.contains(&entry.id));
+                entry.row("")
+            })
             .collect(),
-    ))
+    )
+    .with_dictionary(path, lang)
 }
 
 pub fn vocabulary(
@@ -175,8 +256,10 @@ pub fn vocabulary(
         .map(|w| {
             let reading = (!w.reading.is_empty() && w.reading != w.word).then_some(w.reading);
             let row = Row::new(w.word, w.meaning).with_data(RowData::Word {
+                id: w.id.clone(),
                 reading,
                 collected: w.collected,
+                info: String::new(),
             });
             if w.collected {
                 row
@@ -214,6 +297,39 @@ pub fn drafts(path: &Path, lang: Language) -> Result<List, String> {
         })
         .collect();
     Ok(List::new("待确认的词卡", "暂无待确认的生词草稿。", rows))
+}
+
+/// The preview and the editable lesson use exactly the same excerpts.
+pub fn recent_practice(path: &Path, lang: Language) -> Result<String, String> {
+    let entries: Vec<Entry> = project(
+        lexdistill_runtime::catalog()?
+            .recent_dictionary_practice(path, lexdistill_runtime::OWNER, lang)
+            .map_err(|_| "无法读取本机查词记录，请稍后重试。")?,
+    )?;
+    if entries.is_empty() {
+        return Err(
+            "最近没有可用的词条。请在「本地查词」中完整查询一个单词或读音，再来练习。".into(),
+        );
+    }
+    let mut lines = Vec::new();
+    for entry in entries {
+        let term = label(entry.headword, entry.reading);
+        let meaning = entry
+            .meanings
+            .iter()
+            .find(|m| !m.trim().is_empty())
+            .ok_or("词典释义为空。")?;
+        let mut line = format!("{term} · {meaning}")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if let Some((cut, _)) = line.char_indices().nth(150) {
+            line.truncate(cut);
+            line.push('…');
+        }
+        lines.push(line);
+    }
+    Ok(lines.join("\n"))
 }
 
 pub fn lookups(path: &Path, lang: Language) -> Result<List, String> {

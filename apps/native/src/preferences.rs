@@ -27,16 +27,35 @@ pub struct Preferences {
     pub dark: bool,
     #[serde(default)]
     pub compact_nav: bool,
+    // Existing profiles explicitly stored their sidebar density. Keep that layout on upgrade.
+    #[serde(default = "legacy_sidebar")]
+    pub pinned_nav: bool,
     pub lang: Language,
+    #[serde(default = "default_nav")]
+    pub nav_width: u16,
+    #[serde(default = "default_tutor")]
+    pub tutor_width: u16,
 }
 
+fn legacy_sidebar() -> bool {
+    true
+}
+fn default_nav() -> u16 {
+    202
+}
+fn default_tutor() -> u16 {
+    330
+}
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             palette: Palette::Forest,
             dark: false,
             compact_nav: false,
+            pinned_nav: false,
             lang: Language::En,
+            nav_width: default_nav(),
+            tutor_width: default_tutor(),
         }
     }
 }
@@ -69,6 +88,11 @@ mod tests {
         record.as_object_mut().unwrap().remove("compact_nav");
         let prefs: Preferences = serde_json::from_value(record).unwrap();
         assert!(!prefs.compact_nav);
+        let mut legacy = serde_json::to_value(Preferences::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("pinned_nav");
+        let old: Preferences = serde_json::from_value(legacy).unwrap();
+        assert!(old.pinned_nav);
+        assert!(!Preferences::default().pinned_nav);
     }
 
     #[test]
@@ -81,6 +105,7 @@ mod tests {
                     dark,
                     compact_nav: true,
                     lang: Language::Ko,
+                    ..Default::default()
                 }
                 .save(dir.path())
                 .unwrap();

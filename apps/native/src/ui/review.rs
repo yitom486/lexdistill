@@ -14,7 +14,15 @@ impl StudyApp {
         }
     }
 
+    fn review_blocked(&self) -> bool {
+        self.schedules[slot(self.prefs.lang)]
+            .as_ref()
+            .is_some_and(|run| run.review_blocked())
+    }
     fn grade(&mut self, rating: Rating, cx: &mut Context<Self>) {
+        if self.review_blocked() {
+            return;
+        }
         if self.busy() || !self.flipped || self.error.is_some() {
             return;
         }
@@ -33,7 +41,22 @@ impl StudyApp {
         }
     }
 
-    pub(super) fn keys(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn keys(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.word_detail.is_some()
+            && self.focus.is_focused(w)
+            && !event.is_held
+            && !event.keystroke.modifiers.modified()
+        {
+            let delta = match event.keystroke.key.as_str() {
+                "escape" => 0,
+                "left" => -1,
+                "right" => 1,
+                _ => return,
+            };
+            self.word_step(delta, w, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.speech.editing()
             || self.tutors.open()
             || self.busy()
@@ -105,6 +128,24 @@ impl StudyApp {
                         .on_click(cx.listener(|s, _, _, cx| s.open(Route::Main(Panel::Words), cx))),
                 );
         };
+        let lang = self.prefs.lang;
+        let card_id = card.id.clone();
+        let ask = Button::new("ask-card")
+            .small()
+            .ghost()
+            .icon(Symbol::Sparkles)
+            .when(!compact, |b| b.label("问导师"))
+            .accessibility_label("向导师询问卡片正面")
+            .tooltip("仅引用卡片正面，不翻面、不评分")
+            .disabled(self.busy())
+            .on_click(cx.listener(move |s, _, w, cx| {
+                if let Some(Content::Review(queue)) = s.content()
+                    && let Some(card) = queue.current.as_ref().filter(|c| c.id == card_id)
+                {
+                    let word = card.front.clone();
+                    s.stage_tutor(lang, tutor::Draft::Word(&word), w, cx);
+                }
+            }));
         let top = h_flex()
             .w_full()
             .gap_3()
@@ -132,6 +173,7 @@ impl StudyApp {
                     .truncate()
                     .when_some(card.part_of_speech.clone(), |t, v| t.child(v)),
             )
+            .child(ask)
             .child(self.voice_actions(cx))
             .child(add);
         let size = match card.front.chars().count() {
@@ -214,7 +256,9 @@ impl StudyApp {
                                 .label(label)
                                 .h(px(40.))
                                 .when_else(rating == Rating::Good, |b| b.primary(), |b| b.outline())
-                                .disabled(self.busy() || self.error.is_some())
+                                .disabled(
+                                    self.busy() || self.error.is_some() || self.review_blocked(),
+                                )
                                 .on_click(cx.listener(move |s, _, _, cx| s.grade(rating, cx)))
                         }),
                     ),

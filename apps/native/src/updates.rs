@@ -59,15 +59,19 @@ pub fn page(version: &Version) -> String {
     format!("https://github.com/yitom486/lexdistill/releases/tag/gpui-v{version}")
 }
 
-pub async fn check() -> Result<Option<Version>, String> {
+pub(crate) fn client() -> reqwest::ClientBuilder {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let mut response = reqwest::Client::builder()
+    reqwest::Client::builder()
         .user_agent(concat!("LexDistill-GPUI/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
+}
+
+pub async fn check() -> Result<Option<Version>, String> {
+    let mut response = client()
+        .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| NETWORK)?
         .get(ENDPOINT)

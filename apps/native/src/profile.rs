@@ -5,6 +5,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 
+pub fn history(path: &Path, lang: Language) -> Result<Vec<Daily>, String> {
+    let mut days: Vec<Daily> = project(review::activity_history(path, lang, 30)?)?;
+    days.sort_by(|a, b| b.activity_date.cmp(&a.activity_date));
+    let error = "学习历史不完整，请刷新。";
+    let latest = days
+        .first()
+        .and_then(|d| d.activity_date.parse::<chrono::NaiveDate>().ok())
+        .ok_or(error)?;
+    if days.len() != 30
+        || days.iter().enumerate().any(|(i, d)| {
+            d.user_id != OWNER
+                || d.language != lang
+                || latest
+                    .checked_sub_days(chrono::Days::new(i as u64))
+                    .is_none_or(|date| date.to_string() != d.activity_date)
+        })
+    {
+        return Err(error.into());
+    }
+    Ok(days)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -40,11 +62,11 @@ pub struct Goals {
     word_level_filter: Option<Vec<String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Daily {
     user_id: String,
-    language: Language,
+    pub(crate) language: Language,
     pub activity_date: String,
     pub cards_reviewed_count: u32,
     pub quizzes_count: u32,

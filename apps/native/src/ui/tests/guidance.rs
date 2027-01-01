@@ -10,7 +10,7 @@ fn focus_preview_requires_consent_and_leaves_no_request_on_back(cx: &mut TestApp
     let db = dir.path().join("lexdistill.db");
     let (w, v) = open_at(cx, dir.path(), 1260., 1160.);
     crate::tests::suggestions::seed(&db, 3, vec!["A".into(), "B".into(), "B".into()]);
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "suggestions");
     click(cx, w, ("row", 3usize));
     let (route, i) = cx.update(|cx| {
@@ -117,7 +117,7 @@ fn recommendations_are_refreshable_and_require_explicit_open(cx: &mut TestAppCon
             .rows
             .len()
     };
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "suggestions");
     click(cx, w, ("row", 2usize));
     cx.update(|cx| assert_eq!(v.read(cx).route, Route::ReadingReport));
@@ -129,7 +129,7 @@ fn recommendations_are_refreshable_and_require_explicit_open(cx: &mut TestAppCon
     click(cx, w, ("row", 0usize));
     let route = cx.update(|cx| v.read(cx).route.clone());
     assert!(matches!(route, Route::Paper(_)));
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "suggestions");
     click(cx, w, ("row", 0usize));
     cx.update(|cx| assert_eq!(v.read(cx).route, route));
@@ -142,7 +142,7 @@ fn stages_review_the_actual_miss_without_creating_a_paper(cx: &mut TestAppContex
     let db = dir.path().join("lexdistill.db");
     let (w, v) = open_at(cx, dir.path(), 1260., 1160.);
     crate::tests::suggestions::seed(&db, 5, vec!["A".into(), "B".into(), "B".into()]);
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "suggestions");
     let i = cx.update(|cx| {
         let Some(Content::List(list)) = v.read(cx).content() else {
@@ -210,7 +210,7 @@ fn evidence_pages_show_the_right_attempt_and_language(cx: &mut TestAppContext) {
     let db = dir.path().join("lexdistill.db");
     let (w, v) = open_at(cx, dir.path(), 1260., 1160.);
     crate::tests::suggestions::seed(&db, 13, vec!["A".into(); 13]);
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, "suggestions");
     let i = cx.update(|cx| {
         let Some(Content::List(list)) = v.read(cx).content() else {
@@ -245,7 +245,7 @@ fn evidence_pages_show_the_right_attempt_and_language(cx: &mut TestAppContext) {
     click(cx, w, "back");
     cx.update(|cx| assert_eq!(v.read(cx).page, 1));
     click(cx, w, "prev-page");
-    click(cx, w, ("nav", Panel::Records as usize));
+    find_tool(cx, w, Panel::Records);
     click(cx, w, "next-page");
     click(cx, w, ("row", 0usize));
     cx.update(|cx| assert_eq!(v.read(cx).sheet.index as u64, index));
@@ -254,7 +254,7 @@ fn evidence_pages_show_the_right_attempt_and_language(cx: &mut TestAppContext) {
         assert_eq!(v.read(cx).page, 1);
         assert!(v.read(cx).route.panel() == Panel::Records);
     });
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     click(cx, w, ("language", 1usize));
     click(cx, w, "suggestions");
     cx.update(|cx| {
@@ -271,7 +271,7 @@ fn opening_suggestions_never_starts_a_paper(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("lexdistill.db");
     let (w, v) = open_at(cx, dir.path(), 1260., 1160.);
-    click(cx, w, ("nav", Panel::Assessments as usize));
+    find_tool(cx, w, Panel::Assessments);
     cx.update_window(w, |_, w, cx| {
         w.render_frame(cx);
         assert!(

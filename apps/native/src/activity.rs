@@ -1,5 +1,4 @@
 use crate::{
-    profile::Daily,
     study::project,
     workspace::{Action, List, Panel, Route, Row, RowData},
 };
@@ -191,8 +190,7 @@ pub fn analysis(path: &Path, lang: Language) -> Result<List, String> {
 }
 
 pub fn history(path: &Path, lang: Language) -> Result<List, String> {
-    let mut days: Vec<Daily> = project(review::activity_history(path, lang, 30)?)?;
-    days.sort_by(|a, b| b.activity_date.cmp(&a.activity_date));
+    let days = crate::profile::history(path, lang)?;
     let rows = days
         .into_iter()
         .map(|d| {

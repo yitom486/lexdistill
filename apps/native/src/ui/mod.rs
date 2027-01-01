@@ -2,29 +2,38 @@ mod assessment;
 mod bank;
 mod catalog;
 mod connection;
+mod core_pack;
+mod dictionary;
 mod formats;
 mod forms;
 pub mod icons;
 mod indicators;
 mod layout;
+mod letters;
 mod materials;
+mod memory;
 mod navigation;
 mod overview;
 mod panels;
 mod passage;
 mod question_tasks;
+mod resume;
+pub(crate) use resume::Startup;
 mod review;
 mod scan;
+mod split;
 mod syllabus;
 mod templates;
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests;
 pub mod theme;
 mod toolbar;
+mod tools;
 mod transfers;
 mod tutor;
 mod updates;
 mod voice;
+mod word_detail;
 
 use crate::{
     preferences::Preferences,
@@ -59,7 +68,11 @@ struct Request {
 
 pub struct StudyApp {
     tutors: tutor::Tutors,
+    memory: memory::Home,
+    schedules: [Option<tutor::schedule::Run>; 3],
+    recaps: [Option<tutor::schedule::Totals>; 3],
     tutor_expanded: bool,
+    resizing: bool,
     transfers: transfers::Transfers,
     speech: voice::Speech,
     preview: updates::Preview,
@@ -72,6 +85,8 @@ pub struct StudyApp {
     dir: PathBuf,
     prefs: Preferences,
     route: Route,
+    reopen: Option<resume::Position>,
+    saved_on_close: bool,
     loaded: Option<Loaded>,
     request: Option<Request>,
     wake: Option<Task<()>>,
@@ -79,7 +94,9 @@ pub struct StudyApp {
     flipped: bool,
     page: usize,
     scope: catalog::Scope,
+    word_detail: Option<word_detail::Detail>,
     reading_focus: bool,
+    passage_selection: Option<passage::Selection>,
     fields: Option<forms::Fields>,
     answers: Vec<String>,
     template: Option<templates::Form>,
@@ -97,13 +114,14 @@ impl StudyApp {
     pub fn new(
         dir: PathBuf,
         prefs: Preferences,
+        initial: Startup,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let weak = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |s, cx| {
                 if s.question_tasks.busy() {
                     s.notice =
@@ -118,16 +136,33 @@ impl StudyApp {
                     s.notice = Some("正在保存学习记录，请稍后关闭窗口。".into());
                     cx.notify();
                     false
+                } else if s.save_position(Some(window), cx).is_err() && !s.saved_on_close {
+                    s.saved_on_close = true;
+                    s.notice = Some("工作区位置保存失败。再次关闭将直接退出。".into());
+                    cx.notify();
+                    false
                 } else {
+                    s.saved_on_close = true;
                     true
                 }
             })
             .unwrap_or(true)
         });
-        let tutors = tutor::Tutors::new(&dir, cx);
-        cx.on_release(|s, _| s.tutors.shutdown()).detach();
+        let tutors = tutor::Tutors::new(&dir, window, cx);
+        cx.on_release(|s, cx| {
+            if !s.saved_on_close
+                && let Err(error) = s.save_position(None, cx)
+            {
+                eprintln!("工作区位置保存失败：{error}");
+            }
+            s.tutors.shutdown();
+        })
+        .detach();
         let mut app = Self {
             tutors,
+            memory: Default::default(),
+            schedules: Default::default(),
+            recaps: Default::default(),
             transfers: Default::default(),
             scans: Default::default(),
             question_tasks: Default::default(),
@@ -138,9 +173,12 @@ impl StudyApp {
             speech: Default::default(),
             preview: Default::default(),
             tutor_expanded: false,
+            resizing: false,
             dir,
             prefs,
             route: Route::Main(Panel::Review),
+            reopen: None,
+            saved_on_close: false,
             loaded: None,
             request: None,
             focus,
@@ -148,7 +186,9 @@ impl StudyApp {
             flipped: false,
             page: 0,
             scope: catalog::Scope::All,
+            word_detail: None,
             reading_focus: false,
+            passage_selection: None,
             fields: None,
             answers: vec![],
             template: None,
@@ -161,7 +201,7 @@ impl StudyApp {
             scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
         };
-        app.refresh(cx);
+        app.startup(initial, cx);
         app
     }
     fn writing(&self) -> bool {
@@ -188,6 +228,9 @@ impl StudyApp {
         }
         let changed = p.lang != self.prefs.lang;
         let repaint = p.dark != self.prefs.dark || p.palette != self.prefs.palette;
+        if changed && let Some(run) = &mut self.schedules[slot(self.prefs.lang)] {
+            run.pause();
+        }
         self.prefs = p;
         if changed {
             if self.tutors.open() {
@@ -208,8 +251,17 @@ impl StudyApp {
         if self.writing() {
             return;
         }
+        self.leave_word();
         self.transfers = Default::default();
-        self.page = 0;
+        if !matches!(
+            (&self.route, &route),
+            (
+                Route::Alphabet | Route::Letter(_),
+                Route::Alphabet | Route::Letter(_)
+            )
+        ) {
+            self.page = 0;
+        }
         self.scope = catalog::Scope::All;
         self.reading_focus = false;
         self.scroll = ScrollHandle::new();
@@ -237,6 +289,22 @@ impl StudyApp {
         if self.busy() {
             return;
         }
+        if matches!(write, Write::Exercise(..))
+            && let Some(run) = &self.schedules[slot(self.prefs.lang)]
+        {
+            match run.drill_submission(&self.route) {
+                Ok(Some(next)) => {
+                    self.run(next, Some(write), None, cx);
+                    return;
+                }
+                Err(error) => {
+                    self.notice = Some(error.into());
+                    cx.notify();
+                    return;
+                }
+                Ok(None) => {}
+            }
+        }
         let next = match self.route {
             Route::Letter(_) => Route::Alphabet,
             Route::RunItem(ref id, _) => Route::Run(id.clone()),
@@ -257,17 +325,52 @@ impl StudyApp {
         lookup_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.run_tracked(next, write, lookup_id, None, cx)
+    }
+    fn run_tracked(
+        &mut self,
+        next: Route,
+        write: Option<Write>,
+        lookup_id: Option<String>,
+        ticket: Option<tutor::schedule::pick::Save>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reopen = None;
+        let managing_dictionary = matches!(write, Some(Write::Dictionary(_)));
+        let installing_dictionary = matches!(
+            write,
+            Some(Write::Dictionary(
+                crate::dictionary::Command::Install(..) | crate::dictionary::Command::Chinese(..)
+            ))
+        );
+        let installing_core = matches!(write, Some(Write::CorePack(_)));
         let saving_scan = matches!(write, Some(Write::Scan(..)));
         let writing = write.is_some() || lookup_id.is_some();
         let lang = self.prefs.lang;
         let page = self.page;
         let collected = self.scope.filter();
         let path = self.dir.join("lexdistill.db");
+        let drill_number = if matches!(write, Some(Write::Exercise(..))) {
+            self.current_drill().map(|(number, _)| number)
+        } else {
+            None
+        };
+        let follow_up = match &write {
+            Some(Write::Exercise(item, ..)) if drill_number.is_some() => self.schedules[slot(lang)]
+                .as_ref()
+                .and_then(|run| item.follow_up(run.drill_tail()?)),
+            _ => None,
+        };
+        if drill_number.is_none() {
+            self.pause_if_away(&next);
+        }
         self.speech.leave();
         self.wake = None;
         self.error = None;
-        self.notice = None;
+        self.notice =
+            installing_dictionary.then(|| "正在校验并安装词典，完成后可离线查词。".into());
         if !writing {
+            self.memory.leave();
             self.route = next.clone();
             self.clear_view();
         }
@@ -281,33 +384,58 @@ impl StudyApp {
                         return Ok((
                             route,
                             None,
+                            None,
                             progress.map(|progress| Loaded {
                                 progress,
                                 content: Content::List(list),
                             }),
                         ));
                     }
+                    let mut activity = None;
                     let (notice, route) = match write {
                         Some(w) => {
-                            let (message, target) = w.commit(&path, lang)?;
-                            (Some(message), target.unwrap_or(route))
+                            let (message, target) = w.commit_tracked(&path, lang, &mut activity)?;
+                            let mut destination = target.unwrap_or(route);
+                            let mut message = match drill_number {
+                                Some(number) => format!("第 {number} 题  ·  {message}"),
+                                None => message,
+                            };
+                            if let (Some(options), Some(workspace::Activity::Quiz(correct))) =
+                                (follow_up, &activity)
+                                && let Some((id, reason)) = options.choose(*correct)
+                            {
+                                destination = Route::Question(id);
+                                message.push_str(&format!("  ·  下一题{reason}"));
+                            }
+                            (Some(message), destination)
                         }
                         None => (None, route),
                     };
                     let load = workspace::load(&path, lang, &route, page, collected);
-                    Ok::<_, String>((route, notice, load))
+                    Ok::<_, String>((route, notice, activity, load))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.request = None;
                 s.transfers.control = None;
-                s.notice = None;
+                if let Some(ticket) = ticket {
+                    ticket.finish(s, result.as_ref().err(), cx);
+                }
+                let initial_notice = s.notice.take();
                 match result {
                     Err(err) => s.error = Some(err),
-                    Ok((next, notice, load)) => {
+                    Ok((next, notice, activity, load)) => {
+                        if let Some(activity) = activity
+                            && let Some(run) = &mut s.schedules[slot(lang)]
+                            && run.record(&s.route, activity, &next)
+                        {
+                            s.finish_schedule(cx);
+                        }
                         let index = if next == s.route { s.sheet.index } else { 0 };
                         if next != s.route {
-                            s.page = 0;
+                            if !matches!((&s.route, &next), (Route::Letter(_), Route::Alphabet)) {
+                                s.page = 0;
+                            }
                             s.scroll = ScrollHandle::new();
                         }
                         let graded = matches!(next, Route::Passage(_)) && notice.is_some();
@@ -319,9 +447,17 @@ impl StudyApp {
                         if writing {
                             s.transfers = Default::default();
                         }
+                        let query = if managing_dictionary {s.fields.take()} else {None};
                         s.clear_view();
+                        if load.is_ok() {s.fields=query;}
                         match load {
                             Ok(view) => {
+                                let has_core = matches!(&view.content,Content::List(l) if l.core==Some(lexdistill_storage::desktop::wordlists::everyday::State::Installed));
+                                if installing_core || (s.scope==catalog::Scope::Core && !has_core) {
+                                    s.scope = if has_core {catalog::Scope::Core} else {catalog::Scope::All};
+                                    s.page = 0;
+                                    s.scroll = ScrollHandle::new();
+                                }
                                 if let Route::Coverage(spec) = &s.route {
                                     s.last_syllabus[slot(lang)] = Some(spec.clone());
                                 }
@@ -335,6 +471,7 @@ impl StudyApp {
                                     s.setup_sheet(p, index);
                                 }
                                 if let Content::Passage(p) = &view.content {
+                                    s.passage_selection = Some(passage::Selection::new(cx));
                                     s.answers = vec![String::new(); p.questions.len()];
                                     s.show_results = graded;
                                 }
@@ -347,12 +484,23 @@ impl StudyApp {
                                 {
                                     s.notice.get_or_insert(message);
                                 }
+                                if s.schedules[slot(lang)]
+                                    .as_ref()
+                                    .is_some_and(|run| run.review_queue_empty(&view.content))
+                                {
+                                    s.finish_schedule(cx);
+                                }
                                 s.loaded = Some(view);
+                                s.refresh_memory(cx);
                                 s.schedule_due(cx);
                             }
                             Err(err) => s.error = Some(err),
                         }
                     }
+                }
+                s.finish_reopen(cx);
+                if s.notice.is_none() && !writing {
+                    s.notice = initial_notice;
                 }
                 cx.notify();
             });
@@ -365,6 +513,7 @@ impl StudyApp {
     }
 
     fn clear_view(&mut self) {
+        self.leave_word();
         self.loaded = None;
         self.fields = None;
         self.connection = None;
@@ -375,6 +524,7 @@ impl StudyApp {
         self.model_fields = None;
         self.flipped = false;
         self.answers.clear();
+        self.passage_selection = None;
         self.sheet = Default::default();
         self.show_results = false;
     }

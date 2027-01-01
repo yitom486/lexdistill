@@ -81,6 +81,13 @@ impl StudyApp {
             match Settings::load(&self.dir, self.prefs.lang) {
                 Ok(Some(settings)) => {
                     let Some(text) = (match self.content() {
+                        Some(Content::List(list)) if matches!(self.route, Route::Letter(_)) => {
+                            list.rows.first().and_then(|row| match &row.data {
+                                workspace::RowData::Pronunciation(audio) => Some(audio.as_str()),
+                                _ => None,
+                            })
+                        }
+                        Some(Content::List(_)) => self.spoken_word(),
                         Some(Content::Review(q)) => q.current.as_ref().map(|c| c.front.as_str()),
                         Some(Content::Exercise(ex)) => {
                             ex.planned().and_then(|p| p.dictation.as_deref())
@@ -157,7 +164,7 @@ impl StudyApp {
         let fields = self.speech.editor.as_ref()?;
         let ink = self.ink();
         let labels = ["本机地址", "模型名称", "音色名称", "语速 · 0.25–4"];
-        let help = "每个语种单独保存。请启动兼容 OpenAI 语音接口的本机服务，使用免密访问和 WAV 输出。点击发音时发送当前卡片正面。";
+        let help = "每个语种单独保存。请启动兼容 OpenAI 语音接口的本机服务，使用免密访问和 WAV 输出。点击发音时发送当前字音示范、单词、卡片正面或听写内容。";
         let actions = h_flex()
             .gap_2()
             .child(

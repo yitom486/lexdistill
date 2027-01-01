@@ -22,13 +22,22 @@ fn open_at(
     width: f32,
     height: f32,
 ) -> (AnyWindowHandle, Entity<StudyApp>) {
+    let prefs = Preferences::load(dir).unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        theme::apply(Preferences::default(), cx);
+        theme::apply(prefs, cx);
     });
     let mut view = None;
     let handle = cx.open_window(size(px(width), px(height)), |w, cx| {
-        let app = cx.new(|cx| StudyApp::new(dir.to_path_buf(), Preferences::default(), w, cx));
+        let app = cx.new(|cx| {
+            StudyApp::new(
+                dir.to_path_buf(),
+                prefs,
+                super::Startup::load(dir, prefs.lang),
+                w,
+                cx,
+            )
+        });
         view = Some(app.clone());
         Root::new(app, w, cx)
     });
@@ -46,6 +55,13 @@ pub(super) fn click(
         w.click(id, cx);
     })
     .unwrap();
+    cx.run_until_parked();
+}
+
+pub(super) fn find_tool(cx: &mut TestAppContext, window: AnyWindowHandle, panel: Panel) {
+    click(cx, window, "all-tools");
+    cx.simulate_input(window, panel.title());
+    cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();
 }
 
@@ -109,7 +125,10 @@ fn review_requires_reveal_and_track_changes_reset_the_face(cx: &mut TestAppConte
 }
 
 mod appearance;
+mod core_pack;
+mod dictionary;
 mod learning;
+mod letter_study;
 mod publishing;
 mod transfers;
 
@@ -117,7 +136,7 @@ mod transfers;
 fn enter_search_refresh_and_track_isolation(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
-    click(cx, window, ("nav", Panel::Dictionary as usize));
+    crate::ui::tests::find_tool(cx, window, Panel::Dictionary);
     cx.simulate_input(window, "water");
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();
@@ -127,7 +146,7 @@ fn enter_search_refresh_and_track_isolation(cx: &mut TestAppContext) {
         assert!(matches!(v.content(),Some(Content::List(l)) if !l.rows.is_empty()));
     });
     click(cx, window, "reload");
-    click(cx, window, ("nav", Panel::Lookups as usize));
+    find_tool(cx, window, Panel::Lookups);
     cx.update(|cx| {
         let Some(Content::List(list)) = view.read(cx).content() else {
             panic!()
@@ -145,7 +164,7 @@ fn enter_search_refresh_and_track_isolation(cx: &mut TestAppContext) {
 fn reading_answers_stay_in_the_active_passage(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
-    click(cx, window, ("nav", Panel::Reading as usize));
+    crate::ui::tests::find_tool(cx, window, Panel::Reading);
     click(cx, window, ("row", 0usize));
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
@@ -185,7 +204,7 @@ fn wrong_answer_can_be_retried_from_the_notebook(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
     crate::tests::add_quiz(&dir.path().join("lexdistill.db"));
-    click(cx, window, ("nav", Panel::Questions as usize));
+    find_tool(cx, window, Panel::Questions);
     let row = cx.update(|cx| {
         let Some(Content::List(list)) = view.read(cx).content() else {
             panic!()
@@ -204,7 +223,7 @@ fn wrong_answer_can_be_retried_from_the_notebook(cx: &mut TestAppContext) {
         assert_eq!(v.route, Route::Main(Panel::Questions));
         assert!(v.notice.as_deref().unwrap().contains("water"));
     });
-    click(cx, window, ("nav", Panel::Mistakes as usize));
+    find_tool(cx, window, Panel::Mistakes);
     click(cx, window, ("row", 0usize));
     cx.simulate_input(window, "water");
     click(cx, window, "submit-form");
@@ -220,7 +239,7 @@ fn kana_chart_needs_an_explicit_self_assessment(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
     click(cx, window, ("language", 1usize));
-    click(cx, window, ("nav", Panel::Lessons as usize));
+    find_tool(cx, window, Panel::Lessons);
     click(cx, window, ("row", 0usize));
     click(cx, window, ("row", 0usize));
     cx.update(|cx| {
@@ -300,3 +319,33 @@ mod sessions;
 mod authoring;
 mod guidance;
 mod materials;
+
+#[gpui_kit::test]
+fn drag_both_workspace_edges_and_restore_widths(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (window, view) = open_at(cx, dir.path(), 1400., 800.);
+    click(cx, window, "toggle-sidebar");
+    click(cx, window, "toggle-tutor");
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.drag(point(px(200.), px(330.)), point(px(260.), px(330.)), cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).rail_width() > px(245.));
+        w.drag(point(px(1072.), px(330.)), point(px(980.), px(330.)), cx);
+        w.render_frame(cx);
+        let stored = serde_json::to_value(Preferences::load(dir.path()).unwrap()).unwrap();
+        assert_eq!(stored["nav_width"], 260);
+        assert_eq!(stored["tutor_width"], 420);
+        w.double_click("nav-edge", cx);
+        w.double_click("tutor-edge", cx);
+        let restored = serde_json::to_value(Preferences::load(dir.path()).unwrap()).unwrap();
+        assert_eq!(restored["nav_width"], 202);
+        assert_eq!(restored["tutor_width"], 330);
+        assert!(view.read(cx).tutors.open());
+    })
+    .unwrap();
+}
+
+mod resume_workspace;
+mod study_memory;
+mod word_detail;

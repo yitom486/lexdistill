@@ -137,7 +137,7 @@ impl Block {
     }
 }
 
-fn describe(blocks: &[Block]) -> String {
+pub(crate) fn describe(blocks: &[Block]) -> String {
     blocks
         .iter()
         .map(|b| format!("{} × {}", b.label(), b.count))
@@ -173,6 +173,34 @@ pub struct Template {
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub schedule: templates::Schedule,
+}
+
+pub(crate) fn named_template(
+    path: &Path,
+    lang: Language,
+    name: &str,
+) -> Result<Option<(Template, Command)>, String> {
+    let list: Vec<Value> = checked(api::practice_templates(path, lang)?, lang)?;
+    let mut found = None;
+    for raw in list {
+        let t: Template = project(&raw)?;
+        if t.name.trim() == name {
+            if found.is_some() {
+                return Err("有多个同名模板，请在练习计划中选择。".into());
+            }
+            found = Some((t, Command::start(lang, Some(raw))));
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn latest_active(path: &Path, lang: Language) -> Result<(String, String), String> {
+    let runs: Vec<Header> = checked(api::practice_runs(path, lang)?, lang)?;
+    let run = runs
+        .into_iter()
+        .find(|r| r.status == Status::InProgress)
+        .ok_or("当前语种没有进行中的练习。")?;
+    Ok((run.id, run.started_at))
 }
 
 pub fn plans(path: &Path, lang: Language) -> Result<List, String> {

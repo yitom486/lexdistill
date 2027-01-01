@@ -1,4 +1,6 @@
 //! Device-wide package status. Custom sources are outside the installable catalog.
+#[cfg(feature = "native-dictionary")]
+pub mod chinese;
 pub mod install;
 use super::{
     Error,
@@ -200,6 +202,10 @@ impl Catalog {
         let mut db = self.checked_reader(path)?;
         // All packages must reflect the same commit, even during a Gateway install.
         let tx = db.transaction()?;
+        self.read_packages(&tx)
+    }
+
+    fn read_packages(&self, tx: &rusqlite::Transaction<'_>) -> Result<Packages, PrepareError> {
         let mut query = tx.prepare(INSTALLATION)?;
         let mut packages = Vec::with_capacity(self.dictionaries.len());
         let mut ids = HashSet::new();

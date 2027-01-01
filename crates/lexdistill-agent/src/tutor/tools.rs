@@ -25,9 +25,15 @@ pub enum LearningTool {
     SkillTotals,
     WeakSkills,
     DueCards,
+    PracticeProgress,
 }
 
-const TOOLS: [(&str, LearningTool, &str); 3] = [
+const TOOLS: [(&str, LearningTool, &str); 4] = [
+    (
+        "practice_progress",
+        LearningTool::PracticeProgress,
+        "Last 30 UTC days, current language only. Counts of practice runs started by status (excluding placement tests), and up to 200 linked quiz attempts. latestWrong counts distinct questions last answered incorrectly. Requires consent.",
+    ),
     (
         "skill_totals",
         LearningTool::SkillTotals,
@@ -127,6 +133,7 @@ pub(super) async fn query(
 
 #[derive(Clone)]
 struct LearningServer {
+    planning: bool,
     state: Shared,
     read: Reader,
 }
@@ -144,9 +151,13 @@ impl ServerHandler for LearningServer {
         Ok(ListToolsResult::with_all_items(
             TOOLS
                 .into_iter()
+                .filter(|(_, tool, _)| {
+                    self.planning || !matches!(tool, LearningTool::PracticeProgress)
+                })
                 .map(|(name, _, description)| {
                     Tool::new(name, description, schema.as_object().unwrap().clone())
                 })
+                .chain(self.planning.then(super::weekly::tool))
                 .collect(),
         ))
     }
@@ -155,7 +166,14 @@ impl ServerHandler for LearningServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if self.planning && request.name == super::weekly::NAME {
+            let args = Value::Object(request.arguments.unwrap_or_default());
+            let value = super::weekly::submit(&self.state, args)
+                .map_err(|e| ErrorData::invalid_params(e, None))?;
+            return Ok(CallToolResult::success(vec![ContentBlock::text(value.to_string())]).into());
+        }
         let tool = LearningTool::named(&request.name)
+            .filter(|tool| self.planning || !matches!(tool, LearningTool::PracticeProgress))
             .filter(|_| request.arguments.as_ref().is_none_or(|a| a.is_empty()))
             .ok_or_else(|| {
                 ErrorData::invalid_params("Unknown tool or unexpected arguments", None)
@@ -176,8 +194,13 @@ pub(super) async fn serve(
     state: Shared,
     read: Reader,
     tasks: &mut JoinSet<()>,
+    planning: bool,
 ) -> Result<String, &'static str> {
-    let handler = LearningServer { state, read };
+    let handler = LearningServer {
+        state,
+        read,
+        planning,
+    };
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)

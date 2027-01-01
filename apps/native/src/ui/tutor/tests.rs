@@ -1,4 +1,11 @@
+mod drill;
+mod lesson;
+mod memory;
 mod pacing;
+mod pick;
+mod schedule;
+mod today;
+mod weekly;
 
 use super::super::tests::{click, open};
 use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
@@ -129,6 +136,7 @@ fn markdown_document_keeps_its_identity_and_discards_a_retracted_reply(cx: &mut 
             pane.update(cx, |p, cx| {
                 p.receive(
                     Report {
+                        persona: None,
                         saved_id: None,
                         learning: false,
                         user_id: OWNER,
@@ -193,6 +201,7 @@ fn hidden_tutor_releases_presentations_even_for_a_late_reply(cx: &mut TestAppCon
             pane.update(cx, |p, cx| {
                 p.receive(
                     Report {
+                        persona: None,
                         saved_id: None,
                         learning: false,
                         user_id: OWNER,
@@ -239,4 +248,139 @@ fn hidden_tutor_releases_presentations_even_for_a_late_reply(cx: &mut TestAppCon
     released(cx);
     deliver(cx);
     released(cx);
+}
+
+mod actions;
+mod keyboard;
+
+#[gpui_kit::test]
+fn resume_workspace_home_focus_and_word_prompts(cx: &mut TestAppContext) {
+    use super::Mode;
+    use crate::ui::{Panel, tests::find_tool};
+    let dir = tempfile::tempdir().unwrap();
+    let (w, v) = open(cx, dir.path());
+    for (button, mode) in [
+        ("home-schedule", Mode::Schedule),
+        ("home-lesson", Mode::Lesson),
+        ("home-chat", Mode::Chat),
+    ] {
+        click(cx, w, button);
+        cx.simulate_input(w, "go");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let pane = v.read(cx).tutors.selected().unwrap();
+            let p = pane.read(cx);
+            assert!(p.mode == mode && p.task.is_none() && p.state.turns.is_empty());
+            assert!(p.editor.as_ref().unwrap().read(cx).value().ends_with("go"));
+        });
+        click(cx, w, "toggle-tutor");
+    }
+    click(cx, w, ("language", 1usize));
+    click(cx, w, "home-schedule");
+    click(cx, w, "toggle-tutor");
+    find_tool(cx, w, Panel::Words);
+    click(cx, w, ("entry", 0usize));
+    for (button, expected) in [
+        ("word-examples", "例句"),
+        ("word-pairs", "搭配"),
+        ("word-forms", "假名"),
+        ("word-roleplay", "扮演"),
+    ] {
+        click(cx, w, button);
+        cx.update(|cx| {
+            let s = v.read(cx);
+            let pane = s.tutors.selected().unwrap();
+            let p = pane.read(cx);
+            assert!(p.task.is_none() && p.state.turns.is_empty());
+            let text = p.editor.as_ref().unwrap().read(cx).value();
+            assert!(p.mode == Mode::Chat);
+            assert!(
+                text.contains(expected)
+                    && text.contains(s.selected_word().unwrap())
+                    && !text.contains("go")
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn resume_workspace_saved_chat_reads_only_local_history(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tutor-en.json");
+    let history=serde_json::json!({
+        "version":1,"owner":lexdistill_runtime::OWNER,"language":"en","session":"mock-saved-id",
+        "pending":false,"turns":[{"id":uuid::Uuid::new_v4(),"question":"saved question","answer":"saved answer","cancelled":false}]
+    }).to_string();
+    std::fs::write(&file, &history).unwrap();
+    let (w, v) = open(cx, dir.path());
+    click(cx, w, "home-chat");
+    click(cx, w, "saved");
+    cx.update(|cx| {
+        assert!(
+            v.read(cx)
+                .tutors
+                .selected()
+                .unwrap()
+                .read(cx)
+                .saved
+                .is_some()
+        )
+    });
+    drop(v);
+    cx.update_window(w, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    let snapshot = std::fs::read_to_string(dir.path().join("native-workspace.json")).unwrap();
+    assert!(!snapshot.contains("saved question") && !snapshot.contains("saved answer"));
+    let (_, v) = open(cx, dir.path());
+    cx.update(|cx| {
+        let pane = v.read(cx).tutors.selected().unwrap();
+        let p = pane.read(cx);
+        assert!(
+            p.saved.is_some() && !p.running() && p.task.is_none(),
+            "{:?}",
+            p.error
+        );
+        assert_eq!(p.state.turns.len(), 1);
+        assert_eq!(p.state.turns[0].answer, "saved answer");
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), history);
+}
+
+#[gpui_kit::test]
+fn study_memory_stages_only_counts_without_overwriting_or_sending(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (w, v) = open(cx, dir.path());
+    click(cx, w, "flip");
+    click(cx, w, ("grade", 2usize));
+    cx.update(|cx| {
+        assert_eq!(
+            v.read(cx)
+                .loaded
+                .as_ref()
+                .unwrap()
+                .progress
+                .daily_task
+                .cards_reviewed_count,
+            1
+        )
+    });
+    click(cx, w, "memory-plan");
+    let draft = |cx: &mut TestAppContext, conflict: bool| {
+        cx.update(|cx| {
+            let pane = v.read(cx).tutors.selected().unwrap();
+            let p = pane.read(cx);
+            assert!(p.mode == super::Mode::Schedule);
+            assert!(p.task.is_none() && p.state.turns.is_empty() && !p.learning);
+            assert_eq!(p.draft_error.is_some(), conflict);
+            p.editor.as_ref().unwrap().read(cx).value().to_string()
+        })
+    };
+    let before = draft(cx, false);
+    assert!(
+        before.contains("复习 1 次") && !before.contains("water"),
+        "{before}"
+    );
+    click(cx, w, "toggle-tutor");
+    click(cx, w, "memory-plan");
+    assert_eq!(draft(cx, true), before);
 }

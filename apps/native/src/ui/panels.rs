@@ -2,6 +2,9 @@ use super::*;
 use crate::workspace::{List, RowData};
 impl StudyApp {
     pub(super) fn body(&self, cx: &Context<Self>, compact: bool, columns: usize) -> AnyElement {
+        if let Some(page) = self.word_page(cx) {
+            return page.into_any_element();
+        }
         let ink = self.ink();
         match self.content() {
             None if self.busy() => div()
@@ -22,6 +25,12 @@ impl StudyApp {
                 .child(self.preview_info(cx))
                 .into_any_element(),
             Some(Content::Form) => self.form(cx).into_any_element(),
+            Some(Content::List(list)) if self.route == Route::Alphabet => {
+                self.letter_chart(list, columns > 1, cx).into_any_element()
+            }
+            Some(Content::List(list)) if matches!(self.route, Route::Letter(_)) => {
+                self.letter_answer(list, cx).into_any_element()
+            }
             Some(Content::List(list)) => self.list(list, columns, cx).into_any_element(),
             Some(Content::Syllabus(options)) => {
                 self.syllabus_editor(options, cx).into_any_element()
@@ -79,14 +88,20 @@ impl StudyApp {
             )
     }
 
-    fn list(&self, list: &List, columns: usize, cx: &Context<Self>) -> Div {
-        let ink = self.ink();
-        let count = list.total();
+    pub(super) fn page_rows<'a>(
+        &self,
+        list: &'a List,
+    ) -> (
+        usize,
+        usize,
+        impl Iterator<Item = (usize, &'a crate::workspace::Row)> + use<'a>,
+    ) {
+        let scope = self.scope;
         let matches = || {
             list.rows
                 .iter()
                 .enumerate()
-                .filter(|(_, row)| list.counts.is_some() || self.scope.includes(row))
+                .filter(move |(_, row)| list.counts.is_some() || scope.includes(row))
         };
         let page_size = list.page_size;
         let pages = list
@@ -100,7 +115,14 @@ impl StudyApp {
         } else {
             page * page_size
         };
-        let rows = matches().skip(offset).take(page_size);
+        (pages, page, matches().skip(offset).take(page_size))
+    }
+
+    fn list(&self, list: &List, columns: usize, cx: &Context<Self>) -> Div {
+        let ink = self.ink();
+        let count = list.total();
+        let page_size = list.page_size;
+        let (pages, page, rows) = self.page_rows(list);
         let paging = || {
             let go = |id: &'static str, label: &'static str, target: usize, disable: bool| {
                 Button::new(id)
@@ -165,13 +187,52 @@ impl StudyApp {
                 h_flex()
                     .gap_3()
                     .flex_wrap()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .text_color(ink.muted)
-                            .child(list.description.clone()),
+                    .child(div().flex_1().text_sm().text_color(ink.muted).child(
+                        if self.scope == catalog::Scope::Core {
+                            format!("日常核心词  ·  每个主题 {} 词", list.page_size)
+                        } else {
+                            list.description.clone()
+                        },
+                    ))
+                    .when(
+                        pages > 0
+                            && matches!(self.route, Route::Main(Panel::Lookups) | Route::Search(_)),
+                        |r| {
+                            let lang = self.prefs.lang;
+                            r.child(
+                                Button::new("practice-recent-words")
+                                    .small()
+                                    .outline()
+                                    .label("练查过的词")
+                                    .tooltip("预览最近查过的词，确认后填入随堂练习草稿")
+                                    .disabled(self.busy())
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.preview_local_drill(
+                                            lang,
+                                            crate::pick::Kind::RecentWords,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                        },
                     )
+                    .when(list.dictionary.is_some() && pages > 0, |r| {
+                        r.child(
+                            Button::new("manage-dictionary")
+                                .small()
+                                .ghost()
+                                .disabled(self.busy())
+                                .label(if self.transfers.show_dictionary {
+                                    "收起词典管理"
+                                } else {
+                                    "管理词典"
+                                })
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.transfers.show_dictionary = !s.transfers.show_dictionary;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(pages > 1, |r| r.child(paging())),
             );
         if matches!(self.route, Route::Main(Panel::History | Panel::Analysis)) {
@@ -185,12 +246,20 @@ impl StudyApp {
         {
             body = body.child(self.scopes(list, cx));
         }
+        if let Some(state) = list.core {
+            body = body.child(self.core_bar(state, cx));
+        }
+        if let Some(package) = list.dictionary.as_deref()
+            && (pages == 0 || self.transfers.show_dictionary)
+        {
+            body = body.child(self.dictionary_bar(package, cx));
+        }
         if pages == 0 {
             return body.child(self.empty_list(list, cx));
         }
         if matches!(
             self.route,
-            Route::Main(Panel::Words | Panel::Vocabulary) | Route::Unit(..)
+            Route::Main(Panel::Words | Panel::Vocabulary) | Route::Unit(..) | Route::Search(_)
         ) && list
             .rows
             .iter()

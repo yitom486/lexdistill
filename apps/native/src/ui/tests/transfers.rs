@@ -4,7 +4,7 @@ use super::*;
 fn file_picker_cancellation_is_inert_and_markdown_reaches_the_shelf(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
-    click(cx, window, ("nav", Panel::Books as usize));
+    find_tool(cx, window, Panel::Books);
     let db = dir.path().join("lexdistill.db");
     let count = || crate::books::shelf(&db, Language::En).unwrap().rows.len();
     let before = count();
@@ -38,7 +38,7 @@ fn anki_preview_waits_for_confirmation_and_is_cleared_on_language_change(cx: &mu
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
     let file = dir.path().join("Example.apkg");
-    click(cx, window, ("nav", Panel::Vocabulary as usize));
+    find_tool(cx, window, Panel::Vocabulary);
     click(cx, window, "export-anki");
     cx.simulate_new_path_selection(|_| Some(file.clone()));
     cx.run_until_parked();

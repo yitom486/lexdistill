@@ -4,7 +4,7 @@ use super::*;
 fn word_collection_filters_use_entry_state_and_reset_on_track_change(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
-    click(cx, window, ("nav", Panel::Words as usize));
+    crate::ui::tests::find_tool(cx, window, Panel::Words);
     click(cx, window, ("scope", 1usize));
     let first = cx
         .update_window(window, |_, w, cx| {
@@ -40,7 +40,7 @@ fn word_collection_filters_use_entry_state_and_reset_on_track_change(cx: &mut Te
 fn no_courses_leads_to_reading_and_focus_keeps_answers(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, view) = open(cx, dir.path());
-    click(cx, window, ("nav", Panel::Lessons as usize));
+    find_tool(cx, window, Panel::Lessons);
     click(cx, window, "empty-next");
     assert_eq!(
         cx.update(|cx| view.read(cx).route.clone()),
@@ -107,7 +107,7 @@ fn vocabulary_reads_only_the_requested_page_and_filters_before_paging(cx: &mut T
                 .collect::<Vec<_>>()
         })
     };
-    click(cx, window, ("nav", Panel::Vocabulary as usize));
+    find_tool(cx, window, Panel::Vocabulary);
     let first = titles(cx);
     assert_eq!(
         first.len(),
@@ -120,7 +120,10 @@ fn vocabulary_reads_only_the_requested_page_and_filters_before_paging(cx: &mut T
     click(cx, window, ("scope", 1usize));
     click(cx, window, "next-page");
     assert_eq!(titles(cx), ["item-16"]);
+    click(cx, window, ("entry", 0usize));
+    cx.update(|cx| assert_eq!(view.read(cx).selected_word(), Some("item-16")));
     click(cx, window, ("row", 0usize));
+    cx.update(|cx| assert!(view.read(cx).selected_word().is_none()));
     assert_eq!(
         titles(cx),
         first,

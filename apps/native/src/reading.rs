@@ -66,6 +66,7 @@ pub fn list(path: &Path, lang: Language) -> Result<List, String> {
         .into_iter()
         .map(|p| {
             let n = p.questions.len();
+            let attempted = p.last_attempt.is_some();
             let note = match p.last_attempt {
                 Some(attempt) => {
                     format!("第 {} 轮   ·   答对 {} / {n}", attempt.round, attempt.score)
@@ -73,6 +74,7 @@ pub fn list(path: &Path, lang: Language) -> Result<List, String> {
                 None => format!("{n} 道题"),
             };
             Row::new(p.title, p.source_label)
+                .with_data(crate::workspace::RowData::Passage { attempted })
                 .note(note)
                 .action("阅读", Action::Open(Route::Passage(p.id)))
         })
@@ -121,7 +123,7 @@ impl Passage {
     }
 }
 impl Submission {
-    pub fn submit(self, path: &Path, lang: Language) -> Result<String, String> {
+    pub fn submit(self, path: &Path, lang: Language) -> Result<Attempt, String> {
         let receipt: serde_json::Value = project(curriculum::submit_reading(
             path,
             lang,
@@ -137,12 +139,7 @@ impl Submission {
         {
             return Err("阅读回执不匹配，请重新打开篇目核对。".into());
         }
-        Ok(format!(
-            "第 {} 轮已保存 · 答对 {} / {}",
-            a.round,
-            a.score,
-            a.answers.len()
-        ))
+        Ok(a)
     }
 }
 

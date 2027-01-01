@@ -11,7 +11,7 @@ name = "lexdistill_desktop_lib"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-lexdistill-runtime = { path = "../../../crates/lexdistill-runtime", features = ["documents", "speech", "tutor", "anki"] }
+lexdistill-runtime = { path = "../../../crates/lexdistill-runtime", features = ["dictionary", "documents", "speech", "tutor", "anki"] }
 lexdistill-agent = { path = "../../../crates/lexdistill-agent" }
 lexdistill-storage = { path = "../../../crates/lexdistill-storage", features = ["apkg", "documents"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -28,7 +28,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["net", "time", "sync", "process", "io-util"] }
 flate2 = "=1.1.10"
-quick-xml = "=0.41.0"
 zip = { version = "=4.6.1", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3"
 zstd = { version = "=0.14.5", default-features = false }

@@ -10,6 +10,11 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod lessons;
+#[cfg(feature = "native-dictionary")]
+mod today;
+#[cfg(feature = "native-dictionary")]
+pub use today::PracticeSignals;
 mod answer;
 mod coach;
 pub use coach::CoachEvent;

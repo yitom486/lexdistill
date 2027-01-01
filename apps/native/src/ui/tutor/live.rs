@@ -191,7 +191,11 @@ impl Pane {
             return;
         };
         let pane = cx.weak_entity();
-        self.live = Some(cx.new(|_| LiveAnswer::new(pane, turn, offset)));
+        // A lesson is rendered only after validation. No Markdown or frame
+        // acknowledgement is needed for its partial JSON.
+        if super::Mode::goal(self.lang, &last.question).is_none() {
+            self.live = Some(cx.new(|_| LiveAnswer::new(pane, turn, offset)));
+        }
         self.subscription = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (receiver, result) = cx
@@ -246,6 +250,11 @@ impl Pane {
                     });
                 }
                 if controls {
+                    if !self.running() && self.live.is_none() {
+                        self.proposals.sync(self.lang, &self.state);
+                        self.lessons.sync(self.lang, &self.state);
+                        self.scroll.scroll_to_bottom();
+                    }
                     cx.notify();
                 }
                 self.running()

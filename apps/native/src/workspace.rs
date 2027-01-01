@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
     Review,
     Plan,
@@ -235,8 +235,16 @@ impl Route {
 }
 
 pub enum RowData {
+    Glyph(&'static str, Option<usize>),
+    Pronunciation(String),
     Plain,
+    Question(String),
+    Passage {
+        attempted: bool,
+    },
     Word {
+        id: String,
+        info: String,
         reading: Option<String>,
         collected: bool,
     },
@@ -283,6 +291,8 @@ impl Row {
 pub const PAGE: usize = 16;
 
 pub struct List {
+    pub dictionary: Option<Box<crate::dictionary::Package>>,
+    pub core: Option<lexdistill_storage::desktop::wordlists::everyday::State>,
     // Some when the database has already filtered and paged the result.
     pub counts: Option<lexdistill_storage::desktop::vocabulary::page::Counts>,
     pub page_size: usize,
@@ -291,12 +301,18 @@ pub struct List {
     pub rows: Vec<Row>,
 }
 impl List {
+    pub fn with_dictionary(mut self, db: &Path, lang: Language) -> Result<Self, String> {
+        self.dictionary = Some(Box::new(crate::dictionary::status(db, lang)?));
+        Ok(self)
+    }
     pub fn total(&self) -> usize {
         self.counts.as_ref().map_or(self.rows.len(), |c| c.total)
     }
 
     pub fn new(description: impl Into<String>, empty: &'static str, rows: Vec<Row>) -> Self {
         Self {
+            core: None,
+            dictionary: None,
             counts: None,
             page_size: PAGE,
             description: description.into(),
@@ -355,11 +371,14 @@ pub fn load(
         Route::Main(Panel::Lookups) => Content::List(words::lookups(path, lang)?),
         Route::Main(Panel::Terms) => Content::List(words::encounters(path, lang)?),
         Route::Main(Panel::Drafts) => Content::List(words::drafts(path, lang)?),
-        Route::Main(Panel::Dictionary) => Content::List(List::new(
-            "在本机词典中搜索当前语种的词条",
-            "输入词语或变形后查找。",
-            vec![],
-        )),
+        Route::Main(Panel::Dictionary) => Content::List(
+            List::new(
+                "输入词语、读音或中文释义，回车查找。用「中：银行」只查中文释义。",
+                "也可以从带中文释义的主题词包开始。",
+                vec![],
+            )
+            .with_dictionary(path, lang)?,
+        ),
         Route::Search(query) => Content::List(words::lookup(path, lang, query)?),
         Route::Main(Panel::Reading) => Content::List(reading::list(path, lang)?),
         Route::Passage(id) => Content::Passage(reading::open(path, lang, id)?),
@@ -477,6 +496,8 @@ pub enum Action {
 }
 
 pub enum Write {
+    CorePack(Language),
+    Dictionary(crate::dictionary::Command),
     Archive(Box<crate::assessment::materials::Draft>),
     Grade(Review),
     SaveDraft(crate::exercise::Exercise, String),
@@ -496,8 +517,26 @@ pub enum Write {
     Reading(reading::Submission),
 }
 
+// Emitted only after the local operation and its receipt have succeeded.
+pub enum Activity {
+    Collect,
+    Review,
+    Reading { correct: u32, total: u32 },
+    Quiz(bool),
+    Letter(bool),
+}
+
 impl Write {
     pub fn commit(self, path: &Path, lang: Language) -> Result<(String, Option<Route>), String> {
+        self.commit_tracked(path, lang, &mut None)
+    }
+
+    pub fn commit_tracked(
+        self,
+        path: &Path,
+        lang: Language,
+        activity: &mut Option<Activity>,
+    ) -> Result<(String, Option<Route>), String> {
         use crate::study::project;
         let message: Result<String, String> = match self {
             Self::Archive(draft) => return Ok((draft.save(path, lang)?, Some(Route::Materials))),
@@ -509,14 +548,30 @@ impl Write {
             Self::AnswerPaper(answer) => answer.commit(path, lang),
             Self::Grade(grade) => {
                 review::review_grade(path, grade)?;
+                *activity = Some(Activity::Review);
                 Ok("评分已保存".into())
             }
             Self::Settings(settings, name, goals) => {
                 settings.save(path, lang, &name, goals)?;
                 Ok("学习设置已保存".into())
             }
-            Self::Exercise(item, id, answer) => item.submit(path, lang, &id, &answer),
-            Self::Reading(answers) => answers.submit(path, lang),
+            Self::Exercise(item, id, answer) => {
+                let report = item.submit(path, lang, &id, &answer)?;
+                *activity = report.correct.map(Activity::Quiz);
+                Ok(report.message)
+            }
+            Self::Reading(answers) => {
+                let a = answers.submit(path, lang)?;
+                let total = u32::try_from(a.answers.len()).map_err(|_| "阅读题数无效。")?;
+                *activity = Some(Activity::Reading {
+                    correct: a.score,
+                    total,
+                });
+                Ok(format!(
+                    "第 {} 轮已保存 · 答对 {} / {}",
+                    a.round, a.score, total
+                ))
+            }
             Self::Scan(sel, pages) => {
                 return Ok((
                     sel.save(path, lang, pages)?,
@@ -541,6 +596,21 @@ impl Write {
                 )?;
                 review::add_cards(path, lang, vec![card])?;
                 Ok("卡片已加入复习".into())
+            }
+            Self::Dictionary(cmd) => cmd.run(path, lang),
+            Self::CorePack(expected) => {
+                if lang != expected {
+                    return Err("语种已变化，请重新选择词包。".into());
+                }
+                lexdistill_runtime::catalog()?
+                    .install_core_words(
+                        path,
+                        lexdistill_runtime::OWNER,
+                        lang,
+                        lexdistill_runtime::now()?,
+                    )
+                    .map_err(|_| "离线词包安装失败，请检查词库冲突和磁盘空间。原有词条已保留。")?;
+                Ok("日常核心词已安装，可按主题学习或在本地查词中搜索。".into())
             }
             Self::Row(action) => {
                 let message = match action {
@@ -581,13 +651,16 @@ impl Write {
                         return Err("此操作只能打开学习面板。".into());
                     }
                     Action::Drill(item, token, correct) => {
-                        crate::alphabet::record(path, lang, item, token, correct)?
+                        let message = crate::alphabet::record(path, lang, item, token, correct)?;
+                        *activity = Some(Activity::Letter(correct));
+                        message
                     }
                     Action::Collect(entry) => {
                         review::collect_dictionary_entry(
                             path,
                             project(json!({"entryId":entry,"language":lang,"requestId":new_id()}))?,
                         )?;
+                        *activity = Some(Activity::Collect);
                         "已收藏到生词本"
                     }
                     Action::AddWord(id) => {

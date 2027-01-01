@@ -4,7 +4,7 @@ use gpui_kit::{
     component::{Icon, scroll::ScrollableElement as _},
 };
 impl StudyApp {
-    fn review_banner(&self, compact: bool, image: Img) -> Div {
+    fn review_banner(&self, compact: bool, image: Img, cx: &Context<Self>) -> Div {
         let ink = self.ink();
         let goal =
             self.loaded
@@ -16,6 +16,7 @@ impl StudyApp {
                     "INTEREST_BASIC" => "兴趣入门".into(),
                     other => other.replace('_', " "),
                 });
+        let start = !self.tutors.open();
         let radius = px(18.);
         div()
             .relative()
@@ -42,14 +43,25 @@ impl StudyApp {
                     .px(px(if compact { 22. } else { 28. }))
                     .gap(px(if compact { 2. } else { 7. }))
                     .text_color(ink.on_night)
-                    .when_some(goal, |col, label| {
+                    .when_some(goal.filter(|_| !compact || !start), |col, label| {
                         col.child(
                             h_flex()
                                 .gap_2()
                                 .text_sm()
                                 .text_color(ink.mint)
                                 .child(Icon::new(Symbol::GraduationCap).small())
-                                .child(label),
+                                .child(label)
+                                .when_some(self.loaded.as_ref().filter(|_| start), |r, l| {
+                                    let d = &l.progress.daily_task;
+                                    r.child(format!(
+                                        "  ·  已复习 {} / {}   答题 {} / {}   连续 {} 天",
+                                        d.cards_reviewed_count,
+                                        d.daily_goal_cards,
+                                        d.quizzes_count,
+                                        d.daily_goal_quizzes,
+                                        d.streak_days
+                                    ))
+                                }),
                         )
                     })
                     .child(
@@ -57,18 +69,47 @@ impl StudyApp {
                             .text_size(px(if compact { 22. } else { 29. }))
                             .line_height(px(if compact { 30. } else { 40. }))
                             .font_weight(FontWeight::BOLD)
-                            .child(Panel::Review.title()),
+                            .child(if start {
+                                match self.content() {
+                                    Some(Content::Review(q)) if q.due > 0 => {
+                                        format!("今天想学什么？   ·   {} 张待复习", q.due)
+                                    }
+                                    Some(Content::Review(q)) if q.total > 0 => {
+                                        "本轮已完成，接下来学什么？".into()
+                                    }
+                                    _ => "今天想学什么？".into(),
+                                }
+                            } else {
+                                match self.content() {
+                                    Some(Content::Review(q)) if q.due > 0 => {
+                                        format!("今天还有 {} 张待复习", q.due)
+                                    }
+                                    Some(Content::Review(q)) if q.total > 0 => {
+                                        "已完成本轮复习".to_string()
+                                    }
+                                    _ => "今日复习".to_string(),
+                                }
+                            }),
                     )
-                    .when_some(self.content(), |col, content| match content {
-                        Content::Review(q) => col.child(
+                    .when(start, |col| col.child(self.home_actions(compact, cx)))
+                    .when_some(self.loaded.as_ref().filter(|_| !start), |col, l| {
+                        let d = &l.progress.daily_task;
+                        col.child(
                             h_flex()
-                                .text_sm()
                                 .gap_3()
-                                .child(format!("待复习 {} 张", q.due))
+                                .text_sm()
+                                .child(format!(
+                                    "已复习 {} / {}",
+                                    d.cards_reviewed_count, d.daily_goal_cards
+                                ))
                                 .child(div().w(px(1.)).h(px(12.)).bg(ink.on_night.opacity(0.4)))
-                                .child(format!("共 {} 张", q.total)),
-                        ),
-                        _ => col,
+                                .child(format!(
+                                    "答题 {} / {}",
+                                    d.quizzes_count, d.daily_goal_quizzes
+                                ))
+                                .child(div().w(px(1.)).h(px(12.)).bg(ink.on_night.opacity(0.4)))
+                                .child(format!("连续学习 {} 天", d.streak_days)),
+                        )
                     }),
             )
     }
@@ -77,12 +118,14 @@ impl StudyApp {
         &self,
         wide: bool,
         compact: bool,
+        height: Pixels,
         columns: usize,
         banner: Img,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let ink = self.ink();
         let title = match self.route {
+            Route::Alphabet | Route::Letter(_) => self.alphabet_title().unwrap_or("字母表"),
             Route::NewCard => "添加卡片",
             Route::ImportText => "导入文本",
             Route::Scan => "扫描教材",
@@ -178,13 +221,20 @@ impl StudyApp {
                 matches!(self.route, Route::Main(Panel::Books | Panel::Vocabulary)),
                 |r| r.child(self.file_buttons(cx)),
             );
+        let header = self.word_header(cx).unwrap_or(header);
+        let lang = slot(self.prefs.lang);
+        let tight_review = self.route == Route::Main(Panel::Review)
+            && height < px(860.)
+            && (self.show_advice(compact) == Some(true)
+                || self.schedules[lang].is_some()
+                || self.recaps[lang].is_some());
         let content = v_flex()
             .flex_1()
             .min_w_0()
             .gap(px(if compact { 12. } else { 20. }))
             .when_else(
                 self.route == Route::Main(Panel::Review),
-                |col| col.child(self.review_banner(compact, banner)),
+                |col| col.child(self.review_banner(compact, banner, cx)),
                 |col| col.child(header),
             )
             .when_some(self.notice.clone(), |col, text| {
@@ -217,14 +267,47 @@ impl StudyApp {
                         ),
                 )
             })
+            .when(
+                self.word_detail.is_none()
+                    && self.current_drill().is_none()
+                    && !self.prefs.pinned_nav
+                    && !self.reading_focus
+                    && !self.tutors.open()
+                    && !compact,
+                |v| v.children(self.action_strip(cx)),
+            )
+            .children(self.memory_row(compact, cx))
             .children(self.question_status(cx))
             .children(self.anki_preview(cx))
-            .child(self.body(cx, compact, columns));
+            .child(self.body(cx, compact || tight_review, columns));
 
+        // A new page or card face enters once. Streaming and scroll redraws
+        // retain the same key, and reduced motion leaves the content in place.
+        let content = if cx.reduce_motion() {
+            content.into_any_element()
+        } else {
+            use gpui_kit::component::ActiveTheme;
+            let motion = cx.theme().motion_tokens();
+            let easing = motion.easing_enter.clone();
+            let key = self.route.panel() as usize * 2 + usize::from(self.flipped);
+            content
+                .with_animation(
+                    ("study-surface", key),
+                    Animation::new(motion.duration_normal).with_easing(move |t| easing.sample(t)),
+                    |v, t| v.relative().top(px(6.) * (1. - t)).opacity(0.62 + 0.38 * t),
+                )
+                .into_any_element()
+        };
         let columns = h_flex()
             .w_full()
             .min_w_0()
-            .max_w(px(1190.))
+            .max_w(px(
+                if !wide && matches!(self.route, Route::Main(Panel::Review) | Route::Passage(_)) {
+                    940.
+                } else {
+                    1190.
+                },
+            ))
             .items_start()
             .gap_5()
             .child(content)
@@ -262,18 +345,21 @@ impl Render for StudyApp {
             self.prepare_fields(w, cx);
             self.prepare_decks(w, cx);
         }
-        let wide = w.viewport_size().width - self.rail_width() >= px(828.)
+        let (nav, tutor_alpha) = self.motion(w, cx);
+        let body_width = w.viewport_size().width - self.nav_size(w);
+        let wide = self.prefs.pinned_nav
+            && body_width >= px(828.)
             && !self.tutors.open()
             && !self.reading_focus;
-        let room = w.viewport_size().width
-            - self.rail_width()
-            - px(if wide {
-                258.
+        let tutor_width = self.tutor_size(w);
+        let room = body_width
+            - if wide {
+                px(258.)
             } else if self.tutors.open() {
-                330.
+                tutor_width
             } else {
-                0.
-            });
+                px(0.)
+            };
         let columns = if room >= px(660.) { 2 } else { 1 };
         let compact = w.viewport_size().height < px(730.);
         // Keep one texture per window across navigation. A density change
@@ -290,14 +376,41 @@ impl Render for StudyApp {
             .bg(ink.canvas)
             .text_color(ink.text)
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
+                if !event.is_held
+                    && event.keystroke.key == "k"
+                    && event.keystroke.modifiers == Modifiers::control()
+                {
+                    cx.stop_propagation();
+                    s.show_tools(w, cx);
+                }
+            }))
             .on_key_down(cx.listener(Self::keys))
-            .child(self.sidebar(cx))
+            .on_drag_move(cx.listener(Self::resize))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| s.finish_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| s.finish_resize(cx)),
+            )
+            .when(self.prefs.pinned_nav, |r| {
+                r.child(
+                    self.sidebar(nav, cx)
+                        .relative()
+                        .when(!self.prefs.compact_nav, |d| {
+                            d.child(self.divider(split::Edge::Nav, cx))
+                        }),
+                )
+            })
             .child(
                 v_flex()
                     .flex_1()
                     .h_full()
                     .min_w_0()
                     .child(self.toolbar(w, cx))
+                    .children(self.schedule_bar(cx))
                     .child(
                         h_flex()
                             .min_h_0()
@@ -305,15 +418,33 @@ impl Render for StudyApp {
                             .flex_1()
                             .w_full()
                             .when(!narrow || !self.tutors.open(), |r| {
-                                r.child(self.workspace(wide, compact, columns, banner, cx))
+                                r.child(self.workspace(
+                                    wide,
+                                    compact,
+                                    w.viewport_size().height,
+                                    columns,
+                                    banner,
+                                    cx,
+                                ))
                             })
                             .when_some(self.tutors.selected(), |r, pane| {
                                 r.child(
                                     div()
                                         .h_full()
                                         .flex_shrink_0()
-                                        .when_else(narrow, |d| d.w_full(), |d| d.w(px(330.)))
-                                        .child(pane),
+                                        .relative()
+                                        .when_else(narrow, |d| d.w_full(), |d| d.w(tutor_width))
+                                        .child(
+                                            div()
+                                                .size_full()
+                                                .relative()
+                                                .left(px(12.) * (1. - tutor_alpha))
+                                                .opacity(0.55 + 0.45 * tutor_alpha)
+                                                .child(pane),
+                                        )
+                                        .when(!narrow, |d| {
+                                            d.child(self.divider(split::Edge::Tutor, cx))
+                                        }),
                                 )
                             }),
                     ),

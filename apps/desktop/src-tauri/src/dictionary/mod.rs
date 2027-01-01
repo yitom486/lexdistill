@@ -2,7 +2,7 @@ pub mod commands;
 mod download;
 #[cfg(test)]
 mod tests;
-mod xml;
+use lexdistill_runtime::dictionary as xml;
 mod yomitan;
 
 use lexdistill_runtime::{catalog, now, OWNER};

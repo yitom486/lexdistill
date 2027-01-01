@@ -321,6 +321,16 @@ async fn live_updates_catch_up_and_finish_after_stop() {
         }
         assert_eq!(view.phase, Phase::Ready);
         assert_eq!(view.turns[0].answer, "abcdef");
+        assert_eq!(view.confirmed_model.as_deref(), Some("fixture-model"));
+        // Tauri validates a strict JSON shape. Native selection metadata stays in Rust.
+        assert_eq!(
+            serde_json::to_value(&view)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .len(),
+            3
+        );
         let second = tutor.send(Some(first), "hold").unwrap();
         assert!(tutor.follow(first, 0).is_err());
         let mut view = tutor.snapshot();
@@ -493,6 +503,7 @@ fn catalog_without_persistent_conversation() {
     worker.send(json!({"op":"catalog","id":1,"model":"big"}));
     let options = worker.answer(1);
     assert_eq!(options["models"][0]["value"], "fixture-model");
+    assert!(options["models"][0].get("efforts").is_none());
     assert_eq!(options["efforts"], json!(["high"]));
     assert_eq!(options["audioPromptSupport"], "supported");
     assert!(!dir.path().join("saved").exists());
